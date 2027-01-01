@@ -1,0 +1,593 @@
+{
+  "schema": "keruba-linux-control-errors-v2",
+  "revision": "b5a1833071780d2dc4f89c5318f93df32efa0bb0",
+  "arch": "aarch64",
+  "runner_sha256": "dd90cfd69f2abbc90e41225c853c0e72535bd715863838e72edde088c898615a",
+  "integration_driver_sha256": "ed75d956f6c422807627d376abe5139ba4f39c4f9d91772ab8cdaca15073a295",
+  "qemu": {
+    "version": "QEMU emulator version 11.1.4",
+    "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+  },
+  "linux": {
+    "release": "6.12.121",
+    "commit": "9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4",
+    "image_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+    "config_sha256": "5829d0ac95989bfdd7850b9d77cabc2f80e23b0ec710bc8f19a7c6f910c32c85"
+  },
+  "inputs": {
+    "kernel_sources": {
+      "files": 244,
+      "sha256": "7ab9b174813c71ea760b14fe425a5c7d8ee03138be1cd63f72f7025941360cc8"
+    },
+    "keruba_image_sha256": "deafd5521dd3042ebf2e3e3aa03b04e384691b50686691fb1bfaed6a6b34b3cb",
+    "busybox": {
+      "version": "1.37.0",
+      "config_sha256": "010fd8684baa74f5d917ab21070208c956346f12c6210c26996a3027236f9ea3",
+      "source_sha256": "3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4",
+      "sha256": "825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5"
+    },
+    "initramfs": {
+      "bytes": 1342464,
+      "sha256": "f6abcc3dc6269c92adf03026dd194238d1f52fe1415688e00fe9cd5a3e275a3b",
+      "expectation_format": "raw-crlf",
+      "seeds": [
+        17,
+        93,
+        513
+      ]
+    },
+    "launch": {
+      "qemu_argv": [
+        "{qemu}",
+        "-machine",
+        "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=0",
+        "-global",
+        "fw_cfg_mem.dma_enabled=off",
+        "-no-user-config",
+        "-cpu",
+        "cortex-a72",
+        "-accel",
+        "tcg,thread=multi",
+        "-smp",
+        "{cpus}",
+        "-m",
+        "512M",
+        "-nodefaults",
+        "-nic",
+        "none",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "{linux_image}",
+        "-initrd",
+        "{initramfs}",
+        "-append",
+        "console=ttyAMA0,115200n8 rdinit=/init panic=1"
+      ],
+      "host_env": {
+        "LC_ALL": "C",
+        "TZ": "UTC",
+        "PATH": "/bin:/usr/bin"
+      },
+      "deadline_seconds": 30,
+      "interrupt_pause_ns": 100000000,
+      "serial_limit_bytes": 1048576,
+      "stream_limit_bytes": 65536
+    },
+    "serial_input_hex": [
+      "7072696e7466202748454c4c4f5c6e270a",
+      "7072696e7466202752454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650a",
+      "03",
+      "7072696e74662027414c4956455c6e273b202f62696e2f62757379626f782066616c73653b206563686f20243f0a",
+      "6578697420370a"
+    ]
+  },
+  "expected_interactive": {
+    "transcript_hex": "6b657275626124207072696e7466202748454c4c4f5c6e270d0a48454c4c4f0d0a6b657275626124207072696e7466202752454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650d0a52454144590d0a5e430d0a6b657275626124207072696e74662027414c4956455c6e273b202f62696e2f62757379626f782066616c73653b206563686f20243f0d0a414c4956450d0a310d0a6b657275626124206578697420370d0a0d0a",
+    "status": [
+      "exit",
+      7
+    ]
+  },
+  "batch_cases": {
+    "busybox-true": {
+      "stdout_hex": "",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "busybox-false": {
+      "stdout_hex": "",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        1
+      ],
+      "effects": {}
+    },
+    "busybox-echo": {
+      "stdout_hex": "4b65727562612042757379426f780a",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "m3-static-entry": {
+      "stdout_hex": "",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "m3-write-exit": {
+      "stdout_hex": "4b4552554241204d33000a",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        42
+      ],
+      "effects": {}
+    },
+    "m3-bad-fd": {
+      "stdout_hex": "",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "m3-bad-range": {
+      "stdout_hex": "",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "m3-unknown-number": {
+      "stdout_hex": "",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "m3-deferred-call": {
+      "stdout_hex": "",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "busybox-files": {
+      "stdout_hex": "4100420a7375622f7061796c6f61640a",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {
+        "/tmp/m4": {
+          "mode": 16877,
+          "data_hex": ""
+        },
+        "/tmp/m4/sub": {
+          "mode": 16877,
+          "data_hex": ""
+        },
+        "/tmp/m4/sub/payload": {
+          "mode": 33184,
+          "data_hex": "4100420a"
+        },
+        "/tmp/m4/link": {
+          "mode": 41471,
+          "data_hex": "7375622f7061796c6f6164"
+        },
+        "/tmp/m4/missing": null
+      }
+    },
+    "busybox-missing": {
+      "stdout_hex": "",
+      "stderr_hex": "6361743a2063616e2774206f70656e20272f746d702f6d342f6d697373696e67273a204e6f20737563682066696c65206f72206469726563746f72790a",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        1
+      ],
+      "effects": {}
+    },
+    "busybox-pipeline": {
+      "stdout_hex": "35303030300a",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "busybox-descriptors": {
+      "stdout_hex": "696e686572697465640a",
+      "stderr_hex": "6368696c64207374646572720a",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {
+        "/tmp/m4-fd": {
+          "mode": 33188,
+          "data_hex": "696e686572697465640a"
+        }
+      }
+    },
+    "busybox-shebang": {
+      "stdout_hex": "74776f20776f7264730a",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "busybox-signal": {
+      "stdout_hex": "",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "signal",
+        15,
+        "no-core"
+      ],
+      "effects": {}
+    },
+    "upstream-pipefail": {
+      "stdout_hex": "44656661756c743a0a74727565207c20747275653a0a300a310a74727565207c2066616c73653a0a310a300a66616c7365207c20747275653a0a300a310a657869742032207c20657869742033207c206578697420343a0a340a300a506970656661696c206f6e3a0a74727565207c20747275653a0a300a310a74727565207c2066616c73653a0a310a300a66616c7365207c20747275653a0a310a300a657869742032207c20657869742033207c206578697420343a0a340a300a506970656661696c206f66663a0a74727565207c20747275653a0a300a310a74727565207c2066616c73653a0a310a300a66616c7365207c20747275653a0a300a310a657869742032207c20657869742033207c206578697420343a0a340a300a446f6e650a",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "upstream-if-status": {
+      "stdout_hex": "4f6b3a300a",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "upstream-background-pipe": {
+      "stdout_hex": "4261636b67726f756e646564207069706573207368616c6c206861766520746865697220737464696e207265646972656374656420746f202f6465762f6e756c6c0a5a65726f3a300a5a65726f3a300a446f6e650a",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "generated-17": {
+      "stdout_hex": "74776f203135390a6362630a64630a63616a0a74776f203135300a",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "generated-93": {
+      "stdout_hex": "6363650a64660a74776f2037380a74776f203132330a796573203136330a",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    },
+    "generated-513": {
+      "stdout_hex": "74776f203132390a7965732038350a6266660a6363620a74776f203135330a",
+      "stderr_hex": "",
+      "stdout_eof": true,
+      "stderr_eof": true,
+      "status": [
+        "exit",
+        0
+      ],
+      "effects": {}
+    }
+  },
+  "runs": [
+    {
+      "evidence": "target/integration/threads/netgate9.evidence/linux-2cpu",
+      "cpus": 2,
+      "linux_manifest_sha256": "4cc5ba637cdbd9d5120e6ce8023c9a3637a723e8ecc48c6f7e60f78ef8ba074c",
+      "integration_manifest_sha256": "e6734ab47c9a0de0707213cc699ac990f781889e0804d9a247bd583a2854ebbf",
+      "archive_manifest_sha256": "88d77d9780c7cc51fc0b06a62bd2d7fd93e05210554f253b4121cf8fd5e296eb",
+      "result": "failed",
+      "linux_check": {
+        "name": "linux-2cpu",
+        "status": 1,
+        "log_sha256": "f17f1e8b34681424e59d0f1669a61127b656f40410fc8227e9f4dec9eab2035e",
+        "detail": "Linux reference boot-2: behavior mismatch in interactive: transcript_hex at byte 87, expected b\"^C\\r\\nkeruba$ printf 'ALIV\", observed b\"\\r\\n^Ckeruba$ printf 'ALIV\""
+      },
+      "paired_check": {
+        "name": "paired-2cpu",
+        "status": null,
+        "skipped": {
+          "blocked_by": [
+            "linux-2cpu"
+          ],
+          "missing_inputs": []
+        }
+      },
+      "boots": [
+        {
+          "run": "boot-1",
+          "qemu_status": 0,
+          "result": "pass",
+          "logs": {
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "result.json": "4ef5c713ab0b0d2d570725c2d156b416298657c48368452a9fb10ce3d71fb684",
+            "serial-input.json": "334bfbf478d9ddcdbb8d7bdb0c09392c9c99548340ba277b7ddbec965fdade27",
+            "serial-timing.json": "fc301341ebbe90e12eaccb357b457c4317e0354c3a2083c5509b76e4bea2420e",
+            "serial.log": "030557d619d17b715aa35b5aa2f1f0d5ed0fa98f65e5f31f05b5ce5c38309970"
+          },
+          "matching_cases": 21,
+          "interrupt_pause_ns": 101295250,
+          "interactive": {
+            "transcript_hex": "6b657275626124207072696e7466202748454c4c4f5c6e270d0a48454c4c4f0d0a6b657275626124207072696e7466202752454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650d0a52454144590d0a5e430d0a6b657275626124207072696e74662027414c4956455c6e273b202f62696e2f62757379626f782066616c73653b206563686f20243f0d0a414c4956450d0a310d0a6b657275626124206578697420370d0a0d0a",
+            "status": [
+              "exit",
+              7
+            ]
+          },
+          "linux_notices": []
+        },
+        {
+          "run": "boot-2",
+          "qemu_status": 0,
+          "result": "reference-error",
+          "logs": {
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "result.json": "ff98c6b224f5e60869d2a6f28fe0bb62aeb66dc902514715caaacdaab2608635",
+            "serial-input.json": "334bfbf478d9ddcdbb8d7bdb0c09392c9c99548340ba277b7ddbec965fdade27",
+            "serial-timing.json": "29c165ae8f4c141fb6bb2d2b595cc8e503ef610501d38ffc6f58de3ff2f1efe6",
+            "serial.log": "7159f09eadd2c6ce2ddc9ce1bf707b2ff26e63d2d09229dc4ad36d0116699fed"
+          },
+          "matching_cases": 21,
+          "interrupt_pause_ns": 100568833,
+          "interactive": {
+            "transcript_hex": "6b657275626124207072696e7466202748454c4c4f5c6e270d0a48454c4c4f0d0a6b657275626124207072696e7466202752454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650d0a52454144590d0a0d0a5e436b657275626124207072696e74662027414c4956455c6e273b202f62696e2f62757379626f782066616c73653b206563686f20243f0d0a414c4956450d0a310d0a6b657275626124206578697420370d0a0d0a",
+            "status": [
+              "exit",
+              7
+            ]
+          },
+          "linux_notices": [],
+          "detail": "behavior mismatch in interactive: transcript_hex at byte 87, expected b\"^C\\r\\nkeruba$ printf 'ALIV\", observed b\"\\r\\n^Ckeruba$ printf 'ALIV\"",
+          "first_differing_byte": 87
+        }
+      ]
+    },
+    {
+      "evidence": "target/integration/threads/netgate10.evidence/linux-3cpu",
+      "cpus": 3,
+      "linux_manifest_sha256": "071584e8d52fa5fd0671427c70ba837858dc5ec54236349c0e53677e2a842149",
+      "integration_manifest_sha256": "9623b51905c557bd68f67264e5a724b399c3e139192cc4c0007755f7dad14332",
+      "archive_manifest_sha256": "3c04945fd139d4f0e54c4472e69d8607c27478461a30e37c71e12d478c37d2df",
+      "result": "failed",
+      "linux_check": {
+        "name": "linux-3cpu",
+        "status": 1,
+        "log_sha256": "dbf4f7b1f8995ad97fc0834c2cba2511ac434d6836058b14c1433abd147ca01a",
+        "detail": "Linux reference boot-2: behavior mismatch in interactive: transcript_hex at byte 87, expected b\"^C\\r\\nkeruba$ printf 'ALIV\", observed b\"\\r\\nkeruba$ printf 'ALIVE\\\\\""
+      },
+      "paired_check": {
+        "name": "paired-3cpu",
+        "status": null,
+        "skipped": {
+          "blocked_by": [
+            "linux-3cpu"
+          ],
+          "missing_inputs": []
+        }
+      },
+      "boots": [
+        {
+          "run": "boot-1",
+          "qemu_status": 0,
+          "result": "pass",
+          "logs": {
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "result.json": "4ef5c713ab0b0d2d570725c2d156b416298657c48368452a9fb10ce3d71fb684",
+            "serial-input.json": "334bfbf478d9ddcdbb8d7bdb0c09392c9c99548340ba277b7ddbec965fdade27",
+            "serial-timing.json": "4df3b4eeb09490b42d18ef62bc37fe57b6f95712da28cffa79a2ede4a751c1f0",
+            "serial.log": "ae6fee596b1b6ed78167da9aaa45083f958edfdb4fdaf21494376e30914c8403"
+          },
+          "matching_cases": 21,
+          "interrupt_pause_ns": 110257375,
+          "interactive": {
+            "transcript_hex": "6b657275626124207072696e7466202748454c4c4f5c6e270d0a48454c4c4f0d0a6b657275626124207072696e7466202752454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650d0a52454144590d0a5e430d0a6b657275626124207072696e74662027414c4956455c6e273b202f62696e2f62757379626f782066616c73653b206563686f20243f0d0a414c4956450d0a310d0a6b657275626124206578697420370d0a0d0a",
+            "status": [
+              "exit",
+              7
+            ]
+          },
+          "linux_notices": []
+        },
+        {
+          "run": "boot-2",
+          "qemu_status": 0,
+          "result": "reference-error",
+          "logs": {
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "result.json": "49b3b40dfb431a8abf6a71b7eecaaa74a7bd536895d37428bd7ca7b49c8c12ef",
+            "serial-input.json": "334bfbf478d9ddcdbb8d7bdb0c09392c9c99548340ba277b7ddbec965fdade27",
+            "serial-timing.json": "6ee2b16f9d0bebadb9d68256a6039dc5b28d0093662e8a7a1347754c26c87582",
+            "serial.log": "4c11d2679cb8e20d49a20ac38078e335fb65bec34b2aa4c966063569a5a554e5"
+          },
+          "matching_cases": 21,
+          "interrupt_pause_ns": 104740375,
+          "interactive": {
+            "transcript_hex": "6b657275626124207072696e7466202748454c4c4f5c6e270d0a48454c4c4f0d0a6b657275626124207072696e7466202752454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650d0a52454144590d0a0d0a6b657275626124207072696e74662027414c4956455c6e273b202f62696e2f62757379626f782066616c73653b206563686f20243f0d0a414c4956450d0a310d0a6b657275626124206578697420370d0a0d0a",
+            "status": [
+              "exit",
+              7
+            ]
+          },
+          "linux_notices": [
+            {
+              "line": 355,
+              "text": "[    3.656090] hrtimer: interrupt took 13459008 ns"
+            }
+          ],
+          "detail": "behavior mismatch in interactive: transcript_hex at byte 87, expected b\"^C\\r\\nkeruba$ printf 'ALIV\", observed b\"\\r\\nkeruba$ printf 'ALIVE\\\\\"",
+          "first_differing_byte": 87
+        }
+      ]
+    },
+    {
+      "evidence": "target/integration/threads/netgate11.evidence/linux",
+      "cpus": 1,
+      "linux_manifest_sha256": "40897f0d9fd888450015c29152cab4c73b8d5410e7ad5a571a5516825e6d8c11",
+      "integration_manifest_sha256": "31d56e2af85f7c5dd7a93f8502cbf8f97138ad516d2a334a7a859730f8fa181b",
+      "archive_manifest_sha256": "29788b8e1821f3b837d743befd68d0be6da8282a2f0b6d19d34e93016b412338",
+      "result": "incomplete",
+      "linux_check": {
+        "log_sha256": "f17f1e8b34681424e59d0f1669a61127b656f40410fc8227e9f4dec9eab2035e",
+        "name": "linux",
+        "status": 1,
+        "detail": "Linux reference boot-2: behavior mismatch in interactive: transcript_hex at byte 87, expected b\"^C\\r\\nkeruba$ printf 'ALIV\", observed b\"\\r\\n^Ckeruba$ printf 'ALIV\""
+      },
+      "paired_check": {
+        "name": "paired",
+        "skipped": {
+          "blocked_by": [
+            "linux"
+          ],
+          "missing_inputs": []
+        },
+        "status": null
+      },
+      "boots": [
+        {
+          "run": "boot-1",
+          "qemu_status": 0,
+          "result": "pass",
+          "logs": {
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "result.json": "4ef5c713ab0b0d2d570725c2d156b416298657c48368452a9fb10ce3d71fb684",
+            "serial-input.json": "334bfbf478d9ddcdbb8d7bdb0c09392c9c99548340ba277b7ddbec965fdade27",
+            "serial-timing.json": "4302223b8543ee7c76927c8e0666d173638c98c27e79b30f71d74b55c91b7968",
+            "serial.log": "5535bcd12963ee86301f2edd9365c780e4cec6d92e1856b86096cbf63522e9a4"
+          },
+          "matching_cases": 21,
+          "interrupt_pause_ns": 101901083,
+          "interactive": {
+            "transcript_hex": "6b657275626124207072696e7466202748454c4c4f5c6e270d0a48454c4c4f0d0a6b657275626124207072696e7466202752454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650d0a52454144590d0a5e430d0a6b657275626124207072696e74662027414c4956455c6e273b202f62696e2f62757379626f782066616c73653b206563686f20243f0d0a414c4956450d0a310d0a6b657275626124206578697420370d0a0d0a",
+            "status": [
+              "exit",
+              7
+            ]
+          },
+          "linux_notices": []
+        },
+        {
+          "run": "boot-2",
+          "qemu_status": 0,
+          "result": "reference-error",
+          "logs": {
+            "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "result.json": "ff98c6b224f5e60869d2a6f28fe0bb62aeb66dc902514715caaacdaab2608635",
+            "serial-input.json": "334bfbf478d9ddcdbb8d7bdb0c09392c9c99548340ba277b7ddbec965fdade27",
+            "serial-timing.json": "adfe7febfb3c7cd101c3b4a191980fd01f5ba14c9133f5edd5429597b47a7b59",
+            "serial.log": "a10ff083b5c7d1e57fdab98f29bde9d62f59e023d8dbb11545302cb92ef1930d"
+          },
+          "matching_cases": 21,
+          "interrupt_pause_ns": 102474542,
+          "interactive": {
+            "transcript_hex": "6b657275626124207072696e7466202748454c4c4f5c6e270d0a48454c4c4f0d0a6b657275626124207072696e7466202752454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650d0a52454144590d0a0d0a5e436b657275626124207072696e74662027414c4956455c6e273b202f62696e2f62757379626f782066616c73653b206563686f20243f0d0a414c4956450d0a310d0a6b657275626124206578697420370d0a0d0a",
+            "status": [
+              "exit",
+              7
+            ]
+          },
+          "linux_notices": [],
+          "detail": "behavior mismatch in interactive: transcript_hex at byte 87, expected b\"^C\\r\\nkeruba$ printf 'ALIV\", observed b\"\\r\\n^Ckeruba$ printf 'ALIV\"",
+          "first_differing_byte": 87
+        }
+      ]
+    }
+  ],
+  "alpine": {
+    "ticket": "1cpu-04-linux-install",
+    "cpus": 1,
+    "status": 0,
+    "detail": "observation 3: got '1[   19.984889] hrtimer: interrupt took 54888992 ns', expected '1'",
+    "keruba_disk_kernel_sha256": "95928efbf8accdd18bf941031d4af40477e77dd3d01edd5369667bbd541c246b",
+    "logs": {
+      "argv.json": "76a827c3ec5cfd43b654a643886a1a2d86a0f434cf22cc02feb4b3f85c05f0ae",
+      "serial.bin": "db4fbcc757bb21c26e0e60c4c805feb1e837ba6f9d3beeaff826d80e3e1d9514",
+      "stdin.bin": "8f27912e447ad73d1092e16288606889e46a113ba063c03007952f21df129502",
+      "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "excerpt_sha256": "ef8948fc44cb2130beefac7038a2ea7fd241f67d754e1d31aec19c45d1e621a8",
+    "excerpt": "[    5.305114] Run /sbin/init as init process\r\n   OpenRC 0.64.3 is starting up Linux 6.12.121 (aarch64)\r\n * Mounting /proc ... [ ok ]\r\n * Mounting /run ... [ ok ]\r\n * Caching service dependencies ... [ ok ]\r\n * Setting hostname to alpine from /etc/hostname ... [ ok ]\r\n * Starting local ... [ ok ]\r\nalpine:~# sh -eu -s -- install 1cpu-04-linux-install <<'KRBDONE'\r\nALPINE-BEGIN\r\nLinux 6.12.121 aarch64\r\nalpine\r\n1[   19.984889] hrtimer: interrupt took 54888992 ns\r\n\r\n3.25.1\r\n/bin/busybox\r\nef53\r\n1021994\r\ndefault\r\n * status: started\r\n * status: started\r\nlocks-ok\r\napk-tools 3.0.12-r0, compiled for aarch64.\r\na70dccbb50dbc9d4a849b2f12e9c9f45d8e4d9d162a70ae6fa61f5c046ae51e8  /bin/busybox\r\ne1104e8cdecad9b693d56bdac481d62348a0857670d188f3d13d9c3e9400a6e7  /sbin/apk\r\n4723e4caefd84b40d4164d62762360d3e7ab0b968eae16ea4aa6781e6d59141e  /lib/ld-musl-aarch64.so.1\r\n06b7d8942200b3baaba1bbd5a35a35d21abbfa160eddb1fd3a561cc43aeff0e5  /sbin/openrc\r\n\t/lib/ld-musl-aarch64.so.1 (0xffffb1170000)\r\n\tlibapk.so.3.0.0 => /usr/lib/libapk.so.3.0.0 (0xffffb10db000)\r\n\tlibz.so.1 => /usr/lib/libz.so.1 (0xffffb10aa000)\r\n\tlibc.musl-aarch64.so.1 => /lib/ld-musl-aarch64.so.1 (0xffffb1170000)\r\n\tlibssl.so.3 => /usr/lib/libssl.so.3 (0xffffb0fc6000)\r\n\tlibcrypto.so.3 => /usr/lib/libcrypto.so.3 (0xffffb0a00000)\r\nalpine-base alpine-baselayout alpine-baselayout-data alpine-conf alpine-keys alpine-release apk-tools busybox busybox-binsh busybox-ifupdown busybox-mdev-openrc busybox-openrc busybox-suid ca-certificates-bundle libapk libcap2 libcrypto3 libssl3 mdev-conf musl musl-utils openrc openrc-user scanelf ssl_client zlib \r\n(1/4) Installing ed (1.22.6-r0)\r\n(2/4) Installing oniguruma (6.9.10-r0)\r\n(3/4) Installing jq (1.8.2-r0)\r\n(4/4) Installing tree (2.3.2-r0)\r\nExecuting busybox-1.38.0-r13.trigger\r\nOK: 14.4 MiB in 30 packages\r\n5304eeafcbfade58c77332be2759081c292c0a730e64e4f2cd6b655ed85b9027  /usr/bin/jq\r\nd94edb824d8e384e738ed1de019a9a466787ab7947fba07e633cbac2a03f616a  /usr/lib/libjq.so.1\r\nbc3cacf4edf5ff7b05c02fe37e912e89be0f62b9e3a386d98bf717371e28d01f  /usr/lib/libonig.so.5\r\n\t/lib/ld-musl-aarch64.so.1 (0xffffa90b0000)\r\n\tlibjq.so.1 => /usr/lib/libjq.so.1 (0xffffa902e000)\r\n\tlibonig.so.5 => /usr/lib/libonig.so.5 (0xffffa8f87000)\r\n\tlibc.musl-aarch64.so.1 => /lib/ld-musl-aarch64.so.1 (0xffffa90b0000)\r\n[   49.320851] random: crng init done\r\n10\r\ntree v2.3.2\r\nGNU ed 1.22.6\r\nalpine-base alpine-baselayout alpine-baselayout-data alpine-conf alpine-keys alpine-release apk-tools busybox busybox-binsh busybox-ifupdown busybox-mdev-openrc busybox-openrc busybox-suid ca-certificates-bundle ed jq libapk libcap2 libcrypto3 libssl3 mdev-conf musl musl-utils oniguruma openrc openrc-user scanelf ssl_client tree zlib \r\n1cpu-01-keruba-install\r\n1cpu-02-keruba-verify\r\n1cpu-03-linux-remove\r\n1cpu-04-linux-install\r\nALPINE-END\r\nalpine:~# printf '\\nSTATUS-%s\\n' \"$?\"\r\n\r\nSTATUS-0\r\n * Stopping local ... [ ok ]\r\n[   53.874371] EXT4-fs (vda): re-mounted 11111111-2222-4333-8444-555555555555 ro.\r\n[   53.910797] reboot: Power down\r\n"
+  }
+}

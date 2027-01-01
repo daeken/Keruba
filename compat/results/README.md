@@ -91,6 +91,22 @@ passed all 34 checks, including 500 immediate interrupts per kernel.
 independent review. The 16 deliberately interrupted transactions needed
 recovery. All other volumes were clean.
 
+Three [Arm Linux controls](arm-controls-b5a1833.json) at `b5a1833`
+also failed the BusyBox console check. All six boots ran 21 batch
+cases and the shell exited with status 7 as expected. The second
+one-CPU and two-CPU boots printed the newline before `^C`. The second
+three-CPU boot omitted `^C`. Each comparison stopped at byte 87 and
+skipped the corresponding Keruba pair. The one-CPU failure belongs to
+an integration run interrupted later when the host lost its working
+directory. Run `python3 -B compat/test_arm_controls.py` to replay the
+recorded observations against the exact comparator.
+
+The same file retains an Alpine Linux control from the first package
+comparison at that revision. A timer notice landed between the CPU count
+and its newline. The checker still rejects this mixed line. The excerpt
+keeps selected boot and shutdown lines, the complete observation block
+and the shell status. SHA-256 hashes identify the full logs.
+
 The [failed Linux controls](arm-controls-20270101.json) at `d6b2b82`
 preserve both BusyBox transcripts, the input and log hashes, and the
 original and replayed diagnostics. All 21 batch cases matched in both
@@ -167,6 +183,12 @@ new threads. Run `python3 -B compat/shared-anon/record.py review` to
 [replay the archive](../shared-anon/README.md#replay-the-archive).
 
 ## Combined thread comparisons
+
+The [x86-64 resource release run](thread-gate-b5a1833/x86_64.json)
+at `b5a1833` passed 48 native and 32 offline Server boots on KVM.
+Version 7 adds four tests of the last pipe writer, bringing the glibc
+case count to 69 alongside six musl cases. Independent replay produced
+an identical report, including the state of the firmware timer.
 
 The [x86-64 scheduling run](thread-gate-4ff867b/x86_64.json) at
 `4ff867b` repeats version 6 after the kernel began checking the selected
@@ -275,6 +297,13 @@ The [affinity archive](thread-affinity-20270101/affinity.json) adds
 four-CPU x86-64 alarm. Run
 `python3 -B -m unittest compat.threads.test_affinity` to check both the
 failures and the eight passing boots.
+
+The [thread ID archive](thread-tid-20270101/tid.json) preserves
+all eight Linux and Keruba captures for [five exit cases](../thread-tid/README.md).
+The [four earlier Keruba guests](thread-tid-20270101/initial.json) at
+`48db0b5` cleared a fork child's shared marker in error. A waiter on a
+read-only shared page timed out. At `e740d5b` both architectures matched
+Linux in all five cases at one and four CPUs, including both regressions.
 
 The [private descriptor table archive](thread-files-20270101/files.json)
 records [six glibc cases](../thread-files/README.md) at `0fc3407`.
