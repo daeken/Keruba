@@ -127,12 +127,27 @@ impl<T> Slabs<T> {
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &T> {
-        self.slabs.iter().flat_map(|slab| {
-            slab.slots.iter().filter_map(|slot| match slot {
-                Slot::Occupied(value) => Some(value),
-                Slot::Vacant(_) => None,
+        self.indexed().map(|(_, item)| item)
+    }
+
+    pub(super) fn indexed(&self) -> impl Iterator<Item = (usize, &T)> {
+        self.slabs
+            .iter()
+            .enumerate()
+            .flat_map(|(slab_index, slab)| {
+                slab.slots
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(offset, slot)| match slot {
+                        Slot::Occupied(value) => Some((slab_index * SLOTS + offset, value)),
+                        Slot::Vacant(_) => None,
+                    })
             })
-        })
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn index_bound(&self) -> usize {
+        self.slabs.len() * SLOTS
     }
 
     #[cfg(test)]

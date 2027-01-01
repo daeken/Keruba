@@ -30,7 +30,7 @@ impl Vfs<'_> {
 
     pub fn getxattr(&self, node: Node, name: &[u8], out: &mut [u8]) -> Result<usize> {
         let i = self.attr_index(node, false)?;
-        let value = self.disk_attrs[i].as_ref().ok_or(EOPNOTSUPP)?.get(name)?;
+        let value = self.disk_attr(i).ok_or(EOPNOTSUPP)?.get(name)?;
         if !out.is_empty() {
             out.get_mut(..value.len())
                 .ok_or(ERANGE)?
@@ -44,7 +44,7 @@ impl Vfs<'_> {
         if self.inodes[i].backing.is_none() {
             return Err(EOPNOTSUPP);
         }
-        match self.disk_attrs[i].as_ref() {
+        match self.disk_attr(i) {
             Some(attrs) => attrs.list(out),
             None => Ok(0),
         }
@@ -64,7 +64,7 @@ impl Vfs<'_> {
         edit: impl FnOnce(&mut Attributes) -> Result<()>,
     ) -> Result<()> {
         let i = self.attr_index(node, true)?;
-        edit(self.disk_attrs[i].as_mut().ok_or(EOPNOTSUPP)?)?;
+        edit(self.disk_attr_mut(i).as_mut().ok_or(EOPNOTSUPP)?)?;
         let inode = &mut self.inodes[i];
         inode.metadata.ctime = self.now;
         inode.changed(false);

@@ -239,7 +239,7 @@ impl Vfs<'_> {
             }
             Ok(true)
         })?;
-        let node = Node::new(index as u16, self.inodes[index].generation);
+        let node = Node::new(index as InodeIndex, self.inodes[index].generation);
         self.notify_file(node, inotify::MODIFY, None);
         Ok(())
     }
@@ -268,7 +268,7 @@ impl Vfs<'_> {
         let sectors = volume.allocated_sectors(&mut batch, ino)?;
         let mut placements = Placements::EMPTY;
         let mut layout = capacity::Layout::EMPTY;
-        for (slot, other) in self.inodes[..MAX_INODES].iter().enumerate() {
+        for (slot, other) in self.ordinary_inodes() {
             if slot != index && other.backing.is_some_and(|b| b.on_disk) {
                 placements.retain(&mount.placements, other.metadata.ino as u32);
             }

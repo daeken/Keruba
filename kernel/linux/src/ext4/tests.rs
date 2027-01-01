@@ -673,3 +673,207 @@ fn e2fsprogs_image_round_trip() {
         .write_all(&dev.bytes)
         .unwrap();
 }
+
+#[cfg(keruba_dynamic_disk)]
+pub(crate) mod wide_namespace {
+    use super::*;
+    use checksum::DIR_DATA_LEN;
+    use std::collections::BTreeMap;
+
+    pub(crate) const FILES: u32 = 66_000;
+    const GROUPS: u32 = 3;
+    const GROUP_BLOCKS: u32 = 8192;
+    const GROUP_INODES: u32 = 24_576;
+    const BLOCKS: u32 = GROUPS * GROUP_BLOCKS;
+    const INODES: u32 = GROUPS * GROUP_INODES;
+    const USED_INODES: u32 = FIRST_INO - 1 + FILES;
+    const ROOT_DATA: u32 = 4 + GROUP_INODES / INODES_PER_BLOCK;
+
+    pub(crate) struct WideDisk {
+        contents: BTreeMap<u32, Box<Block>>,
+        pub(crate) writes: usize,
+    }
+
+    impl WideDisk {
+        fn block_mut(&mut self, block: u32) -> &mut Block {
+            assert!(block < BLOCKS);
+            self.contents
+                .entry(block)
+                .or_insert_with(|| Box::new([0; BLOCK_SIZE]))
+        }
+    }
+
+    impl Device for WideDisk {
+        fn blocks(&self) -> u64 {
+            u64::from(BLOCKS)
+        }
+
+        fn read(&mut self, block: u32, dst: &mut Block) -> Result<(), i32> {
+            if block >= BLOCKS {
+                return Err(EIO);
+            }
+            if let Some(data) = self.contents.get(&block) {
+                dst.copy_from_slice(data.as_ref());
+            } else {
+                dst.fill(0);
+            }
+            Ok(())
+        }
+
+        fn write(&mut self, block: u32, src: &Block) -> Result<(), i32> {
+            self.block_mut(block).copy_from_slice(src);
+            self.writes += 1;
+            Ok(())
+        }
+
+        fn flush(&mut self) -> Result<(), i32> {
+            Ok(())
+        }
+    }
+
+    pub(crate) fn image() -> WideDisk {
+        let mut disk = WideDisk {
+            contents: BTreeMap::new(),
+            writes: 0,
+        };
+        // Each six-byte file name occupies a 16-byte record.
+        let per_block = (DIR_DATA_LEN / 16) as u32;
+        let first = ((DIR_DATA_LEN - 24) / 16) as u32;
+        let dir_blocks = 1 + (FILES - first).div_ceil(per_block);
+        let used_blocks = GROUPS * (2 + GROUP_INODES / INODES_PER_BLOCK) + 4 + dir_blocks;
+        let mut superblock = [0; SUPER];
+        let sb = &mut superblock[..];
+        for (offset, value) in [
+            (0, INODES),
+            (4, BLOCKS),
+            (0xc, BLOCKS - used_blocks),
+            (0x10, INODES - USED_INODES),
+            (0x18, 2),
+            (0x1c, 2),
+            (0x20, GROUP_BLOCKS),
+            (0x24, GROUP_BLOCKS),
+            (0x28, GROUP_INODES),
+            (0x30, 1_700_000_000),
+            (0x4c, 1),
+            (0x54, FIRST_INO),
+            (0x5c, 0x28),
+            (0x60, 0x2c2),
+            (0x64, 0x46b),
+        ] {
+            put32(sb, offset, value);
+        }
+        for (offset, value) in [
+            (0x38, 0xef53),
+            (0x3a, 1),
+            (0x58, INODE_SIZE as u16),
+            (0xfe, 64),
+            (0x15c, 32),
+            (0x15e, 32),
+        ] {
+            put16(sb, offset, value);
+        }
+        sb[0x175] = 1;
+        assert!(Checksums::seal_super(sb));
+        let checksums = Checksums::from_super(sb).unwrap();
+        disk.block_mut(0)[SUPER..2 * SUPER].copy_from_slice(sb);
+
+        let mut descriptors = [0; BLOCK_SIZE];
+        for group in 0..GROUPS {
+            let base = group * GROUP_BLOCKS;
+            let mut blocks = [0xff; BLOCK_SIZE];
+            blocks[..GROUP_BLOCKS as usize / 8].fill(0);
+            let had_super = group < 2;
+            let metadata_end =
+                4 + GROUP_INODES / INODES_PER_BLOCK + if group == 0 { dir_blocks } else { 0 };
+            let metadata_start = if had_super { 0 } else { 2 };
+            for bit in metadata_start..metadata_end {
+                set_bit(&mut blocks, bit, true);
+            }
+            disk.block_mut(base + 2).copy_from_slice(&blocks);
+            let used = USED_INODES
+                .saturating_sub(group * GROUP_INODES)
+                .min(GROUP_INODES);
+            let mut inodes = [0xff; BLOCK_SIZE];
+            for bit in used..GROUP_INODES {
+                set_bit(&mut inodes, bit, false);
+            }
+            disk.block_mut(base + 3).copy_from_slice(&inodes);
+
+            let at = group as usize * 64;
+            let desc = &mut descriptors[at..at + 64];
+            put32(desc, 0, base + 2);
+            put32(desc, 4, base + 3);
+            put32(desc, 8, base + 4);
+            put16(
+                desc,
+                12,
+                (GROUP_BLOCKS - (metadata_end - metadata_start)) as u16,
+            );
+            put16(desc, 14, (GROUP_INODES - used) as u16);
+            put16(desc, 16, u16::from(group == 0));
+            put16(desc, 18, 4);
+            assert!(checksums.seal_block_bitmap(desc, &blocks));
+            assert!(checksums.seal_inode_bitmap(desc, &inodes));
+            assert!(checksums.seal_group(group, desc));
+        }
+        disk.block_mut(1).copy_from_slice(&descriptors);
+        let mut backup = superblock;
+        put16(&mut backup, 0x5a, 1);
+        assert!(Checksums::seal_super(&mut backup));
+        disk.block_mut(GROUP_BLOCKS)[..SUPER].copy_from_slice(&backup);
+        disk.block_mut(GROUP_BLOCKS + 1)
+            .copy_from_slice(&descriptors);
+
+        let mut file = Inode::new(meta(S_IFREG, 0, 1).ctime, 32, 1).unwrap();
+        file.set_metadata(meta(S_IFREG | 0o644, 0, 1)).unwrap();
+        file.set_extent_payload(&Map::new());
+        let mut root = Inode::new(meta(S_IFDIR, 0, 2).ctime, 32, 1).unwrap();
+        root.set_metadata(meta(S_IFDIR | 0o755, dir_blocks as usize * BLOCK_SIZE, 2))
+            .unwrap();
+        let mut map = Map::new();
+        for block in 0..dir_blocks {
+            map.add_block(block, ROOT_DATA + block).unwrap();
+        }
+        root.set_extent_payload(&map);
+
+        for ino in 1..=USED_INODES {
+            let offset = (ino - 1) % GROUP_INODES;
+            let group = (ino - 1) / GROUP_INODES;
+            let block = group * GROUP_BLOCKS + 4 + offset / INODES_PER_BLOCK;
+            let at = (offset % INODES_PER_BLOCK) as usize * INODE_SIZE;
+            let slot = &mut disk.block_mut(block)[at..at + INODE_SIZE];
+            if ino == ROOT_INO {
+                slot.copy_from_slice(root.bytes());
+            } else if ino >= FIRST_INO {
+                slot.copy_from_slice(file.bytes());
+            }
+            assert!(checksums.seal_inode(ino, slot));
+        }
+
+        let mut file = 0;
+        for index in 0..dir_blocks {
+            let block = disk.block_mut(ROOT_DATA + index);
+            let mut at = 0;
+            if index == 0 {
+                dir_entry(&mut block[..12], ROOT_INO, b".", 2);
+                dir_entry(&mut block[12..24], ROOT_INO, b"..", 2);
+                at = 24;
+            }
+            let count = (FILES - file).min(if index == 0 { first } else { per_block });
+            for i in 0..count {
+                let end = if i + 1 == count {
+                    DIR_DATA_LEN
+                } else {
+                    at + 16
+                };
+                let name = format!("f{file:05}");
+                dir_entry(&mut block[at..end], FIRST_INO + file, name.as_bytes(), 1);
+                file += 1;
+                at = end;
+            }
+            assert!(checksums.inode_seed(ROOT_INO, 1).seal_dir(block));
+        }
+        assert_eq!(file, FILES);
+        disk
+    }
+}

@@ -67,7 +67,17 @@ const PLACEMENT_BLOCKS: usize = if cfg!(feature = "large-root") {
 } else {
     6144
 };
+#[cfg(not(keruba_dynamic_disk))]
 pub(super) type Placements = ext4::Placements<MAX_INODES, PLACEMENT_BLOCKS>;
+// Placement previews are optional and independent from the namespace size.
+#[cfg(keruba_dynamic_disk)]
+pub(super) type Placements = ext4::Placements<0, PLACEMENT_BLOCKS>;
+
+#[cfg(keruba_dynamic_disk)]
+type DiskSlot = core::num::NonZeroUsize;
+
+#[cfg(keruba_dynamic_disk)]
+type DiskNumbers = dynamic::vec::Vec<Option<DiskSlot>>;
 
 pub(super) struct Mount {
     demand: bool,
@@ -79,7 +89,12 @@ pub(super) struct Mount {
     failed: bool,
     // Only inodes present at the preceding writeback can be removed
     // from disk. They all fit in the cache, even when the bitmap is large.
+    #[cfg(not(keruba_dynamic_disk))]
     deletes: [Option<(u32, u32)>; MAX_INODES],
+    #[cfg(keruba_dynamic_disk)]
+    deletes: dynamic::vec::Vec<Option<(u32, u32)>>,
+    #[cfg(keruba_dynamic_disk)]
+    numbers: DiskNumbers,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -108,6 +123,13 @@ impl Inode {
 }
 
 impl Vfs<'_> {
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn record_disk_inode(&mut self, ino: u32, index: usize) {
+        let slot = &mut self.disk.as_mut().expect("mounted ext4").numbers[ino as usize - 1];
+        debug_assert!(slot.is_none());
+        *slot = DiskSlot::new(index + 1);
+    }
+
     pub fn ext4_root(&self) -> Option<Node> {
         self.disk.as_ref().map(|m| m.root)
     }
@@ -121,9 +143,7 @@ impl Vfs<'_> {
         // Until those semantics exist, keep such files immutable on disk.
         #[cfg(feature = "server-root")]
         if self
-            .disk_attrs
-            .get(usize::from(node.index))
-            .and_then(Option::as_ref)
+            .disk_attr(usize::from(node.index))
             .is_some_and(ext4::Attributes::has_capability)
         {
             return self.on_ext4(node);
@@ -136,6 +156,18 @@ impl Vfs<'_> {
             || self.inode(from)?.tmpfs != self.inode(to)?.tmpfs
         {
             return Err(EXDEV);
+        }
+        Ok(())
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn check_directory_link_growth(&self, node: Node, delta: i32) -> Result<()> {
+        let inode = self.dir(node)?;
+        if delta > 0
+            && inode.backing.is_some()
+            && inode.metadata.nlink.saturating_add_signed(delta) > u32::from(u16::MAX)
+        {
+            return Err(EMLINK);
         }
         Ok(())
     }
@@ -190,8 +222,8 @@ impl Vfs<'_> {
             preferred = (0..groups)
                 .map(|step| (home + step) % groups)
                 .min_by_key(|&g| {
-                    self.inodes[..MAX_INODES]
-                        .iter()
+                    self.ordinary_inodes()
+                        .map(|(_, inode)| inode)
                         .filter(|i| {
                             i.backing.is_some()
                                 && i.kind() == S_IFDIR
@@ -202,12 +234,27 @@ impl Vfs<'_> {
                 .unwrap_or(home);
         }
         let first = (preferred * per_group + 1).max(FIRST_INO);
-        let deleted = mount.deletes.iter().flatten().map(|&(ino, _)| ino);
-        let live = self.inodes[..MAX_INODES]
-            .iter()
-            .filter(|inode| inode.backing.is_some())
-            .map(|inode| inode.metadata.ino as u32);
-        mount.volume.preview_inode(first, deleted, live).map(Some)
+        #[cfg(keruba_dynamic_disk)]
+        {
+            // Mount validation accounts for every allocated nonreserved
+            // inode. Publication and final release update this same map.
+            let first = first as usize - 1;
+            return (first..mount.numbers.len())
+                .chain(FIRST_INO as usize - 1..first)
+                .find(|&slot| mount.numbers[slot].is_none())
+                .map(|slot| Some(slot as u32 + 1))
+                .ok_or(ENOSPC);
+        }
+        #[cfg(not(keruba_dynamic_disk))]
+        {
+            let deleted = mount.deletes.iter().flatten().map(|&(ino, _)| ino);
+            let live = self
+                .ordinary_inodes()
+                .map(|(_, inode)| inode)
+                .filter(|inode| inode.backing.is_some())
+                .map(|inode| inode.metadata.ino as u32);
+            mount.volume.preview_inode(first, deleted, live).map(Some)
+        }
     }
 
     pub(super) fn removed_link(&mut self, i: usize) {
@@ -222,13 +269,31 @@ impl Vfs<'_> {
             return;
         };
         if inode.metadata.nlink == 0 {
+            let ino = inode.metadata.ino as u32;
+            let mount = self.disk.as_mut().expect("mounted inode");
+            #[cfg(keruba_dynamic_disk)]
+            if inode.refs == 0 {
+                let slot = &mut mount.numbers[ino as usize - 1];
+                if slot.is_some_and(|slot| slot.get() - 1 == i) {
+                    *slot = None;
+                }
+            }
             if backing.on_disk {
-                let deletes = &mut self.disk.as_mut().expect("mounted inode").deletes;
-                let slot = deletes
-                    .iter_mut()
-                    .find(|d| d.is_none())
-                    .expect("at most one deletion per persisted inode");
-                *slot = Some((inode.metadata.ino as u32, backing.sectors));
+                let deletion = Some((ino, backing.sectors));
+                #[cfg(keruba_dynamic_disk)]
+                {
+                    debug_assert!(mount.deletes.len() < mount.deletes.capacity());
+                    mount.deletes.push(deletion);
+                }
+                #[cfg(not(keruba_dynamic_disk))]
+                {
+                    let slot = mount
+                        .deletes
+                        .iter_mut()
+                        .find(|d| d.is_none())
+                        .expect("at most one deletion per persisted inode");
+                    *slot = deletion;
+                }
                 backing.on_disk = false;
             }
         } else {
@@ -239,7 +304,7 @@ impl Vfs<'_> {
     fn disk_children(&self, parent: Node) -> impl Iterator<Item = (u32, u32, &[u8])> {
         self.regular_entry_slots_from(parent, 0)
             .filter_map(move |slot| {
-                let e = self.entries[slot].as_ref()?;
+                let e = self.entry(slot)?;
                 let inode = &self.inodes[usize::from(e.node.index)];
                 inode.backing?;
                 Some((inode.metadata.ino as u32, inode.kind(), e.name.bytes()))
@@ -249,8 +314,9 @@ impl Vfs<'_> {
     pub fn ext4_space(&self) -> Option<Space> {
         let mount = self.disk.as_ref()?;
         let vol = &mount.volume;
-        let used = self.inodes[..MAX_INODES]
-            .iter()
+        let used = self
+            .ordinary_inodes()
+            .map(|(_, inode)| inode)
             .filter(|i| i.backing.is_some() && i.metadata.ino >= u64::from(FIRST_INO))
             .count() as u32;
         Some(Space {

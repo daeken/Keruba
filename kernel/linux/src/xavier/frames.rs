@@ -1,5 +1,6 @@
 //! Dense frame IDs for a discontiguous physical RAM map.
-use super::{MemoryMap, layout::PAGE};
+use super::MemoryMap;
+use crate::layout::PAGE;
 use core::ops::Range;
 
 const MAX_BANKS: usize = 64;
@@ -114,15 +115,17 @@ fn page_number(pa: u64) -> Option<u32> {
     (pa <= PA_END && pa.is_multiple_of(PAGE_BYTES)).then_some((pa / PAGE_BYTES) as u32)
 }
 
-#[cfg(test)]
+#[cfg(all(test, keruba_xavier))]
 #[path = "frames_fixture.rs"]
 mod fixture;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(keruba_xavier)]
     use crate::xavier::memory_map;
 
+    #[cfg(keruba_xavier)]
     #[test]
     fn map_starts_in_the_highest_bank_and_excludes_reserved_pages() {
         let blob = fixture::blob();

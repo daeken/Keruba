@@ -465,7 +465,7 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
     assert_eq!(fs.stat(file).unwrap().atime, t2);
     // Disk builds keep the namespace tables separate from the mount,
     // placement preview and page maps in Vfs.
-    #[cfg(feature = "disk")]
+    #[cfg(all(feature = "disk", not(keruba_dynamic_disk)))]
     {
         let attributes = core::mem::size_of_val(&*fs.disk_attrs);
         assert!(attributes <= 97 * MAX_INODES);

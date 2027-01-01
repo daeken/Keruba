@@ -537,7 +537,7 @@ fn allocated_inode_missing_from_the_namespace_blocks_a_writable_mount() {
 }
 
 #[test]
-#[cfg(not(feature = "server-root"))]
+#[cfg(not(any(feature = "server-root", keruba_dynamic_disk)))]
 fn large_namespace_uses_its_last_inode_and_last_name_across_remount() {
     let mut disk = image(4096.max(MAX_INODES as u32 + 16));
     let mut ram = vec![0; 32_768.max(MAX_INODES * 16)];
@@ -1205,4 +1205,149 @@ fn mke2fs_fixture_survives_vfs_writeback() {
         .unwrap()
         .write_all(&disk.bytes)
         .unwrap();
+}
+
+#[cfg(keruba_dynamic_disk)]
+#[test]
+fn dynamic_disk_mount_mutation_and_remount_cross_the_sixteen_bit_boundary() {
+    use crate::ext4::tests::wide_namespace;
+    let mut disk = wide_namespace::image();
+    let mut ram = [0; 64 * 1024];
+    let mut fs = Vfs::new(&mut ram);
+    let root = fs.mkdir(ROOT, b"disk", 0o755, 0).unwrap();
+    fs.mount_ext4_cached(root, &mut disk, false).unwrap();
+    let mut cwd = [0; 16];
+    let len = fs.getcwd(root, &mut cwd).unwrap();
+    assert_eq!(&cwd[..len], b"/disk\0");
+    let last_name = format!("f{:05}", wide_namespace::FILES - 1);
+    let last = fs.lookup(root, last_name.as_bytes(), false).unwrap();
+    assert!(last.index > u16::MAX as usize);
+    assert!(fs.stat(last).unwrap().ino > u64::from(u16::MAX));
+    let mut cookie = 2;
+    let mut count = 0;
+    while let Some(entry) = fs.next_dirent(root, cookie).unwrap() {
+        cookie = entry.next;
+        count += 1;
+    }
+    assert_eq!(count, wide_namespace::FILES);
+    assert!(cookie > u64::from(u16::MAX));
+
+    let run = fs.mkdir(root, b"run", 0o755, 0).unwrap();
+    fs.mount_tmpfs(
+        run,
+        b"tmpfs",
+        0,
+        tmpfs::Options::parse(b"nr_inodes=70000").unwrap(),
+    )
+    .unwrap();
+    let tmp = fs.chdir(root, b"run").unwrap();
+    assert_eq!(fs.statfs(tmp).unwrap().files, 70_000);
+    assert_eq!(fs.statfs(tmp).unwrap().free_files, 69_999);
+    let temp = create(&mut fs, tmp, b"ram").unwrap();
+    assert!(temp.generation > last.generation);
+    fs.write(temp, 0, b"volatile", false).unwrap();
+    fs.release(temp).unwrap();
+    assert_eq!(fs.statfs(tmp).unwrap().free_files, 69_998);
+    for i in 0..1200 {
+        let name = format!("volatile{i}");
+        let node = create(&mut fs, tmp, name.as_bytes()).unwrap();
+        fs.release(node).unwrap();
+    }
+    assert_eq!(fs.statfs(tmp).unwrap().free_files, 68_798);
+    fs.write(last, 0, b"persisted", false).unwrap();
+    fs.setxattr(last, b"user.tag", b"wide", 0).unwrap();
+    let tracked = fs.stat(last).unwrap().ino;
+    fs.link(last, root, b"alias").unwrap();
+    fs.unlink(root, last_name.as_bytes(), false).unwrap();
+    assert_eq!(fs.lookup(root, b"alias", false), Ok(last));
+
+    let mut staging = vec![[0; BLOCK_SIZE]; 512];
+    assert_eq!(fs.regular(temp), Ok(&b"volatile"[..]));
+    fs.umount_tmpfs(tmp).unwrap();
+    assert_eq!(fs.stat(temp), Err(ENOENT));
+    fs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    assert_eq!(fs.stat(last), Err(ENOENT));
+    fs.mount_ext4_cached(root, &mut disk, true).unwrap();
+    let alias = fs.lookup(root, b"alias", false).unwrap();
+    assert_ne!(alias, last);
+    assert_eq!(fs.stat(alias).unwrap().ino, tracked);
+    let mut value = [0; 4];
+    assert_eq!(fs.getxattr(alias, b"user.tag", &mut value), Ok(4));
+    assert_eq!(&value, b"wide");
+    assert!(fs.ext4_unloaded(alias));
+    fs.cache_ext4_file(alias, &mut disk).unwrap();
+    assert_eq!(fs.regular(alias), Ok(&b"persisted"[..]));
+    assert_eq!(fs.lookup(root, last_name.as_bytes(), false), Err(ENOENT));
+    fs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    fs.assert_drained();
+}
+
+#[cfg(keruba_dynamic_disk)]
+#[test]
+fn allocation_failure_during_import_preserves_media_and_the_covered_namespace() {
+    let mut disk = image(256);
+    let mut staging = vec![[0; BLOCK_SIZE]; 32];
+    {
+        let mut ram = [0; 4096];
+        let mut fs = Vfs::new(&mut ram);
+        fs.mount_ext4(ROOT, &mut disk, false).unwrap();
+        for i in 0..24 {
+            let name = format!("file{i:02}");
+            let file = create(&mut fs, ROOT, name.as_bytes()).unwrap();
+            fs.release(file).unwrap();
+        }
+        fs.finish_ext4(&mut disk, &mut staging).unwrap();
+    }
+    let writes = disk.writes.len();
+
+    // Fail first in the mount workspace, then after importing names and
+    // allocating some ordinary inodes. Neither path may mark the disk dirty.
+    for count in [0, 3, 6, 9] {
+        let mut ram = [0; 4096];
+        let mut fs = Vfs::new(&mut ram);
+        let root = fs.mkdir(ROOT, b"disk", 0o755, 0).unwrap();
+        let unaffected = fs.mkdir(ROOT, b"ram", 0o755, 0).unwrap();
+        let before = fs.stat(root).unwrap();
+        let ordinary = fs.ordinary_inodes().count();
+        let before_serial = fs.last_entry;
+        dynamic::fail_after(count);
+        assert_eq!(fs.mount_ext4_cached(root, &mut disk, false), Err(ENOSPC));
+        assert_eq!(disk.writes.len(), writes);
+        assert_eq!(disk.fs_state(), 1);
+        assert_eq!(fs.ext4_root(), None);
+        assert_eq!(fs.stat(root), Ok(before));
+        assert_eq!(fs.lookup(root, b"file00", false), Err(ENOENT));
+        assert_eq!(fs.lookup(ROOT, b"ram", false), Ok(unaffected));
+        assert_eq!(fs.ordinary_inodes().count(), ordinary);
+        assert_eq!(fs.last_entry, before_serial);
+        fs.mount_ext4_cached(root, &mut disk, true).unwrap();
+        assert!(fs.lookup(root, b"file23", false).is_ok());
+        fs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    }
+}
+
+#[cfg(keruba_dynamic_disk)]
+#[test]
+fn detached_directories_hold_their_disk_number_until_last_release() {
+    let mut disk = image(256);
+    let mut ram = [0; 4096];
+    let mut fs = Vfs::new(&mut ram);
+    let root = mounted(&mut fs, &mut disk);
+    let old = fs.mkdir(root, b"old", 0o755, 0).unwrap();
+    let ino = fs.stat(old).unwrap().ino;
+    let mut staging = vec![[0; BLOCK_SIZE]; 24];
+    fs.sync_ext4(&mut disk, &mut staging).unwrap();
+    fs.retain(old).unwrap();
+    fs.unlink(root, b"old", true).unwrap();
+    fs.sync_ext4(&mut disk, &mut staging).unwrap();
+
+    let replacement = fs.mkdir(root, b"replacement", 0o755, 0).unwrap();
+    assert_ne!(fs.stat(replacement).unwrap().ino, ino);
+    assert_eq!(fs.stat(old).unwrap().ino, ino);
+    fs.release(old).unwrap();
+    let recycled = fs.mkdir(root, b"recycled", 0o755, 0).unwrap();
+    assert_eq!(fs.stat(recycled).unwrap().ino, ino);
+    assert_ne!(recycled, old);
+    assert_eq!(fs.stat(old), Err(ENOENT));
+    fs.finish_ext4(&mut disk, &mut staging).unwrap();
 }

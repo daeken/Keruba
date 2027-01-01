@@ -49,7 +49,7 @@ impl Mount {
 
 impl Vfs<'_> {
     pub fn sync_ext4(&mut self, dev: &mut dyn Device, staging: &mut [Block]) -> Result<()> {
-        let Some(mount) = self.disk.as_mut() else {
+        let Some(mount) = self.disk.as_ref() else {
             return Ok(());
         };
         if mount.failed {
@@ -60,10 +60,11 @@ impl Vfs<'_> {
         }
         if cfg!(feature = "large-root")
             && mount.deletes.iter().all(Option::is_none)
-            && self.inodes[..MAX_INODES]
-                .iter()
-                .all(|i| !i.backing.is_some_and(|b| b.dirty))
+            && self
+                .ordinary_inodes()
+                .all(|(_, i)| !i.backing.is_some_and(|b| b.dirty))
         {
+            let mount = self.disk.as_mut().expect("mounted ext4");
             let result = mount.volume.sync(dev);
             mount.failed = result.is_err();
             return result;
@@ -144,9 +145,22 @@ impl Vfs<'_> {
         for &(ino, _) in mount.deletes.iter().flatten() {
             volume.remove(&mut batch, ino)?;
         }
+        #[cfg(not(keruba_dynamic_disk))]
         let mut saved = [None; MAX_INODES];
+        #[cfg(keruba_dynamic_disk)]
+        let mut saved = {
+            let count = self
+                .ordinary_inodes()
+                .filter(|(_, inode)| {
+                    inode.backing.is_some_and(|b| b.dirty) && inode.needs_disk_entry()
+                })
+                .count();
+            let mut saved = dynamic::vec::Vec::new();
+            dynamic::reserve(&mut saved, count)?;
+            saved
+        };
         let mut placements = Placements::EMPTY;
-        for inode in &self.inodes[..MAX_INODES] {
+        for (_, inode) in self.ordinary_inodes() {
             if inode.needs_disk_entry() && inode.backing.is_some_and(|b| !b.contents) {
                 placements.retain(&mount.placements, inode.metadata.ino as u32);
             }
@@ -154,7 +168,7 @@ impl Vfs<'_> {
         // Shrink before growing other files, then assign new inodes. All
         // directory targets already have their final inode numbers in RAM.
         for pass in 0..3 {
-            for (i, inode) in self.inodes[..MAX_INODES].iter().enumerate() {
+            for (i, inode) in self.ordinary_inodes() {
                 let Some(b) = inode.backing else { continue };
                 if !b.dirty || !inode.needs_disk_entry() {
                     continue;
@@ -165,7 +179,7 @@ impl Vfs<'_> {
                 let size = self.write_inode(i, b, mount.root, &mut volume, &mut batch)?;
                 let ino = inode.metadata.ino as u32;
                 if b.attrs_changed {
-                    let attrs = self.disk_attrs[i].as_ref().ok_or(EIO)?;
+                    let attrs = self.disk_attr(i).ok_or(EIO)?;
                     volume.set_attributes(&mut batch, ino, attrs)?;
                 }
                 let sectors = volume.allocated_sectors(&mut batch, ino)?;
@@ -178,14 +192,31 @@ impl Vfs<'_> {
                         Ok(())
                     })?;
                 }
-                saved[i] = Some((size, Backing::persisted(sectors, layout, unwritten)));
+                let backing = Backing::persisted(sectors, layout, unwritten);
+                #[cfg(not(keruba_dynamic_disk))]
+                {
+                    saved[i] = Some((size, backing));
+                }
+                #[cfg(keruba_dynamic_disk)]
+                saved.push((i, size, backing));
             }
         }
         self.stage_held(&mut volume, &mut batch)?;
         volume.sync(&mut batch)?;
         let mount = self.disk.as_mut().ok_or(EIO)?;
         mount.commit(batch, volume, placements)?;
+        #[cfg(keruba_dynamic_disk)]
+        {
+            mount.deletes.clear();
+            for (i, size, backing) in saved {
+                let inode = &mut self.inodes[i];
+                inode.metadata.size = size;
+                inode.backing = Some(backing);
+            }
+        }
+        #[cfg(not(keruba_dynamic_disk))]
         mount.deletes.fill(None);
+        #[cfg(not(keruba_dynamic_disk))]
         for (inode, update) in self.inodes.iter_mut().zip(saved) {
             if let Some((size, backing)) = update {
                 inode.metadata.size = size;
@@ -235,7 +266,7 @@ impl Vfs<'_> {
     ) -> Result<u64> {
         let inode = &self.inodes[i];
         let ino = inode.metadata.ino as u32;
-        let node = Node::new(i as u16, inode.generation);
+        let node = Node::new(i as InodeIndex, inode.generation);
         let parent = if node == root {
             ROOT_INO
         } else {

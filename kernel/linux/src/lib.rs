@@ -20,3 +20,10 @@ pub mod tty;
 pub mod vfs;
 #[cfg(keruba_xavier)]
 pub mod xavier;
+#[cfg(all(keruba_dynamic_ram, not(keruba_xavier)))]
+pub mod xavier {
+    mod frames;
+    mod ram;
+    pub use frames::FrameMap;
+    pub use ram::MemoryMap;
+}

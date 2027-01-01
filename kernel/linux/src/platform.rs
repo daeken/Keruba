@@ -1,8 +1,17 @@
 //! Trusted CPU boundary. All hardware table writes and user-pointer
 //! dereferences stay here. The Linux personality only receives checked copies.
 #![allow(unsafe_code)]
-#[cfg(not(keruba_xavier))]
+#[cfg(not(any(keruba_xavier, keruba_runtime)))]
 use super::user_leaf;
+#[cfg(all(keruba_runtime, not(keruba_xavier)))]
+#[path = "virt_ram.rs"]
+mod virt_ram;
+
+#[cfg(all(keruba_runtime, not(keruba_xavier)))]
+const INPUT_TABLES: usize = virt_ram::INPUT_TABLES;
+// The Xavier image has room for a 16 MiB archive and the FDT.
+#[cfg(all(keruba_runtime, keruba_xavier))]
+const INPUT_TABLES: usize = 11;
 #[cfg(all(keruba_xavier, not(keruba_runtime)))]
 use super::xavier_leaf as user_leaf;
 #[cfg(keruba_runtime)]
@@ -34,6 +43,8 @@ use core::{
     panic::PanicInfo,
     ptr::{addr_of_mut, read_volatile, write_volatile},
 };
+#[cfg(not(any(keruba_xavier, keruba_runtime)))]
+use keruba_linux::layout::{INPUTS, POOL};
 #[cfg(all(keruba_xavier, not(keruba_runtime)))]
 use keruba_linux::xavier::layout::INPUTS;
 #[cfg(keruba_xavier)]
@@ -44,7 +55,7 @@ use keruba_linux::xavier::{
 #[cfg(not(keruba_xavier))]
 use keruba_linux::{
     fdt,
-    layout::{self, INPUTS, PAGE, POOL},
+    layout::{self, PAGE},
 };
 #[cfg(keruba_xavier)]
 pub use runtime::{Tick, Uart};
@@ -191,9 +202,8 @@ struct Tables {
     #[cfg(feature = "bootstrap")]
     staging_ram: Table,
     image: [Table; 32],
-    // At most nine blocks for a 16 MiB archive and two for the FDT.
     #[cfg(keruba_runtime)]
-    inputs: [Table; 11],
+    inputs: [Table; INPUT_TABLES],
     #[cfg(keruba_runtime)]
     metadata: [Table; super::runtime_plan::MAX_METADATA_DIRS],
     scratch: Table,
@@ -213,7 +223,7 @@ static mut TABLES: Tables = Tables {
     staging_ram: ZERO,
     image: [ZERO; 32],
     #[cfg(keruba_runtime)]
-    inputs: [ZERO; 11],
+    inputs: [ZERO; INPUT_TABLES],
     #[cfg(keruba_runtime)]
     metadata: [ZERO; super::runtime_plan::MAX_METADATA_DIRS],
     scratch: ZERO,
@@ -348,7 +358,8 @@ impl Tables {
     unsafe fn activate(
         &mut self,
         #[cfg(keruba_xavier)] board: Board,
-        #[cfg(keruba_runtime)] inputs: [core::ops::Range<usize>; 2],
+        #[cfg(all(keruba_runtime, keruba_xavier))] inputs: [core::ops::Range<usize>; 2],
+        #[cfg(all(keruba_runtime, not(keruba_xavier)))] archive: core::ops::Range<usize>,
     ) {
         map_image(&mut self.ram, &mut self.image);
         #[cfg(not(any(keruba_shared, keruba_runtime)))]
@@ -366,8 +377,10 @@ impl Tables {
             assert_eq!(self.ram.get(block), 0);
             self.ram.set(block, pa as u64 | KERNEL | 1);
         }
-        #[cfg(keruba_runtime)]
+        #[cfg(all(keruba_runtime, keruba_xavier))]
         dynamic::map_inputs(self, inputs);
+        #[cfg(all(keruba_runtime, not(keruba_xavier)))]
+        virt_ram::map_inputs(self, archive);
         #[cfg(not(keruba_runtime))]
         for pa in (INPUTS.start..INPUTS.end).step_by(BLOCK) {
             #[cfg(feature = "large-root")]
@@ -506,6 +519,7 @@ unsafe fn enable_mmu(base: u64) {
 
 /// The only handle to this boot's table storage. It never escapes the memory
 /// owner, which serializes access with execution and keeps its own effect log.
+#[cfg(any(not(keruba_runtime), keruba_xavier))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
     #[cfg(keruba_xavier)]

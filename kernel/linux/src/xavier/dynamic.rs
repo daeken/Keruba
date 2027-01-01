@@ -21,7 +21,11 @@ use keruba_linux::xavier::FrameMap;
 mod boot;
 #[path = "region_pages.rs"]
 mod region_pages;
-pub(super) use boot::{BootPages, initialize, map_inputs, supports_ram};
+#[cfg(not(keruba_xavier))]
+pub(super) use boot::META as METADATA_START;
+#[cfg(keruba_xavier)]
+pub(super) use boot::map_inputs;
+pub(super) use boot::{BootPages, initialize, supports_ram};
 pub(in crate::memory) use region_pages::RegionPages;
 
 const HEAP: usize = 256 * ROOT_SPAN;

@@ -1,7 +1,9 @@
 //! The initial image and both loader inputs are reachable without a
 //! general-purpose allocator. Install CPU 0's permanent work area from
 //! firmware-approved blocks, then hand every other page to the frame bank.
-use super::super::{BLOCK, Ledger, RO, Tables, Uart, ZERO};
+#[cfg(keruba_xavier)]
+use super::super::RO;
+use super::super::{BLOCK, Ledger, Tables, Uart, ZERO};
 use super::{
     Buddy, FrameMap, HEAP, KERNEL, OWNER, PAGE, PHYSICAL, Pages, Plan, Pool, ROOT_SPAN, Slabs,
     State, Table, publish,
@@ -12,13 +14,16 @@ use crate::memory::{
     runtime_plan::{self, MAX_METADATA_DIRS},
     runtime_shared_frames::SharedFrames,
 };
-use core::{arch::asm, mem::MaybeUninit, ops::Range, ptr::addr_of_mut};
-use keruba_linux::xavier::{MemoryMap, layout};
+use core::{arch::asm, mem::MaybeUninit, ptr::addr_of_mut};
+use keruba_linux::xavier::MemoryMap;
+#[cfg(keruba_xavier)]
+use {core::ops::Range, keruba_linux::xavier::layout};
 
-const META: usize = 128 * ROOT_SPAN;
+pub(in crate::memory::platform) const META: usize = 128 * ROOT_SPAN;
 const _: () = {
     assert!(BLOCK == runtime_plan::BLOCK);
     assert!(META + MAX_METADATA_DIRS * ROOT_SPAN <= HEAP);
+    #[cfg(keruba_xavier)]
     assert!(layout::INPUTS.start.is_multiple_of(BLOCK));
 };
 
@@ -34,6 +39,7 @@ pub(in crate::memory::platform) fn supports_ram() -> bool {
 /// Called before enabling translation, after both extents were checked.
 /// Only their occupied pages retain a read-only identity alias. In
 /// particular, pages between the two inputs can become user frames.
+#[cfg(keruba_xavier)]
 pub(in crate::memory::platform) fn map_inputs(tables: &mut Tables, extents: [Range<usize>; 2]) {
     let mut count = 0;
     for extent in extents {

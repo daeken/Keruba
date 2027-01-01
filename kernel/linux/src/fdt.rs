@@ -134,6 +134,23 @@ pub fn parse_platform(blob: &[u8]) -> Result<(Boot<'_>, usize), Error> {
     Ok((boot, platform.cpu_count()?))
 }
 
+/// Discover the ordinary virt system RAM using the same FDT and CPU
+/// checks as `parse_platform`. `image_end` is the exclusive physical end of
+/// the linked image, and `dtb` is the physical address of `blob`.
+/// Loader inputs can lie anywhere in the advertised bank. The map
+/// withholds every page touched by the loader prefix, image, FDT or initrd.
+#[cfg(keruba_dynamic_ram)]
+pub fn parse_memory(
+    blob: &[u8],
+    image_end: usize,
+    dtb: usize,
+) -> Result<(Boot<'_>, usize, crate::xavier::MemoryMap), Error> {
+    let (boot, cpus) = parse_platform(blob)?;
+    let dtb_len = u32be(blob, 4)? as usize;
+    let memory = crate::xavier::MemoryMap::for_virt(&boot, image_end, dtb, dtb_len)?;
+    Ok((boot, cpus, memory))
+}
+
 fn parse_boot<'a>(
     blob: &'a [u8],
     mut platform: Option<&mut Platform<'a>>,
@@ -406,6 +423,32 @@ mod tests {
         root_props: &[u8],
         root_children: &[u8],
     ) -> Vec<u8> {
+        tree_with_inputs(
+            extra_reserved,
+            statuses,
+            root_props,
+            root_children,
+            Inputs {
+                ram: [0x4000_0000, 0x2000_0000],
+                initrd: Some((&0x4800_0000u32.to_be_bytes(), &0x4810_0000u32.to_be_bytes())),
+                bootargs: b"test=1\0",
+            },
+        )
+    }
+
+    struct Inputs<'a> {
+        ram: [u64; 2],
+        initrd: Option<(&'a [u8], &'a [u8])>,
+        bootargs: &'a [u8],
+    }
+
+    fn tree_with_inputs(
+        extra_reserved: bool,
+        statuses: &[&[u8]],
+        root_props: &[u8],
+        root_children: &[u8],
+        inputs: Inputs<'_>,
+    ) -> Vec<u8> {
         let mut s = Vec::new();
         node(b"", &mut s);
         prop(b"#address-cells", &2u32.to_be_bytes(), &mut s);
@@ -413,8 +456,8 @@ mod tests {
         s.extend(root_props);
         node(b"memory@40000000", &mut s);
         let mut reg = Vec::new();
-        for x in [0, 0x40000000, 0, 0x20000000] {
-            word(x, &mut reg);
+        for cell in inputs.ram {
+            reg.extend(cell.to_be_bytes());
         }
         prop(b"reg", &reg, &mut s);
         for status in statuses {
@@ -422,9 +465,11 @@ mod tests {
         }
         word(2, &mut s);
         node(b"chosen", &mut s);
-        prop(b"linux,initrd-start", &0x48000000u32.to_be_bytes(), &mut s);
-        prop(b"linux,initrd-end", &0x48100000u32.to_be_bytes(), &mut s);
-        prop(b"bootargs", b"test=1\0", &mut s);
+        if let Some((start, end)) = inputs.initrd {
+            prop(b"linux,initrd-start", start, &mut s);
+            prop(b"linux,initrd-end", end, &mut s);
+        }
+        prop(b"bootargs", inputs.bootargs, &mut s);
         word(2, &mut s);
         if extra_reserved {
             node(b"reserved-memory", &mut s);
@@ -542,10 +587,15 @@ mod tests {
 
     type Properties = Vec<(&'static [u8], &'static [u8])>;
 
-    fn platform_tree(
+    fn platform_tree(affinities: &[usize], edit: impl FnMut(&[u8], &mut Properties)) -> Vec<u8> {
+        let (root, nodes) = platform_nodes(affinities, edit);
+        tree_with_extra(false, &[], &root, &nodes)
+    }
+
+    fn platform_nodes(
         affinities: &[usize],
         mut edit: impl FnMut(&[u8], &mut Properties),
-    ) -> Vec<u8> {
+    ) -> (Vec<u8>, Vec<u8>) {
         const CPU_NAMES: [&[u8]; 5] = [b"cpu@0", b"cpu@1", b"cpu@2", b"cpu@3", b"cpu@4"];
         const AFFINITIES: [[u8; 4]; 5] = [
             0u32.to_be_bytes(),
@@ -606,7 +656,7 @@ mod tests {
             &mut nodes,
         );
         word(2, &mut nodes);
-        tree_with_extra(false, &[], &root, &nodes)
+        (root, nodes)
     }
 
     #[test]
@@ -744,5 +794,164 @@ mod tests {
             }
         });
         assert_eq!(parse_platform(&blob), Err(Error::Conflict));
+    }
+    #[cfg(keruba_dynamic_ram)]
+    #[test]
+    fn runtime_memory_includes_two_four_and_six_gib_banks_and_high_inputs() {
+        use crate::{layout::PAGE, xavier::FrameMap};
+
+        let (root, nodes) = platform_nodes(&[1, 0], |_, _| {});
+        let image_end = 0x4021_2345usize;
+        let bank_start = 0x4000_0000usize;
+        for size in [2usize, 4, 6] {
+            let ram_size = size << 30;
+            let ram_end = bank_start + ram_size;
+            let initrd_start = ram_end - (64 << 20) + 17;
+            let initrd_end = initrd_start + (20 << 20) + 24;
+            // The FDT starts close enough to cross a 2 MiB boundary.
+            let dtb = ram_end - (2 << 20) - 8;
+            let mut blob = tree_with_inputs(
+                false,
+                &[],
+                &root,
+                &nodes,
+                Inputs {
+                    ram: [bank_start as u64, ram_size as u64],
+                    initrd: Some((
+                        &(initrd_start as u64).to_be_bytes(),
+                        &(initrd_end as u64).to_be_bytes(),
+                    )),
+                    bootargs: b"rdinit=/init\0",
+                },
+            );
+            let total = blob.len();
+            blob.resize(total + PAGE * 3, 0xff);
+            let (boot, cpus, mut free) = parse_memory(&blob, image_end, dtb).unwrap();
+            assert_eq!(parse_platform(&blob), Ok((boot, cpus)));
+            assert_eq!(cpus, 2);
+            let expected = [
+                image_end.next_multiple_of(PAGE)..initrd_start / PAGE * PAGE,
+                initrd_end.next_multiple_of(PAGE)..dtb / PAGE * PAGE,
+                (dtb + total).next_multiple_of(PAGE)..ram_end,
+            ];
+            assert_eq!(free.ranges(), &expected);
+            assert_eq!(free.total_bytes(), ram_size);
+            assert_eq!(
+                free.usable_bytes(),
+                expected.iter().map(core::ops::Range::len).sum()
+            );
+            let workspace = 0x4800_0000..0x4820_0000;
+            assert_eq!(free.reserve(workspace.clone()), Some(()));
+            assert_eq!(free.reserve(workspace.clone()), None);
+            let frames = FrameMap::new(&free).unwrap();
+            assert_eq!(frames.len() * PAGE, free.usable_bytes());
+            for forbidden in [
+                bank_start,
+                image_end / PAGE * PAGE,
+                initrd_start / PAGE * PAGE,
+                dtb / PAGE * PAGE,
+                workspace.start,
+            ] {
+                assert_eq!(frames.frame(forbidden as u64), None);
+            }
+            assert!(
+                frames
+                    .frame(image_end.next_multiple_of(PAGE) as u64)
+                    .is_some()
+            );
+            assert_eq!(
+                frames.address(0),
+                Some((dtb + total).next_multiple_of(PAGE) as u64)
+            );
+            assert!(frames.frame((ram_end - PAGE) as u64).is_some());
+        }
+    }
+
+    #[cfg(keruba_dynamic_ram)]
+    #[test]
+    fn runtime_memory_rejects_overlapping_pages_and_invalid_placement() {
+        use crate::layout::{MAX_DTB, PAGE};
+
+        let blob = platform_tree(&[0], |_, _| {});
+        let start = 0x4008_0000;
+        let end = 0x4030_0000;
+        assert_eq!(
+            parse_memory(&blob, start, 0x4900_0000),
+            Err(Error::Structure)
+        );
+        assert_eq!(parse_memory(&blob, end, 0x4000_0000), Err(Error::Conflict));
+        assert_eq!(parse_memory(&blob, end, 0x4800_0000), Err(Error::Conflict));
+        assert_eq!(
+            parse_memory(&blob, 0x4800_0008, 0x4900_0000),
+            Err(Error::Conflict)
+        );
+        assert_eq!(
+            parse_memory(&blob, end, 0x5000_0001),
+            Err(Error::Unsupported)
+        );
+        assert_eq!(
+            parse_memory(&blob, end, 0x6000_0000),
+            Err(Error::Unsupported)
+        );
+        assert_eq!(
+            parse_memory(&blob, 0x6000_0001, 0x4900_0000),
+            Err(Error::Unsupported)
+        );
+        assert_eq!(
+            parse_memory(&blob, end, (1usize << 40) - PAGE),
+            Err(Error::Unsupported)
+        );
+
+        let (root, nodes) = platform_nodes(&[0], |_, _| {});
+        let too_wide = tree_with_inputs(
+            false,
+            &[],
+            &root,
+            &nodes,
+            Inputs {
+                ram: [0x4000_0000, 1 << 40],
+                initrd: Some((&0x4800_0000u32.to_be_bytes(), &0x4810_0000u32.to_be_bytes())),
+                bootargs: b"rdinit=/init\0",
+            },
+        );
+        assert!(parse_platform(&too_wide).is_ok());
+        assert_eq!(
+            parse_memory(&too_wide, end, 0x4900_0000),
+            Err(Error::Unsupported)
+        );
+
+        let mut padded = blob;
+        padded.resize(MAX_DTB + 1, 0);
+        padded[4..8].copy_from_slice(&((MAX_DTB + 1) as u32).to_be_bytes());
+        assert!(parse_platform(&padded).is_ok());
+        assert_eq!(
+            parse_memory(&padded, end, 0x4900_0000),
+            Err(Error::Unsupported)
+        );
+    }
+
+    #[cfg(all(keruba_dynamic_ram, feature = "disk"))]
+    #[test]
+    fn runtime_disk_root_does_not_require_or_reserve_an_initrd() {
+        let (root, nodes) = platform_nodes(&[0, 1, 2, 3], |_, _| {});
+        let blob = tree_with_inputs(
+            false,
+            &[],
+            &root,
+            &nodes,
+            Inputs {
+                ram: [0x4000_0000, 6u64 << 30],
+                initrd: None,
+                bootargs: b"root=/dev/vda rootfstype=ext4 ro init=/sbin/init\0",
+            },
+        );
+        let dtb = 0x1_0000_1000;
+        let (boot, cpus, map) = parse_memory(&blob, 0x4020_0000, dtb).unwrap();
+        assert_eq!(boot.disk_root(), Some(true));
+        assert_eq!(cpus, 4);
+        assert_eq!(
+            map.ranges(),
+            &[0x4020_0000..dtb, 0x1_0000_2000..0x1_c000_0000]
+        );
     }
 }

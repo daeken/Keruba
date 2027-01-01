@@ -2,6 +2,10 @@
 //! The preview operates on a private bitmap and compact snapshots of the
 //! last published maps. It neither accesses a device nor changes that state.
 use super::*;
+#[cfg(keruba_dynamic_disk)]
+extern crate alloc;
+#[cfg(keruba_dynamic_disk)]
+use self::alloc::vec::Vec;
 
 pub(super) trait Prior {
     fn nodes(&self) -> &[u32];
@@ -25,6 +29,7 @@ impl Volume {
     /// Find an inode in the prospective namespace. Clear removals first:
     /// a live replacement can already be using the same number. Working on
     /// a copy avoids rescanning all live inodes for every candidate.
+    #[cfg(not(keruba_dynamic_disk))]
     pub(crate) fn preview_inode(
         &self,
         first: u32,
@@ -169,28 +174,49 @@ impl Prior for Cached<'_> {
 /// Unusually long unwritten reservations or empty directory tails can exceed
 /// this budget. Those inodes retain the normal staged writeback checks.
 pub(crate) struct Placements<const N: usize, const P: usize> {
+    #[cfg(not(keruba_dynamic_disk))]
     records: [Record; N],
+    #[cfg(not(keruba_dynamic_disk))]
     used: usize,
+    #[cfg(not(keruba_dynamic_disk))]
     blocks: [u32; P],
+    #[cfg(keruba_dynamic_disk)]
+    records: Vec<Record>,
+    #[cfg(keruba_dynamic_disk)]
+    blocks: Vec<u32>,
 }
 
 impl<const N: usize, const P: usize> Placements<N, P> {
     pub(crate) const EMPTY: Self = {
         assert!(P <= u16::MAX as usize);
         Self {
+            #[cfg(not(keruba_dynamic_disk))]
             records: [Record {
                 ino: 0,
                 start: 0,
                 data_end: 0,
                 end: 0,
             }; N],
+            #[cfg(not(keruba_dynamic_disk))]
             used: 0,
+            #[cfg(not(keruba_dynamic_disk))]
             blocks: [0; P],
+            #[cfg(keruba_dynamic_disk)]
+            records: Vec::new(),
+            #[cfg(keruba_dynamic_disk)]
+            blocks: Vec::new(),
         }
     };
 
+    fn records(&self) -> &[Record] {
+        #[cfg(keruba_dynamic_disk)]
+        return &self.records;
+        #[cfg(not(keruba_dynamic_disk))]
+        &self.records[..self.used]
+    }
+
     fn get(&self, ino: u32) -> Result<Cached<'_>, i32> {
-        let records = &self.records[..self.used];
+        let records = self.records();
         let index = records
             .binary_search_by_key(&ino, |record| record.ino)
             .map_err(|_| EOPNOTSUPP)?;
@@ -203,25 +229,37 @@ impl<const N: usize, const P: usize> Placements<N, P> {
 
     /// Seal after recording extents and before using this as a preview source.
     pub(crate) fn seal(&mut self) {
+        #[cfg(keruba_dynamic_disk)]
+        self.records.sort_unstable_by_key(|record| record.ino);
+        #[cfg(not(keruba_dynamic_disk))]
         self.records[..self.used].sort_unstable_by_key(|record| record.ino);
     }
 
     fn reserve(&mut self, ino: u32, pages: usize, nodes: &[u32]) -> Option<&mut [u32]> {
-        let start = self.records[..self.used]
-            .last()
-            .map_or(0, |r| r.end as usize);
+        let start = self.records().last().map_or(0, |r| r.end as usize);
         let data_end = start.checked_add(pages)?;
         let end = data_end.checked_add(nodes.len())?;
         if end > P {
             return None;
         }
-        *self.records.get_mut(self.used)? = Record {
+        let record = Record {
             ino,
             start: start as u16,
             data_end: data_end as u16,
             end: end as u16,
         };
-        self.used += 1;
+        #[cfg(keruba_dynamic_disk)]
+        {
+            self.records.try_reserve(1).ok()?;
+            self.blocks.try_reserve(end - start).ok()?;
+            self.records.push(record);
+            self.blocks.resize(end, 0);
+        }
+        #[cfg(not(keruba_dynamic_disk))]
+        {
+            *self.records.get_mut(self.used)? = record;
+            self.used += 1;
+        }
         self.blocks[data_end..end].copy_from_slice(nodes);
         Some(&mut self.blocks[start..data_end])
     }

@@ -19,8 +19,15 @@ impl Vfs<'_> {
                 blocks: m.pages as u32,
                 free: free as u32,
                 available: free as u32,
+                #[cfg(keruba_dynamic_disk)]
+                files: if m.inodes == usize::MAX {
+                    0
+                } else {
+                    u32::try_from(m.inodes).unwrap_or(u32::MAX)
+                },
+                #[cfg(not(keruba_dynamic_disk))]
                 files: m.inodes as u32,
-                free_files: free_files as u32,
+                free_files: u32::try_from(free_files).unwrap_or(u32::MAX),
                 readonly: m.readonly(),
                 flags: (m.flags & (MS_NOSUID | MS_NODEV | MS_NOEXEC)) as u64
                     | noatime

@@ -868,6 +868,8 @@ impl Kernel<'_> {
         let owner = self
             .proc_fd_owner(self.fs.info(node)?)
             .map(|task| (task.tid, task.fd_table));
+        #[cfg(keruba_dynamic_ram)]
+        let mut entries = self.fs.dirents_from(node, cookie)?;
         loop {
             let ((bytes, len), next) = if let Some((tid, table)) = owner
                 && cookie >= 2
@@ -880,7 +882,11 @@ impl Kernel<'_> {
                 let next = n + 3;
                 (descriptor_dirent(layout, tid, n), next)
             } else {
-                let Some(entry) = self.fs.next_dirent(node, cookie)? else {
+                #[cfg(keruba_dynamic_ram)]
+                let entry = entries.next().transpose()?;
+                #[cfg(not(keruba_dynamic_ram))]
+                let entry = self.fs.next_dirent(node, cookie)?;
+                let Some(entry) = entry else {
                     break;
                 };
                 (
@@ -894,10 +900,11 @@ impl Kernel<'_> {
                 }
                 break;
             }
+            let space = self.spaces[self.tasks[self.current].mm].space();
             let result = out
                 .checked_add(used)
                 .ok_or(EFAULT)
-                .and_then(|addr| self.copyout(addr, &bytes[..len]));
+                .and_then(|addr| self.memory.write(space, addr, &bytes[..len]));
             match result {
                 Ok(()) => {
                     used += len;

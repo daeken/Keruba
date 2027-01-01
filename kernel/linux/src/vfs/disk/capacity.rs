@@ -81,9 +81,7 @@ impl Vfs<'_> {
             if edit.is_some_and(|edit| edit.slot == slot || edit.replaced == Some(slot)) {
                 continue;
             }
-            let entry = self.entries[slot]
-                .as_ref()
-                .expect("indexed directory entry");
+            let entry = self.entry(slot).expect("indexed directory entry");
             if self.inodes[usize::from(entry.node.index)].backing.is_some() {
                 cursor.push(entry.name.bytes().len()).expect("checked name");
             }
@@ -119,7 +117,7 @@ impl Vfs<'_> {
         let backing = inode.backing.expect("ext4 inode");
         let layout = match inode.kind() {
             S_IFDIR => {
-                let node = Node::new(index as u16, inode.generation);
+                let node = Node::new(index as InodeIndex, inode.generation);
                 Layout::dense(self.directory_blocks(node, None))
             }
             S_IFREG => self.regular_layout(index),
@@ -180,7 +178,7 @@ impl Vfs<'_> {
             .filter(|_| !write.is_empty())
             .map(|index| self.written_layout(index, write.clone()));
         for phase in 0..3 {
-            for (i, inode) in self.inodes[..MAX_INODES].iter().enumerate() {
+            for (i, inode) in self.ordinary_inodes() {
                 let Some(b) = inode.backing else { continue };
                 let selected = Some(i) == observe;
                 let modified = selected && !write.is_empty();
@@ -192,9 +190,9 @@ impl Vfs<'_> {
                     continue;
                 }
                 let pages = match inode.kind() {
-                    S_IFDIR => {
-                        self.directory_blocks(Node::new(i as u16, inode.generation), None) as usize
-                    }
+                    S_IFDIR => self
+                        .directory_blocks(Node::new(i as InodeIndex, inode.generation), None)
+                        as usize,
                     S_IFLNK => usize::from(inode.data.len >= 60),
                     S_IFREG => inode.data.len.div_ceil(BLOCK_SIZE).max(if modified {
                         write.end
@@ -237,7 +235,7 @@ impl Vfs<'_> {
         for (_, sectors) in mount.deletes.iter().flatten() {
             free += i64::from(sectors / SECTORS_PER_BLOCK);
         }
-        for (i, inode) in self.inodes[..MAX_INODES].iter().enumerate() {
+        for (i, inode) in self.ordinary_inodes() {
             if let Some(b) = inode.backing
                 && b.contents
                 && inode.needs_disk_entry()
@@ -326,13 +324,13 @@ impl Vfs<'_> {
         let mut delta = self.edited_directory_delta(to, Some(edit));
         if from != to {
             delta += self.edited_directory_delta(from, Some(edit));
-            let moved = self.entries[slot].expect("rename source").node;
+            let moved = self.entry(slot).expect("rename source").node;
             if self.inode(moved)?.kind() == S_IFDIR {
                 // The moved directory's dot-dot is rewritten as well.
                 delta += self.edited_directory_delta(moved, Some(edit));
             }
         }
-        if let Some(entry) = replaced.and_then(|slot| self.entries[slot]) {
+        if let Some(entry) = replaced.and_then(|slot| self.entry(slot)) {
             let index = usize::from(entry.node.index);
             let inode = &self.inodes[index];
             if (inode.metadata.nlink == 1 && (inode.refs == 0 || inode.kind() != S_IFREG))
@@ -365,8 +363,9 @@ impl Vfs<'_> {
         }
         // A dirty inode can need at most four external extent nodes.
         // Skip the physical walk when even one extent per data page fits.
-        let dirty = self.inodes[..MAX_INODES]
-            .iter()
+        let dirty = self
+            .ordinary_inodes()
+            .map(|(_, inode)| inode)
             .filter(|x| x.backing.is_some_and(|b| b.contents))
             .count()
             + 1;

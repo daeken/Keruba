@@ -8,24 +8,27 @@ and gives you a local Bash prompt with Python 3.14.4. Alpine starts
 OpenRC, lets you log in over SSH and installs packages with `apk`.
 Both distributions boot from writable ext4 disks.
 
-**Keruba booted to a BusyBox shell on a physical Jetson AGX Xavier.**
-On the [first kernel boot](compat/results/xavier-20270101/kernel/README.md),
-we typed `uname -a`, ran a pipeline, and exited back to the boot menu.
-The [serial transcript](compat/results/xavier-20270101/kernel/first-attempt.txt)
-includes the entire session. We also saved the [first bytes from the
-earlier serial probe](compat/results/xavier-20270101/README.md).
-The [three-page PDF](output/pdf/keruba-xavier-first-boot-2027-01-01.pdf) includes
-the original serial text as attachments.
-The first shell used one CPU. In [three more boots](compat/results/xavier-20270101/smp/README.md),
-four physical CPUs ran user code, took timer interrupts and shut down
-cleanly. The [board build](kernel/xavier/README.md#linux-userspace-kernel)
-uses an initrd. The distribution boots and self-builds use QEMU.
+**Alpine 3.25.1 boots on a physical Jetson AGX Xavier.** Four CPUs
+ran all six musl thread tests. We installed four local packages with
+`apk`, ran `jq` and `tree`, and allocated and verified **24 GiB twice**
+in a single process. Both unmaps restored the exact free-memory count.
+The board uses a [RAM root](compat/alpine/ram/README.md). Its firmware
+loads the files from eMMC. Keruba has no Xavier storage or Ethernet
+driver yet.
 
-The [Alpine RAM image](compat/alpine/ram/README.md) can use the RAM banks
-described by firmware. A four-core QEMU run with 6 GiB used physical pages
-above 4 GiB and installed packages in tmpfs. File contents, inode records
-and directory entries grow from the same memory pool as processes. The
-older fixed images and disk-backed profiles still have their own limits.
+We saved the [first serial output](compat/results/xavier-20270101/README.md),
+the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md)
+and [three multicore boots](compat/results/xavier-20270101/smp/README.md).
+The [three-page PDF](output/pdf/keruba-xavier-first-boot-2027-01-01.pdf)
+includes the original serial text as attachments.
+
+The new Arm RAM profile accounts for the memory advertised by firmware
+and reserves the kernel, boot inputs, firmware regions and allocator
+metadata. The rest backs processes, file data, inodes and directory
+entries. The standard Arm QEMU machine can also boot a
+[dynamic disk profile](compat/alpine/ram/README.md#ordinary-arm-guests).
+The older fixed images and distribution fixtures keep their previous
+limits. We test them separately.
 
 **[Keruba can build itself](#building-inside-keruba)** on both architectures.
 It fetches its source from GitHub, builds the kernel with Rust, and boots

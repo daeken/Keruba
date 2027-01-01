@@ -76,10 +76,11 @@ device handoff differ between QEMU virt and the physical Xavier.
 ## Memory accounting
 
 The dynamic image subtracts the linked kernel, firmware reservations,
-input pages, shared alias store and allocator metadata from the firmware
+input pages and allocator metadata from the firmware
 RAM map. The boot log gives all four numbers in bytes. Total RAM equals
-reserved plus metadata plus managed. The last number covers both processes
-and the kernel heap. The first frame in a 6 GiB rehearsal has a physical
+reserved plus metadata plus managed. The last number covers private pages, anonymous shared pages
+and the kernel heap. Each shared frame is counted once regardless of the
+number of mappings. The first frame in a 6 GiB rehearsal has a physical
 address above 4 GiB. This exercises the 40-bit translation regime as soon
 as the root filesystem is unpacked.
 
@@ -87,8 +88,8 @@ A tmpfs inode no longer needs an entry in a fixed-size table. The kernel
 allocates storage on demand and reuses deleted slots after their last
 reference closes. As with Linux tmpfs configured with `nr_inodes=0`,
 `statfs` reports zero for both inode counters. The root is volatile.
-Free physical memory still limits allocations. The archive must still
-fit in the initial 16 MiB loader window. Disk images have separate
+Free physical memory still limits allocations. The Xavier archive must
+fit in its 16 MiB loader window. Disk images have separate
 filesystem accounting and their own profiles.
 
 ## Capacity test
@@ -130,3 +131,28 @@ its parent's alias, and wakes a futex shared by the two processes. The
 parent verifies the final data after the child unmaps its alias, then
 unmaps and remaps to check zeroing. The Keruba run also checks that
 `sysinfo` charges one backing per shared page and restores the free count.
+
+## Ordinary Arm guests
+
+QEMU virt also supports these opt-in builds. Use the standard AArch64
+boot protocol with its PL011 console and GICv3. Both builds read the
+device tree supplied by QEMU. They run with RAM above 4 GiB and keep
+the entire supervisor region between the low and high user mappings
+out of the user allocator. A large initrd gets a read-only, non-executable
+kernel mapping covering only the pages it occupies.
+
+```sh
+cargo build --locked --release --target aarch64-unknown-none-softfloat \
+  -p keruba-linux --features dynamic-ram,paired
+cargo build --locked --release --target aarch64-unknown-none-softfloat \
+  -p keruba-linux --features dynamic-disk,paired
+```
+
+The second build can boot raw ext4 through VirtIO. It grows the VFS
+namespace and allows explicit tmpfs inode quotas. A hosted test mounts a
+checksummed ext4 image with 66,000 files, modifies a high-numbered
+inode, and verifies its data, name, number and xattr after remounting.
+It also tests tmpfs alongside ext4. The volume's own inode supply,
+the ext4 formats Keruba understands, the file cache and the journal
+batch size all still matter. The fixed Server and bootstrap profiles
+are separate builds.

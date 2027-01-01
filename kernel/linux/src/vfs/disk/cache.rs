@@ -56,6 +56,8 @@ impl Vfs<'_> {
             Err(error) => return Err(error),
         };
         let ino = inode.metadata.ino as u32;
+        #[cfg(keruba_dynamic_disk)]
+        self.pages.prepare(i, len)?;
         let volume = &self.disk.as_ref().ok_or(EIO)?.volume;
         let out = &mut self.ram[start..start + len];
         if volume.read(dev, ino, 0, out)? != len {
@@ -163,6 +165,7 @@ impl Vfs<'_> {
     /// Free only clean, unpinned file data. Never drop the namespace,
     /// symlinks, unlinked open files or unsynced writes. Pack the surviving
     /// extents on pressure, leaving the requesting file next to free space.
+    #[cfg(not(keruba_dynamic_disk))]
     pub(in crate::vfs) fn reclaim_cache(&mut self, target: usize, requested: usize) {
         if !self.disk.as_ref().is_some_and(|m| m.demand) || requested > self.ram.len() {
             return;
@@ -210,6 +213,72 @@ impl Vfs<'_> {
                 let start = &mut self.inodes[i].data.start;
                 *start = packing::rotated_start(*start, old.start, old.capacity, used);
             }
+        }
+    }
+    #[cfg(keruba_dynamic_disk)]
+    pub(in crate::vfs) fn reclaim_cache(&mut self, target: usize, requested: usize) {
+        if !self.disk.as_ref().is_some_and(|m| m.demand) || requested > self.ram.len() {
+            return;
+        }
+        let mut available =
+            self.ram.len() - self.inodes.bytes_held() + self.inodes[target].data.capacity;
+        let mut from = (0, 0);
+        while available < requested {
+            let Some(i) = self.inodes.next_extent(from) else {
+                break;
+            };
+            let inode = &self.inodes[i];
+            from = (inode.data.start, i + 1);
+            if i != target
+                && inode.reclaimable()
+                && inode.backing.is_some_and(|b| b.on_disk && !b.contents)
+            {
+                available += inode.data.capacity;
+                self.pages.resize(i, 0);
+                self.set_extent(i, Extent::EMPTY);
+            }
+        }
+        let mut used = 0;
+        let mut from = (0, 0);
+        while let Some(i) = self.inodes.next_extent(from) {
+            let old = self.inodes[i].data;
+            from = (old.start, i + 1);
+            if used != old.start {
+                self.ram
+                    .copy_within(old.start..old.start + old.capacity, used);
+                self.set_extent(i, Extent { start: used, ..old });
+            }
+            used += old.capacity;
+        }
+        let target_extent = self.inodes[target].data;
+        if packing::needs_rotation(target_extent.start, target_extent.capacity, used) {
+            let end = target_extent.start + target_extent.capacity;
+            self.ram[target_extent.start..used].rotate_left(target_extent.capacity);
+            self.set_extent(target, Extent::EMPTY);
+            let mut from = (end, 0);
+            while let Some(i) = self.inodes.next_extent(from) {
+                let old = self.inodes[i].data;
+                from = (old.start, i + 1);
+                self.set_extent(
+                    i,
+                    Extent {
+                        start: packing::rotated_start(
+                            old.start,
+                            target_extent.start,
+                            target_extent.capacity,
+                            used,
+                        ),
+                        ..old
+                    },
+                );
+            }
+            self.set_extent(
+                target,
+                Extent {
+                    start: used - target_extent.capacity,
+                    ..target_extent
+                },
+            );
         }
     }
 }

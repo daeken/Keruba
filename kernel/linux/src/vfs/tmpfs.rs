@@ -117,6 +117,10 @@ pub struct Mount {
     pub flags: usize,
     pub pages: usize,
     pub inodes: usize,
+    #[cfg(keruba_dynamic_disk)]
+    used_inodes: usize,
+    #[cfg(keruba_dynamic_disk)]
+    used_pages: usize,
     pub mode: u32,
     pub(super) covered: Option<Node>,
     pub(super) slot: Slot,
@@ -262,32 +266,41 @@ impl Vfs<'_> {
             .unwrap_or(self.ram.len())
             .div_ceil(PAGE)
             .min(self.ram.len() / PAGE);
+        #[cfg(not(keruba_dynamic_disk))]
         let inodes = options
             .inodes
             .filter(|&n| n != 0)
             .unwrap_or(MAX_INODES)
             .min(MAX_INODES);
+        #[cfg(keruba_dynamic_disk)]
+        let inodes = options
+            .inodes
+            .filter(|&count| count != 0)
+            .unwrap_or(usize::MAX);
         let (index, root) = self.vacant_inode()?;
         let id = self.next_tmpfs_id;
         if id > MAX_ID {
             return Err(EOVERFLOW);
         }
         let slot = Slot::new((mount_index + 1) as u8).expect("bounded tmpfs slot");
-        self.inodes[index] = Inode {
-            generation: root.generation.get(),
-            metadata: Stat {
-                ino: 1,
-                mode: S_IFDIR | mode,
-                nlink: 2,
-                atime: self.now,
-                mtime: self.now,
-                ctime: self.now,
-                ..Stat::default()
+        self.publish_inode(
+            index,
+            Inode {
+                generation: root.generation.get(),
+                metadata: Stat {
+                    ino: 1,
+                    mode: S_IFDIR | mode,
+                    nlink: 2,
+                    atime: self.now,
+                    mtime: self.now,
+                    ctime: self.now,
+                    ..Stat::default()
+                },
+                parent: attachment.map_or(root, |(_, parent)| parent),
+                tmpfs: Some(slot),
+                ..Inode::EMPTY
             },
-            parent: attachment.map_or(root, |(_, parent)| parent),
-            tmpfs: Some(slot),
-            ..Inode::EMPTY
-        };
+        );
         self.tmpfs[mount_index] = Some(Mount {
             root,
             kind: Kind::Tmpfs,
@@ -296,6 +309,10 @@ impl Vfs<'_> {
             flags,
             pages,
             inodes,
+            #[cfg(keruba_dynamic_disk)]
+            used_inodes: 1,
+            #[cfg(keruba_dynamic_disk)]
+            used_pages: 0,
             mode,
             slot,
             id,
@@ -424,9 +441,9 @@ impl Vfs<'_> {
             .filter(|m| m.root == root)
             .ok_or(EINVAL)?;
         let slot = mount.slot;
-        if self.inodes[..MAX_INODES]
-            .iter()
-            .any(|i| i.tmpfs == Some(slot) && i.refs != 0)
+        if self
+            .ordinary_inodes()
+            .any(|(_, i)| i.tmpfs == Some(slot) && i.refs != 0)
             || self.tmpfs_mounts().any(|other| {
                 other
                     .covered
@@ -442,13 +459,26 @@ impl Vfs<'_> {
     fn drop_tmpfs(&mut self, slot: Slot) {
         self.notifications[0]
             .unmount(|node| self.inodes[usize::from(node.index)].tmpfs == Some(slot));
-        for index in 0..MAX_DIRENTS {
-            if self.entries[index]
+        for index in 0..self.entry_index_bound() {
+            if self
+                .entry(index)
                 .is_some_and(|e| self.inodes[usize::from(e.parent.index)].tmpfs == Some(slot))
             {
                 self.set_entry(index, None);
             }
         }
+        #[cfg(keruba_dynamic_disk)]
+        for index in 0..self.inode_index_bound() {
+            if self
+                .inodes
+                .get(index)
+                .is_some_and(|inode| inode.tmpfs == Some(slot))
+            {
+                self.pages.resize(index, 0);
+                self.inodes.reclaim(index);
+            }
+        }
+        #[cfg(not(keruba_dynamic_disk))]
         for (index, inode) in self.inodes[..MAX_INODES].iter_mut().enumerate() {
             if inode.tmpfs == Some(slot) {
                 if inode.kind() == S_IFREG {
@@ -465,10 +495,44 @@ impl Vfs<'_> {
         self.tmpfs[usize::from(slot.get()) - 1] = None;
     }
 
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn account_tmpfs(
+        &mut self,
+        slot: Option<Slot>,
+        before: (usize, usize),
+        after: (usize, usize),
+    ) {
+        // The unmounted root is published before its mount record is
+        // installed. Initial counters include the new root directly.
+        if let Some(mount) = slot.and_then(|slot| self.tmpfs[usize::from(slot.get()) - 1].as_mut())
+        {
+            mount.used_inodes = mount.used_inodes - before.0 + after.0;
+            mount.used_pages = mount.used_pages - before.1.div_ceil(PAGE) + after.1.div_ceil(PAGE);
+        }
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    fn tmpfs_used(&self, slot: Slot, except: Option<usize>) -> (usize, usize) {
+        let mount = self.tmpfs[usize::from(slot.get()) - 1]
+            .as_ref()
+            .expect("live tmpfs mount");
+        if let Some(inode) = except
+            .and_then(|i| self.inodes.get(i))
+            .filter(|i| i.tmpfs == Some(slot))
+        {
+            return (
+                mount.used_inodes - 1,
+                mount.used_pages - inode.data.capacity.div_ceil(PAGE),
+            );
+        }
+        (mount.used_inodes, mount.used_pages)
+    }
+
+    #[cfg(not(keruba_dynamic_disk))]
     fn tmpfs_used(&self, slot: Slot, except: Option<usize>) -> (usize, usize) {
         let mut inodes = 0;
         let mut pages = 0;
-        for (i, inode) in self.inodes[..MAX_INODES].iter().enumerate() {
+        for (i, inode) in self.ordinary_inodes() {
             if inode.tmpfs == Some(slot) && Some(i) != except {
                 inodes += 1;
                 pages += inode.data.capacity.div_ceil(PAGE);
@@ -479,16 +543,25 @@ impl Vfs<'_> {
 
     pub(super) fn tmpfs_capacity(&self, m: &Mount) -> (usize, usize) {
         let (used_inodes, used_pages) = self.tmpfs_used(m.slot, None);
+        #[cfg(keruba_dynamic_disk)]
+        let ram_bytes = self.inodes.bytes_held();
+        #[cfg(not(keruba_dynamic_disk))]
         let ram_bytes = self.inodes.iter().map(|i| i.data.capacity).sum::<usize>();
         let ram_free = (self.ram.len() - ram_bytes) / PAGE;
+        #[cfg(keruba_dynamic_disk)]
+        let free_inodes = if m.inodes == usize::MAX {
+            0
+        } else {
+            m.inodes - used_inodes
+        };
+        #[cfg(not(keruba_dynamic_disk))]
         let inode_free = self.inodes[..MAX_INODES]
             .iter()
             .filter(|i| i.metadata.mode == 0 && i.generation < u32::MAX)
             .count();
-        (
-            (m.inodes - used_inodes).min(inode_free),
-            (m.pages - used_pages).min(ram_free),
-        )
+        #[cfg(not(keruba_dynamic_disk))]
+        let free_inodes = (m.inodes - used_inodes).min(inode_free);
+        (free_inodes, (m.pages - used_pages).min(ram_free))
     }
 
     pub(super) fn tmpfs_create_limit(&self, m: &Mount, mode: u32, len: usize) -> Result<()> {

@@ -3,6 +3,8 @@
 extern crate alloc;
 
 pub(super) use self::alloc::borrow::Cow;
+#[cfg(keruba_dynamic_disk)]
+pub(super) use self::alloc::vec;
 use self::alloc::vec::Vec;
 use super::*;
 use core::{
@@ -21,7 +23,7 @@ use slabs::Slabs;
 mod tree;
 use tree::{Arena, Link, Links, Tree, link, slot};
 
-fn reserve<T>(items: &mut Vec<T>, additional: usize) -> Result<()> {
+pub(super) fn reserve<T>(items: &mut Vec<T>, additional: usize) -> Result<()> {
     if additional <= items.capacity() - items.len() {
         return Ok(());
     }
@@ -46,10 +48,16 @@ struct InodeSlot {
     inode: Inode,
     extent_links: Links,
     contents: HeapFile,
+    children: usize,
+    #[cfg(keruba_dynamic_disk)]
+    attrs: Option<crate::ext4::Attributes>,
 }
 
 pub(super) struct Inodes {
     root: Inode,
+    root_children: usize,
+    #[cfg(keruba_dynamic_disk)]
+    root_attrs: Option<crate::ext4::Attributes>,
     proc: [Inode; info::SLOTS],
     regular: Slabs<InodeSlot>,
     extents: Tree,
@@ -59,6 +67,9 @@ pub(super) struct Inodes {
 impl Inodes {
     pub(super) const EMPTY: Self = Self {
         root: Inode::EMPTY,
+        root_children: 0,
+        #[cfg(keruba_dynamic_disk)]
+        root_attrs: None,
         proc: [Inode::EMPTY; info::SLOTS],
         regular: Slabs::EMPTY,
         extents: Tree::EMPTY,
@@ -80,12 +91,16 @@ impl Inodes {
                 inode: Inode::EMPTY,
                 extent_links: Links::default(),
                 contents: HeapFile::EMPTY,
+                children: 0,
+                #[cfg(keruba_dynamic_disk)]
+                attrs: None,
             },
         );
         self.set(index, inode);
     }
 
     pub(super) fn reclaim(&mut self, index: usize) {
+        assert_eq!(self.child_count(index), 0);
         self.set(index, Inode::EMPTY);
         self.regular.remove(index - 1);
     }
@@ -109,6 +124,35 @@ impl Inodes {
         }
         self.extents = extents;
         self.bytes_held = self.bytes_held - old.capacity + new.capacity;
+    }
+
+    pub(super) fn child_count(&self, index: usize) -> usize {
+        if index == 0 {
+            self.root_children
+        } else {
+            self.regular[index - 1].children
+        }
+    }
+
+    fn child_count_mut(&mut self, index: usize) -> &mut usize {
+        if index == 0 {
+            &mut self.root_children
+        } else {
+            &mut self.regular[index - 1].children
+        }
+    }
+
+    pub(super) fn move_child(&mut self, from: Option<Node>, to: Option<Node>) {
+        if from == to {
+            return;
+        }
+        if let Some(from) = from {
+            let count = self.child_count_mut(from.index);
+            *count = count.checked_sub(1).expect("indexed directory child");
+        }
+        if let Some(to) = to {
+            *self.child_count_mut(to.index) += 1;
+        }
     }
 
     pub(super) fn contents(&self, index: usize) -> &HeapFile {
@@ -136,6 +180,35 @@ impl Inodes {
     #[cfg(test)]
     pub(super) fn ordinary_inodes(&self) -> impl Iterator<Item = &Inode> {
         core::iter::once(&self.root).chain(self.regular.iter().map(|slot| &slot.inode))
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn indexed(&self) -> impl Iterator<Item = (usize, &Inode)> {
+        core::iter::once((0, &self.root))
+            .chain(self.regular.indexed().map(|(i, slot)| (i + 1, &slot.inode)))
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn index_bound(&self) -> usize {
+        self.regular.index_bound() + 1
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn attrs(&self, index: usize) -> Option<&crate::ext4::Attributes> {
+        if index == 0 {
+            self.root_attrs.as_ref()
+        } else {
+            self.regular.get(index - 1)?.attrs.as_ref()
+        }
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn attrs_mut(&mut self, index: usize) -> &mut Option<crate::ext4::Attributes> {
+        if index == 0 {
+            &mut self.root_attrs
+        } else {
+            &mut self.regular[index - 1].attrs
+        }
     }
 
     pub(super) fn bytes_held(&self) -> usize {
@@ -197,3 +270,5 @@ impl Arena for Inodes {
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, keruba_dynamic_disk))]
+pub(super) use tests::fail_after;

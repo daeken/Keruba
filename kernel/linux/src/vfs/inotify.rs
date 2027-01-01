@@ -410,20 +410,18 @@ impl Vfs<'_> {
         let (entry, unlinked) = if let Some(entry) = opened {
             let live = self
                 .entry_index(entry.parent, entry.name.bytes())
-                .and_then(|slot| self.entries[slot])
+                .and_then(|slot| self.entry(slot).copied())
                 .is_some_and(|live| live.same_entry(entry));
             (Some(*entry), !live)
         } else {
             let alias = self
                 .regular_entry_slots_from(parent, 0)
-                .filter_map(|slot| self.entries[slot])
+                .filter_map(|slot| self.entry(slot).copied())
                 .find(|entry| entry.node == node);
             // Regular inodes may have moved or acquired a different link
             // since creation. Use a live alias when the caller has no dentry.
             let alias = alias.or_else(|| {
-                self.entries[..super::MAX_DIRENTS]
-                    .iter()
-                    .flatten()
+                self.live_entries()
                     .find(|entry| entry.node == node)
                     .copied()
             });

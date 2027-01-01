@@ -3,8 +3,13 @@
 use super::{ENXIO, Result, Vec, reserve};
 use crate::layout::PAGE;
 
-const WORD_BITS: usize = u64::BITS as usize;
-const COVER: usize = WORD_BITS * PAGE;
+const BITS: usize = if cfg!(keruba_dynamic_disk) { 2 } else { 1 };
+const PAGES_PER_WORD: usize = u64::BITS as usize / BITS;
+const COVER: usize = PAGES_PER_WORD * PAGE;
+
+fn page_bit(page: usize) -> u64 {
+    1 << (page % PAGES_PER_WORD * BITS)
+}
 
 #[derive(Default)]
 struct Map {
@@ -14,14 +19,14 @@ struct Map {
 
 impl Map {
     fn word(&self, page: usize) -> u64 {
-        match page / WORD_BITS {
+        match page / PAGES_PER_WORD {
             0 => self.first,
             index => self.extra[index - 1],
         }
     }
 
     fn word_mut(&mut self, page: usize) -> &mut u64 {
-        match page / WORD_BITS {
+        match page / PAGES_PER_WORD {
             0 => &mut self.first,
             index => &mut self.extra[index - 1],
         }
@@ -57,10 +62,10 @@ impl Pages {
         }
         let map = &mut self.0[inode];
         let pages = len.div_ceil(PAGE);
-        let extra = pages.div_ceil(WORD_BITS) - 1;
+        let extra = pages.div_ceil(PAGES_PER_WORD) - 1;
         debug_assert!(extra <= map.extra.capacity());
         map.extra.resize(extra, 0);
-        let kept = pages % WORD_BITS;
+        let kept = pages % PAGES_PER_WORD * BITS;
         if kept != 0 {
             *map.word_mut(pages - 1) &= (1 << kept) - 1;
         }
@@ -72,8 +77,33 @@ impl Pages {
         }
         let map = &mut self.0[inode];
         for page in start / PAGE..end.div_ceil(PAGE) {
-            *map.word_mut(page) |= 1 << (page % WORD_BITS);
+            let bit = page_bit(page);
+            let word = map.word_mut(page);
+            *word = (*word & !((if BITS == 2 { 3 } else { 1 }) * bit)) | bit;
         }
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(in crate::vfs) fn reserve(&mut self, inode: usize, start: usize, end: usize) {
+        for page in start / PAGE..end.div_ceil(PAGE) {
+            let bit = page_bit(page);
+            let word = self.0[inode].word_mut(page);
+            if *word & bit == 0 {
+                *word |= bit << 1;
+            }
+        }
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(in crate::vfs) fn initialized(&self, inode: usize, page: usize) -> bool {
+        let Some(map) = self.0.get(inode) else {
+            return false;
+        };
+        let word = match page / PAGES_PER_WORD {
+            0 => Some(map.first),
+            index => map.extra.get(index - 1).copied(),
+        };
+        word.is_some_and(|value| value & page_bit(page) != 0)
     }
 
     pub(in crate::vfs) fn blocks(&self, inode: usize) -> u64 {
@@ -99,7 +129,7 @@ impl Pages {
         let map = &self.0[inode];
         while at < len {
             let page = at / PAGE;
-            let data = map.word(page) & (1 << (page % WORD_BITS)) != 0;
+            let data = map.word(page) & page_bit(page) != 0;
             if data == want_data {
                 return Ok(at as u64);
             }

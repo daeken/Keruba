@@ -103,6 +103,12 @@ impl Vfs<'_> {
         }
         let moving = left.parent != right.parent;
         if moving {
+            #[cfg(keruba_dynamic_disk)]
+            {
+                let delta = i32::from(right_dir) - i32::from(left_dir);
+                self.check_directory_link_growth(left.parent, delta)?;
+                self.check_directory_link_growth(right.parent, -delta)?;
+            }
             if left_dir {
                 self.check_move(left.node, right.parent)?;
             }

@@ -56,6 +56,8 @@ const ENOTDIR: i32 = 20;
 const EISDIR: i32 = 21;
 const EINVAL: i32 = 22;
 const ENOSPC: i32 = 28;
+#[cfg(keruba_dynamic_ram)]
+const EMLINK: i32 = 31;
 const ESPIPE: i32 = 29;
 const ERANGE: i32 = 34;
 const ENAMETOOLONG: i32 = 36;
@@ -411,7 +413,7 @@ pub struct Vfs<'a> {
     detached: tables::Detached<'a>,
     last_entry: u64,
     #[cfg(keruba_dynamic_ram)]
-    last_inode_number: u64,
+    last_inode_generation: u64,
     now: Timespec,
     proc_root: Option<Node>,
     proc_flags: usize,
@@ -431,13 +433,15 @@ pub struct Vfs<'a> {
     disk: Option<disk::Mount>,
     // One slot per live inode, shared by all hard links. Proc entries
     // never need slots, and no attributes occupy the file-data cache.
-    #[cfg(feature = "disk")]
+    #[cfg(all(feature = "disk", not(keruba_dynamic_disk)))]
     disk_attrs: tables::Attributes<'a>,
-    #[cfg(feature = "disk")]
+    #[cfg(all(feature = "disk", not(keruba_dynamic_disk)))]
     notifications: tables::Notifications<'a>,
+    #[cfg(keruba_dynamic_disk)]
+    notifications: [inotify::State; 1],
 }
 
-#[cfg(keruba_dynamic_ram)]
+#[cfg(all(keruba_dynamic_ram, not(keruba_dynamic_disk)))]
 impl Vfs<'static> {
     /// Use the runtime allocator for file contents as well as metadata.
     /// The callback reports total and currently free memory in bytes.
@@ -473,7 +477,7 @@ impl<'a> Vfs<'a> {
             tables::filled(info::ProcName::EMPTY),
             tables::filled(Name::EMPTY),
         );
-        #[cfg(all(feature = "disk", not(target_os = "none")))]
+        #[cfg(all(feature = "disk", not(keruba_dynamic_disk), not(target_os = "none")))]
         let (disk_attrs, notifications) =
             (tables::filled(None), tables::filled(inotify::State::EMPTY));
         #[cfg(not(any(keruba_separate_tables, keruba_dynamic_ram)))]
@@ -515,7 +519,7 @@ impl<'a> Vfs<'a> {
             detached,
             last_entry: 0,
             #[cfg(keruba_dynamic_ram)]
-            last_inode_number: 1,
+            last_inode_generation: 1,
             now: Timespec::ZERO,
             proc_root: None,
             proc_flags: 0,
@@ -528,10 +532,12 @@ impl<'a> Vfs<'a> {
             next_tmpfs_id: tmpfs::FIRST_ID,
             #[cfg(feature = "disk")]
             disk: None,
-            #[cfg(feature = "disk")]
+            #[cfg(all(feature = "disk", not(keruba_dynamic_disk)))]
             disk_attrs,
-            #[cfg(feature = "disk")]
+            #[cfg(all(feature = "disk", not(keruba_dynamic_disk)))]
             notifications,
+            #[cfg(keruba_dynamic_disk)]
+            notifications: [inotify::State::EMPTY],
         }
     }
 
@@ -570,6 +576,11 @@ impl<'a> Vfs<'a> {
         Ok(&self.inodes[self.inode_index(node)?])
     }
 
+    #[cfg(keruba_dynamic_disk)]
+    fn set_inode(&mut self, index: usize, inode: Inode) {
+        self.inodes.set(index, inode);
+    }
+
     #[cfg(not(keruba_dynamic_ram))]
     fn set_inode(&mut self, index: usize, inode: Inode) {
         #[cfg(feature = "server-root")]
@@ -581,13 +592,20 @@ impl<'a> Vfs<'a> {
         #[cfg(keruba_dynamic_ram)]
         {
             self.inodes.create(index, inode);
-            self.last_inode_number = inode.metadata.ino;
+            self.last_inode_generation = inode.generation;
         }
         #[cfg(not(keruba_dynamic_ram))]
         self.set_inode(index, inode);
+        #[cfg(keruba_dynamic_disk)]
+        self.account_tmpfs(inode.tmpfs, (0, 0), (1, inode.data.capacity));
     }
 
     fn set_extent(&mut self, index: usize, extent: Extent) {
+        #[cfg(keruba_dynamic_disk)]
+        {
+            let inode = self.inodes[index];
+            self.account_tmpfs(inode.tmpfs, (1, inode.data.capacity), (1, extent.capacity));
+        }
         #[cfg(keruba_dynamic_ram)]
         self.inodes.set(
             index,
@@ -604,7 +622,7 @@ impl<'a> Vfs<'a> {
         }
     }
 
-    #[cfg(feature = "disk")]
+    #[cfg(all(feature = "disk", not(keruba_dynamic_disk)))]
     fn next_resident_extent(&self, from: usize) -> Option<usize> {
         #[cfg(feature = "server-root")]
         return self.resident.next_from(from);
@@ -614,6 +632,55 @@ impl<'a> Vfs<'a> {
             .iter()
             .position(|inode| inode.data.capacity != 0)
             .map(|i| from + i)
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    fn resident_extent_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.inodes.extents()
+    }
+
+    #[cfg(feature = "disk")]
+    fn disk_attr(&self, index: usize) -> Option<&crate::ext4::Attributes> {
+        #[cfg(keruba_dynamic_disk)]
+        return self.inodes.attrs(index);
+        #[cfg(not(keruba_dynamic_disk))]
+        self.disk_attrs.get(index).and_then(Option::as_ref)
+    }
+
+    #[cfg(feature = "disk")]
+    fn disk_attr_mut(&mut self, index: usize) -> &mut Option<crate::ext4::Attributes> {
+        #[cfg(keruba_dynamic_disk)]
+        return self.inodes.attrs_mut(index);
+        #[cfg(not(keruba_dynamic_disk))]
+        &mut self.disk_attrs[index]
+    }
+
+    #[cfg(feature = "disk")]
+    fn ordinary_inodes(&self) -> impl Iterator<Item = (usize, &Inode)> {
+        #[cfg(keruba_dynamic_disk)]
+        return self.inodes.indexed();
+        #[cfg(not(keruba_dynamic_disk))]
+        self.inodes[..MAX_INODES].iter().enumerate()
+    }
+
+    #[cfg(feature = "disk")]
+    fn inode_index_bound(&self) -> usize {
+        #[cfg(keruba_dynamic_disk)]
+        return self.inodes.index_bound();
+        #[cfg(not(keruba_dynamic_disk))]
+        {
+            MAX_INODES
+        }
+    }
+
+    #[cfg(feature = "disk")]
+    fn entry_index_bound(&self) -> usize {
+        #[cfg(keruba_dynamic_disk)]
+        return self.entries.index_bound();
+        #[cfg(not(keruba_dynamic_disk))]
+        {
+            MAX_DIRENTS
+        }
     }
 
     #[cfg(not(keruba_dynamic_ram))]
@@ -661,6 +728,10 @@ impl<'a> Vfs<'a> {
     #[cfg(keruba_dynamic_ram)]
     fn set_entry(&mut self, slot: usize, entry: Option<DirectoryEntry>) {
         let id = core::num::NonZeroUsize::new(slot + 1);
+        self.inodes.move_child(
+            self.entries.get(slot).map(|e| e.parent),
+            entry.as_ref().map(|e| e.parent),
+        );
         if let Some(old) = self.entries.get(slot) {
             let inode = &mut self.inodes[old.node.index];
             if inode.directory_slot == id {
@@ -716,6 +787,13 @@ impl<'a> Vfs<'a> {
                 (slot, entry.node, entry.name.bytes())
             })
             .chain(self.proc_entries_from(parent, from))
+    }
+
+    fn live_entries(&self) -> impl Iterator<Item = &DirectoryEntry> {
+        #[cfg(keruba_dynamic_ram)]
+        return self.entries.iter();
+        #[cfg(not(keruba_dynamic_ram))]
+        self.entries.iter().flatten()
     }
 
     fn named_child(&self, parent: Node, name: &[u8]) -> Option<(Node, Option<&DirectoryEntry>)> {
@@ -903,6 +981,9 @@ impl<'a> Vfs<'a> {
         if st.mode & S_IFMT == S_IFDIR && !node.special() && self.proc_root != Some(node) {
             // The Linux shmem directory size counts dot, dot-dot and each
             // live name, independent of the number of links to its target.
+            #[cfg(keruba_dynamic_ram)]
+            let count = self.inodes.child_count(node.index);
+            #[cfg(not(keruba_dynamic_ram))]
             let count = self.regular_entry_slots_from(node, 0).count();
             st.size = (count as u64 + 2) * 20;
         }
@@ -1016,13 +1097,18 @@ impl<'a> Vfs<'a> {
             if inode.kind() == S_IFREG {
                 self.pages.resize(index, 0);
             }
-            #[cfg(not(keruba_dynamic_ram))]
+            #[cfg(any(feature = "disk", not(keruba_dynamic_ram)))]
             let generation = inode.generation;
             #[cfg(feature = "disk")]
-            self.notifications[0].remove_inode(Node::new(index as u16, generation));
+            self.notifications[0].remove_inode(Node::new(index as InodeIndex, generation));
             #[cfg(keruba_dynamic_ram)]
             {
                 let entry = inode.directory_slot;
+                #[cfg(keruba_dynamic_disk)]
+                {
+                    let (slot, capacity) = (inode.tmpfs, inode.data.capacity);
+                    self.account_tmpfs(slot, (1, capacity), (0, 0));
+                }
                 self.inodes.reclaim(index);
                 let Some(entry) = entry else { break };
                 self.entries.release_detached(entry.get() - 1);
@@ -1245,6 +1331,10 @@ impl<'a> Vfs<'a> {
         mut metadata: Stat,
         data: &[u8],
     ) -> Result<Node> {
+        #[cfg(keruba_dynamic_disk)]
+        if metadata.mode & S_IFMT == S_IFDIR {
+            self.check_directory_link_growth(parent, 1)?;
+        }
         #[cfg(feature = "disk")]
         let tmpfs = self.inode(parent)?.tmpfs;
         #[cfg(feature = "disk")]
@@ -1280,7 +1370,6 @@ impl<'a> Vfs<'a> {
         let dir = metadata.mode & S_IFMT == S_IFDIR;
         #[cfg(feature = "disk")]
         if let Some(ino) = disk_ino {
-            self.disk_attrs[index] = self.new_disk_attrs(metadata.mode & S_IFMT);
             metadata.ino = ino.into();
         }
         metadata.nlink = if dir { 2 } else { u32::from(entry.is_some()) };
@@ -1320,6 +1409,14 @@ impl<'a> Vfs<'a> {
         {
             *self.inodes.contents_mut(index) = contents;
         }
+        #[cfg(feature = "disk")]
+        if disk_ino.is_some() {
+            *self.disk_attr_mut(index) = self.new_disk_attrs(metadata.mode & S_IFMT);
+        }
+        #[cfg(keruba_dynamic_disk)]
+        if let Some(ino) = disk_ino {
+            self.record_disk_inode(ino, index);
+        }
         if let Some((slot, name)) = entry {
             self.set_entry(
                 slot,
@@ -1351,7 +1448,7 @@ impl<'a> Vfs<'a> {
             // A globally unique inode generation lets reclaimed slabs
             // discard every old slot, including its generation field.
             let generation = self
-                .last_inode_number
+                .last_inode_generation
                 .checked_add(1)
                 .filter(|&ino| ino < 1 << 62)
                 .ok_or(EOVERFLOW)?;
@@ -1423,7 +1520,11 @@ impl<'a> Vfs<'a> {
         }
         #[cfg(keruba_dynamic_ram)]
         if inode.metadata.nlink == u32::MAX {
-            return Err(31); // EMLINK
+            return Err(EMLINK);
+        }
+        #[cfg(keruba_dynamic_disk)]
+        if inode.backing.is_some() && inode.metadata.nlink >= u32::from(u16::MAX) {
+            return Err(EMLINK);
         }
         let (parent, name, trailing) = self.parent_name(new_base, new_path)?;
         if trailing {
@@ -1528,6 +1629,7 @@ impl<'a> Vfs<'a> {
         }
         #[cfg(keruba_dynamic_ram)]
         if detached {
+            self.inodes.move_child(Some(entry.parent), None);
             self.entries.remove(index, true);
         } else {
             self.set_entry(index, None);
@@ -1598,6 +1700,10 @@ impl<'a> Vfs<'a> {
 
         if dir {
             self.check_move(old.node, new_parent)?;
+            #[cfg(keruba_dynamic_disk)]
+            if old_parent != new_parent && dest.is_none() {
+                self.check_directory_link_growth(new_parent, 1)?;
+            }
         }
 
         #[cfg(feature = "disk")]
@@ -1626,7 +1732,7 @@ impl<'a> Vfs<'a> {
         self.touch_dir(old_parent, if dir { -1 } else { 0 });
         self.touch_dir(new_parent, if dir { 1 } else { 0 });
         #[cfg(feature = "disk")]
-        self.notify_move(old, self.entries[old_slot].expect("renamed entry"), dir);
+        self.notify_move(old, *self.entry(old_slot).expect("renamed entry"), dir);
         Ok(if self.inodes[old_index].kind() == S_IFREG {
             self.entry(old_slot).copied()
         } else {
@@ -1705,22 +1811,14 @@ impl<'a> Vfs<'a> {
             let name = self.proc_names[slot].get().ok_or(ENOENT)?;
             return self.entry_path(inode.parent, name, buf, false);
         }
-        #[cfg(keruba_dynamic_ram)]
-        let mut entries = self.entries.iter();
-        #[cfg(not(keruba_dynamic_ram))]
-        let mut entries = self.entries.iter().flatten();
-        let entry = entries.find(|e| e.node == node).ok_or(ENOENT)?;
+        let entry = self.live_entries().find(|e| e.node == node).ok_or(ENOENT)?;
         self.entry_path(entry.parent, entry.name.bytes(), buf, false)
     }
 
     /// A proc fd link names the opened alias for its whole lifetime.
     pub fn path_of_entry(&self, entry: &DirectoryEntry, buf: &mut [u8]) -> Result<usize> {
         self.inode(entry.node)?;
-        #[cfg(keruba_dynamic_ram)]
-        let mut entries = self.entries.iter();
-        #[cfg(not(keruba_dynamic_ram))]
-        let mut entries = self.entries.iter().flatten();
-        let deleted = !entries.any(|e| e.same_entry(entry));
+        let deleted = !self.live_entries().any(|e| e.same_entry(entry));
         self.entry_path(entry.parent, entry.name.bytes(), buf, deleted)
     }
 
@@ -1748,6 +1846,41 @@ impl<'a> Vfs<'a> {
         Ok(end)
     }
 
+    /// Walk a batch of directory entries with one cookie-tree seek.
+    #[cfg(keruba_dynamic_ram)]
+    pub fn dirents_from(
+        &self,
+        node: Node,
+        cookie: u64,
+    ) -> Result<impl Iterator<Item = Result<Dirent<'_>>> + '_> {
+        let parent = self.dir(node)?.parent;
+        let dots = [(node, b".".as_slice(), 1), (parent, b"..".as_slice(), 2)]
+            .into_iter()
+            .skip(cookie.min(2) as usize);
+        let children = usize::try_from(cookie.saturating_sub(2))
+            .ok()
+            .into_iter()
+            .flat_map(move |from| self.children_from(node, from))
+            .filter(move |(slot, _, _)| !self.hidden_thread(node, *slot))
+            .map(|(slot, target, name)| (target, name, slot as u64 + 3));
+        Ok(dots.chain(children).map(move |(target, name, next)| {
+            let inode = self.inode(target)?;
+            Ok(Dirent {
+                node: target,
+                ino: inode.metadata.ino,
+                kind: (inode.kind() >> 12) as u8,
+                name,
+                next,
+            })
+        }))
+    }
+
+    #[cfg(keruba_dynamic_ram)]
+    pub fn next_dirent(&self, node: Node, cookie: u64) -> Result<Option<Dirent<'_>>> {
+        self.dirents_from(node, cookie)?.next().transpose()
+    }
+
+    #[cfg(not(keruba_dynamic_ram))]
     pub fn next_dirent(&self, node: Node, cookie: u64) -> Result<Option<Dirent<'_>>> {
         let parent = self.dir(node)?.parent;
         let (node, name, next) = match cookie {
@@ -1779,15 +1912,15 @@ impl<'a> Vfs<'a> {
     pub fn chmod(&mut self, node: Node, mode: u32) -> Result<()> {
         self.writable(node)?;
         let index = self.inode_index(node)?;
-        let inode = &mut self.inodes[index];
+        let inode = &self.inodes[index];
         if inode.kind() == S_IFLNK {
             return Err(EINVAL);
         }
         // A chmod of the access bits would require rewriting the stored ACL.
         #[cfg(feature = "server-root")]
         if (inode.metadata.mode ^ mode) & 0o777 != 0
-            && self.disk_attrs[index]
-                .as_ref()
+            && self
+                .disk_attr(index)
                 .is_some_and(crate::ext4::Attributes::has_acl)
         {
             return Err(95);
@@ -1798,6 +1931,7 @@ impl<'a> Vfs<'a> {
         {
             return Err(EPERM);
         }
+        let inode = &mut self.inodes[index];
         inode.metadata.mode = inode.kind() | (mode & PERMS);
         inode.metadata.ctime = self.now;
         inode.changed(false);

@@ -47,8 +47,26 @@ impl Vfs<'_> {
         }
         let previous = self.last_entry;
         let mut placements = Placements::EMPTY;
+        #[cfg(keruba_dynamic_disk)]
+        let mut numbers = DiskNumbers::new();
+        #[cfg(keruba_dynamic_disk)]
+        let mut deletes = dynamic::vec::Vec::new();
         let volume = match Volume::mount_with(dev, readonly, |volume, source| {
-            self.import_tree::<DEMAND>(root, volume, source, &mut placements)
+            #[cfg(keruba_dynamic_disk)]
+            {
+                let count = volume.inodes() as usize;
+                dynamic::reserve(&mut numbers, count)?;
+                numbers.resize(count, None);
+                dynamic::reserve(&mut deletes, count)?;
+            }
+            self.import_tree::<DEMAND>(
+                root,
+                volume,
+                source,
+                &mut placements,
+                #[cfg(keruba_dynamic_disk)]
+                &mut numbers,
+            )
         }) {
             Ok(volume) => volume,
             Err(e) => {
@@ -66,30 +84,45 @@ impl Vfs<'_> {
             volume,
             readonly,
             failed: false,
+            #[cfg(not(keruba_dynamic_disk))]
             deletes: [None; MAX_INODES],
+            #[cfg(keruba_dynamic_disk)]
+            deletes,
+            #[cfg(keruba_dynamic_disk)]
+            numbers,
         });
         Ok(())
     }
 
     pub(super) fn drop_cached(&mut self, root: Node, covered: Inode) {
-        for slot in 0..MAX_DIRENTS {
-            if self.entries[slot]
+        for slot in 0..self.entry_index_bound() {
+            if self
+                .entry(slot)
                 .is_some_and(|e| self.inodes[usize::from(e.parent.index)].backing.is_some())
             {
                 self.set_entry(slot, None);
             }
         }
-        for i in 0..MAX_INODES {
-            let x = &self.inodes[i];
+        for i in 0..self.inode_index_bound() {
+            let Some(x) = self.inodes.get(i) else {
+                continue;
+            };
             if x.backing.is_some() {
                 if x.kind() == S_IFREG {
                     self.pages.resize(i, 0)
                 }
-                self.disk_attrs[i] = None;
+                #[cfg(not(keruba_dynamic_disk))]
+                let generation = x.generation;
+                *self.disk_attr_mut(i) = None;
+                #[cfg(keruba_dynamic_disk)]
+                if i != usize::from(root.index) {
+                    self.inodes.reclaim(i);
+                }
+                #[cfg(not(keruba_dynamic_disk))]
                 self.set_inode(
                     i,
                     Inode {
-                        generation: x.generation,
+                        generation,
                         ..Inode::EMPTY
                     },
                 );
@@ -104,6 +137,7 @@ impl Vfs<'_> {
         vol: &Volume,
         dev: &mut dyn Device,
         placements: &mut Placements,
+        #[cfg(keruba_dynamic_disk)] numbers: &mut DiskNumbers,
     ) -> Result<()> {
         let mut import = Import {
             volume: vol,
@@ -115,21 +149,35 @@ impl Vfs<'_> {
         self.import_inode::<DEMAND>(&mut import, ROOT_INO, root, parent)?;
         #[cfg(feature = "large-root")]
         let mut numbers = [0u16; ext4::MAX_INODES as usize];
-        let mut directories = [0u16; MAX_INODES];
-        directories[0] = root.index;
+        #[cfg(keruba_dynamic_disk)]
+        let (mut directories, mut links) = {
+            numbers[ROOT_INO as usize - 1] = DiskSlot::new(root.index + 1);
+            let mut directories = dynamic::vec::Vec::new();
+            dynamic::reserve(&mut directories, 1)?;
+            directories.push(root.index);
+            let mut links = dynamic::vec::Vec::new();
+            dynamic::reserve(&mut links, numbers.len())?;
+            links.resize(numbers.len(), 0u32);
+            (directories, links)
+        };
+        #[cfg(not(keruba_dynamic_disk))]
+        let (mut directories, mut links) = {
+            let mut directories = [0; MAX_INODES];
+            directories[0] = root.index;
+            (directories, [0u32; MAX_INODES])
+        };
         let mut pending = 1;
         let mut scanned = 0;
-        let mut next_inode = 0;
-        let mut next_entry = 0;
+        #[cfg(not(keruba_dynamic_disk))]
+        let (mut next_inode, mut next_entry) = (0, 0);
         let mut reachable = 0;
-        let mut links = [0u32; MAX_INODES];
         #[cfg(feature = "server-root")]
         let mut names = [0u16; MAX_DIRENTS];
         while scanned < pending {
             let index = usize::from(directories[scanned]);
             scanned += 1;
             let d = self.inodes[index];
-            let current = Node::new(index as u16, d.generation);
+            let current = Node::new(index as InodeIndex, d.generation);
             let ino = d.metadata.ino as u32;
             let up = if current == root {
                 ROOT_INO
@@ -138,7 +186,11 @@ impl Vfs<'_> {
             };
             let mut block = [0; BLOCK_SIZE];
             let mut position = 0usize;
-            links[index] = 2;
+            #[cfg(keruba_dynamic_disk)]
+            let link_index = ino as usize - 1;
+            #[cfg(not(keruba_dynamic_disk))]
+            let link_index = index;
+            links[link_index] = 2;
             // The volume validates any index root before we enumerate its leaves.
             if d.metadata.size > u64::from(vol.blocks()) * BLOCK_SIZE as u64 {
                 return Err(EIO);
@@ -168,32 +220,51 @@ impl Vfs<'_> {
                     }
                     #[cfg(feature = "large-root")]
                     let known = numbers[id as usize - 1].checked_sub(1).map(usize::from);
-                    #[cfg(not(feature = "large-root"))]
+                    #[cfg(keruba_dynamic_disk)]
+                    let known = numbers[id as usize - 1].map(|slot| slot.get() - 1);
+                    #[cfg(not(any(feature = "large-root", keruba_dynamic_disk)))]
                     let known = self.inodes[..MAX_INODES]
                         .iter()
                         .position(|i| i.backing.is_some() && i.metadata.ino == u64::from(id));
                     let target = if let Some(i) = known {
-                        let existing = Node::new(i as u16, self.inodes[i].generation);
+                        let existing = Node::new(i as InodeIndex, self.inodes[i].generation);
                         if self.inode(existing)?.kind() == S_IFDIR {
                             return Err(EIO);
                         }
                         existing
                     } else {
-                        let i = self.inodes[next_inode..MAX_INODES]
-                            .iter()
-                            .position(|x| x.metadata.mode == 0 && x.generation < u32::MAX)
-                            .map(|offset| next_inode + offset)
-                            .ok_or(ENOSPC)?;
-                        next_inode = i + 1;
-                        let new = Node::new(i as u16, self.inodes[i].generation + 1);
+                        #[cfg(keruba_dynamic_disk)]
+                        let (_, new) = self.vacant_inode()?;
+                        #[cfg(not(keruba_dynamic_disk))]
+                        let new = {
+                            let i = self.inodes[next_inode..MAX_INODES]
+                                .iter()
+                                .position(|x| x.metadata.mode == 0 && x.generation < u32::MAX)
+                                .map(|offset| next_inode + offset)
+                                .ok_or(ENOSPC)?;
+                            next_inode = i + 1;
+                            Node::new(i as InodeIndex, self.inodes[i].generation + 1)
+                        };
                         self.import_inode::<DEMAND>(&mut import, id, new, current)?;
                         #[cfg(feature = "large-root")]
                         {
                             numbers[id as usize - 1] = new.index + 1;
                         }
+                        #[cfg(keruba_dynamic_disk)]
+                        {
+                            numbers[id as usize - 1] = DiskSlot::new(new.index + 1);
+                        }
                         reachable += 1;
                         if self.inode(new)?.kind() == S_IFDIR {
-                            directories[pending] = new.index;
+                            #[cfg(keruba_dynamic_disk)]
+                            {
+                                dynamic::reserve(&mut directories, 1)?;
+                                directories.push(new.index);
+                            }
+                            #[cfg(not(keruba_dynamic_disk))]
+                            {
+                                directories[pending] = new.index;
+                            }
                             pending += 1;
                         }
                         new
@@ -202,12 +273,18 @@ impl Vfs<'_> {
                     if tag != 0 && tag != dir::tag(kind)? {
                         return Err(EIO);
                     }
-                    let slot = self.entries[next_entry..MAX_DIRENTS]
-                        .iter()
-                        .position(Option::is_none)
-                        .map(|offset| next_entry + offset)
-                        .ok_or(ENOSPC)?;
-                    next_entry = slot + 1;
+                    #[cfg(keruba_dynamic_disk)]
+                    let slot = self.entries.reserve_slot()?;
+                    #[cfg(not(keruba_dynamic_disk))]
+                    let slot = {
+                        let slot = self.entries[next_entry..MAX_DIRENTS]
+                            .iter()
+                            .position(Option::is_none)
+                            .map(|offset| next_entry + offset)
+                            .ok_or(ENOSPC)?;
+                        next_entry = slot + 1;
+                        slot
+                    };
                     self.last_entry = self.last_entry.checked_add(1).ok_or(EOVERFLOW)?;
                     self.set_entry(
                         slot,
@@ -219,9 +296,13 @@ impl Vfs<'_> {
                         }),
                     );
                     if kind == S_IFDIR {
-                        links[index] += 1;
+                        links[link_index] += 1;
                     } else {
-                        links[usize::from(target.index)] += 1;
+                        #[cfg(keruba_dynamic_disk)]
+                        let target_link = id as usize - 1;
+                        #[cfg(not(keruba_dynamic_disk))]
+                        let target_link = usize::from(target.index);
+                        links[target_link] += 1;
                     }
                     Ok(())
                 })?;
@@ -232,9 +313,16 @@ impl Vfs<'_> {
             #[cfg(feature = "server-root")]
             self.check_imported_names(current, &mut names)?;
         }
-        for (i, x) in self.inodes[..MAX_INODES].iter().enumerate() {
-            if x.backing.is_some() && links[i] != x.metadata.nlink {
-                return Err(EIO);
+        for (index, inode) in self.ordinary_inodes() {
+            if inode.backing.is_some() {
+                #[cfg(keruba_dynamic_disk)]
+                let link_index = inode.metadata.ino as usize - 1;
+                #[cfg(not(keruba_dynamic_disk))]
+                let link_index = index;
+                let _ = index;
+                if links[link_index] != inode.metadata.nlink {
+                    return Err(EIO);
+                }
             }
         }
         // Each distinct nonreserved inode visited above had to be allocated.
@@ -324,23 +412,34 @@ impl Vfs<'_> {
                 capacity: len,
             }
         };
-        self.disk_attrs[i] = attrs;
-        self.set_inode(
-            i,
-            Inode {
-                generation: node.generation.get(),
-                parent,
-                metadata,
-                refs: 0,
-                linkable: false,
-                data,
-                memfd_seals: None,
-                backing: Some(Backing::persisted(sectors, capacity::Layout::EMPTY, false)),
-                tmpfs: None,
-                #[cfg(feature = "large-root")]
-                cgroup_field: None,
-            },
-        );
+        #[cfg(keruba_dynamic_disk)]
+        if kind == S_IFREG {
+            self.pages.prepare(i, data.len)?;
+        }
+        let inode = Inode {
+            generation: node.generation.get(),
+            parent,
+            metadata,
+            refs: 0,
+            linkable: false,
+            data,
+            memfd_seals: None,
+            backing: Some(Backing::persisted(sectors, capacity::Layout::EMPTY, false)),
+            tmpfs: None,
+            #[cfg(keruba_dynamic_disk)]
+            directory_slot: self.inodes.get(i).and_then(|inode| inode.directory_slot),
+            #[cfg(feature = "large-root")]
+            cgroup_field: None,
+        };
+        #[cfg(keruba_dynamic_disk)]
+        if self.inodes.get(i).is_none() {
+            self.publish_inode(i, inode);
+        } else {
+            self.set_inode(i, inode);
+        }
+        #[cfg(not(keruba_dynamic_disk))]
+        self.set_inode(i, inode);
+        *self.disk_attr_mut(i) = attrs;
         if kind == S_IFREG {
             self.pages.resize(i, data.len);
         }

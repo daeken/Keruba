@@ -30,26 +30,32 @@ fn main() {
     if x86 && std::env::var_os("CARGO_FEATURE_PVH_RAM").is_some() {
         println!("cargo:rustc-cfg=keruba_pvh_ram");
     }
-    // Larger RAM roots and disk roots share the BSS-backed namespace.
-    // Only a disk build may probe devices or allocate writeback buffers.
+    let disk = std::env::var_os("CARGO_FEATURE_DISK").is_some();
+    let large_initrd = std::env::var_os("CARGO_FEATURE_LARGE_INITRD").is_some();
+    let dynamic = std::env::var_os("CARGO_FEATURE_DYNAMIC_RAM").is_some();
+    let dynamic_disk = std::env::var_os("CARGO_FEATURE_DYNAMIC_DISK").is_some();
     println!("cargo:rustc-check-cfg=cfg(keruba_dynamic_ram)");
+    println!("cargo:rustc-check-cfg=cfg(keruba_dynamic_disk)");
     println!("cargo:rustc-check-cfg=cfg(keruba_runtime)");
-    if std::env::var_os("CARGO_FEATURE_DYNAMIC_RAM").is_some() {
+    if dynamic {
         assert!(
-            std::env::var_os("CARGO_FEATURE_DISK").is_none()
-                && std::env::var_os("CARGO_FEATURE_LARGE_INITRD").is_none()
-                && (!guest || xavier),
-            "dynamic-ram uses the Xavier RAM-root image or its hosted tests"
+            disk == dynamic_disk
+                && !large_initrd
+                && std::env::var_os("CARGO_FEATURE_LARGE_ROOT").is_none()
+                && (!guest || !x86),
+            "select dynamic-ram or dynamic-disk without the fixed-size profiles on Arm"
         );
         println!("cargo:rustc-cfg=keruba_dynamic_ram");
+        if dynamic_disk {
+            println!("cargo:rustc-cfg=keruba_dynamic_disk");
+        }
         if guest {
             println!("cargo:rustc-cfg=keruba_runtime");
         }
     }
+    // The fixed disk and larger initrd builds keep their BSS-backed namespace.
     println!("cargo:rustc-check-cfg=cfg(keruba_separate_tables)");
-    if std::env::var_os("CARGO_FEATURE_DISK").is_some()
-        || std::env::var_os("CARGO_FEATURE_LARGE_INITRD").is_some()
-    {
+    if !dynamic && (disk || large_initrd) {
         println!("cargo:rustc-cfg=keruba_separate_tables");
     }
     println!("cargo:rustc-check-cfg=cfg(keruba_shared)");

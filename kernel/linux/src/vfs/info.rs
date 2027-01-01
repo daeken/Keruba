@@ -501,6 +501,7 @@ impl Vfs<'_> {
         let i = PROC_INODE_BASE + slot;
         assert!(self.proc_names[slot].get().is_none());
         // A remount can publish the same live pid into a retired slot.
+        let generation = InodeGeneration::from(generation);
         #[cfg(feature = "disk")]
         let generation = generation.max(
             self.inodes[i]
@@ -508,7 +509,6 @@ impl Vfs<'_> {
                 .checked_add(1)
                 .expect("proc generation"),
         );
-        let generation = InodeGeneration::from(generation);
         assert!(generation > self.inodes[i].generation);
         let node = Node::new(i as InodeIndex, generation);
         let dir = mode & S_IFMT == S_IFDIR;

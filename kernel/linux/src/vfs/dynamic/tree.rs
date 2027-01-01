@@ -51,6 +51,42 @@ impl Tree {
         found
     }
 
+    /// Seek once and advance in order without restarting at the root.
+    pub(super) fn iter_from<'a, A: Arena>(
+        self,
+        arena: &'a A,
+        key: A::Key,
+        mut compare: impl FnMut(usize) -> Ordering,
+    ) -> impl Iterator<Item = usize> + 'a
+    where
+        A::Key: 'a,
+    {
+        // Every two levels in the minimum AVL tree at least double the
+        // node count. A usize gives a conservative bound on its height.
+        let mut path = [0; 2 * usize::BITS as usize];
+        let mut depth = 0;
+        let mut next = self.0;
+        while let Some(index) = slot(next) {
+            let right = compare(index).is_lt();
+            if !right {
+                path[depth] = index;
+                depth += 1;
+            }
+            next = arena.links(index, key).children[usize::from(right)];
+        }
+        core::iter::from_fn(move || {
+            depth = depth.checked_sub(1)?;
+            let current = path[depth];
+            let mut next = arena.links(current, key).children[1];
+            while let Some(index) = slot(next) {
+                path[depth] = index;
+                depth += 1;
+                next = arena.links(index, key).children[0];
+            }
+            Some(current)
+        })
+    }
+
     pub(super) fn last<A: Arena>(self, arena: &A, key: A::Key) -> Option<usize> {
         let mut next = self.0;
         let mut found = None;

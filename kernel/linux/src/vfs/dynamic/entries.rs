@@ -39,6 +39,11 @@ impl Entries {
         self.slots.allocated_slots()
     }
 
+    #[cfg(keruba_dynamic_disk)]
+    pub(in crate::vfs) fn index_bound(&self) -> usize {
+        self.slots.index_bound()
+    }
+
     pub(in crate::vfs) fn get(&self, index: usize) -> Option<&DirectoryEntry> {
         match &self.slots.get(index)?.value {
             Value::Live(entry) => Some(entry),
@@ -72,19 +77,14 @@ impl Entries {
     pub(in crate::vfs) fn iteration_from(
         &self,
         parent: Node,
-        mut from: usize,
+        from: usize,
     ) -> impl Iterator<Item = usize> + '_ {
-        core::iter::from_fn(move || {
-            let key = (node_key(parent), from);
-            let index = self
-                .cookies
-                .lower_bound(self, Key::Cookie, |index| self.cookie_key(index).cmp(&key))?;
-            if self.live(index).parent != parent {
-                return None;
-            }
-            from = index + 1;
-            Some(index)
-        })
+        let key = (node_key(parent), from);
+        self.cookies
+            .iter_from(self, Key::Cookie, move |index| {
+                self.cookie_key(index).cmp(&key)
+            })
+            .take_while(move |&index| self.live(index).parent == parent)
     }
 
     pub(in crate::vfs) fn set(&mut self, index: usize, entry: DirectoryEntry) {

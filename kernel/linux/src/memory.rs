@@ -19,7 +19,7 @@ mod frame_ids;
 mod runtime_frames;
 #[cfg(test)]
 use runtime_frames::tests::with_test_pool as with_pool;
-#[cfg(all(any(test, keruba_runtime), keruba_xavier))]
+#[cfg(any(all(test, keruba_xavier), keruba_runtime))]
 #[path = "xavier/pool_leaf.rs"]
 mod pool_leaf;
 #[cfg(any(test, keruba_runtime))]

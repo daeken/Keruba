@@ -1,18 +1,28 @@
 //! Whole-machine RAM discovery. The fixed boot profile has its own admission
 //! policy. This map can be built on the bootstrap stack before an allocator.
-use super::{Board, board, inspect_boot, layout, word};
+#[cfg(keruba_xavier)]
+use super::{
+    Board, board, inspect_boot,
+    layout::{IMAGE, RAM},
+    word,
+};
+use crate::layout::PAGE;
 use core::ops::Range;
-use layout::{IMAGE, PAGE, RAM};
 
+#[cfg(keruba_xavier)]
 #[path = "ram_nodes.rs"]
 mod nodes;
 #[path = "ram_ranges.rs"]
 mod ranges;
 
+#[cfg(keruba_xavier)]
 use nodes::{Banks, Reservations};
-use ranges::{Ranges, intersects};
+use ranges::Ranges;
+#[cfg(keruba_xavier)]
+use ranges::intersects;
 
 const PA_END: usize = 1 << 40;
+#[cfg(keruba_xavier)]
 const LOW_SHARED: Range<usize> = 0x83e0_0000..0x8400_0000;
 
 /// Whole physical RAM pages, less all firmware and kernel reservations.
@@ -25,6 +35,56 @@ pub struct MemoryMap {
 }
 
 impl MemoryMap {
+    #[cfg(keruba_dynamic_ram)]
+    pub(crate) fn for_virt(
+        boot: &crate::fdt::Boot<'_>,
+        image_end: usize,
+        dtb: usize,
+        dtb_len: usize,
+    ) -> Result<Self, crate::fdt::Error> {
+        use crate::{fdt::Error, layout as virt};
+        use ranges::covers;
+
+        if boot.ram_start != virt::RAM.start || !dtb.is_multiple_of(8) || dtb_len > virt::MAX_DTB {
+            return Err(Error::Unsupported);
+        }
+        if image_end <= virt::IMAGE.start {
+            return Err(Error::Structure);
+        }
+        let bank = extent(boot.ram_start, boot.ram_size).ok_or(Error::Unsupported)?;
+        if image_end > bank.end {
+            return Err(Error::Unsupported);
+        }
+        let image = occupied_pages(bank.start..image_end);
+        let dtb = occupied_pages(extent(dtb, dtb_len).ok_or(Error::Unsupported)?);
+        let archive = if (boot.initrd_start, boot.initrd_end) == (0, 0) {
+            None
+        } else {
+            let len = boot
+                .initrd_end
+                .checked_sub(boot.initrd_start)
+                .ok_or(Error::Structure)?;
+            Some(occupied_pages(
+                extent(boot.initrd_start, len).ok_or(Error::Unsupported)?,
+            ))
+        };
+        let mut free = Ranges::default();
+        free.add_bank(bank).ok_or(Error::Unsupported)?;
+        free.keep_whole_pages();
+        let bank = free.as_slice().first().ok_or(Error::Missing)?.clone();
+        let total_bytes = free.bytes();
+        for used in [image, dtb].into_iter().chain(archive) {
+            if !covers(&bank, &used) {
+                return Err(Error::Unsupported);
+            }
+            if !free.contains(&used) {
+                return Err(Error::Conflict);
+            }
+            free.subtract(&used).ok_or(Error::Unsupported)?;
+        }
+        Ok(Self { free, total_bytes })
+    }
+
     /// Ascending, disjoint, nonempty, page-aligned physical ranges.
     pub fn ranges(&self) -> &[Range<usize>] {
         self.free.as_slice()
@@ -61,12 +121,14 @@ impl MemoryMap {
 /// Discover RAM for the shared Xavier Image, including the QEMU rehearsal.
 /// `image_end` is the end of the linked image, including its BSS and stacks.
 /// `dtb_addr` is the physical address corresponding to the provided FDT.
+#[cfg(keruba_xavier)]
 pub fn memory_map(tree: &[u8], image_end: usize, dtb_addr: usize) -> Option<MemoryMap> {
     Some(parse_memory(tree, image_end, dtb_addr)?.3)
 }
 
 /// Validate the device, loader and CPU descriptions with the actual bank
 /// map. No legacy requirement for a single contiguous 512 MiB boot bank.
+#[cfg(keruba_xavier)]
 pub fn parse_memory(
     tree: &[u8],
     image_end: usize,
@@ -74,7 +136,7 @@ pub fn parse_memory(
 ) -> Option<(Board, crate::fdt::Boot<'_>, usize, MemoryMap)> {
     let tree = tree.get(..board::length(tree)?)?;
     let (board, boot, cpus) = inspect_boot(tree, false)?;
-    layout::dtb_range(dtb_addr, tree.len()).ok()?;
+    super::layout::dtb_range(dtb_addr, tree.len()).ok()?;
     if image_end <= IMAGE.start || image_end > LOW_SHARED.start || !dtb_addr.is_multiple_of(8) {
         return None;
     }
@@ -134,19 +196,23 @@ fn occupied_pages(range: Range<usize>) -> Range<usize> {
     range.start / PAGE * PAGE..range.end.next_multiple_of(PAGE)
 }
 
+#[cfg(keruba_xavier)]
 fn number(bytes: &[u8]) -> Option<usize> {
     usize::try_from(u64::from_be_bytes(bytes.try_into().ok()?)).ok()
 }
 
+#[cfg(keruba_xavier)]
 fn pair(bytes: &[u8; 16]) -> Option<(usize, usize)> {
     Some((number(&bytes[..8])?, number(&bytes[8..])?))
 }
 
+#[cfg(keruba_xavier)]
 fn tuple_list(bytes: &[u8]) -> Option<&[[u8; 16]]> {
     let (entries, tail) = bytes.as_chunks();
     (!entries.is_empty() && tail.is_empty()).then_some(entries)
 }
 
+#[cfg(keruba_xavier)]
 fn reserve_header(tree: &[u8], free: &mut Ranges) -> Option<()> {
     let start = word(tree, 16)?;
     if start < 40 || !start.is_multiple_of(8) || word(tree, 24)? != 16 {
