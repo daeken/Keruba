@@ -1,0 +1,10 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba initrd 0x5ff31000..0x5ffd7a00, 16384 frames
+Keruba CPL3 /init entry=0xc06c189 sp=0x3feffea0
+SHARED v1 BEGIN
+SHARED v1 CASE cpus 1
+SHARED v1 CASE requeue 1
+SHARED v1 CASE pshared 16
+SHARED v1 CASE join 16
+SHARED v1 END
+Keruba power down

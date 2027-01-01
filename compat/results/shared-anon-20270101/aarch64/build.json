@@ -1,0 +1,17 @@
+{
+  "arch": "aarch64",
+  "profile": "initramfs",
+  "archive_sha256": "ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964",
+  "headers_sha256": "05893b5ee0b24b77997a8e57e653d3215b3c466d2fda77dc4f7240dd0b102015",
+  "loader_sha256": "4723e4caefd84b40d4164d62762360d3e7ab0b968eae16ea4aa6781e6d59141e",
+  "init_sha256": "8837d7b401019bc00e494bd8799becc1d0585b96ae9a7c32b3a5a55ad63cd192",
+  "payload_sha256": "92cb9af9803f18e8506b87f721045a0ddcd39fff27be82fb05824ae8de06ef1c",
+  "clang": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "sources": {
+    "shared-anon/check.py": "9b6186f0f94aacb95a01b56ee0f1d927266dec976e4dcef59ddf0741c2d26e20",
+    "shared-anon/probe.c": "d683257326f509731224ff15fa9b065586a204175cae0bcec512462126b0f46a",
+    "alpine/threads/build.py": "59a0714cbb480e3d131856503296b4e65dda8578d2c8537940a702c86a8d6234",
+    "alpine/probe/start.S": "1b75fc640c27b3ff3a027ee967cb920a1fe85c096420f0f3882f8775c4fd4cd7",
+    "run-busybox-reference.py": "93e85d4b1c97b7cb9570a7cfd4ee57aa8b122e6d17bbc58154a6a10d3b7560d2"
+  }
+}

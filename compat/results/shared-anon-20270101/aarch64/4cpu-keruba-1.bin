@@ -1,0 +1,17 @@
+Keruba arm64 / FDT 0x48200000
+Keruba initrd 0x48000000..0x480b3a00, 16384 frames
+Keruba EL0 /init entry=0xc069ddc sp=0x3feffea0
+Keruba SMP online=4
+SHARED v1 BEGIN
+SHARED v1 CASE cpus 4
+SHARED v1 CASE requeue 1
+SHARED v1 CASE pshared 16
+SHARED v1 CASE join 16
+SHARED v1 END
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=200 timer=2
+Keruba SMP cpu=1 runs=254 timer=1
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=136 overlap_ns=0
+Keruba power down

@@ -1,0 +1,7 @@
+SHARED v1 BEGIN
+SHARED v1 CASE cpus 1
+SHARED v1 CASE requeue 1
+SHARED v1 CASE pshared 16
+SHARED v1 CASE join 16
+SHARED v1 END
+[    0.552671] reboot: Power down

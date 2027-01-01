@@ -88,6 +88,16 @@ captures requires the local run directories. The earlier interrupted
 [Arm comparison](../../docs/progress.md#rerunning-the-review-checks) stays
 separate from the passing run.
 
+## Threads and shared pages without a disk
+
+The [CPU-counted initramfs comparison](shared-anon-20270101/manifest.json)
+at `d6b2b82` keeps all 16 serial streams. Each Linux and Keruba pair
+ran twice on Arm and x86-64 with one and four CPUs. A musl executable
+moved a sleeping child to a second futex, alternated parent and child
+using a process-shared mutex and condition variable, and joined 16
+new threads. Run `python3 -B compat/shared-anon/record.py review` to
+[replay the archive](../shared-anon/README.md#replay-the-archive).
+
 ## Combined thread comparisons
 
 The [x86-64 affinity run](thread-gate-5e3a5b3/x86_64.json) at

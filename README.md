@@ -76,6 +76,10 @@ Forked processes can now [share anonymous memory](compat/known-differences/READM
 on the small kernel too. The small builds have a separate 2 MiB pool.
 The kernel keeps processes with shared writable pages from running at
 the same time. Shared files still need a large-root build.
+A [musl program booted straight from the initramfs](compat/shared-anon/README.md)
+used a shared mutex and condition variable to pass a counter between
+parent and child 16 times. It then created and joined 16 threads.
+All 16 boots passed on Linux and Keruba across the two architectures.
 
 [Nine more glibc cases](compat/thread-exit/README.md)
 also passed on Linux and Keruba on both architectures at one and four CPUs.

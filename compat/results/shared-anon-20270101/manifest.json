@@ -1,0 +1,496 @@
+{
+  "redaction": "Arm Linux build banner user@host only",
+  "revision": "d6b2b82d9c8506de1df241c78c5eed928808f52a",
+  "runner_sha256": "70baa9102f37b0535a6dbec778dfe5c34c3ba795dba3f9b755b5d98b66070b3f",
+  "runs": [
+    {
+      "arch": "aarch64",
+      "boots": [
+        {
+          "boot": "linux-1",
+          "cases": {
+            "cpus": 1,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "65e14ff6219cbcf1b24e9bdaa710a88c6342b97de1fb048aa6d736bc885fd327",
+          "qemu_status": 0,
+          "serial_sha256": "c848a980127061597fddd6ec584d0a251a34c8368b9cd2be187096a90eedd1ee",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "boot": "linux-2",
+          "cases": {
+            "cpus": 1,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "776ab444fbc25b32005caf238bd32eec30d22bae2344ff69fe154feb6927aeab",
+          "qemu_status": 0,
+          "serial_sha256": "92e2ce53d32bca3dc10d4fb7165d87b99b770fb3c0ab98097c956d066ba0335e",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "boot": "keruba-1",
+          "cases": {
+            "cpus": 1,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "c7893dba72a1742ad827c7a694fb06a64ecca0db8e5abdce9d2135ad616f8d38",
+          "qemu_status": 0,
+          "serial_sha256": "c7893dba72a1742ad827c7a694fb06a64ecca0db8e5abdce9d2135ad616f8d38",
+          "shutdown": {
+            "parked": 0
+          },
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "boot": "keruba-2",
+          "cases": {
+            "cpus": 1,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "c7893dba72a1742ad827c7a694fb06a64ecca0db8e5abdce9d2135ad616f8d38",
+          "qemu_status": 0,
+          "serial_sha256": "c7893dba72a1742ad827c7a694fb06a64ecca0db8e5abdce9d2135ad616f8d38",
+          "shutdown": {
+            "parked": 0
+          },
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "command": [
+        "$QEMU",
+        "-machine",
+        "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=0",
+        "-global",
+        "fw_cfg_mem.dma_enabled=off",
+        "-no-user-config",
+        "-cpu",
+        "cortex-a72",
+        "-accel",
+        "tcg,thread=single",
+        "-smp",
+        "1",
+        "-m",
+        "512M",
+        "-nodefaults",
+        "-nic",
+        "none",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$KERNEL",
+        "-initrd",
+        "$INITRAMFS",
+        "-append",
+        "console=ttyAMA0,115200n8 rdinit=/init panic=1"
+      ],
+      "cpus": 1,
+      "inputs": {
+        "keruba": "29b35c998dc852ffe16e83248b7052e0b524efa56fecb3eadfc8e7144ab98f21",
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "payload": "92cb9af9803f18e8506b87f721045a0ddcd39fff27be82fb05824ae8de06ef1c"
+      },
+      "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+    },
+    {
+      "arch": "aarch64",
+      "boots": [
+        {
+          "boot": "linux-1",
+          "cases": {
+            "cpus": 4,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "4dffebef153bdb2e107b855edee256ef3b202d3adb4a63e99c9392359d9e2394",
+          "qemu_status": 0,
+          "serial_sha256": "85c367249ba52edd56772397a4c1365cf0c185504704e7741633a677235aede8",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "boot": "linux-2",
+          "cases": {
+            "cpus": 4,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "4a57bb814092e83c74a655d2e24697159ea8869cf29c4d2180643b921663d1e5",
+          "qemu_status": 0,
+          "serial_sha256": "303292c00c88579dbe6a1fb7323c0374f2f40dadf92001312b93b95a486ff1ba",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "boot": "keruba-1",
+          "cases": {
+            "cpus": 4,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "2291dbeb5b504fd3d8ec9c31383b570cc834cea5d4ba9eb49f70ed8dea4e54b7",
+          "qemu_status": 0,
+          "serial_sha256": "2291dbeb5b504fd3d8ec9c31383b570cc834cea5d4ba9eb49f70ed8dea4e54b7",
+          "shutdown": {
+            "migrations": 136,
+            "outstanding_at_stop": 0,
+            "overlap_ns": 0,
+            "parked": 3,
+            "per_cpu": [
+              {
+                "runs": 200,
+                "timer": 2
+              },
+              {
+                "runs": 254,
+                "timer": 1
+              },
+              {
+                "runs": 0,
+                "timer": 0
+              },
+              {
+                "runs": 0,
+                "timer": 0
+              }
+            ]
+          },
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "boot": "keruba-2",
+          "cases": {
+            "cpus": 4,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "7ece909f180bfd21f8b86300b8187c35632df7f58147f5dea4b321029428167a",
+          "qemu_status": 0,
+          "serial_sha256": "7ece909f180bfd21f8b86300b8187c35632df7f58147f5dea4b321029428167a",
+          "shutdown": {
+            "migrations": 136,
+            "outstanding_at_stop": 0,
+            "overlap_ns": 0,
+            "parked": 3,
+            "per_cpu": [
+              {
+                "runs": 199,
+                "timer": 2
+              },
+              {
+                "runs": 254,
+                "timer": 0
+              },
+              {
+                "runs": 0,
+                "timer": 0
+              },
+              {
+                "runs": 0,
+                "timer": 0
+              }
+            ]
+          },
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "command": [
+        "$QEMU",
+        "-machine",
+        "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=0",
+        "-global",
+        "fw_cfg_mem.dma_enabled=off",
+        "-no-user-config",
+        "-cpu",
+        "cortex-a72",
+        "-accel",
+        "tcg,thread=multi",
+        "-smp",
+        "4",
+        "-m",
+        "512M",
+        "-nodefaults",
+        "-nic",
+        "none",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$KERNEL",
+        "-initrd",
+        "$INITRAMFS",
+        "-append",
+        "console=ttyAMA0,115200n8 rdinit=/init panic=1"
+      ],
+      "cpus": 4,
+      "inputs": {
+        "keruba": "29b35c998dc852ffe16e83248b7052e0b524efa56fecb3eadfc8e7144ab98f21",
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "payload": "92cb9af9803f18e8506b87f721045a0ddcd39fff27be82fb05824ae8de06ef1c"
+      },
+      "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+    },
+    {
+      "arch": "x86_64",
+      "boots": [
+        {
+          "boot": "linux-1",
+          "cases": {
+            "cpus": 1,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "ddb838c1f3de0467b605ee0b151245cfeccc5c8fc005377098e3def07fd906db",
+          "qemu_status": 0,
+          "serial_sha256": "ddb838c1f3de0467b605ee0b151245cfeccc5c8fc005377098e3def07fd906db",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "boot": "linux-2",
+          "cases": {
+            "cpus": 1,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "951a0a6f0ac5a29876f31db91859a637001aa60807aa46b7c45c93ae41c44f6a",
+          "qemu_status": 0,
+          "serial_sha256": "951a0a6f0ac5a29876f31db91859a637001aa60807aa46b7c45c93ae41c44f6a",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "boot": "keruba-1",
+          "cases": {
+            "cpus": 1,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "c51b5fdda31a8db8302dc827241ae538f0eda84ada974ac4e5bfafc8d3483006",
+          "qemu_status": 0,
+          "serial_sha256": "c51b5fdda31a8db8302dc827241ae538f0eda84ada974ac4e5bfafc8d3483006",
+          "shutdown": {
+            "parked": 0
+          },
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "boot": "keruba-2",
+          "cases": {
+            "cpus": 1,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "c51b5fdda31a8db8302dc827241ae538f0eda84ada974ac4e5bfafc8d3483006",
+          "qemu_status": 0,
+          "serial_sha256": "c51b5fdda31a8db8302dc827241ae538f0eda84ada974ac4e5bfafc8d3483006",
+          "shutdown": {
+            "parked": 0
+          },
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "command": [
+        "$QEMU",
+        "-machine",
+        "pc-q35-9.2",
+        "-accel",
+        "kvm",
+        "-cpu",
+        "host,-x2apic",
+        "-smp",
+        "1",
+        "-m",
+        "512M",
+        "-no-user-config",
+        "-nodefaults",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$KERNEL",
+        "-nic",
+        "none",
+        "-initrd",
+        "$INITRAMFS",
+        "-append",
+        "console=ttyS0,115200 rdinit=/init quiet panic=-1"
+      ],
+      "cpus": 1,
+      "inputs": {
+        "keruba": "79185f7db41981c09f33ed88849bcfe2b2a9a647fa83d4336bafd6f2114fc62f",
+        "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+        "payload": "75024e7c7024e6527626482a5a369184ae7ff5edaa662fafe893c5a3fc7d44cc"
+      },
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59"
+    },
+    {
+      "arch": "x86_64",
+      "boots": [
+        {
+          "boot": "linux-1",
+          "cases": {
+            "cpus": 4,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "8b98e9d899faebb0d0748d481cb5b96a7548cc985e4bd6cbc923b2c8596cac9e",
+          "qemu_status": 0,
+          "serial_sha256": "8b98e9d899faebb0d0748d481cb5b96a7548cc985e4bd6cbc923b2c8596cac9e",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "boot": "linux-2",
+          "cases": {
+            "cpus": 4,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "3f13b642fe467dae7efac9035253463b1c1012b2b25c9c67acd9e5499f80a13a",
+          "qemu_status": 0,
+          "serial_sha256": "3f13b642fe467dae7efac9035253463b1c1012b2b25c9c67acd9e5499f80a13a",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "boot": "keruba-1",
+          "cases": {
+            "cpus": 4,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "ab04416436f9762b459864f5028b65abb6133b4e7df6d34baaa507091ccdfe80",
+          "qemu_status": 0,
+          "serial_sha256": "ab04416436f9762b459864f5028b65abb6133b4e7df6d34baaa507091ccdfe80",
+          "shutdown": {
+            "migrations": 136,
+            "outstanding_at_stop": 0,
+            "overlap_ns": 0,
+            "parked": 3,
+            "per_cpu": [
+              {
+                "runs": 199,
+                "timer": 1
+              },
+              {
+                "runs": 254,
+                "timer": 0
+              },
+              {
+                "runs": 0,
+                "timer": 0
+              },
+              {
+                "runs": 0,
+                "timer": 0
+              }
+            ]
+          },
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "boot": "keruba-2",
+          "cases": {
+            "cpus": 4,
+            "join": 16,
+            "pshared": 16,
+            "requeue": 1
+          },
+          "original_sha256": "ab04416436f9762b459864f5028b65abb6133b4e7df6d34baaa507091ccdfe80",
+          "qemu_status": 0,
+          "serial_sha256": "ab04416436f9762b459864f5028b65abb6133b4e7df6d34baaa507091ccdfe80",
+          "shutdown": {
+            "migrations": 136,
+            "outstanding_at_stop": 0,
+            "overlap_ns": 0,
+            "parked": 3,
+            "per_cpu": [
+              {
+                "runs": 199,
+                "timer": 1
+              },
+              {
+                "runs": 254,
+                "timer": 0
+              },
+              {
+                "runs": 0,
+                "timer": 0
+              },
+              {
+                "runs": 0,
+                "timer": 0
+              }
+            ]
+          },
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "command": [
+        "$QEMU",
+        "-machine",
+        "pc-q35-9.2",
+        "-accel",
+        "kvm",
+        "-cpu",
+        "host,-x2apic",
+        "-smp",
+        "4",
+        "-m",
+        "512M",
+        "-no-user-config",
+        "-nodefaults",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$KERNEL",
+        "-nic",
+        "none",
+        "-initrd",
+        "$INITRAMFS",
+        "-append",
+        "console=ttyS0,115200 rdinit=/init quiet panic=-1"
+      ],
+      "cpus": 4,
+      "inputs": {
+        "keruba": "79185f7db41981c09f33ed88849bcfe2b2a9a647fa83d4336bafd6f2114fc62f",
+        "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+        "payload": "75024e7c7024e6527626482a5a369184ae7ff5edaa662fafe893c5a3fc7d44cc"
+      },
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59"
+    }
+  ],
+  "schema": "keruba-shared-anon-archive/1"
+}

@@ -75,7 +75,7 @@ def check_pie(data, arch, loader):
         raise ValueError('pthread PIE requires the pinned musl interpreter and one TLS segment')
 
 
-def compile_probe(out, arch, loader_path, loader_data, headers, clang):
+def compile_probe(out, arch, loader_path, loader_data, headers, clang, *, program=HERE / 'pthread.c'):
     compiler = SMOKE['executable'](clang)
     linker = shutil.which('ld.lld')
     link = [linker] if linker else [SMOKE['linker_for'](SMOKE['executable']('rustc')), '-flavor', 'gnu']
@@ -93,7 +93,7 @@ def compile_probe(out, arch, loader_path, loader_data, headers, clang):
     start, source, executable = (out / name for name in ('start.o', 'pthread.o', 'musl-thread'))
     subprocess.run([compiler, *common, '-c', str(HERE.parent / 'probe/start.S'), '-o', str(start)], check=True)
     subprocess.run([compiler, *common, '-std=c17', '-nostdinc', '-isystem', str(include),
-                    '-c', str(HERE / 'pthread.c'), '-o', str(source)], check=True)
+                    '-c', str(program), '-o', str(source)], check=True)
     subprocess.run([*link, '--build-id=none', '-z', 'noexecstack', '-z', 'max-page-size=4096',
                     '-pie', '--dynamic-linker', loader_path, str(start), str(source), str(loader),
                     '-o', str(executable)], check=True)

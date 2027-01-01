@@ -91,6 +91,21 @@ can now check a build-host digest before launching QEMU. Supplying the
 older Arm build with the new digest rejected the run before it created
 a capture directory.
 
+## Host filesystem tools during the Arm comparisons
+
+While reviewing the four-CPU Arm Python workload at `5e3a5b3`, Docker
+reported an I/O error opening the pinned Debian image. The guest had
+shut down. The checker stopped with exit 125 before starting e2fsck.
+The run log has SHA-256
+`8abee8f656b10267ac49ccde45c454b1141d31e5f028a08deb47c2cee010b76c`.
+A separate check with [native e2fsck](../compat/ubuntu/cloud.md#try-the-console)
+1.47.4 passed all five stages on the four saved Python disks. The disk
+hashes stayed unchanged. The interrupted comparison remains incomplete.
+
+The same Docker outage blocked six SSH checks in a separate Arm run
+at `d6b2b82`. The helper container could not start. A restart of the
+idle Docker engine restored access to both pinned images.
+
 ## Scheduled maintenance during the service workload
 
 A [four-CPU Arm guest](../compat/results/thread-maintenance-20270101.json)
@@ -146,6 +161,17 @@ the retired process expose the correct file limit until reaping.
 All six cases passed on Linux and Keruba on each ABI at one and four
 CPUs. The hosted tests also cover a failed exec with oversized arguments
 and immediate reuse of a retired descriptor slot.
+
+## Sharing an anonymous page through fork
+
+The [small-root musl test](../compat/shared-anon/README.md) runs as
+PID 1 on the default kernel. An initial 16-boot series passed on both
+architectures. In a second series the app also counted its allowed CPUs.
+All 16 [saved boots](../compat/results/shared-anon-20270101/manifest.json)
+passed, including requeue and a process-shared condition wait. The
+[hosted tests](../kernel/linux/src/process/tests/anonymous.rs) separately
+cover removing a waiter at exit, refilling the whole bank and using a
+recycled task slot with a fresh backing identity.
 
 ## Returning a thread from a worker CPU
 
