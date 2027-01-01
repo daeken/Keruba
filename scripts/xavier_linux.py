@@ -48,7 +48,7 @@ def header(image):
     check(words[4:] == (2, 0, 0, 0, 0x644d5241, 0), 'arm64 Image flags or magic')
 
 
-def check_platform(raw, cpus, *, physical):
+def check_platform(raw, cpus, *, physical, dynamic=False):
     """Check the board, CPU identities and timer before comparing the workload."""
     check(cpus in (2, 4), 'expected 2 or 4 CPUs')
     if physical:
@@ -63,12 +63,14 @@ def check_platform(raw, cpus, *, physical):
     check(len(lines) > 12 + cpus and lines[0] == lines[-1] == b'', 'truncated serial output')
     check(lines[1] == name and re.fullmatch(rb'Keruba EL2 -> EL1  MIDR ' + part, lines[2]),
           'wrong CPU or counter')
-    check(lines[3:6] == [b'Keruba MMU on / 512 MiB / boot CPU',
+    mmu = b'Keruba MMU on / 40-bit PA / boot CPU' if dynamic else b'Keruba MMU on / 512 MiB / boot CPU'
+    check(lines[3:6] == [mmu,
                          b'Keruba GICv2 / physical timer PPI 30 acknowledged',
                          b'Keruba arm64 / FDT 0x91000000'], 'early device or memory checks')
     expected = [f'Keruba CPU {i} affinity={affinities[i]:#x} timer=30'.encode()
                 for i in range(cpus)]
-    check(lines[9:9 + cpus] == expected, 'CPU affinity or timer acknowledgement')
+    first = 10 if dynamic else 9
+    check(lines[first:first + cpus] == expected, 'CPU affinity or timer acknowledgement')
     return lines
 
 
@@ -138,9 +140,10 @@ def load(path, addr):
     return ['-device', f'loader,file={str(path).replace(",", ",,")},addr={addr:#x},force-raw=on']
 
 
-def rehearsal(qemu, folder, cpus, archive, stem, args):
+def rehearsal(qemu, folder, cpus, archive, stem, args, *, memory_mib=2048):
     """Prepare the device tree and return the EL2 rehearsal command."""
-    base = [qemu, '-accel', 'tcg', '-cpu', 'cortex-a72', '-m', '2048M', '-smp', str(cpus),
+    check(2048 <= memory_mib <= 32768, 'QEMU Xavier RAM size')
+    base = [qemu, '-accel', 'tcg', '-cpu', 'cortex-a72', '-m', f'{memory_mib}M', '-smp', str(cpus),
             '-nodefaults', '-display', 'none', '-monitor', 'none', '-nic', 'none',
             '-no-reboot', '-serial', 'stdio']
     tree = folder / (stem + '.dtb')

@@ -1,0 +1,301 @@
+use core::cell::Cell;
+
+std::thread_local! {
+    static RESERVATIONS_UNTIL_FAILURE: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+pub(super) fn fail_reservation() -> bool {
+    RESERVATIONS_UNTIL_FAILURE.with(|remaining| match remaining.get() {
+        Some(0) => {
+            remaining.set(None);
+            true
+        }
+        Some(n) => {
+            remaining.set(Some(n - 1));
+            false
+        }
+        None => false,
+    })
+}
+
+use super::*;
+use crate::layout::PAGE;
+
+fn fail_after(successes: usize) {
+    RESERVATIONS_UNTIL_FAILURE.with(|remaining| remaining.set(Some(successes)));
+}
+
+fn import(fs: &mut Vfs<'_>, path: &[u8], data: &[u8]) -> Result<()> {
+    fs.insert_newc(NewcEntry {
+        path,
+        data,
+        mode: S_IFREG | 0o644,
+        uid: 0,
+        gid: 0,
+        major: 0,
+        minor: 0,
+    })
+}
+
+#[test]
+fn namespace_grows_past_sixty_five_thousand_and_reuses_nodes_and_cookies() {
+    const COUNT: usize = 150_000;
+    let mut ram = std::vec![0; COUNT + PAGE];
+    let mut fs = Vfs::new(&mut ram);
+    let mut inode_numbers = std::collections::BTreeSet::new();
+    // Reverse lexical order stresses the name index while increasing slots
+    // independently, with real file contents in the arena.
+    for i in (0..COUNT).rev() {
+        let name = std::format!("file{i:06}");
+        import(&mut fs, name.as_bytes(), b"x").unwrap();
+        let file = fs.lookup(ROOT, name.as_bytes(), true).unwrap();
+        assert!(inode_numbers.insert(fs.stat(file).unwrap().ino));
+        assert_eq!(fs.regular(file), Ok(&b"x"[..]));
+    }
+    assert_eq!(fs.stat(ROOT).unwrap().size, ((COUNT + 2) * 20) as u64);
+
+    let proc = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
+    fs.mount_proc(proc).unwrap();
+    fs.publish_task(0, 12);
+    fs.publish_thread(1, 13, 0);
+    fs.set_caller(1);
+    let member = fs.lookup(proc, b"thread-self", true).unwrap();
+    assert_eq!(fs.lookup(proc, b"12/task/13", true), Ok(member));
+    let direct = fs.lookup(proc, b"13", true).unwrap();
+    let mut cookie = 2;
+    while let Some(entry) = fs.next_dirent(proc, cookie).unwrap() {
+        assert_ne!(entry.node, direct);
+        cookie = entry.next;
+    }
+    fs.unpublish_task(1);
+    assert_eq!(fs.stat(member), Err(ENOENT));
+    fs.publish_thread(1, 14, 0);
+    assert_ne!(fs.lookup(proc, b"12/task/14", true), Ok(member));
+
+    let retained = fs
+        .open(ROOT, b"file000000", OpenOptions::default())
+        .unwrap();
+    assert!(retained.index > u16::MAX as usize);
+    let held_stat = fs.stat(retained).unwrap();
+    fs.link(retained, ROOT, b"alias").unwrap();
+    assert_eq!(fs.stat(retained).unwrap().nlink, 2);
+    fs.unlink(ROOT, b"file000000", false).unwrap();
+    fs.unlink(ROOT, b"alias", false).unwrap();
+    assert_eq!(fs.stat(retained).unwrap().nlink, 0);
+    assert_eq!(fs.regular(retained), Ok(&b"x"[..]));
+    fs.release(retained).unwrap();
+    assert_eq!(fs.stat(retained), Err(ENOENT));
+    import(&mut fs, b"recycled", b"z").unwrap();
+    let recycled = fs.lookup(ROOT, b"recycled", true).unwrap();
+    assert_eq!(recycled.index, retained.index);
+    assert_ne!(recycled.generation, retained.generation);
+    assert!(fs.stat(recycled).unwrap().ino > held_stat.ino);
+    assert_eq!(fs.regular(recycled), Ok(&b"z"[..]));
+
+    let mut cookie = 2;
+    let mut listed = 0;
+    while let Some(entry) = fs.next_dirent(ROOT, cookie).unwrap() {
+        assert!(entry.next > cookie);
+        assert_eq!(fs.lookup(ROOT, entry.name, false), Ok(entry.node));
+        listed += 1;
+        cookie = entry.next;
+    }
+    assert_eq!(listed, COUNT + 1);
+    assert!(cookie > u16::MAX.into());
+    fs.unpublish_task(1);
+    fs.unpublish_task(0);
+    fs.assert_drained();
+}
+
+#[test]
+fn reservations_fail_before_publishing_names_and_file_growth() {
+    let data = std::vec![0x55; 65 * PAGE];
+    for successful_reservations in 0..4 {
+        let mut ram = std::vec![0; data.len() + PAGE];
+        let mut fs = Vfs::new(&mut ram);
+        let empty = fs.statfs(ROOT).unwrap();
+        fail_after(successful_reservations);
+        assert_eq!(import(&mut fs, b"file", &data), Err(ENOSPC));
+        assert_eq!(fs.lookup(ROOT, b"file", true), Err(ENOENT));
+        assert_eq!(fs.statfs(ROOT), Ok(empty));
+        assert_eq!(fs.last_entry, 0);
+        assert_eq!(fs.last_inode_number, 1);
+        import(&mut fs, b"file", &data).unwrap();
+        let file = fs.lookup(ROOT, b"file", true).unwrap();
+        assert_eq!(fs.regular(file), Ok(data.as_slice()));
+        fs.unlink(ROOT, b"file", false).unwrap();
+        assert_eq!(fs.statfs(ROOT), Ok(empty));
+    }
+
+    let mut ram = std::vec![0; data.len() + PAGE];
+    let mut fs = Vfs::new(&mut ram);
+    let anon = fs
+        .tmpfile(
+            ROOT,
+            OpenOptions {
+                write: true,
+                directory: true,
+                ..OpenOptions::default()
+            },
+        )
+        .unwrap();
+    fail_after(0);
+    assert_eq!(fs.link(anon.node, ROOT, b"link"), Err(ENOSPC));
+    assert_eq!(fs.stat(anon.node).unwrap().nlink, 0);
+    assert_eq!(fs.lookup(ROOT, b"link", true), Err(ENOENT));
+    fs.link(anon.node, ROOT, b"link").unwrap();
+    assert_eq!(fs.stat(anon.node).unwrap().nlink, 1);
+    assert_eq!(fs.write(anon.node, 0, b"x", false), Ok((1, 1)));
+    let before = fs.stat(anon.node).unwrap();
+    let space = fs.statfs(ROOT).unwrap();
+    fail_after(0);
+    assert_eq!(fs.truncate(anon.node, data.len() as u64), Err(ENOSPC));
+    assert_eq!(fs.stat(anon.node), Ok(before));
+    assert_eq!(fs.statfs(ROOT), Ok(space));
+    assert_eq!(fs.regular(anon.node), Ok(&b"x"[..]));
+    assert_eq!(fs.blocks(anon.node), Ok(8));
+    fs.truncate(anon.node, data.len() as u64).unwrap();
+    assert_eq!(fs.seek(anon.node, 0, 0, 4), Ok(PAGE as u64));
+    assert_eq!(
+        fs.write(anon.node, (64 * PAGE) as u64, b"y", false),
+        Ok((1, (64 * PAGE + 1) as u64))
+    );
+    assert_eq!(
+        fs.seek(anon.node, 0, (63 * PAGE) as i64, 3),
+        Ok((64 * PAGE) as u64)
+    );
+    fs.release(anon.node).unwrap();
+    fs.assert_drained();
+}
+
+#[test]
+fn link_and_inode_number_overflow_leave_reservations_reusable() {
+    let mut fs = Vfs::new(&mut []);
+    fs.last_inode_number = (1 << 62) - 1;
+    assert_eq!(import(&mut fs, b"full", b""), Err(EOVERFLOW));
+    assert_eq!(fs.memfd(b"anon", 0), Err(EOVERFLOW));
+    assert_eq!(fs.lookup(ROOT, b"full", false), Err(ENOENT));
+    assert_eq!(fs.last_entry, 0);
+
+    fs.last_inode_number = 1;
+    import(&mut fs, b"full", b"").unwrap();
+    let node = fs.lookup(ROOT, b"full", false).unwrap();
+    fs.inodes[node.index].metadata.nlink = u32::MAX;
+    assert_eq!(fs.link(node, ROOT, b"overflow"), Err(31));
+    assert_eq!(fs.stat(node).unwrap().nlink, u32::MAX);
+    assert_eq!(fs.lookup(ROOT, b"overflow", false), Err(ENOENT));
+    assert_eq!(reserve(&mut Vec::<u64>::new(), usize::MAX), Err(ENOSPC));
+}
+
+std::thread_local! {
+    static MEMORY_BYTES: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+}
+
+fn memory_bytes() -> (u64, u64) {
+    MEMORY_BYTES.with(Cell::get)
+}
+
+#[test]
+fn heap_payloads_exceed_the_old_arena_and_report_runtime_pool_space() {
+    MEMORY_BYTES.with(|memory| memory.set((32 * PAGE as u64, 19 * PAGE as u64)));
+    let mut fs = Vfs::new_heap(memory_bytes);
+    let stats = fs.statfs(ROOT).unwrap();
+    assert_eq!((stats.blocks, stats.free, stats.available), (32, 19, 19));
+    assert_eq!((stats.files, stats.free_files), (0, 0));
+    let payload = [0x37u8; PAGE];
+    let len = crate::layout::FILE_ARENA + PAGE;
+    import(&mut fs, b"dense", b"").unwrap();
+    let file = fs.lookup(ROOT, b"dense", false).unwrap();
+    fs.retain(file).unwrap();
+    for offset in (0..len).step_by(PAGE) {
+        assert_eq!(
+            fs.write(file, offset as u64, &payload, false),
+            Ok((PAGE, (offset + PAGE) as u64)),
+        );
+    }
+    let bytes = fs.file_bytes(file).unwrap();
+    assert!(matches!(&bytes, Cow::Borrowed(_)));
+    assert_eq!(bytes.len(), len);
+    assert_eq!(bytes[len - PAGE..], payload);
+    assert_eq!(fs.blocks(file), Ok((len / 512) as u64));
+    fs.unlink(ROOT, b"dense", false).unwrap();
+    assert_eq!(fs.stat(file).unwrap().nlink, 0);
+    let mut tail = [0; 2];
+    assert_eq!(fs.read_at(file, (len - 1) as u64, &mut tail), Ok(1));
+    assert_eq!(tail, [0x37, 0]);
+    fs.release(file).unwrap();
+    assert_eq!(fs.read_at(file, 0, &mut tail), Err(ENOENT));
+    import(&mut fs, b"replacement", b"a").unwrap();
+    let replacement = fs.lookup(ROOT, b"replacement", false).unwrap();
+    assert_eq!(replacement.index, file.index);
+    assert_eq!(fs.file_bytes(replacement).unwrap().as_ref(), b"a");
+    MEMORY_BYTES.with(|memory| memory.set((32 * PAGE as u64, 7 * PAGE as u64)));
+    assert_eq!(fs.statfs(ROOT).unwrap().free, 7);
+}
+
+#[test]
+fn heap_sparse_files_read_holes_without_materializing_them() {
+    let mut fs = Vfs::new_heap(memory_bytes);
+    import(&mut fs, b"file", b"head").unwrap();
+    let file = fs.lookup(ROOT, b"file", false).unwrap();
+    let far = (8u64 << 30) + PAGE as u64;
+    let len = far + 10 * PAGE as u64;
+    fs.truncate(file, len).unwrap();
+    assert_eq!(fs.blocks(file), Ok(8));
+    assert_eq!(fs.write(file, far - 1, b"12", false), Ok((2, far + 1)));
+    assert_eq!(fs.blocks(file), Ok(24));
+    assert_eq!(fs.seek(file, 0, 0, 4), Ok(PAGE as u64));
+    assert_eq!(fs.seek(file, 0, PAGE as i64, 3), Ok(far - PAGE as u64));
+    assert_eq!(fs.seek(file, 0, far as i64, 4), Ok(far + PAGE as u64));
+    let mut range = [0x55; 8];
+    assert_eq!(fs.read_at(file, far - 3, &mut range), Ok(range.len()));
+    assert_eq!(range, [0, 0, b'1', b'2', 0, 0, 0, 0]);
+    let view = fs.file_view(file).unwrap();
+    assert_eq!(view.len(), len as usize);
+    assert_eq!(view.read(far as usize, &mut range), range.len());
+    assert_eq!(range, [b'2', 0, 0, 0, 0, 0, 0, 0]);
+
+    fail_after(0);
+    assert_eq!(fs.file_bytes(file), Err(ENOSPC));
+    fs.truncate(file, far).unwrap();
+    fs.truncate(file, len).unwrap();
+    assert_eq!(fs.blocks(file), Ok(16));
+    assert_eq!(fs.read_at(file, far - 3, &mut range), Ok(range.len()));
+    assert_eq!(range, [0, 0, b'1', 0, 0, 0, 0, 0]);
+    fs.truncate(file, (PAGE + 4) as u64).unwrap();
+    let materialized = fs.file_bytes(file).unwrap();
+    assert!(matches!(materialized, Cow::Owned(_)));
+    assert_eq!(&materialized[..4], b"head");
+    assert!(materialized[4..].iter().all(|&byte| byte == 0));
+}
+
+#[test]
+fn heap_reservation_failures_preserve_inode_and_report_partial_writes() {
+    for successful_reservations in 0..3 {
+        let mut fs = Vfs::new_heap(memory_bytes);
+        fail_after(successful_reservations);
+        assert_eq!(import(&mut fs, b"file", b"data"), Err(ENOSPC));
+        assert_eq!(fs.lookup(ROOT, b"file", false), Err(ENOENT));
+        assert_eq!(fs.last_entry, 0);
+        import(&mut fs, b"file", b"data").unwrap();
+    }
+
+    let mut fs = Vfs::new_heap(memory_bytes);
+    import(&mut fs, b"file", b"").unwrap();
+    let file = fs.lookup(ROOT, b"file", false).unwrap();
+    let offset = (1000 * PAGE - 1) as u64;
+    fail_after(0);
+    assert_eq!(fs.write(file, offset, b"ab", false), Err(ENOSPC));
+    assert_eq!(fs.stat(file).unwrap().size, 0);
+    assert_eq!(fs.blocks(file), Ok(0));
+    fail_after(2);
+    assert_eq!(fs.write(file, offset, b"ab", false), Ok((1, offset + 1)));
+    assert_eq!(fs.stat(file).unwrap().size, offset + 1);
+    assert_eq!(fs.blocks(file), Ok(8));
+    let mut bytes = [0xff; 2];
+    assert_eq!(fs.read_at(file, offset, &mut bytes), Ok(1));
+    assert_eq!(bytes, [b'a', 0xff]);
+    assert_eq!(fs.write(file, offset + 1, b"b", false), Ok((1, offset + 2)));
+    assert_eq!(fs.read_at(file, offset, &mut bytes), Ok(2));
+    assert_eq!(&bytes, b"ab");
+}

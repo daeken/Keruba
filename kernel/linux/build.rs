@@ -28,6 +28,20 @@ fn main() {
     }
     // Larger RAM roots and disk roots share the BSS-backed namespace.
     // Only a disk build may probe devices or allocate writeback buffers.
+    println!("cargo:rustc-check-cfg=cfg(keruba_dynamic_ram)");
+    println!("cargo:rustc-check-cfg=cfg(keruba_runtime)");
+    if std::env::var_os("CARGO_FEATURE_DYNAMIC_RAM").is_some() {
+        assert!(
+            std::env::var_os("CARGO_FEATURE_DISK").is_none()
+                && std::env::var_os("CARGO_FEATURE_LARGE_INITRD").is_none()
+                && (!guest || xavier),
+            "dynamic-ram uses the Xavier RAM-root image or its hosted tests"
+        );
+        println!("cargo:rustc-cfg=keruba_dynamic_ram");
+        if guest {
+            println!("cargo:rustc-cfg=keruba_runtime");
+        }
+    }
     println!("cargo:rustc-check-cfg=cfg(keruba_separate_tables)");
     if std::env::var_os("CARGO_FEATURE_DISK").is_some()
         || std::env::var_os("CARGO_FEATURE_LARGE_INITRD").is_some()

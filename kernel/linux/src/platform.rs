@@ -3,8 +3,11 @@
 #![allow(unsafe_code)]
 #[cfg(not(keruba_xavier))]
 use super::user_leaf;
-#[cfg(keruba_xavier)]
+#[cfg(all(keruba_xavier, not(keruba_runtime)))]
 use super::xavier_leaf as user_leaf;
+#[cfg(keruba_runtime)]
+#[path = "xavier/dynamic.rs"]
+pub(super) mod dynamic;
 use super::{Effect, Ledger, Memory, Perm, Registers};
 #[path = "shared_leaf.rs"]
 mod shared_leaf;
@@ -31,10 +34,12 @@ use core::{
     panic::PanicInfo,
     ptr::{addr_of_mut, read_volatile, write_volatile},
 };
+#[cfg(all(keruba_xavier, not(keruba_runtime)))]
+use keruba_linux::xavier::layout::INPUTS;
 #[cfg(keruba_xavier)]
 use keruba_linux::xavier::{
     Board,
-    layout::{self, INPUTS, PAGE, POOL},
+    layout::{self, PAGE, POOL},
 };
 #[cfg(not(keruba_xavier))]
 use keruba_linux::{
@@ -179,6 +184,11 @@ struct Tables {
     #[cfg(feature = "bootstrap")]
     staging_ram: Table,
     image: [Table; 32],
+    // At most nine blocks for a 16 MiB archive and two for the FDT.
+    #[cfg(keruba_runtime)]
+    inputs: [Table; 11],
+    #[cfg(keruba_runtime)]
+    metadata: [Table; super::runtime_plan::MAX_METADATA_DIRS],
     scratch: Table,
     #[cfg(any(keruba_network, feature = "disk"))]
     transports: Table,
@@ -195,6 +205,10 @@ static mut TABLES: Tables = Tables {
     #[cfg(feature = "bootstrap")]
     staging_ram: ZERO,
     image: [ZERO; 32],
+    #[cfg(keruba_runtime)]
+    inputs: [ZERO; 11],
+    #[cfg(keruba_runtime)]
+    metadata: [ZERO; super::runtime_plan::MAX_METADATA_DIRS],
     scratch: ZERO,
     #[cfg(any(keruba_network, feature = "disk"))]
     transports: ZERO,
@@ -319,7 +333,11 @@ impl BootTables {
 impl Tables {
     /// Run only before taking the RAM bank. The entire candidate pool stays
     /// unmapped. The upper, withheld input region is read-only and XN.
-    unsafe fn activate(&mut self, #[cfg(keruba_xavier)] board: Board) {
+    unsafe fn activate(
+        &mut self,
+        #[cfg(keruba_xavier)] board: Board,
+        #[cfg(keruba_runtime)] inputs: [core::ops::Range<usize>; 2],
+    ) {
         map_image(&mut self.ram, &mut self.image);
         #[cfg(not(keruba_shared))]
         let end = (&raw const __image_end) as usize;
@@ -336,6 +354,9 @@ impl Tables {
             assert_eq!(self.ram.get(block), 0);
             self.ram.set(block, pa as u64 | KERNEL | 1);
         }
+        #[cfg(keruba_runtime)]
+        dynamic::map_inputs(self, inputs);
+        #[cfg(not(keruba_runtime))]
         for pa in (INPUTS.start..INPUTS.end).step_by(BLOCK) {
             #[cfg(feature = "large-root")]
             if layout::POOL_EXTRA.contains(&pa) || layout::SERVER_POOL.contains(&pa) {
@@ -448,6 +469,10 @@ unsafe fn enable_mmu(base: u64) {
     };
     assert_eq!(sctlr & 0x1005, 0);
     assert_eq!((granule >> 28) & 15, 0);
+    // The dynamic frame and supervisor mappings carry up to 40 PA bits.
+    #[cfg(keruba_runtime)]
+    assert!(dynamic::supports_ram());
+    let tcr = 0xb5903519u64 | if cfg!(keruba_runtime) { 2u64 << 32 } else { 0 };
     sctlr = (sctlr & !0x0700001a) | 0x81005;
     // SAFETY: initial entry, no prior translation or cached data. The
     // executable, live stack and all table pages have identity mappings.
@@ -456,7 +481,7 @@ unsafe fn enable_mmu(base: u64) {
                  "msr ttbr0_el1, {ttbr}", "msr ttbr1_el1, xzr",
                  "msr cpacr_el1, {fp}", "isb", "tlbi vmalle1", "ic iallu",
                  "dsb sy", "isb", "msr sctlr_el1, {ctl}", "isb",
-                 mair=in(reg) 0xffu64, tcr=in(reg) 0xb5903519u64,
+                 mair=in(reg) 0xffu64, tcr=in(reg) tcr,
                  ttbr=in(reg) base, fp=in(reg) 3u64<<20, ctl=in(reg) sctlr,
                  options(nostack));
     }
@@ -475,6 +500,12 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
     // SAFETY: the sole entry has a firmware-supplied physical FDT. Check
     // the device and RAM windows before activating any device mappings.
     let (board, info, size, cpus) = unsafe { runtime::preflight(dtb) };
+    #[cfg(keruba_runtime)]
+    let inputs = {
+        let end = (&raw const __image_end) as usize;
+        let plan = layout::admit(&info, end, dtb, size).expect("boot input placement");
+        [dtb..dtb + size, plan.archive]
+    };
     #[cfg(not(feature = "bootstrap"))]
     // SAFETY: single boot entry after BSS initialization, no earlier reference.
     let tables = unsafe { &mut *addr_of_mut!(TABLES) };
@@ -483,6 +514,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         tables.activate(
             #[cfg(keruba_xavier)]
             board,
+            #[cfg(keruba_runtime)]
+            inputs,
         )
     };
     #[cfg(feature = "bootstrap")]
@@ -570,6 +603,15 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
     if plan.extra_shared {
         tables.enable_extra_shared_cache();
     }
+    #[cfg(keruba_runtime)]
+    let pages = {
+        // SAFETY: both extents were checked before mapping these exact input
+        // pages read-only. The boot CPU is the only active memory owner.
+        let tree = unsafe { core::slice::from_raw_parts(dtb as *const u8, size) };
+        let map = keruba_linux::xavier::memory_map(tree, image_end, dtb)
+            .expect("firmware RAM and reserved regions");
+        unsafe { dynamic::initialize(tables, &uart, map) }.expect("physical memory workspace")
+    };
     // SAFETY: single owner, validated immutable archive, distinct BSS arenas.
     unsafe {
         start_personality(
@@ -584,6 +626,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
                 #[cfg(feature = "server-root")]
                 extra_shared: plan.extra_shared,
                 archive: plan.archive,
+                #[cfg(keruba_runtime)]
+                pages,
             },
         )
     }
@@ -591,6 +635,7 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
 
 // The checked leaf format is tied to this profile, including the high
 // address bits above the frame index.
+#[cfg(not(keruba_runtime))]
 const _: () = {
     assert!(POOL.start as u64 == user_leaf::BASE);
     assert!(PAGE as u64 == user_leaf::PAGE_BYTES);

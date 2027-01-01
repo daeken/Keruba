@@ -11,23 +11,24 @@ mod access;
 mod authority;
 #[path = "file_tail.rs"]
 mod file_tail;
+#[cfg_attr(keruba_runtime, allow(dead_code))]
 #[path = "frame_ids.rs"]
 mod frame_ids;
-#[cfg(test)]
+#[cfg(any(test, keruba_runtime))]
 #[path = "runtime_frames.rs"]
 mod runtime_frames;
 #[cfg(test)]
 use runtime_frames::tests::with_test_pool as with_pool;
-#[cfg(all(test, keruba_xavier))]
+#[cfg(all(any(test, keruba_runtime), keruba_xavier))]
 #[path = "xavier/pool_leaf.rs"]
 mod pool_leaf;
-#[cfg(test)]
+#[cfg(any(test, keruba_runtime))]
 #[path = "runtime_plan.rs"]
 mod runtime_plan;
-#[cfg(test)]
+#[cfg(any(test, keruba_runtime))]
 #[path = "slabs.rs"]
 mod slabs;
-#[cfg(test)]
+#[cfg(any(test, keruba_runtime))]
 #[path = "virtual_buddy.rs"]
 mod virtual_buddy;
 #[cfg(any(test, feature = "paired"))]
@@ -86,7 +87,7 @@ mod text_leaf;
 #[cfg_attr(keruba_x86, path = "x86/user_leaf.rs")]
 #[cfg_attr(not(keruba_x86), path = "user_leaf.rs")]
 mod user_leaf;
-#[cfg(keruba_xavier)]
+#[cfg(all(keruba_xavier, not(keruba_runtime)))]
 #[path = "xavier/user_leaf.rs"]
 mod xavier_leaf;
 
@@ -95,9 +96,15 @@ use authority::Authority;
 use core::ops::Range;
 pub(crate) use file_tail::FileFault;
 use file_tail::ReservedPages;
-use frame_ids::{FrameIds, Step};
+#[cfg(not(keruba_runtime))]
+use frame_ids::FrameIds;
+use frame_ids::Step;
 use handoff::{Outstanding, Sharing};
 use keruba_linux::{elf::INTERP_BASE, layout::PAGE};
+#[cfg(keruba_runtime)]
+pub(crate) use platform::dynamic::pool_bytes;
+#[cfg(keruba_runtime)]
+use platform::dynamic::with_pool;
 #[cfg(test)]
 pub(crate) use platform::with_timed_pair;
 #[cfg(not(test))]
@@ -348,7 +355,10 @@ impl access::PageSource for CopyPages<'_> {
     }
 }
 
+#[cfg(not(keruba_runtime))]
 type Ledger = FrameIds<FRAMES>;
+#[cfg(keruba_runtime)]
+type Ledger = runtime_frames::Ledger;
 type ReservationTable = [Reservations; SPACES];
 
 impl Memory {
@@ -588,7 +598,11 @@ impl Memory {
     /// RSS would also charge shared file mappings once per address space,
     /// even though their backing pages come from separate storage.
     pub(crate) fn user_pool_bytes(&self) -> (u64, u64) {
-        ((FRAMES * PAGE) as u64, (self.available() * PAGE) as u64)
+        #[cfg(keruba_runtime)]
+        let total = self.ledger.total();
+        #[cfg(not(keruba_runtime))]
+        let total = FRAMES;
+        ((total * PAGE) as u64, (self.available() * PAGE) as u64)
     }
 
     fn lookup(&self, s: &Space, addr: usize) -> Option<Effect> {
@@ -808,14 +822,14 @@ impl Memory {
     /// Replace the overlapping private pages only after validating capacity
     /// and taking all new identities. Every replaced frame goes through the
     /// usual withdrawal and scrub. The byte source has no fallible I/O.
-    pub fn map_private<'a>(
+    pub fn map_private<Bytes: AsRef<[u8]>>(
         &mut self,
         s: &mut Space,
         range: Range<usize>,
         perm: Perm,
         backed_bytes: usize,
         replace: bool,
-        mut page: impl FnMut(usize) -> &'a [u8],
+        mut page: impl FnMut(usize) -> Bytes,
     ) -> Result<()> {
         self.authorize(s);
         let Range { start, end } = range;
@@ -850,6 +864,7 @@ impl Memory {
         for va in (start..backed_end).step_by(PAGE) {
             let offset = va - start;
             let bytes = page(offset);
+            let bytes = bytes.as_ref();
             assert!(bytes.len() <= PAGE.min(backed_bytes - offset));
             self.install(s, va, perm, perm == Perm::Execute, bytes, &mut ids);
         }
@@ -1136,7 +1151,11 @@ impl Memory {
         assert!(self.live.iter().copied().all(authority::vacant));
         assert!(self.reservations.iter().all(Reservations::empty));
         assert!(self.ledger.records().iter().copied().all(retirement::free));
+        #[cfg(not(keruba_runtime))]
         assert_eq!(self.available(), FRAMES);
+        // The root filesystem is still live after the last task exits.
+        #[cfg(keruba_runtime)]
+        assert_eq!(self.ledger.leased(), 0);
     }
 }
 

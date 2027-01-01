@@ -116,7 +116,7 @@ fn insert(fs: &mut Vfs<'_>, path: &[u8], mode: u32, data: &[u8]) -> Result<()> {
     })
 }
 
-#[cfg(not(feature = "disk"))]
+#[cfg(not(any(feature = "disk", keruba_dynamic_ram)))]
 #[test]
 fn initrd_quotas_distinguish_entries_from_inodes_and_recover_space() {
     let (nodes, names) = if cfg!(keruba_separate_tables) {
@@ -156,12 +156,20 @@ fn ram_statfs_counts_retained_extents_and_releases_them_after_close() {
         (empty.magic, empty.blocks, empty.free, empty.available),
         (0x0102_1994, 2, 2, 2)
     );
-    assert_eq!(empty.files, MAX_INODES as u32);
-    assert_eq!(empty.free_files, empty.files - 1);
+    #[cfg(not(keruba_dynamic_ram))]
+    {
+        assert_eq!(empty.files, MAX_INODES as u32);
+        assert_eq!(empty.free_files, empty.files - 1);
+    }
+    #[cfg(keruba_dynamic_ram)]
+    assert_eq!((empty.files, empty.free_files), (0, 0));
     let f = create(&mut fs, ROOT, b"held", 0o600);
     fs.write(f, 0, &[0x55; 4096], false).unwrap();
     let occupied = fs.statfs(f).unwrap();
+    #[cfg(not(keruba_dynamic_ram))]
     assert_eq!(occupied.free_files, empty.free_files - 1);
+    #[cfg(keruba_dynamic_ram)]
+    assert_eq!((occupied.files, occupied.free_files), (0, 0));
     assert_eq!(occupied.free, 1);
     assert_eq!(occupied.free, occupied.available);
     fs.unlink(ROOT, b"held", false).unwrap();
@@ -495,7 +503,7 @@ fn root_access_metadata_and_timestamps_follow_files_and_symlinks() {
         assert!(tables <= tables::TABLES_BUDGET);
         assert!(core::mem::size_of::<Vfs<'static>>() < 16 * 1024);
     }
-    #[cfg(not(keruba_separate_tables))]
+    #[cfg(not(any(keruba_separate_tables, keruba_dynamic_ram)))]
     {
         // Keep the original 72 KiB RAM namespace budget. Reserve an additional
         // 56 KiB for process entries, independent of file and directory quotas.
@@ -539,6 +547,10 @@ fn arena_truncate_releases_a_nonempty_files_tail() {
 fn gap_selection_uses_physical_order_and_prefers_the_first_largest_tie() {
     let mut ram = [0; 32];
     let mut fs = Vfs::new(&mut ram);
+    #[cfg(keruba_dynamic_ram)]
+    for i in 0..8 {
+        insert(&mut fs, format!("f{i}").as_bytes(), S_IFREG | 0o644, b"").unwrap();
+    }
     // The four holes in address order are 3, 6, 6 and 4 bytes long.
     for (index, start, capacity) in [(1, 22, 6), (3, 3, 4), (8, 13, 3)] {
         fs.set_extent(

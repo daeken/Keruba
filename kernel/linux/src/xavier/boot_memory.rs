@@ -1,0 +1,181 @@
+//! The initial image and both loader inputs are reachable without a
+//! general-purpose allocator. Install CPU 0's permanent work area from
+//! firmware-approved blocks, then hand every other page to the frame bank.
+use super::super::{BLOCK, Ledger, RO, Tables, Uart, ZERO};
+use super::{
+    Buddy, FrameMap, HEAP, KERNEL, OWNER, PAGE, PHYSICAL, Pages, Plan, Pool, ROOT_SPAN, Slabs,
+    State, Table, publish,
+};
+use crate::memory::{
+    retirement::Record,
+    runtime_plan::{self, MAX_METADATA_DIRS},
+};
+use core::{arch::asm, mem::MaybeUninit, ops::Range, ptr::addr_of_mut};
+use keruba_linux::xavier::{MemoryMap, layout};
+
+const META: usize = 128 * ROOT_SPAN;
+const _: () = {
+    assert!(BLOCK == runtime_plan::BLOCK);
+    assert!(META + MAX_METADATA_DIRS * ROOT_SPAN <= HEAP);
+    assert!(layout::INPUTS.start.is_multiple_of(BLOCK));
+};
+
+pub(in crate::memory::platform) fn supports_ram() -> bool {
+    let value: usize;
+    // SAFETY: read-only EL1 architectural capability register.
+    unsafe {
+        asm!("mrs {}, id_aa64mmfr0_el1", out(reg) value, options(nomem, nostack));
+    }
+    (2..=7).contains(&(value & 15))
+}
+
+/// Called before enabling translation, after both extents were checked.
+/// Only their occupied pages retain a read-only identity alias. In
+/// particular, pages between the two inputs can become user frames.
+pub(in crate::memory::platform) fn map_inputs(tables: &mut Tables, extents: [Range<usize>; 2]) {
+    let mut count = 0;
+    for extent in extents {
+        assert!(layout::INPUTS.start <= extent.start && extent.end <= layout::INPUTS.end);
+        for address in (extent.start / PAGE * PAGE..extent.end).step_by(PAGE) {
+            let index = address / BLOCK % 512;
+            let existing = tables.ram.get(index);
+            let table = if existing == 0 {
+                let leaf = &mut tables.inputs[count];
+                count += 1;
+                tables.ram.set(index, leaf.descriptor());
+                leaf
+            } else {
+                tables.inputs[..count]
+                    .iter_mut()
+                    .find(|t| t.descriptor() == existing)
+                    .unwrap()
+            };
+            table.set(address / PAGE % 512, address as u64 | KERNEL | RO | 3);
+        }
+    }
+}
+
+struct Arena<'a> {
+    at: usize,
+    end: usize,
+    tables: &'a [Table; MAX_METADATA_DIRS],
+}
+
+impl<'a> Arena<'a> {
+    fn map(
+        root: &mut Table,
+        tables: &'a mut [Table; MAX_METADATA_DIRS],
+        map: &mut MemoryMap,
+        bytes: usize,
+    ) -> Option<Self> {
+        for block in 0..bytes / BLOCK {
+            let from = map.ranges().iter().rev().find_map(|range| {
+                // Carve from the bottom of high memory first. This saves
+                // low memory and exercises all the high PA bits immediately,
+                // even on virt where one bank straddles 4 GiB.
+                let high = range.start.max(1 << 32).next_multiple_of(BLOCK);
+                if high + BLOCK <= range.end {
+                    return Some(high);
+                }
+                let base = (range.end / BLOCK * BLOCK).checked_sub(BLOCK)?;
+                (base >= range.start).then_some(base)
+            })?;
+            map.reserve(from..from + BLOCK)?;
+            tables[block / 512].set(block % 512, from as u64 | KERNEL | 1);
+        }
+        publish();
+        for (i, table) in tables.iter().take(bytes.div_ceil(ROOT_SPAN)).enumerate() {
+            let index = META / ROOT_SPAN + i;
+            assert_eq!(root.get(index), 0);
+            root.set(index, table.descriptor());
+        }
+        publish();
+        Some(Self {
+            at: META,
+            end: META + bytes,
+            tables,
+        })
+    }
+
+    fn descriptor(&self, table: &Table) -> u64 {
+        let offset = core::ptr::from_ref(table).addr() - META;
+        assert!(offset < self.at - META && offset.is_multiple_of(PAGE));
+        let block = self.tables[offset / ROOT_SPAN].get(offset / BLOCK % 512);
+        assert_eq!(block & !PHYSICAL, KERNEL | 1);
+        (block & PHYSICAL) | (offset % BLOCK) as u64 | 3
+    }
+
+    fn array<T: Copy>(&mut self, count: usize, value: T) -> &'static mut [T] {
+        assert!(align_of::<T>() <= PAGE);
+        let start = self.at;
+        self.at += (count * size_of::<T>()).next_multiple_of(PAGE);
+        assert!(self.at <= self.end);
+        // SAFETY: freshly reserved disjoint CPU 0 storage, page aligned,
+        // with no other references. Initialize every element (including
+        // Rust enums) before forming the typed slice.
+        unsafe {
+            let data = start as *mut T;
+            for i in 0..count {
+                data.add(i).write(value);
+            }
+            core::slice::from_raw_parts_mut(data, count)
+        }
+    }
+}
+
+pub(in crate::memory::platform) struct BootPages {
+    pub(in crate::memory::platform) ledger: &'static mut Ledger,
+}
+
+/// Only the boot CPU, once, after validating the FDT and activating the
+/// image root. No user mappings, workers, or heap users exist yet.
+pub(in crate::memory::platform) unsafe fn initialize(
+    tables: &mut Tables,
+    uart: &Uart,
+    mut map: MemoryMap,
+) -> Option<BootPages> {
+    let plan = Plan::new(map.usable_bytes(), 0)?;
+    let total = map.total_bytes();
+    let reserved = map.reserved_bytes();
+    let mut arena = Arena::map(&mut tables.root, &mut tables.metadata, &mut map, plan.bytes)?;
+    let frames = FrameMap::new(&map)?;
+    assert_eq!(frames.len(), plan.frames);
+    assert_eq!(total, reserved + plan.bytes + frames.len() * PAGE);
+    uart.write_args(format_args!(
+        "Keruba RAM total={total} reserved={reserved} metadata={} managed={} ranges={} first={:#x}\n",
+        plan.bytes, frames.len() * PAGE, map.ranges().len(), frames.address(0)?,
+    ));
+    let records = arena.array(frames.len(), Record::EMPTY);
+    let pool = Pool::new(arena.array(frames.len(), 0));
+    let slots = Buddy::new(arena.array(plan.buddy_bytes, 0), plan.heap_pages)?;
+    let dirs = arena.array(plan.directories, ZERO);
+    let leaves = arena.array(plan.leaves, ZERO);
+    for (i, leaf) in leaves.iter().enumerate() {
+        dirs[i / 512].set(i % 512, arena.descriptor(leaf));
+    }
+    publish();
+    for (i, dir) in dirs.iter().enumerate() {
+        let index = HEAP / ROOT_SPAN + i;
+        assert_eq!(tables.root.get(index), 0);
+        tables.root.set(index, arena.descriptor(dir));
+    }
+    publish();
+    let pages = Pages {
+        pool,
+        slots,
+        frames,
+        leaves,
+    };
+    OWNER.borrow(|slot| {
+        assert!(slot.is_none());
+        *slot = Some(State {
+            pages,
+            slabs: Slabs::new(),
+        });
+    });
+    static mut LEDGER: MaybeUninit<Ledger> = MaybeUninit::uninit();
+    // SAFETY: boot once, the ledger is owned by the sole memory service
+    // for the entire boot and never reachable through the heap API.
+    let ledger = unsafe { (&mut *addr_of_mut!(LEDGER)).write(Ledger::new(records)) };
+    Some(BootPages { ledger })
+}

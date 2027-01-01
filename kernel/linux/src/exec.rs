@@ -208,8 +208,18 @@ pub struct Image {
     pub file: DirectoryEntry,
     pub command: crate::procfs::Command,
 }
-fn executable<'a>(fs: &'a Vfs<'_>, node: Node) -> Result<&'a [u8]> {
+#[cfg(keruba_dynamic_ram)]
+type Executable<'a> = keruba_linux::vfs::FileBytes<'a>;
+#[cfg(not(keruba_dynamic_ram))]
+type Executable<'a> = &'a [u8];
+
+fn executable<'a>(fs: &'a Vfs<'_>, node: Node) -> Result<Executable<'a>> {
     fs.access(node, 1)?;
+    #[cfg(keruba_dynamic_ram)]
+    return fs
+        .file_bytes(node)
+        .map_err(|error| if error == 28 { 12 } else { 13 });
+    #[cfg(not(keruba_dynamic_ram))]
     fs.regular(node).map_err(|_| 13)
 }
 
@@ -291,10 +301,12 @@ pub fn load_node(
     } = program;
     #[cfg(feature = "disk")]
     disk.cache(fs, file.node())?;
-    let mut data = executable(fs, file.node())?;
+    fs.access(file.node(), 1)?;
+    let mut prefix = [0; 256];
+    let read = fs.read_at(file.node(), 0, &mut prefix).map_err(|_| 13)?;
     let rewritten;
-    let args = if data.starts_with(b"#!") {
-        let line = &data[2..data.len().min(256)];
+    let args = if prefix[..read].starts_with(b"#!") {
+        let line = &prefix[2..read];
         let end = line.iter().position(|b| *b == b'\n').ok_or(ENOEXEC)?;
         let line = line[..end].trim_ascii();
         let k = line
@@ -312,14 +324,14 @@ pub fn load_node(
         disk.cache(fs, file.node())?;
         #[cfg(keruba_shared)]
         mem.flush_shared(fs, file.node(), 0..usize::MAX);
-        data = executable(fs, file.node())?;
         &rewritten
     } else {
         args
     };
-    let plan = elf::parse(data).map_err(|_| ENOEXEC)?;
+    let data = executable(fs, file.node())?;
+    let plan = elf::parse(data.as_ref()).map_err(|_| ENOEXEC)?;
     let interpreter = plan
-        .interpreter(data)
+        .interpreter(data.as_ref())
         .map_err(|_| ENOEXEC)?
         .map(|name| fs.lookup(ROOT, name, true))
         .transpose()?;
@@ -336,10 +348,14 @@ pub fn load_node(
         #[cfg(keruba_shared)]
         mem.flush_shared(fs, node, 0..usize::MAX);
         let data = executable(fs, node)?;
-        Some((elf::parse_interpreter(data).map_err(|_| ELIBBAD)?, data))
+        Some((
+            elf::parse_interpreter(data.as_ref()).map_err(|_| ELIBBAD)?,
+            data,
+        ))
     } else {
         None
     };
+    #[cfg(feature = "disk")]
     let data = executable(fs, file.node())?;
     let (entry, interp_base) = interpreter
         .as_ref()
@@ -350,9 +366,9 @@ pub fn load_node(
     let stack = crate::exec_stack::plan(sp, stack_limit.bytes()).ok_or(E2BIG)?;
     let mut space = mem.space()?;
     let populate = (|| {
-        map_segments(mem, &mut space, &plan, data)?;
+        map_segments(mem, &mut space, &plan, data.as_ref())?;
         if let Some((interp, data)) = &interpreter {
-            map_segments(mem, &mut space, interp, data)?;
+            map_segments(mem, &mut space, interp, data.as_ref())?;
         }
         if stack.bottom < stack.copy_at {
             mem.map(&mut space, stack.bottom, stack.copy_at, Perm::Write, &[])?;

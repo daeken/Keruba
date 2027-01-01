@@ -178,7 +178,11 @@ impl Vfs<'_> {
 
 impl Node {
     pub(super) fn special(self) -> bool {
-        usize::from(self.index) >= MAX_INODES
+        self.proc_slot().is_some()
+    }
+
+    pub(super) fn proc_slot(self) -> Option<usize> {
+        usize::from(self.index).checked_sub(PROC_INODE_BASE)
     }
 }
 
@@ -198,7 +202,8 @@ impl Vfs<'_> {
     /// Check the generation even for an old descriptor with the same index as
     /// a newly published task.
     pub fn info(&self, node: Node) -> Result<Option<Info>> {
-        let Some(i) = self.inode_index(node)?.checked_sub(MAX_INODES) else {
+        self.inode(node)?;
+        let Some(i) = node.proc_slot() else {
             return Ok(None);
         };
         if let Some(entry) = control::at(i) {
@@ -343,8 +348,8 @@ impl Vfs<'_> {
     }
 
     fn proc_node(&self, slot: usize) -> Node {
-        let i = MAX_INODES + slot;
-        Node::new(i as u16, self.inodes[i].generation)
+        let i = PROC_INODE_BASE + slot;
+        Node::new(i as InodeIndex, self.inodes[i].generation)
     }
 
     pub(super) fn proc_entries_from(
@@ -352,7 +357,7 @@ impl Vfs<'_> {
         parent: Node,
         from: usize,
     ) -> impl Iterator<Item = (usize, Node, &[u8])> + '_ {
-        let first = from.saturating_sub(MAX_DIRENTS);
+        let first = from.saturating_sub(PROC_DIRENT_BASE);
         let end = if parent.special() || self.proc_root == Some(parent) {
             SLOTS
         } else {
@@ -360,15 +365,19 @@ impl Vfs<'_> {
         };
         (first..end).filter_map(move |slot| {
             let name = self.proc_names[slot].get()?;
-            (self.inodes[MAX_INODES + slot].parent == parent)
-                .then(|| (MAX_DIRENTS + slot, self.proc_node(slot), name))
+            (self.inodes[PROC_INODE_BASE + slot].parent == parent)
+                .then(|| (PROC_DIRENT_BASE + slot, self.proc_node(slot), name))
         })
     }
 
     // A nonleader TID resolves by name at the proc root, but only a
     // group's task directory lists the individual threads.
-    pub(super) fn hidden_thread(&self, slot: usize) -> bool {
-        let Some(offset) = slot.checked_sub(MAX_DIRENTS + START) else {
+    pub(super) fn hidden_thread(&self, _parent: Node, slot: usize) -> bool {
+        #[cfg(keruba_dynamic_ram)]
+        if !self.in_proc(_parent) {
+            return false;
+        }
+        let Some(offset) = slot.checked_sub(PROC_DIRENT_BASE + START) else {
             return false;
         };
         offset < WIDTH * TASKS
@@ -387,8 +396,8 @@ impl Vfs<'_> {
         if self.proc_caller == Some(member) {
             return;
         }
-        let parent = self.inodes[MAX_INODES + slot].parent;
-        let leader = usize::from(parent.index) - (MAX_INODES + LISTS);
+        let parent = self.inodes[PROC_INODE_BASE + slot].parent;
+        let leader = usize::from(parent.index) - (PROC_INODE_BASE + LISTS);
         let group = self.proc_names[START + leader * WIDTH]
             .get()
             .expect("published leader");
@@ -398,8 +407,8 @@ impl Vfs<'_> {
             self.proc_alias[len..len + part.len()].copy_from_slice(part);
             len += part.len();
         }
-        self.inodes[MAX_INODES + SELF].metadata.size = group.len() as u64;
-        self.inodes[MAX_INODES + THREAD_SELF].metadata.size = len as u64;
+        self.inodes[PROC_INODE_BASE + SELF].metadata.size = group.len() as u64;
+        self.inodes[PROC_INODE_BASE + THREAD_SELF].metadata.size = len as u64;
         self.proc_caller = Some(member);
     }
 
@@ -470,7 +479,7 @@ impl Vfs<'_> {
     fn withdraw(&mut self, slot: usize, listed: bool) {
         assert!(self.proc_names[slot].get().is_some());
         self.proc_names[slot] = ProcName::EMPTY;
-        let i = MAX_INODES + slot;
+        let i = PROC_INODE_BASE + slot;
         let inode = self.inodes[i];
         if listed && inode.kind() == S_IFDIR {
             self.touch_dir(inode.parent, -1);
@@ -489,7 +498,7 @@ impl Vfs<'_> {
         name: &[u8],
         mode: u32,
     ) -> Node {
-        let i = MAX_INODES + slot;
+        let i = PROC_INODE_BASE + slot;
         assert!(self.proc_names[slot].get().is_none());
         // A remount can publish the same live pid into a retired slot.
         #[cfg(feature = "disk")]
@@ -500,10 +509,14 @@ impl Vfs<'_> {
                 .expect("proc generation"),
         );
         assert!(generation > self.inodes[i].generation);
-        let node = Node::new(i as u16, generation);
+        let node = Node::new(i as InodeIndex, generation);
         let dir = mode & S_IFMT == S_IFDIR;
+        #[cfg(keruba_dynamic_ram)]
+        let ino_index = slot;
+        #[cfg(not(keruba_dynamic_ram))]
+        let ino_index = i;
         let metadata = Stat {
-            ino: (1 << 62) | (u64::from(generation) << 16) | i as u64,
+            ino: (1 << 62) | (u64::from(generation) << 16) | ino_index as u64,
             mode,
             nlink: if dir { 2 } else { 1 },
             ctime: self.now,
@@ -762,13 +775,11 @@ mod tests {
         assert_eq!(fs.mkdir(root, b"fake", 0, 0), Err(30));
         assert_eq!(fs.rename(root, b"1", ROOT, b"fake"), Err(30));
         assert_eq!(fs.rename(ROOT, b"proc", ROOT, b"other"), Err(30));
-        assert_eq!(
-            fs.inodes[..MAX_INODES]
-                .iter()
-                .filter(|i| i.metadata.mode != 0)
-                .count(),
-            2
-        );
+        #[cfg(keruba_dynamic_ram)]
+        let ordinary = fs.inodes.ordinary_inodes();
+        #[cfg(not(keruba_dynamic_ram))]
+        let ordinary = fs.inodes[..PROC_INODE_BASE].iter();
+        assert_eq!(ordinary.filter(|i| i.metadata.mode != 0).count(), 2);
         assert_eq!(fs.stat(root).unwrap().nlink, TASKS as u32 + baseline_links);
         for slot in 0..TASKS {
             fs.unpublish_task(slot);

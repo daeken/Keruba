@@ -21,6 +21,12 @@ four physical CPUs ran user code, took timer interrupts and shut down
 cleanly. The [board build](kernel/xavier/README.md#linux-userspace-kernel)
 uses an initrd. The distribution boots and self-builds use QEMU.
 
+The [Alpine RAM image](compat/alpine/ram/README.md) can use the RAM banks
+described by firmware. A four-core QEMU run with 6 GiB used physical pages
+above 4 GiB and installed packages in tmpfs. File contents, inode records
+and directory entries grow from the same memory pool as processes. The
+older fixed images and disk-backed profiles still have their own limits.
+
 **[Keruba can build itself](#building-inside-keruba)** on both architectures.
 It fetches its source from GitHub, builds the kernel with Rust, and boots
 the result. The rebuilt kernel can run the project's tests and proofs.

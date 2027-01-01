@@ -84,6 +84,19 @@ fn bounds(start: usize, len: usize) -> Result<usize> {
     Ok(end)
 }
 
+#[cfg(keruba_dynamic_ram)]
+struct SnapshotPage {
+    bytes: [u8; PAGE],
+    len: usize,
+}
+
+#[cfg(keruba_dynamic_ram)]
+impl AsRef<[u8]> for SnapshotPage {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+}
+
 impl Kernel<'_> {
     fn brk(&mut self, want: usize) -> usize {
         let t = &mut self.spaces[self.tasks[self.current].mm];
@@ -231,27 +244,47 @@ impl Kernel<'_> {
         }
         let s = self.spaces[self.tasks[self.current].mm].space_mut();
         if let Some(node) = file {
-            let data = self.fs.regular(node)?;
-            let offset = offset.min(data.len());
-            let data = &data[offset..];
-            let backed = data.len().min(bytes);
-            #[cfg(feature = "server-root")]
-            if perm == Perm::Execute
-                && self.memory.map_text(
-                    s,
-                    start..start + bytes,
-                    node,
-                    offset,
-                    &data[..backed],
-                    replace,
-                )?
+            #[cfg(keruba_dynamic_ram)]
             {
-                return Ok(start);
+                let file = self.fs.file_view(node)?;
+                let backed = file.len().saturating_sub(offset).min(bytes);
+                self.memory
+                    .map_private(s, start..start + bytes, perm, backed, replace, |off| {
+                        let mut page = SnapshotPage {
+                            bytes: [0; PAGE],
+                            len: PAGE.min(backed - off),
+                        };
+                        assert_eq!(
+                            file.read(offset + off, &mut page.bytes[..page.len]),
+                            page.len
+                        );
+                        page
+                    })?;
             }
-            self.memory
-                .map_private(s, start..start + bytes, perm, backed, replace, |off| {
-                    &data[off..backed.min(off + PAGE)]
-                })?;
+            #[cfg(not(keruba_dynamic_ram))]
+            {
+                let data = self.fs.regular(node)?;
+                let offset = offset.min(data.len());
+                let data = &data[offset..];
+                let backed = data.len().min(bytes);
+                #[cfg(feature = "server-root")]
+                if perm == Perm::Execute
+                    && self.memory.map_text(
+                        s,
+                        start..start + bytes,
+                        node,
+                        offset,
+                        &data[..backed],
+                        replace,
+                    )?
+                {
+                    return Ok(start);
+                }
+                self.memory
+                    .map_private(s, start..start + bytes, perm, backed, replace, |off| {
+                        &data[off..backed.min(off + PAGE)]
+                    })?;
+            }
         } else {
             self.memory
                 .map_anonymous(s, start..start + bytes, perm, replace)?;

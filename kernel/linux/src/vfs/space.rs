@@ -30,12 +30,35 @@ impl Vfs<'_> {
         if let Some(stats) = self.mounted_stats(node)? {
             return Ok(stats);
         }
-        let cached = &self.inodes[..MAX_INODES];
-        let held = self
-            .resident_extent_indices()
-            .take_while(|&i| i < MAX_INODES)
-            .map(|i| self.inodes[i].data.capacity)
-            .sum::<usize>();
+        #[cfg(keruba_dynamic_ram)]
+        if let Some(memory) = self.heap_memory {
+            let (total, free) = memory();
+            let blocks = |bytes| u32::try_from(bytes / PAGE as u64).unwrap_or(u32::MAX);
+            return Ok(FsStats {
+                magic: 0x01021994,
+                id: 1,
+                blocks: blocks(total),
+                free: blocks(free.min(total)),
+                available: blocks(free.min(total)),
+                flags: relatime(true),
+                ..FsStats::default()
+            });
+        }
+        #[cfg(keruba_dynamic_ram)]
+        let (held, files, free_files) = (self.inodes.bytes_held(), 0, 0);
+        #[cfg(not(keruba_dynamic_ram))]
+        let (held, files, free_files) = {
+            let held = self
+                .resident_extent_indices()
+                .take_while(|&i| i < MAX_INODES)
+                .map(|i| self.inodes[i].data.capacity)
+                .sum::<usize>();
+            let free = self.inodes[..MAX_INODES]
+                .iter()
+                .filter(|x| x.metadata.mode == 0)
+                .count();
+            (held, MAX_INODES as u32, free as u32)
+        };
         let free = ((self.ram.len() - held) / PAGE) as u32;
         Ok(FsStats {
             magic: 0x01021994,
@@ -43,8 +66,8 @@ impl Vfs<'_> {
             blocks: (self.ram.len() / PAGE) as u32,
             free,
             available: free,
-            files: MAX_INODES as u32,
-            free_files: cached.iter().filter(|x| x.metadata.mode == 0).count() as u32,
+            files,
+            free_files,
             readonly: false,
             flags: relatime(true),
         })

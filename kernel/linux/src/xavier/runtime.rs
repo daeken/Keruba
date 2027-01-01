@@ -100,7 +100,10 @@ pub(super) unsafe fn preflight(dtb: usize) -> (Board, Boot<'static>, usize, usiz
 /// Only CPU 0 calls this, with the four device pages installed and DAIF masked.
 pub(super) unsafe fn claim(board: Board) -> (Uart, Tick) {
     let uart = Uart::mapped(board);
+    #[cfg(not(keruba_runtime))]
     uart.write_line("Keruba MMU on / 512 MiB / boot CPU");
+    #[cfg(keruba_runtime)]
+    uart.write_line("Keruba MMU on / 40-bit PA / boot CPU");
     FREQUENCY.store(counter_hz(), Release);
     let tick = Tick::claim(true);
     record(0);

@@ -181,6 +181,9 @@ struct Kernel<'a> {
 fn start(boot: memory::Boot) -> ! {
     #[cfg(feature = "diagnostics")]
     diagnostics::start(boot.cpus);
+    #[cfg(keruba_runtime)]
+    let mut fs = Vfs::new_heap(memory::pool_bytes);
+    #[cfg(not(keruba_runtime))]
     let mut fs = Vfs::new(
         boot.files,
         #[cfg(keruba_separate_tables)]

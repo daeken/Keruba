@@ -55,7 +55,7 @@ impl Vfs<'_> {
     fn exchange_entry(&self, base: Node, path: &[u8]) -> Result<(usize, DirectoryEntry, bool)> {
         let (parent, name, trailing) = self.parent_name(base, path)?;
         let slot = self.entry_index(parent, name.bytes()).ok_or(ENOENT)?;
-        let entry = self.entries[slot].ok_or(ENOENT)?;
+        let entry = self.entry(slot).copied().ok_or(ENOENT)?;
         #[cfg(feature = "disk")]
         self.check_removal(entry)?;
         self.writable(entry.node)?;

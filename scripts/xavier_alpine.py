@@ -92,7 +92,20 @@ def archive(path, headers, packages, clang):
     return REF.pack_newc(items)
 
 
-def observe(raw, *, linux=False, physical=False):
+def check_ram(line, expected):
+    match = re.fullmatch(rb'Keruba RAM total=(\d+) reserved=(\d+) metadata=(\d+) managed=(\d+) '
+                         rb'ranges=(\d+) first=(0x[0-9a-f]+)', line)
+    check(match, 'missing physical memory report')
+    total, reserved, metadata, managed, ranges, first = (int(x, 0) for x in match.groups())
+    check(total == expected and total == reserved + metadata + managed and
+          all(x > 0 and not x % 4096 for x in (reserved, metadata, managed, first)) and
+          not metadata % (2 << 20) and managed > total * 9 // 10 and 1 <= ranges <= 64,
+          'unaccounted or missing RAM')
+    return dict(total=total, reserved=reserved, metadata=metadata, managed=managed,
+                ranges=ranges, first=first)
+
+
+def observe(raw, *, linux=False, physical=False, ram_bytes=None):
     """Compare every case, command, status and result. Allow only known terminal queries."""
     check(not (linux and physical), 'Linux is a separate QEMU control')
     lines = raw.split(b'\r\n')
@@ -108,12 +121,24 @@ def observe(raw, *, linux=False, physical=False):
         check(b'Linux version 6.12.121 ' in raw and b'Total of 4 processors activated.' in raw
               and b'Run /init as init process' in raw, 'wrong Linux control')
     else:
-        early = check_platform(raw, 4, physical=physical)
-        check(early[9 + 4:index] == [b'Keruba SMP online=4', b''], 'unexpected early startup')
-        check(re.fullmatch(rb'Keruba initrd 0x93000000\.\.0x[0-9a-f]+, [1-9]\d* frames', early[6])
-              and early[7] == b'Keruba MMU A=0 B=1 reissued=0 stale=denied zero=4096'
-              and re.fullmatch(rb'Keruba EL0 /init entry=0x[0-9a-f]+ sp=0x[0-9a-f]+', early[8]),
+        dynamic = ram_bytes is not None
+        early = check_platform(raw, 4, physical=physical, dynamic=dynamic)
+        start = 7 if dynamic else 6
+        check(early[start + 7:index] == [b'Keruba SMP online=4', b''], 'unexpected early startup')
+        initrd = re.fullmatch(rb'Keruba initrd 0x93000000\.\.0x[0-9a-f]+, ([1-9]\d*) frames', early[start])
+        audit = re.fullmatch(rb'Keruba MMU A=(\d+) B=(\d+) reissued=(\d+) stale=denied zero=4096',
+                             early[start + 1])
+        check(initrd and audit and audit[1] == audit[3] and audit[1] != audit[2]
+              and max(map(int, audit.groups())) < int(initrd[1])
+              and re.fullmatch(rb'Keruba EL0 /init entry=0x[0-9a-f]+ sp=0x[0-9a-f]+', early[start + 2]),
               'initrd or initial memory check')
+        if dynamic:
+            summary['ram'] = check_ram(early[6], ram_bytes)
+            check(summary['ram']['managed'] == int(initrd[1]) * 4096, 'frame pool size')
+            if ram_bytes >= 4 << 30:
+                check(summary['ram']['first'] >= 1 << 32, 'did not exercise high physical memory')
+        else:
+            check(audit.groups() == (b'0', b'1', b'0') and int(initrd[1]) == 16384, 'fixed bank')
     data = lines[index:]
     if linux:
         # Linux can report entropy initialization while jq is starting.
@@ -167,7 +192,7 @@ def observe(raw, *, linux=False, physical=False):
     return summary
 
 
-def smoke(qemu, folder, linux, cpus=4):
+def smoke(qemu, folder, linux, cpus=4, *, ram_mib=None):
     qemu = SMOKE.executable(qemu)
     initrd = folder / 'alpine.cpio'
     args = f'{ARGS} keruba.cpus={cpus} {THREAD_ARGS}'
@@ -178,14 +203,14 @@ def smoke(qemu, folder, linux, cpus=4):
         tag = f'linux-{cpus}'
     else:
         tag = f'virt-{cpus}-alpine'
-        command = rehearsal(qemu, folder, cpus, initrd, tag, args)
+        command = rehearsal(qemu, folder, cpus, initrd, tag, args, memory_mib=ram_mib or 2048)
     output = folder / tag
     output.mkdir(exist_ok=True)
     (output / 'record.json').unlink(missing_ok=True)
     drive = [(PROMPT, c + b'\n') for c in COMMANDS]
     raw, err, rc = SMOKE.boot(command, 120, output, drive)
     check(not err and rc == 0, f'{tag} failed, see {output}')
-    observed = observe(raw, linux=linux is not None)
+    observed = observe(raw, linux=linux is not None, ram_bytes=ram_mib and ram_mib << 20)
     record = {'command': [str(a) for a in command], 'serial': sha256(raw).hexdigest(),
               'kernel': REF.digest(linux if linux else folder / 'Image'), 'archive': REF.digest(initrd),
               'observed': observed}
@@ -202,12 +227,17 @@ def main():
     cli.add_argument('--qemu', default='qemu-system-aarch64')
     cli.add_argument('--smoke', action='store_true')
     cli.add_argument('--linux', type=Path)
+    cli.add_argument('--ram-mib', type=int, help='use the dynamic RAM profile and this much memory in QEMU')
     args = cli.parse_args()
     packages = args.packages or args.archive.parent / 'packages'
     initrd = archive(args.archive, args.headers, packages, args.clang)
-    folder = build_images(OUT / 'alpine', 'xavier,paired,large-initrd', {'alpine.cpio': initrd})
+    if args.ram_mib is not None and not 2048 <= args.ram_mib <= 32768:
+        cli.error('--ram-mib must be between 2048 and 32768')
+    profile = 'dynamic-ram' if args.ram_mib else 'large-initrd'
+    folder = build_images(OUT / ('ram' if args.ram_mib else 'alpine'), 'xavier,paired,' + profile,
+                          {'alpine.cpio': initrd})
     if args.smoke:
-        smoke(args.qemu, folder, None)
+        smoke(args.qemu, folder, None, ram_mib=args.ram_mib)
     if args.linux:
         smoke(args.qemu, folder, args.linux)
 

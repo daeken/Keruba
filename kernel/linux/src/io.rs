@@ -427,13 +427,8 @@ impl Kernel<'_> {
             file,
             start as usize..(start as usize).saturating_add(count.min(STAGE)),
         );
-        let size = match self.fs.regular(file) {
-            Ok(data) => {
-                let remaining = data.get(start as usize..).unwrap_or_default();
-                let size = remaining.len().min(count).min(STAGE);
-                stage[..size].copy_from_slice(&remaining[..size]);
-                size
-            }
+        let size = match self.fs.read_at(file, start, &mut stage[..count.min(STAGE)]) {
+            Ok(size) => size,
             #[cfg(feature = "disk")]
             Err(_) if self.fs.ext4_unloaded(file) => self.fs.read_ext4_range(
                 file,

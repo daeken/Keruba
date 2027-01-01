@@ -8,7 +8,9 @@ use super::arm_bootstrap_leaf::{
 use super::banks::{address as frame_address, decode as decode_leaf, encode as encode_leaf};
 #[cfg(all(not(keruba_x86), feature = "server-root", not(feature = "bootstrap")))]
 use super::server_leaf::{address as frame_address, decode as decode_leaf, encode as encode_leaf};
-#[cfg(not(feature = "large-root"))]
+#[cfg(keruba_runtime)]
+use dynamic::{decode_leaf, encode_leaf, frame_address};
+#[cfg(not(any(feature = "large-root", keruba_runtime)))]
 use user_leaf::{address as frame_address, decode as decode_leaf, encode as encode_leaf};
 #[cfg(all(feature = "large-root", not(keruba_x86), not(feature = "server-root")))]
 use user_leaf::{
@@ -16,6 +18,7 @@ use user_leaf::{
 };
 
 #[cfg_attr(feature = "bootstrap", unsafe(link_section = ".bss.keruba_bootstrap"))]
+#[cfg(not(keruba_runtime))]
 static mut LEDGER: Ledger = Ledger::EMPTY;
 #[cfg_attr(feature = "bootstrap", unsafe(link_section = ".bss.keruba_bootstrap"))]
 static mut SHARED_TABLES: super::shared::Tables = super::shared::Tables::EMPTY;
@@ -36,6 +39,7 @@ static mut READ_CACHE: crate::disk::cache::Store = crate::disk::cache::empty();
     unsafe(link_section = ".bss.keruba_server")
 )]
 #[cfg_attr(feature = "bootstrap", unsafe(link_section = ".bss.keruba_bootstrap"))]
+#[cfg(not(keruba_runtime))]
 static mut FILES: [u8; layout::FILE_ARENA] = [0; layout::FILE_ARENA];
 
 pub(super) struct Mmu {
@@ -63,6 +67,7 @@ pub struct Boot {
     pub archive: &'static [u8],
     #[cfg(keruba_separate_tables)]
     pub vfs_tables: &'static mut keruba_linux::vfs::KernelTables,
+    #[cfg(not(keruba_runtime))]
     pub files: &'static mut [u8],
 }
 
@@ -74,6 +79,8 @@ struct Inputs {
     #[cfg(feature = "server-root")]
     extra_shared: bool,
     archive: core::ops::Range<usize>,
+    #[cfg(keruba_runtime)]
+    pages: dynamic::BootPages,
 }
 
 /// Called once after boot inputs and the final supervisor root are checked.
@@ -91,17 +98,23 @@ unsafe fn start_personality(
         #[cfg(feature = "server-root")]
         extra_shared,
         archive,
+        #[cfg(keruba_runtime)]
+        pages,
     } = inputs;
+    #[cfg(keruba_runtime)]
+    let frames = pages.ledger.total();
+    #[cfg(not(keruba_runtime))]
+    let frames = FRAMES;
     let archive = if let Some(ro) = root {
         uart.write_args(format_args!(
             "Keruba root /dev/vda ext4 read_only={ro}, {} frames\n",
-            FRAMES
+            frames
         ));
         &[][..]
     } else {
         uart.write_args(format_args!(
             "Keruba initrd {:#x}..{:#x}, {} frames\n",
-            archive.start, archive.end, FRAMES
+            archive.start, archive.end, frames
         ));
         // SAFETY: validated nonempty input inside the read-only reservation.
         unsafe { core::slice::from_raw_parts(archive.start as *const u8, archive.len()) }
@@ -121,8 +134,12 @@ unsafe fn start_personality(
         core::ptr::write_bytes(addr_of_mut!(VFS_TABLES), 0, 1);
     }
     // SAFETY: the FS arena is separately linked in BSS and passed on once.
+    #[cfg(not(keruba_runtime))]
     let files = unsafe { &mut *addr_of_mut!(FILES) };
+    #[cfg(not(keruba_runtime))]
     let ledger = unsafe { &mut *addr_of_mut!(LEDGER) };
+    #[cfg(keruba_runtime)]
+    let ledger = pages.ledger;
     // SAFETY: this separate BSS array belongs to the one boot memory bank.
     let reservations = unsafe { &mut *addr_of_mut!(RESERVATIONS) };
     let memory = Memory::new(
@@ -182,6 +199,7 @@ unsafe fn start_personality(
         tick,
         memory,
         archive,
+        #[cfg(not(keruba_runtime))]
         files,
         // SAFETY: the boot owner lends these distinct BSS arrays once to the VFS.
         #[cfg(keruba_separate_tables)]

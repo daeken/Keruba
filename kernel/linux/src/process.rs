@@ -307,11 +307,10 @@ impl Kernel<'_> {
         if dirfd != AT_FDCWD && !path[..len].starts_with(b"/") {
             // Linux exposes a dirfd-relative executable as /dev/fd/N[/name].
             // A script interpreter cannot re-open an already closed dirfd.
+            let mut prefix = [0; 2];
             if self.files.getfd(self.fds(), dirfd)? & FD_CLOEXEC != 0
-                && self
-                    .fs
-                    .regular(file)
-                    .is_ok_and(|data| data.starts_with(b"#!"))
+                && self.fs.read_at(file, 0, &mut prefix) == Ok(2)
+                && prefix == *b"#!"
             {
                 return Err(2);
             }

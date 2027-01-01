@@ -85,20 +85,23 @@ impl Vfs<'_> {
         let (index, node) = self.vacant_inode()?;
         let serial = self.last_entry.checked_add(1).ok_or(EOVERFLOW)?;
         let generation = node.generation.get();
-        self.inodes[index] = Inode {
-            generation,
-            refs: 1,
-            metadata: Stat {
-                ino: u64::from(generation - 1) * super::MAX_INODES as u64 + index as u64 + 1,
-                mode: S_IFREG | 0o666,
-                atime: self.now,
-                ctime: self.now,
-                mtime: self.now,
-                ..Stat::default()
+        self.publish_inode(
+            index,
+            Inode {
+                generation,
+                refs: 1,
+                metadata: Stat {
+                    ino: self.ram_inode_number(node)?,
+                    mode: S_IFREG | 0o666,
+                    atime: self.now,
+                    ctime: self.now,
+                    mtime: self.now,
+                    ..Stat::default()
+                },
+                memfd_seals: Some(Seals::new(mask)),
+                ..Inode::EMPTY
             },
-            memfd_seals: Some(Seals::new(mask)),
-            ..Inode::EMPTY
-        };
+        );
         self.last_entry = serial;
         Ok(DirectoryEntry {
             serial,

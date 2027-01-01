@@ -21,6 +21,11 @@ These commands assume those files are in the usual offline cache.
 python3 -B scripts/xavier_alpine.py --smoke --linux ~/keruba-oracle/6.12.121/out/Image
 ```
 
+To exercise the dynamic memory image, add `--ram-mib 6144`. Its files
+go in `target/xavier/ram/`. This selects the kernel's `dynamic-ram`
+feature. The command without the flag continues to test the small
+fixed-bank image. An optional Linux comparison uses the same archive.
+
 The build reads the archive and APKs from the host and checks their
 digests. `--archive`, `--packages` and `--headers` accept alternate
 paths. The files under `target/xavier/alpine/` include `Image`,
@@ -67,3 +72,21 @@ the temporary installation of ed, oniguruma, jq and tree. Alpine still
 checks the packages with its own keys. The expected jq answer is 42.
 The test never requests a persistent change. The serial input and
 device handoff differ between QEMU virt and the physical Xavier.
+
+## Memory accounting
+
+The dynamic image subtracts the linked kernel, firmware reservations,
+input pages, shared alias store and allocator metadata from the firmware
+RAM map. The boot log gives all four numbers in bytes. Total RAM equals
+reserved plus metadata plus managed. The last number covers both processes
+and the kernel heap. The first frame in a 6 GiB rehearsal has a physical
+address above 4 GiB. This exercises the 40-bit translation regime as soon
+as the root filesystem is unpacked.
+
+A tmpfs inode no longer needs an entry in a fixed-size table. The kernel
+allocates storage on demand and reuses deleted slots after their last
+reference closes. As with Linux tmpfs configured with `nr_inodes=0`,
+`statfs` reports zero for both inode counters. The root is volatile.
+Free physical memory still limits allocations. The archive must still
+fit in the initial 16 MiB loader window. Disk images have separate
+filesystem accounting and their own profiles.
