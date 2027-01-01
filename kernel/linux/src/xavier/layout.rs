@@ -6,7 +6,9 @@ use core::ops::Range;
 use virt::{Error, Plan};
 pub use virt::{FILE_ARENA, PAGE, user_pool_bytes};
 
-pub const BIAS: usize = 0x4000_0000;
+#[path = "bias.rs"]
+mod bias;
+pub use bias::BIAS;
 
 const fn physical(range: Range<usize>) -> Range<usize> {
     range.start + BIAS..range.end + BIAS
