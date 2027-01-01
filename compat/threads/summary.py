@@ -213,12 +213,17 @@ def check_server(reports, inputs, *, mask_fwupd_timer, python_warnings):
     return total
 
 
-def validate(report):
+def validate(report, *, require_provenance=False):
     """Return the ABI and coverage counts or raise ValueError on a mismatch."""
     try:
-        fields(report, ('schema', 'inputs', 'native', 'server'), 'thread gate summary')
+        keys = ('schema', 'inputs', 'native', 'server')
+        has_build = isinstance(report, dict) and 'build' in report
+        fields(report, (*keys, 'build') if has_build else keys, 'thread gate summary')
         schema = report['schema']
         require(isinstance(schema, str) and schema in COVERAGE, 'unsupported thread gate schema')
+        version = int(schema.split('/')[1])
+        require(not has_build or version >= 12, 'unexpected build provenance for this thread gate schema')
+        require(not require_provenance or has_build, 'thread gate summary needs build provenance')
         suites, expected_boots, expected_glibc, mask_timer = COVERAGE[schema]
         inputs = report['inputs']
         fields(inputs, ('arch', 'accel', 'kernels', 'qemu_sha256'), 'thread gate inputs')
@@ -230,6 +235,8 @@ def validate(report):
         fields(kernels, gate.SYSTEMS, 'kernel digest')
         require(kernels['linux'] == pins['linux_sha256'], 'unexpected Linux reference')
         check_hash(kernels['keruba'], 'Keruba kernel')
+        if has_build:
+            gate.check_build(report['build'], arch, kernels['keruba'])
         check_hash(inputs['qemu_sha256'], 'QEMU')
         native = report['native']
         native_boots = check_native(native, suites)
@@ -238,7 +245,7 @@ def validate(report):
         require((native_boots, glibc_cases, musl_cases) == (expected_boots, expected_glibc, 6),
                 'wrong native gate coverage')
         server_boots = check_server(report['server'], inputs, mask_fwupd_timer=mask_timer,
-                                    python_warnings=int(schema.split('/')[1]) >= 12)
+                                    python_warnings=version >= 12)
         require(server_boots == 32, 'wrong Server gate coverage')
     except (KeyError, IndexError, TypeError) as exc:
         raise ValueError(f'malformed thread gate summary: {exc}') from exc
@@ -249,9 +256,10 @@ def validate(report):
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('report', type=Path)
+    cli.add_argument('--require-provenance', action='store_true', help='require the build-host record')
     args = cli.parse_args(argv)
     try:
-        counts = validate(gate.read(args.report))
+        counts = validate(gate.read(args.report), require_provenance=args.require_provenance)
     except (OSError, ValueError) as exc:
         cli.exit(1, f'Thread gate summary error: {exc}\n')
     print('{arch} passed summary validation for {native_boots} native and {server_boots} Server boots, '

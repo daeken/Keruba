@@ -13,6 +13,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 ALPINE = HERE.parent / 'alpine/threads'
+check_build = runpy.run_path(str(HERE.parents[1] / 'scripts/linux_build_provenance.py'))['validate']
 MUSL = runpy.run_path(str(ALPINE / 'record.py'))
 REC = MUSL['SHARED']
 SUITES = REC['SUITES']
@@ -171,6 +172,14 @@ def inputs_for(args):
             'kernels': {'linux': linux, 'keruba': keruba}, 'qemu_sha256': digest(args.qemu)}
 
 
+def build_for(path, inputs):
+    if path is None:
+        return None
+    record = read(path)
+    check_build(record, inputs['arch'], inputs['kernels']['keruba'])
+    return record
+
+
 def compare(args, inputs):
     parts = {}
     if args.part != 'server':
@@ -191,6 +200,8 @@ def main(argv=None):
     cli.add_argument('out', type=Path)
     cli.add_argument('--kernel', required=True, type=Path)
     cli.add_argument('--kernel-sha256', help='expected digest from the build host, checked before launch')
+    cli.add_argument('--kernel-provenance', type=Path,
+                     help='check the build-host record and include it in a complete report')
     cli.add_argument('--linux', required=True, type=Path)
     cli.add_argument('--qemu')
     cli.add_argument('--fixtures', type=Path, help='directory containing one native image per suite')
@@ -214,8 +225,12 @@ def main(argv=None):
         args.qemu = Path(qemu).absolute()
         inputs = inputs_for(args)
         report = {'schema': 'keruba-thread-gate/13', 'inputs': inputs}
+        build = build_for(args.kernel_provenance, inputs)
+        if build is not None:
+            report['build'] = build
         report.update(compare(args, inputs))
         require(inputs_for(args) == inputs, 'thread gate inputs changed')
+        require(build_for(args.kernel_provenance, inputs) == build, 'build provenance changed')
         if args.report:
             with args.report.open('x') as stream:
                 stream.write(REC['json_text'](report))

@@ -114,6 +114,32 @@ class GateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'differs from the selected build'):
                 gate.inputs_for(args)
 
+    def test_gate_records_build_provenance_and_checks_it_before_boots(self):
+        output = self.folder / 'report.json'
+        record = self.folder / 'build.json'
+        args = ['aarch64', str(self.folder), '--kernel', 'kernel', '--linux', 'linux',
+                '--fixtures', 'fixtures', '--cloud-run', 'cloud', '--qemu', 'qemu',
+                '--kernel-provenance', str(record), '--report', str(output)]
+        inputs = self.inputs
+        build = {'kernel_sha256': inputs['kernels']['keruba']}
+        self.write('build', build)
+        with (patch.object(gate.shutil, 'which', return_value='/qemu'),
+              patch.object(gate, 'inputs_for', return_value=inputs),
+              patch.object(gate, 'check_build') as check,
+              patch.object(gate, 'compare', return_value={}) as compare):
+            check.side_effect = ValueError('wrong build')
+            with patch('sys.stderr'), self.assertRaises(SystemExit):
+                gate.main(args)
+            compare.assert_not_called()
+            self.assertFalse(output.exists())
+
+            check.side_effect = None
+            check.reset_mock()
+            gate.main(args)
+            self.assertEqual(check.call_count, 2)
+            check.assert_called_with(build, 'aarch64', inputs['kernels']['keruba'])
+            self.assertEqual(gate.read(output)['build'], build)
+
     def test_resume_checks_all_parts_before_starting_a_missing_boot(self):
         args = SimpleNamespace(part='all', resume=True)
         with patch.object(gate, 'native') as native, patch.object(gate, 'server') as server:

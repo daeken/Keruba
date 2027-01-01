@@ -106,6 +106,39 @@ directories. Preserve those separately before starting a new attempt.
 The final review checks all results again. The archived native records
 above can still be replayed on a host without the VM fixtures.
 
+### Recording build provenance
+
+To identify which build produced a report, generate a record alongside
+the standard Server image on the build host.
+
+```sh
+mkdir -p target/thread-build
+KERNEL=$(bash scripts/linux_build.sh --network --server-root \
+    --provenance target/thread-build/kernel.json)
+```
+
+Add `--x86_64` for an x86-64 build. Give each build a fresh record path.
+The script uses a fresh Cargo target directory for these builds and
+checks for tracked changes and untracked build inputs before and after
+compilation. Untracked notes and test output can stay in the checkout.
+Use a checkout outside other Cargo projects. The builder uses the
+checkout's Cargo configuration and refuses external compiler, target
+and release profile overrides. Builds without `--provenance` also work
+from a source archive.
+
+Transfer the JSON with the kernel. Pass `--kernel-provenance /path/to/kernel.json`
+to the gate to check the architecture and kernel SHA-256 before any boots
+and to embed the record in the complete report. The record can also be
+supplied during review of existing captures. To require the record,
+run `python3 -B compat/threads/summary.py --require-provenance "$out.json"`.
+
+The record identifies the build host's Git commit and tree, target,
+release recipe, Cargo and Rust versions, and bundled linker and Arm
+image converter hashes. Summary validation checks its structure and
+binding to the reported kernel. The record assumes a trusted build host,
+toolchain and local crate cache. To reproduce the image, build it
+independently and compare the digest.
+
 ### Checking a saved report
 
 Run `python3 -B compat/threads/summary.py "$out.json"` on a host

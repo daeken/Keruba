@@ -199,6 +199,48 @@ class SummaryTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         summary.validate(report)
 
+    def test_complete_report_with_build_provenance(self):
+        report = make_report('aarch64')
+        report['schema'] = 'keruba-thread-gate/12'
+        for name in summary.V12_SUITES:
+            suite = gate.SUITES[name]
+            report['native'][name] = native_row(suite.cases, suite.payload_sha)
+        for workloads in report['server'].values():
+            for workload in workloads.values():
+                for boot in workload['boots']:
+                    boot['masked_timer'] = 'fwupd-refresh.timer'
+                    boot['warning_changes'] = {'new': []}
+
+        expected = summary.validate(report)
+        with self.assertRaisesRegex(ValueError, 'needs build provenance'):
+            summary.validate(report, require_provenance=True)
+        build = {
+            'schema': 'keruba-linux-build/1',
+            'git_commit': '1' * 40,
+            'git_tree': '2' * 40,
+            'target': 'aarch64-unknown-none-softfloat',
+            'workspace': 'kernel/linux-net',
+            'profile': 'release',
+            'features': ['disk', 'large-root', 'server-root'],
+            'kernel_sha256': report['inputs']['kernels']['keruba'],
+            'toolchain': {'cargo': '1.100.1', 'rustc': '1.100.1', 'rustc_commit': '3' * 40,
+                          'host': 'aarch64-apple-darwin', 'llvm': '23.1.5',
+                          'rust_lld_sha256': digest('linker'), 'llvm_objcopy_sha256': digest('objcopy')},
+        }
+        report['build'] = build
+        self.assertEqual(summary.validate(report, require_provenance=True), expected)
+        for key, value, message in [
+            ('target', 'x86_64-unknown-none', 'provenance target'),
+            ('kernel_sha256', digest('different image'), 'selected Keruba kernel'),
+            ('features', ['trace', *build['features']], 'Server profile'),
+            ('git_tree', '2' * 64, 'Git commit or tree'),
+            ('toolchain', dict(build['toolchain'], host='/local/file'), 'invalid build provenance host'),
+        ]:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, message):
+                summary.validate(dict(report, build=dict(build, **{key: value})))
+        with self.assertRaisesRegex(ValueError, 'unexpected build provenance'):
+            summary.validate(dict(report, schema='keruba-thread-gate/11'))
+
     def test_v6_requires_all_limit_cases_and_the_current_payload(self):
         report = deepcopy(self.report)
         report['schema'] = 'keruba-thread-gate/6'

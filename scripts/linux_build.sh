@@ -10,8 +10,14 @@ large=
 server=
 trace=
 diagnostics=
-for arg; do
-    case "$arg" in
+provenance=
+objcopy=
+usage() {
+    echo "usage: $0 [--x86_64] [--network] [--disk] [--large-root | --server-root] [--trace] [--diagnostics] [--provenance FILE]" >&2
+    exit 2
+}
+while [[ $# -gt 0 ]]; do
+    case "$1" in
         --network) profile=network ;;
         --x86_64) target=x86_64-unknown-none ;;
         --disk) disk=,disk ;;
@@ -19,9 +25,18 @@ for arg; do
         --server-root) disk=,disk; large=,large-root; server=,server-root ;;
         --trace) trace=,trace ;;
         --diagnostics) diagnostics=,diagnostics ;;
-        *) echo "usage: $0 [--x86_64] [--network] [--disk] [--large-root | --server-root] [--trace] [--diagnostics]" >&2; exit 2 ;;
+        --provenance)
+            [[ -z $provenance && -n ${2:-} ]] || usage
+            provenance="$2"
+            shift ;;
+        *) usage ;;
     esac
+    shift
 done
+if [[ -n $provenance && ( $profile != network || -z $server || -n $trace || -n $diagnostics ) ]]; then
+    echo '--provenance requires the standard --network --server-root build' >&2
+    exit 2
+fi
 if [[ $target != x86_64-unknown-none ]]; then
     objcopy="$(python3 -B - <<'PY'
 from scripts.rust_tools import llvm_tool
@@ -34,6 +49,14 @@ PY
 fi
 dest="$PWD/target/linux/$profile$disk$large$server$trace$diagnostics"
 if [[ $target == x86_64-unknown-none ]]; then dest="$dest/x86_64"; fi
+if [[ -n $provenance ]]; then
+    metadata=(python3 -B scripts/linux_build_provenance.py "${target%%-*}" "$provenance")
+    if [[ -n $objcopy ]]; then metadata+=(--objcopy "$objcopy"); fi
+    context="$("${metadata[@]}")"
+    mkdir -p "$dest"
+    dest="$(mktemp -d "$dest/provenance.XXXXXXXX")"
+    export CARGO_INCREMENTAL=0
+fi
 if [[ $profile == network ]]; then
     build=(--manifest-path kernel/linux-net/Cargo.toml)
     # Dependency panic locations would otherwise embed the builder's home
@@ -73,5 +96,8 @@ if [[ $target != x86_64-unknown-none ]]; then
 fi
 if [[ -n $diagnostics ]]; then
     python3 -B scripts/linux_diagnostics.py layout "$elf" "$image"
+fi
+if [[ -n $provenance ]]; then
+    "${metadata[@]}" --kernel "$image" <<< "$context"
 fi
 printf "%s\n" "$image"
