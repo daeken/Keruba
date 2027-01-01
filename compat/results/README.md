@@ -318,6 +318,13 @@ covered 116 glibc and six musl cases, including [six checks of futex
 timeout arguments](../thread-arguments/README.md). The offline review
 checked the kernel build record and reproduced the report byte for byte.
 
+Version 13 at `5bdd9ab` passed [on AArch64 under TCG](thread-gate-5bdd9ab/aarch64.json)
+and [on x86-64 under KVM](thread-gate-5bdd9ab/x86_64.json). Each
+comparison covered 110 glibc and six musl cases in 76 native and
+32 offline Server boots. Replay checked the recorded build and reproduced
+both reports byte for byte. The x86-64 result uses a fresh run after
+the [earlier mount timeout](thread-mount-rejected-20270101/README.md).
+
 At `51754dc` [AArch64 under TCG](thread-gate-51754dc/aarch64.json)
 and [x86-64 under KVM](thread-gate-51754dc/x86_64.json) each passed
 68 native and 32 offline Server boots. Version 12
