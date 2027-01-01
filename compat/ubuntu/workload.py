@@ -107,13 +107,14 @@ class Server:
         self.report = {'arch': platform.machine, 'cpus': cpus, 'qemu_sha256': machine['qemu_sha256'],
                        'disk_sha256': digest, 'kernels': kernels, 'boots': []}
 
-    def boot(self, label, system, extra, *, source=None, before=None):
-        kernel = self.kernels[system]
+    def boot(self, label, system, extra, *, source=None, before=None, kernel_key=None, recorder=None):
+        kernel_key = kernel_key or system
+        kernel = self.kernels[kernel_key]
         case = self.out / label
         disk = case / 'root.img'
         original = source or self.pristine
         digest = before or self.before
-        require(sha(kernel) == self.report['kernels'][system], 'changed boot kernel')
+        require(sha(kernel) == self.report['kernels'][kernel_key], 'changed boot kernel')
         require(sha(Path(self.qemu)) == self.report['qemu_sha256'], 'changed QEMU')
         print(f"Checking {self.platform.machine} {self.cpus} CPU {label}", flush=True)
         if self.x86:
@@ -124,11 +125,14 @@ class Server:
         prelude = timer_request(command) if self.mask_fwupd_timer else []
         requests = standard[:-2] + prelude + extra + standard[-2:]
         if not self.review:
-            HANDOFF['boot_case'](case, original, digest, command, self.timeout, requests)
+            options = {'launch': recorder.launch} if recorder else {}
+            HANDOFF['boot_case'](case, original, digest, command, self.timeout, requests, **options)
+        if recorder:
+            command = recorder.replay(case, command)
         record = CHECK['inspect_case'](case, command, digest, system, self.cpus, True, requests,
                                        platform=self.platform, check_disk=self.check_disk)
         require(not disk.samefile(original) and record['after'] != digest, 'expected a private written disk')
-        require(sha(kernel) == self.report['kernels'][system], 'boot kernel changed')
+        require(sha(kernel) == self.report['kernels'][kernel_key], 'boot kernel changed')
         require(sha(original) == digest, 'source disk changed')
         self.report['boots'].append(record)
         self.serial = (case / 'serial.bin').read_bytes()

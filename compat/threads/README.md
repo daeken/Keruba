@@ -271,6 +271,55 @@ files. The [published summaries](../results/threads-20261231/python.json)
 record the eight reviewed boots at the same kernel revision as the
 native tests. The full Server disks and consoles stay on the test hosts.
 
+### Measure resources on Ubuntu Server
+
+[The resource runner](server_measure.py) uses four fresh copies of the
+same pristine root for one architecture and CPU count. Linux and the
+standard Keruba image run the full Python thread workload. The diagnostic
+Keruba image boots twice. The control loads the same Python source and
+checks for one native thread. The workload boot runs all eight batches.
+Every boot uses the usual cloud console and checks that the firmware
+refresh timer is masked and inactive.
+
+Build the standard and diagnostic Server images from the same source on
+the build host. For x86-64 add `--x86_64` to both builds and use the KVM
+cloud run. Keep the diagnostic image's adjacent `.diagnostics.json` file.
+Provide space for four private disk copies per CPU count.
+
+```sh
+standard=$(bash scripts/linux_build.sh --network --server-root)
+diagnostic=$(bash scripts/linux_build.sh --network --server-root --diagnostics)
+for n in 1 4; do
+    out="target/ubuntu-thread-resources-$n"
+    python3 -B compat/threads/server_measure.py "$out" --cloud-run "$CLOUD_RUN" --cpus "$n" \
+        --kernel "$standard" --diagnostic "$diagnostic" || exit 1
+    python3 -B compat/threads/server_measure.py "$out" --cloud-run "$CLOUD_RUN" --cpus "$n" \
+        --review || exit 1
+done
+```
+
+The runner keeps the kernel hashes, launch arguments, console traffic,
+filesystem check, worker shutdown counters and bounded diagnostic records.
+Review uses the retained kernels and layout with the original cloud run.
+It reconstructs each invocation, checks the captured result and reruns
+the offline filesystem inspections without booting a VM. The diagnostic
+boots must finish without a recorded limit error, device timeout or
+failed writeback. Only PID 1's final reboot call may still be active.
+
+The two diagnostic runs record initial, sampled peak and final live
+occupancy and capacity for each pool. The final live sample is taken after
+worker returns and before task teardown. The report also gives signed
+workload-minus-control differences for every pool sample. These counters
+cover the whole boot, including systemd and the console, and scheduling
+can change the counts between runs. A pool peak can miss an allocation
+that ended between samples. Use these measurements alongside the ordinary
+thread comparison. The [diagnostic reader](../diagnostics/README.md)
+reads only its declared record after QEMU exits and removes the
+temporary RAM backing.
+
+Run the host tests with
+`python3 -B -m unittest compat.threads.test_server_measure`.
+
 ## Threaded SQLite service
 
 [The systemd service](pool_guest.py) runs three batches of four Python

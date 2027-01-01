@@ -75,12 +75,12 @@ def check_handoff(raw, system, *, legacy=False, platform=CHECK['ARM']):
     return {'previous_boot': previous[1], 'current_boot': current[1], 'handoff': observed[3:]}
 
 
-def boot_case(case, source, before, command, timeout, requests):
+def boot_case(case, source, before, command, timeout, requests, *, launch=CHECK['launch_case']):
     case.mkdir(mode=0o700)
     disk = case / 'root.img'
     CLOUD['_copy_file'](source, disk)
     require(not source.samefile(disk) and CLOUD['sha'](disk) == before, f'wrong handoff copy of {source}')
-    CHECK['launch_case'](case, command, timeout, requests, before)
+    launch(case, command, timeout, requests, before)
     require(CLOUD['sha'](source) == before, f'source changed during handoff of {source}')
 
 
