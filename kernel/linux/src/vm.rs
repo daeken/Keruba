@@ -63,7 +63,7 @@ const FIXED: usize = 0x10;
 const ANON: usize = 0x20;
 const NOREPLACE: usize = 0x100000;
 // The native x86 adapter can honor MAP_32BIT with this mapping arena.
-#[cfg(all(keruba_x86, not(feature = "bootstrap")))]
+#[cfg(all(keruba_x86, not(any(feature = "bootstrap", keruba_runtime))))]
 const _: () = assert!(END <= 1 << 31);
 
 fn protection(prot: usize) -> Result<Perm> {

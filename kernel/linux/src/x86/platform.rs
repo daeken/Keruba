@@ -2,6 +2,12 @@
 //! supervisor mappings. No supervisor direct map of private user RAM.
 #![allow(unsafe_code)]
 use super::{Effect, Ledger, Memory, Perm, Registers, user_leaf};
+#[cfg(keruba_runtime)]
+#[path = "boot_memory.rs"]
+mod boot_memory;
+#[cfg(keruba_runtime)]
+#[path = "../xavier/dynamic.rs"]
+pub(super) mod dynamic;
 use core::{
     arch::{asm, global_asm},
     panic::PanicInfo,
@@ -36,6 +42,22 @@ const BLOCK: usize = 1 << 21;
 const PCI_BASE: usize = 0xc000_0000;
 #[cfg(feature = "bootstrap")]
 const HIGH_USER_PDP: core::ops::Range<usize> = 4..8;
+#[cfg(keruba_runtime)]
+const HIGH_USER_PDP: core::ops::Range<usize> =
+    super::HIGH_USER_START / OFFSET..super::USER_LIMIT / OFFSET;
+// A separate supervisor slot lets all CPU 0 roots share one heap and
+// metadata directory without installing either aperture on a worker.
+#[cfg(keruba_runtime)]
+const RUNTIME_PML4: usize = 1;
+#[cfg(keruba_runtime)]
+const RUNTIME_WINDOW: usize = RUNTIME_PML4 * 512 * OFFSET;
+#[cfg(keruba_runtime)]
+const HEAP: usize = RUNTIME_WINDOW + 256 * OFFSET;
+#[cfg(keruba_runtime)]
+const _: () = {
+    assert!(super::USER_LIMIT.is_multiple_of(OFFSET));
+    assert!(HIGH_USER_PDP.start >= 4 && HIGH_USER_PDP.end <= 512);
+};
 #[cfg(feature = "bootstrap")]
 const _: () = {
     assert!(HIGH_USER_PDP.start * OFFSET == crate::vm::START);
@@ -54,7 +76,9 @@ pub const SPACES: usize = if cfg!(feature = "server-root") {
 } else {
     24
 };
-pub const REGIONS: usize = if cfg!(feature = "bootstrap") {
+pub const REGIONS: usize = if cfg!(keruba_runtime) {
+    super::USER_LIMIT / BLOCK
+} else if cfg!(feature = "bootstrap") {
     1024
 } else {
     32
@@ -102,6 +126,10 @@ const ZERO: Table = Table([0; 512]);
 impl Table {
     fn physical(&self) -> u64 {
         let p = self as *const Self as usize;
+        #[cfg(keruba_runtime)]
+        if p >= HEAP {
+            return dynamic::table_address(p);
+        }
         let admitted = (OFFSET..POOL.start).contains(&p);
         #[cfg(feature = "bootstrap")]
         let admitted = admitted || bootstrap_state().contains(&p);
@@ -130,17 +158,31 @@ struct Root {
     pml4: Table,
     pdp: Table,
 }
-#[derive(Clone, Copy)]
 struct UserTables {
     root: Root,
+    #[cfg(keruba_runtime)]
+    worker_root: Root,
     l2: Table,
-    #[cfg(feature = "bootstrap")]
+    #[cfg(any(feature = "bootstrap", keruba_runtime))]
     high_l2: [Table; HIGH_USER_PDP.end - HIGH_USER_PDP.start],
+    #[cfg(not(keruba_runtime))]
     leaves: [Table; REGIONS],
+    #[cfg(keruba_runtime)]
+    leaves: dynamic::RegionPages<Table>,
 }
 struct Tables {
     idle: Root,
     ram: Table,
+    #[cfg(keruba_runtime)]
+    worker_idle: Root,
+    #[cfg(keruba_runtime)]
+    worker_ram: Table,
+    #[cfg(keruba_runtime)]
+    cpu0_high: Table,
+    #[cfg(keruba_runtime)]
+    inputs: [Table; boot_memory::INPUT_TABLES],
+    #[cfg(keruba_runtime)]
+    metadata: [Table; super::runtime_plan::MAX_METADATA_DIRS],
     #[cfg(feature = "bootstrap")]
     remap: Table,
     pci: Table,
@@ -158,6 +200,16 @@ const EMPTY_ROOT: Root = Root {
 static mut TABLES: Tables = Tables {
     idle: EMPTY_ROOT,
     ram: ZERO,
+    #[cfg(keruba_runtime)]
+    worker_idle: EMPTY_ROOT,
+    #[cfg(keruba_runtime)]
+    worker_ram: ZERO,
+    #[cfg(keruba_runtime)]
+    cpu0_high: ZERO,
+    #[cfg(keruba_runtime)]
+    inputs: [ZERO; boot_memory::INPUT_TABLES],
+    #[cfg(keruba_runtime)]
+    metadata: [ZERO; super::runtime_plan::MAX_METADATA_DIRS],
     #[cfg(feature = "bootstrap")]
     remap: ZERO,
     pci: ZERO,
@@ -165,12 +217,19 @@ static mut TABLES: Tables = Tables {
     pci_high: ZERO,
     image: [ZERO; 32],
     scratch: ZERO,
-    users: [UserTables {
-        root: EMPTY_ROOT,
-        l2: ZERO,
-        #[cfg(feature = "bootstrap")]
-        high_l2: [ZERO; HIGH_USER_PDP.end - HIGH_USER_PDP.start],
-        leaves: [ZERO; REGIONS],
+    users: [const {
+        UserTables {
+            root: EMPTY_ROOT,
+            #[cfg(keruba_runtime)]
+            worker_root: EMPTY_ROOT,
+            l2: ZERO,
+            #[cfg(any(feature = "bootstrap", keruba_runtime))]
+            high_l2: [ZERO; HIGH_USER_PDP.end - HIGH_USER_PDP.start],
+            #[cfg(not(keruba_runtime))]
+            leaves: [ZERO; REGIONS],
+            #[cfg(keruba_runtime)]
+            leaves: dynamic::RegionPages::EMPTY,
+        }
     }; SPACES],
 };
 
@@ -238,7 +297,11 @@ impl Root {
     }
 }
 impl Tables {
-    unsafe fn activate(&mut self, #[cfg(feature = "bootstrap")] high_mmio: Option<usize>) {
+    unsafe fn activate(
+        &mut self,
+        #[cfg(feature = "bootstrap")] high_mmio: Option<usize>,
+        #[cfg(keruba_runtime)] archive: core::ops::Range<usize>,
+    ) {
         let start = (&raw const __image_start) as usize;
         let ro = (&raw const __ro_start) as usize;
         let rw = (&raw const __rw_start) as usize;
@@ -261,7 +324,12 @@ impl Tables {
         for (i, pt) in self.image.iter().enumerate() {
             self.ram.set(i, pt.supervisor());
         }
-        #[cfg(not(keruba_shared))]
+        #[cfg(keruba_runtime)]
+        {
+            self.worker_ram = self.ram;
+            boot_memory::map_inputs(self, archive);
+        }
+        #[cfg(not(any(keruba_runtime, keruba_shared)))]
         {
             // The final image table is empty. Replace its pointer with
             // the privileged, non-executable anonymous frame window.
@@ -271,7 +339,7 @@ impl Tables {
         }
         // Keep private frames unmapped in the supervisor window. PVH
         // admits archives only above the last reserved bank.
-        #[cfg(not(feature = "server-root"))]
+        #[cfg(not(any(feature = "server-root", keruba_runtime)))]
         for va in layout::INPUTS.step_by(BLOCK) {
             #[cfg(keruba_shared)]
             if va < layout::SHARED.end {
@@ -325,6 +393,13 @@ impl Tables {
             self.pci_high.set(0, pa as u64 | KERNEL | HUGE | 0x18);
         }
         self.idle.build(&self.ram, &self.pci);
+        #[cfg(keruba_runtime)]
+        {
+            self.idle
+                .pml4
+                .set(RUNTIME_PML4, self.cpu0_high.supervisor());
+            self.worker_idle.build(&self.worker_ram, &self.pci);
+        }
         #[cfg(feature = "bootstrap")]
         {
             self.idle.pdp.set(2, self.remap.supervisor());
@@ -338,6 +413,17 @@ impl Tables {
         for u in &mut self.users {
             u.root.build(&self.ram, &self.pci);
             u.root.pdp.set(0, u.l2.descriptor());
+            #[cfg(keruba_runtime)]
+            {
+                u.root.pml4.set(RUNTIME_PML4, self.cpu0_high.supervisor());
+                u.worker_root.build(&self.worker_ram, &self.pci);
+                u.worker_root.pdp.set(0, u.l2.descriptor());
+                for (i, directory) in HIGH_USER_PDP.zip(&u.high_l2) {
+                    let descriptor = directory.descriptor();
+                    u.root.pdp.set(i, descriptor);
+                    u.worker_root.pdp.set(i, descriptor);
+                }
+            }
             #[cfg(feature = "bootstrap")]
             {
                 u.root.pdp.set(2, self.remap.supervisor());
@@ -387,6 +473,17 @@ fn clear(table: &mut Table, i: usize) {
     unsafe { asm!("mov {t}, cr3","mov cr3, {t}", t=out(reg) _,options(nostack,preserves_flags)) };
     assert_eq!(table.get(i), 0);
 }
+#[cfg(keruba_runtime)]
+fn clear_leaf(table: &mut Table, va: usize) {
+    assert!(va.is_multiple_of(PAGE));
+    let index = va / PAGE % 512;
+    table.set(index, 0);
+    // SAFETY: CPU 0 owns the heap and scratch apertures. User aliases can
+    // be edited only after other CPUs have acknowledged leaving the root.
+    unsafe { asm!("invlpg [{}]", in(reg) va, options(nostack, preserves_flags)) };
+    assert_eq!(table.get(index), 0);
+}
+
 fn sync_zero() {
     publish()
 }
@@ -396,7 +493,11 @@ fn sync_code() {
 
 impl Mmu {
     pub(super) fn start_workers(&self, count: usize) {
-        workers::start(count, self.tables.idle.pml4.physical());
+        #[cfg(keruba_runtime)]
+        let idle = &self.tables.worker_idle;
+        #[cfg(not(keruba_runtime))]
+        let idle = &self.tables.idle;
+        workers::start(count, idle.pml4.physical());
     }
     #[cfg(feature = "paired")]
     pub(super) fn idle_table(&self) -> u64 {
@@ -404,11 +505,26 @@ impl Mmu {
     }
     #[cfg(feature = "paired")]
     pub(super) fn observed_root(&self) -> (Option<usize>, u64) {
-        (self.active, current_root())
+        let installed = current_root();
+        #[cfg(keruba_runtime)]
+        if let Some(slot) = self.active {
+            let user = &self.tables.users[slot];
+            assert_eq!(installed, user.root.pml4.physical());
+            // Both roots select the same user directories. The paired
+            // protocol names them by the worker root shared with its ticket.
+            return (Some(slot), user.worker_root.pml4.physical());
+        }
+        #[cfg(keruba_runtime)]
+        assert_eq!(installed, self.tables.idle.pml4.physical());
+        (self.active, installed)
     }
     pub(super) fn user_table(&self, slot: usize) -> u64 {
         assert!(!self.active(slot));
-        self.tables.users[slot].root.pml4.physical()
+        let user = &self.tables.users[slot];
+        #[cfg(keruba_runtime)]
+        return user.worker_root.pml4.physical();
+        #[cfg(not(keruba_runtime))]
+        return user.root.pml4.physical();
     }
     pub(super) fn active(&self, slot: usize) -> bool {
         self.active == Some(slot)
@@ -454,11 +570,11 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
             "Keruba boot refused bootstrap PCI BARs errno {errno}\n"
         ))
     });
-    #[cfg(not(feature = "bootstrap"))]
+    #[cfg(not(any(feature = "bootstrap", keruba_runtime)))]
     let high_mmio = None;
     #[cfg(not(keruba_pvh_ram))]
     let admission = pvh::admit_with_mmio(info, byte, high_mmio.clone());
-    #[cfg(keruba_pvh_ram)]
+    #[cfg(all(keruba_pvh_ram, not(keruba_runtime)))]
     let admission = {
         let physical = |span: core::ops::Range<usize>| span.start - OFFSET..span.end - OFFSET;
         let image_end = (&raw const __image_end) as usize;
@@ -482,12 +598,29 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
         ];
         pvh::admit_with_ram(info, byte, high_mmio.clone(), &inherited)
     };
+    #[cfg(keruba_runtime)]
+    let admission = {
+        let image = 0x10_0000..(&raw const __image_end) as usize - OFFSET;
+        pvh::admit_runtime(info, byte, image, &[PCI_BASE..PCI_BASE + OFFSET])
+    };
     let plan = match admission {
         Ok(plan) => plan,
         Err(e) => cpu::emergency(format_args!("Keruba boot refused {e}\n")),
     };
     #[cfg(keruba_pvh_ram)]
     let (plan, pvh_ram) = plan;
+    #[cfg(keruba_runtime)]
+    if !boot_memory::supports_ram(&pvh_ram, &plan.archive) {
+        cpu::emergency(format_args!("Keruba boot refused PVH physical width\n"));
+    }
+    #[cfg(keruba_runtime)]
+    {
+        uart.write_args(format_args!("Keruba PVH RAM {pvh_ram}\n"));
+        uart.write_args(format_args!(
+            "Keruba PVH initrd physical {:#x}..{:#x}\n",
+            plan.archive.start, plan.archive.end
+        ));
+    }
     let cpus = cpu::count();
     assert!(
         (1..=super::MAX_CPUS).contains(&cpus),
@@ -510,9 +643,16 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
         tables.activate(
             #[cfg(feature = "bootstrap")]
             high_mmio.map(|range| range.start),
+            #[cfg(keruba_runtime)]
+            plan.archive.clone(),
         );
     }
     let tick = unsafe { cpu::init(0) };
+    #[cfg(keruba_runtime)]
+    // SAFETY: the final root maps the linked tables; before the service
+    // starts, the BSP alone owns the complete admitted RAM inventory.
+    let pages = unsafe { dynamic::initialize(tables, &uart, pvh_ram) }
+        .unwrap_or_else(|| cpu::emergency(format_args!("Keruba boot refused RAM workspace\n")));
     let inputs = Inputs {
         #[cfg(feature = "server-root")]
         extra_shared: true,
@@ -520,9 +660,14 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
         cpus,
         audit: plan.audit,
         root: plan.root,
+        #[cfg(not(keruba_runtime))]
         archive: plan.archive.start + OFFSET..plan.archive.end + OFFSET,
-        #[cfg(keruba_pvh_ram)]
+        #[cfg(keruba_runtime)]
+        archive: boot_memory::ARCHIVE..boot_memory::ARCHIVE + plan.archive.len(),
+        #[cfg(all(keruba_pvh_ram, not(keruba_runtime)))]
         pvh_ram,
+        #[cfg(keruba_runtime)]
+        pages,
     };
     // SAFETY: validated immutable inputs, distinct BSS arenas, one BSP.
     unsafe { start_personality(tables, uart, tick, inputs) }

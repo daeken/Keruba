@@ -4,6 +4,8 @@
 #[cfg(keruba_xavier)]
 use super::super::RO;
 use super::super::{BLOCK, Ledger, Tables, Uart, ZERO};
+#[cfg(keruba_x86)]
+use super::super::{HUGE, PRESENT, RUNTIME_WINDOW, RW, current_root, switch_root};
 use super::{
     Buddy, FrameMap, HEAP, KERNEL, OWNER, PAGE, PHYSICAL, Pages, Plan, Pool, ROOT_SPAN, Slabs,
     State, Table, publish,
@@ -14,12 +16,30 @@ use crate::memory::{
     runtime_plan::{self, MAX_METADATA_DIRS},
     runtime_shared_frames::SharedFrames,
 };
-use core::{arch::asm, mem::MaybeUninit, ptr::addr_of_mut};
+#[cfg(not(keruba_x86))]
+use core::arch::asm;
+#[cfg(keruba_xavier)]
+use core::ops::Range;
+use core::{mem::MaybeUninit, ptr::addr_of_mut};
+#[cfg(keruba_x86)]
+use keruba_linux::pvh::MemoryMap;
+#[cfg(not(keruba_x86))]
 use keruba_linux::xavier::MemoryMap;
 #[cfg(keruba_xavier)]
-use {core::ops::Range, keruba_linux::xavier::layout};
+use keruba_linux::xavier::layout;
 
+#[cfg(not(keruba_x86))]
 pub(in crate::memory::platform) const META: usize = 128 * ROOT_SPAN;
+#[cfg(keruba_x86)]
+const META: usize = RUNTIME_WINDOW + 128 * ROOT_SPAN;
+#[cfg(not(keruba_x86))]
+const BLOCK_FLAGS: u64 = KERNEL | 1;
+#[cfg(keruba_x86)]
+const BLOCK_FLAGS: u64 = KERNEL | HUGE;
+#[cfg(not(keruba_x86))]
+const TABLE_FLAGS: u64 = 3;
+#[cfg(keruba_x86)]
+const TABLE_FLAGS: u64 = PRESENT | RW;
 const _: () = {
     assert!(BLOCK == runtime_plan::BLOCK);
     assert!(META + MAX_METADATA_DIRS * ROOT_SPAN <= HEAP);
@@ -27,6 +47,7 @@ const _: () = {
     assert!(layout::INPUTS.start.is_multiple_of(BLOCK));
 };
 
+#[cfg(not(keruba_x86))]
 pub(in crate::memory::platform) fn supports_ram() -> bool {
     let value: usize;
     // SAFETY: read-only EL1 architectural capability register.
@@ -89,15 +110,21 @@ impl<'a> Arena<'a> {
                 (base >= range.start).then_some(base)
             })?;
             map.reserve(from..from + BLOCK)?;
-            tables[block / 512].set(block % 512, from as u64 | KERNEL | 1);
+            tables[block / 512].set(block % 512, from as u64 | BLOCK_FLAGS);
         }
         publish();
         for (i, table) in tables.iter().take(bytes.div_ceil(ROOT_SPAN)).enumerate() {
-            let index = META / ROOT_SPAN + i;
+            let index = META / ROOT_SPAN % 512 + i;
             assert_eq!(root.get(index), 0);
-            root.set(index, table.descriptor());
+            #[cfg(not(keruba_x86))]
+            let descriptor = table.descriptor();
+            #[cfg(keruba_x86)]
+            let descriptor = table.supervisor();
+            root.set(index, descriptor);
         }
         publish();
+        #[cfg(keruba_x86)]
+        switch_root(current_root());
         Some(Self {
             at: META,
             end: META + bytes,
@@ -109,8 +136,8 @@ impl<'a> Arena<'a> {
         let offset = core::ptr::from_ref(table).addr() - META;
         assert!(offset < self.at - META && offset.is_multiple_of(PAGE));
         let block = self.tables[offset / ROOT_SPAN].get(offset / BLOCK % 512);
-        assert_eq!(block & !PHYSICAL, KERNEL | 1);
-        (block & PHYSICAL) | (offset % BLOCK) as u64 | 3
+        assert_eq!(block & !PHYSICAL, BLOCK_FLAGS);
+        (block & PHYSICAL) | (offset % BLOCK) as u64 | TABLE_FLAGS
     }
 
     fn array<T: Copy>(&mut self, count: usize, value: T) -> &'static mut [T] {
@@ -151,8 +178,12 @@ pub(in crate::memory::platform) unsafe fn initialize(
     let plan = Plan::new(map.usable_bytes(), RESERVE_BYTES + REGION_BYTES)?;
     let total = map.total_bytes();
     let reserved = map.reserved_bytes();
-    let mut arena = Arena::map(&mut tables.root, &mut tables.metadata, &mut map, plan.bytes)?;
-    let frames = FrameMap::new(&map)?;
+    #[cfg(not(keruba_x86))]
+    let root = &mut tables.root;
+    #[cfg(keruba_x86)]
+    let root = &mut tables.cpu0_high;
+    let mut arena = Arena::map(root, &mut tables.metadata, &mut map, plan.bytes)?;
+    let frames = FrameMap::from_ranges(map.ranges())?;
     assert_eq!(frames.len(), plan.frames);
     assert_eq!(total, reserved + plan.bytes + frames.len() * PAGE);
     uart.write_args(format_args!(
@@ -182,9 +213,9 @@ pub(in crate::memory::platform) unsafe fn initialize(
     }
     publish();
     for (i, dir) in dirs.iter().enumerate() {
-        let index = HEAP / ROOT_SPAN + i;
-        assert_eq!(tables.root.get(index), 0);
-        tables.root.set(index, arena.descriptor(dir));
+        let index = HEAP / ROOT_SPAN % 512 + i;
+        assert_eq!(root.get(index), 0);
+        root.set(index, arena.descriptor(dir));
     }
     publish();
     let pages = Pages {

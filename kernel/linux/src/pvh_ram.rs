@@ -1,6 +1,8 @@
 //! Discover physical pages from the Xen HVM start-info v1 E820 list.
 
 use super::{MAGIC, MAX_CMDLINE, PAGE, RAM_END, Result};
+#[cfg(any(test, keruba_runtime))]
+use super::{MAX_ARCHIVE, Plan};
 use core::{fmt, ops::Range};
 
 #[allow(dead_code)]
@@ -14,7 +16,7 @@ const MODULE_BYTES: usize = 32;
 const MAX_MAP_ENTRIES: usize = 128;
 const MAX_MODULES: usize = 128;
 const MAX_INHERITED: usize = 64;
-const MAX_EVENTS: usize = 2 * (MAX_MAP_ENTRIES + 2 * MAX_MODULES + MAX_INHERITED + 6);
+const MAX_EVENTS: usize = 2 * (MAX_MAP_ENTRIES + 2 * MAX_MODULES + MAX_INHERITED + 7);
 const PHYSICAL_END: usize = 1 << 40;
 const LEGACY_END: usize = 1 << 20;
 const RSDP_BYTES: usize = 36;
@@ -84,15 +86,94 @@ pub fn memory_map(
     byte: impl Fn(usize) -> u8,
     inherited: &[Range<usize>],
 ) -> Result<MemoryMap> {
-    let header = boot_span(base, HEADER_BYTES)?;
     let reader = Reader(byte);
-    if reader.field(base, 4)? != MAGIC as usize || reader.field(base + 4, 4)? != 1 {
-        return Err("PVH header");
+    let header = reader.header(base)?;
+    discover(&reader, header, inherited, None, [])
+}
+
+/// Admit an initrd on any advertised RAM page representable by the frame map.
+/// Only firmware descriptors and strings must remain in the early map.
+#[cfg(any(test, keruba_runtime))]
+pub fn admit_runtime(
+    base: usize,
+    byte: impl Fn(usize) -> u8,
+    image: Range<usize>,
+    inherited: &[Range<usize>],
+) -> Result<(Plan, MemoryMap)> {
+    let reader = Reader(byte);
+    let header = reader.header(base)?;
+    if image.start < LEGACY_END
+        || image.is_empty()
+        || image.end > RAM_END
+        || !image.start.is_multiple_of(PAGE)
+        || !image.end.is_multiple_of(PAGE)
+    {
+        return Err("PVH image extent");
+    }
+    if reader.field(base + 12, 4)? != 1 {
+        return Err("initrd or rdinit");
+    }
+    let text = reader
+        .command_line(reader.field(base + 24, 8)?)?
+        .ok_or("PVH command line")?;
+    let mut args = [0; MAX_CMDLINE];
+    let bootargs = &mut args[..text.len() - 1];
+    for (dst, address) in bootargs.iter_mut().zip(text) {
+        *dst = (reader.0)(address);
+    }
+    let has = |key: &[u8]| {
+        bootargs
+            .split(u8::is_ascii_whitespace)
+            .any(|arg| arg == key)
+    };
+    if !has(b"rdinit=/init") {
+        return Err("initrd or rdinit");
     }
 
+    let module = boot_span(reader.field(base + 16, 8)?, MODULE_BYTES)?.start;
+    let len = reader.field(module + 8, 8)?;
+    let archive = extent(reader.field(module, 8)?, len)?;
+    if !(1..=MAX_ARCHIVE).contains(&len)
+        || archive.start < image.end
+        || archive.end > PHYSICAL_END
+        || !archive.start.is_multiple_of(PAGE)
+    {
+        return Err("initrd placement");
+    }
+    let archive_pages = archive.start..archive.end.next_multiple_of(PAGE);
+    if inherited
+        .iter()
+        .any(|r| !r.is_empty() && ranges::intersects(r, &archive_pages))
+    {
+        return Err("initrd placement");
+    }
+    let required = [0x8000..0x9000, image.clone(), archive_pages];
+    let ram = discover(&reader, header, inherited, Some(image), required)?;
+    Ok((
+        Plan {
+            cmdline: crate::vfs::info::CommandLine::new(bootargs),
+            archive,
+            root: None,
+            audit: has(b"keruba.audit=memory"),
+        },
+        ram,
+    ))
+}
+
+fn discover<const N: usize>(
+    reader: &Reader<impl Fn(usize) -> u8>,
+    header: Range<usize>,
+    inherited: &[Range<usize>],
+    image: Option<Range<usize>>,
+    required: [Range<usize>; N],
+) -> Result<MemoryMap> {
+    let base = header.start;
     let mut inventory = Inventory::new();
     inventory.reserve(0..LEGACY_END)?;
     inventory.reserve(header)?;
+    if let Some(image) = image {
+        inventory.reserve(image)?;
+    }
 
     let count = reader.field(base + 48, 4)?;
     if !(1..=MAX_MAP_ENTRIES).contains(&count) {
@@ -104,7 +185,7 @@ pub fn memory_map(
         if reader.field(entry + 16, 4)? == 1 {
             inventory.ram(physical)?;
         } else {
-            inventory.reserve(physical)?;
+            inventory.reserve_firmware(physical)?;
         }
     }
     inventory.reserve(mmap)?;
@@ -124,7 +205,7 @@ pub fn memory_map(
     for range in inherited {
         inventory.reserve(range.clone())?;
     }
-    inventory.normalize()
+    inventory.normalize(required)
 }
 
 fn extent(start: usize, length: usize) -> Result<Range<usize>> {
@@ -143,6 +224,14 @@ fn boot_span(start: usize, length: usize) -> Result<Range<usize>> {
 struct Reader<F>(F);
 
 impl<F: Fn(usize) -> u8> Reader<F> {
+    fn header(&self, base: usize) -> Result<Range<usize>> {
+        let header = boot_span(base, HEADER_BYTES)?;
+        if self.field(base, 4)? != MAGIC as usize || self.field(base + 4, 4)? != 1 {
+            return Err("PVH header");
+        }
+        Ok(header)
+    }
+
     fn field(&self, start: usize, length: usize) -> Result<usize> {
         let range = boot_span(start, length)?;
         let mut value = [0u8; 8];
@@ -193,6 +282,7 @@ impl<F: Fn(usize) -> u8> Reader<F> {
 struct Event {
     at: usize,
     ram: i16,
+    firmware: i16,
     reserved: i16,
 }
 
@@ -200,6 +290,7 @@ impl Event {
     const EMPTY: Self = Self {
         at: 0,
         ram: 0,
+        firmware: 0,
         reserved: 0,
     };
 }
@@ -217,7 +308,7 @@ impl Inventory {
         }
     }
 
-    fn add(&mut self, range: Range<usize>, ram: i16, reserved: i16) -> Result<()> {
+    fn add(&mut self, range: Range<usize>, ram: i16, firmware: i16, reserved: i16) -> Result<()> {
         let entries = self
             .events
             .get_mut(self.len..self.len + 2)
@@ -225,11 +316,13 @@ impl Inventory {
         entries[0] = Event {
             at: range.start,
             ram,
+            firmware,
             reserved,
         };
         entries[1] = Event {
             at: range.end,
             ram: -ram,
+            firmware: -firmware,
             reserved: -reserved,
         };
         self.len += 2;
@@ -243,10 +336,18 @@ impl Inventory {
         if range.end > PHYSICAL_END {
             return Err("PVH RAM extent");
         }
-        self.add(range, 1, 0)
+        self.add(range, 1, 0, 0)
     }
 
     fn reserve(&mut self, range: Range<usize>) -> Result<()> {
+        self.exclude(range, false)
+    }
+
+    fn reserve_firmware(&mut self, range: Range<usize>) -> Result<()> {
+        self.exclude(range, true)
+    }
+
+    fn exclude(&mut self, range: Range<usize>, firmware: bool) -> Result<()> {
         if range.start > range.end {
             return Err("PVH reservation extent");
         }
@@ -255,14 +356,20 @@ impl Inventory {
         if start == end {
             return Ok(());
         }
-        self.add(start / PAGE * PAGE..end.next_multiple_of(PAGE), 0, 1)
+        self.add(
+            start / PAGE * PAGE..end.next_multiple_of(PAGE),
+            0,
+            i16::from(firmware),
+            i16::from(!firmware),
+        )
     }
 
-    fn normalize(mut self) -> Result<MemoryMap> {
+    fn normalize<const N: usize>(mut self, required: [Range<usize>; N]) -> Result<MemoryMap> {
         let events = &mut self.events[..self.len];
         events.sort_unstable_by_key(|event| event.at);
-        let (mut ram, mut reserved) = (0, 0);
-        let (mut bank_start, mut free_start) = (None, None);
+        let (mut ram, mut firmware, mut reserved) = (0, 0, 0);
+        let (mut bank_start, mut firmware_start, mut free_start) = (None, None, None);
+        let mut covered = [false; N];
         let mut total_bytes = 0;
         let mut free = Ranges::default();
         // Combine coincident boundaries before changing state. Adjacent
@@ -271,6 +378,7 @@ impl Inventory {
             let at = group[0].at;
             for event in group {
                 ram += event.ram;
+                firmware += event.firmware;
                 reserved += event.reserved;
             }
 
@@ -280,7 +388,15 @@ impl Inventory {
                 total_bytes += whole_pages(start..at).len();
             }
 
-            if ram > 0 && reserved == 0 {
+            if ram > 0 && firmware == 0 {
+                firmware_start.get_or_insert(at);
+            } else if let Some(start) = firmware_start.take() {
+                let available = whole_pages(start..at);
+                for (range, seen) in required.iter().zip(&mut covered) {
+                    *seen |= ranges::covers(&available, range);
+                }
+            }
+            if ram > 0 && firmware == 0 && reserved == 0 {
                 free_start.get_or_insert(at);
             } else if let Some(start) = free_start.take() {
                 let whole = whole_pages(start..at);
@@ -288,6 +404,9 @@ impl Inventory {
                     free.add_bank(whole).ok_or("PVH RAM banks")?;
                 }
             }
+        }
+        if covered.contains(&false) {
+            return Err("missing PVH input RAM");
         }
         if free.as_slice().is_empty() {
             return Err("PVH no usable RAM");
@@ -503,6 +622,62 @@ mod tests {
         let modules = image.base + 8 * PAGE;
         image.wide(header + 16, modules);
         assert_eq!(image.map(header, &[]), Err("PVH module extent"));
+    }
+
+    #[test]
+    fn runtime_admits_high_initrd_and_requires_each_input_in_e820_ram() {
+        let mut image = BootImage::new(0x2000);
+        let header = image.base;
+        let map = image.base + PAGE;
+        let module = image.base + 2 * PAGE;
+        let cmdline = image.base + 3 * PAGE;
+        let kernel = LOW..LOW + 8 * PAGE;
+        let payload = HIGH + PAGE..HIGH + 2 * PAGE + 1;
+        image.header(header, map, 4);
+        image.word(header + 12, 1);
+        image.wide(header + 16, module);
+        image.wide(header + 24, cmdline);
+        image.put(cmdline, b"rdinit=/init keruba.audit=memory\0");
+        image.entry(map, 0, 0, 0x9fc00, 1);
+        image.entry(map, 1, LOW, 16 * PAGE, 1);
+        image.entry(map, 2, HIGH, 8 * PAGE, 1);
+        image.entry(map, 3, 0, 0, 2);
+        image.module(module, 0, payload.start, payload.len(), 0);
+
+        let admit = |image: &BootImage| {
+            admit_runtime(
+                header,
+                |pa| image.bytes[pa - image.base],
+                kernel.clone(),
+                &[],
+            )
+        };
+        let (plan, ram) = admit(&image).unwrap();
+        assert_eq!(plan.archive, payload);
+        assert!(plan.audit);
+        assert_eq!(
+            ram.ranges(),
+            &[
+                kernel.end..LOW + 16 * PAGE,
+                HIGH..HIGH + PAGE,
+                HIGH + 3 * PAGE..HIGH + 8 * PAGE
+            ],
+        );
+
+        for hole in [0x8000, LOW + PAGE, HIGH + 2 * PAGE] {
+            image.entry(map, 3, hole, 1, 3);
+            assert_eq!(admit(&image), Err("missing PVH input RAM"));
+        }
+        image.entry(map, 3, 0, 0, 2);
+        assert_eq!(
+            admit_runtime(
+                header,
+                |pa| image.bytes[pa - image.base],
+                kernel,
+                &[payload.start..payload.start + PAGE],
+            ),
+            Err("initrd placement"),
+        );
     }
 
     #[test]

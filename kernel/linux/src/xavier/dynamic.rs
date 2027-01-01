@@ -1,13 +1,12 @@
 //! CPU 0 owns the private heap and frame service. The heap maps only
 //! frames checked out for kernel use. On release its translation is
 //! invalidated before a frame can be leased to a process.
+use super::super::runtime_plan::ROOT_SPAN;
 use super::super::{
-    Perm, pool_leaf,
-    runtime_frames::Pool,
-    runtime_plan::{Plan, ROOT_SPAN},
-    slabs::Slabs,
-    virtual_buddy::Buddy,
+    Perm, pool_leaf, runtime_frames::Pool, runtime_plan::Plan, slabs::Slabs, virtual_buddy::Buddy,
 };
+#[cfg(keruba_x86)]
+use super::HEAP;
 use super::{KERNEL, PAGE, Table, clear_leaf, publish};
 use core::{
     alloc::{GlobalAlloc, Layout},
@@ -21,16 +20,19 @@ use keruba_linux::xavier::FrameMap;
 mod boot;
 #[path = "region_pages.rs"]
 mod region_pages;
-#[cfg(not(keruba_xavier))]
+#[cfg(not(any(keruba_xavier, keruba_x86)))]
 pub(super) use boot::META as METADATA_START;
 #[cfg(keruba_xavier)]
 pub(super) use boot::map_inputs;
-pub(super) use boot::{BootPages, initialize, supports_ram};
+#[cfg(not(keruba_x86))]
+pub(super) use boot::supports_ram;
+pub(super) use boot::{BootPages, initialize};
 pub(in crate::memory) use region_pages::RegionPages;
 
+#[cfg(not(keruba_x86))]
 const HEAP: usize = 256 * ROOT_SPAN;
 const PHYSICAL: u64 = 0x0000_00ff_ffff_f000;
-const _: () = assert!(size_of::<Table>() == PAGE && HEAP.is_power_of_two());
+const _: () = assert!(size_of::<Table>() == PAGE && HEAP.is_multiple_of(256 * ROOT_SPAN));
 
 // Not reachable from a worker root. An active CPU 0 allocator cannot be
 // interrupted by another allocating context. Keep exclusion explicit so
@@ -92,8 +94,8 @@ pub(crate) fn pool_bytes() -> (u64, u64) {
     })
 }
 
-/// The early tables are identity mapped. Newly attached L3 tables
-/// live in the privileged heap, so hardware must receive their PA.
+/// Translate a page table allocated in the privileged heap. Arm callers
+/// also pass their identity-mapped early tables through this function.
 pub(super) fn table_address(va: usize) -> u64 {
     if va < HEAP {
         return va as u64;

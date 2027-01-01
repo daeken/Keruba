@@ -22,7 +22,6 @@ pub(super) fn covers(outer: &Range<usize>, inner: &Range<usize>) -> bool {
     outer.start <= inner.start && inner.end <= outer.end
 }
 
-#[cfg(keruba_xavier)]
 pub(super) fn intersects(a: &Range<usize>, b: &Range<usize>) -> bool {
     a.start < b.end && b.start < a.end
 }
@@ -62,8 +61,8 @@ impl Ranges {
             .partition_point(|entry| entry.start < bank.start);
         let previous = index.checked_sub(1).and_then(|i| self.as_slice().get(i));
         let next = self.as_slice().get(index);
-        if previous.is_some_and(|entry| entry.end > bank.start)
-            || next.is_some_and(|entry| entry.start < bank.end)
+        if previous.is_some_and(|entry| intersects(entry, &bank))
+            || next.is_some_and(|entry| intersects(entry, &bank))
         {
             return None;
         }

@@ -80,7 +80,7 @@ struct Inputs {
     #[cfg(feature = "server-root")]
     extra_shared: bool,
     archive: core::ops::Range<usize>,
-    #[cfg(keruba_pvh_ram)]
+    #[cfg(all(keruba_pvh_ram, not(keruba_runtime)))]
     pvh_ram: keruba_linux::pvh::MemoryMap,
     #[cfg(keruba_runtime)]
     pages: dynamic::BootPages,
@@ -101,7 +101,7 @@ unsafe fn start_personality(
         #[cfg(feature = "server-root")]
         extra_shared,
         archive,
-        #[cfg(keruba_pvh_ram)]
+        #[cfg(all(keruba_pvh_ram, not(keruba_runtime)))]
         pvh_ram,
         #[cfg(keruba_runtime)]
         pages,
@@ -110,7 +110,7 @@ unsafe fn start_personality(
     let frames = pages.ledger.total();
     #[cfg(not(keruba_runtime))]
     let frames = FRAMES;
-    #[cfg(keruba_pvh_ram)]
+    #[cfg(all(keruba_pvh_ram, not(keruba_runtime)))]
     uart.write_args(format_args!("Keruba PVH RAM {pvh_ram}\n"));
     let archive = if let Some(ro) = root {
         uart.write_args(format_args!(
@@ -253,7 +253,7 @@ const USER_DIRECTORY_BYTES: usize = 512 * BLOCK;
 const HIGH_USER_DIRECTORIES: core::ops::Range<usize> =
     (super::HIGH_USER_START / USER_DIRECTORY_BYTES)..(super::USER_LIMIT / USER_DIRECTORY_BYTES);
 
-#[cfg(any(not(keruba_runtime), keruba_x86))]
+#[cfg(not(keruba_runtime))]
 fn clear_leaf(table: &mut Table, va: usize) {
     clear(table, va / PAGE % 512);
 }

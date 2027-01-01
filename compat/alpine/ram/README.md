@@ -156,3 +156,20 @@ It also tests tmpfs alongside ext4. The volume's own inode supply,
 the ext4 formats Keruba understands, the file cache and the journal
 batch size all still matter. The fixed Server and bootstrap profiles
 are separate builds.
+
+## x86-64 guests
+
+The q35 guest uses the same dynamic builds with `--target x86_64-unknown-none`.
+Use the ELF file directly with the [PVH command line](../../../scripts/linux_x86.py).
+PVH supplies the actual E820 RAM map. The kernel keeps the boot information
+and module pages reserved even when the initrd lands above the original
+512 MiB window. Firmware holes and the PCI window are unavailable. The
+first two memory reports distinguish that map from the smaller pool left
+after the kernel allocates its metadata.
+
+The initrd profile has booted with 512 MiB, 2 GiB and 6 GiB under TCG.
+With 4 GiB, four CPUs and an x86-64 Alpine minirootfs it has exercised
+both private and shared pages above 4 GiB of physical address space.
+Each process has a 64 GiB high mapping area, separate from low program
+addresses and the supervisor mappings. This is a finite virtual address
+range, independent of the number of usable physical pages.

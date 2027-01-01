@@ -6,6 +6,8 @@ use core::ops::Range;
 
 #[path = "pvh_ram.rs"]
 mod ram;
+#[cfg(any(test, keruba_runtime))]
+pub use ram::admit_runtime;
 pub use ram::{MemoryMap, memory_map};
 
 // Firmware inputs must remain inside the temporary boot map, including in

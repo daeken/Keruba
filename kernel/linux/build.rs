@@ -27,12 +27,12 @@ fn main() {
         println!("cargo:rustc-cfg=keruba_x86");
     }
     println!("cargo:rustc-check-cfg=cfg(keruba_pvh_ram)");
-    if x86 && std::env::var_os("CARGO_FEATURE_PVH_RAM").is_some() {
+    let dynamic = std::env::var_os("CARGO_FEATURE_DYNAMIC_RAM").is_some();
+    if x86 && (std::env::var_os("CARGO_FEATURE_PVH_RAM").is_some() || (guest && dynamic)) {
         println!("cargo:rustc-cfg=keruba_pvh_ram");
     }
     let disk = std::env::var_os("CARGO_FEATURE_DISK").is_some();
     let large_initrd = std::env::var_os("CARGO_FEATURE_LARGE_INITRD").is_some();
-    let dynamic = std::env::var_os("CARGO_FEATURE_DYNAMIC_RAM").is_some();
     let dynamic_disk = std::env::var_os("CARGO_FEATURE_DYNAMIC_DISK").is_some();
     println!("cargo:rustc-check-cfg=cfg(keruba_dynamic_ram)");
     println!("cargo:rustc-check-cfg=cfg(keruba_dynamic_disk)");
@@ -41,9 +41,8 @@ fn main() {
         assert!(
             disk == dynamic_disk
                 && !large_initrd
-                && std::env::var_os("CARGO_FEATURE_LARGE_ROOT").is_none()
-                && (!guest || !x86),
-            "select dynamic-ram or dynamic-disk without the fixed-size profiles on Arm"
+                && std::env::var_os("CARGO_FEATURE_LARGE_ROOT").is_none(),
+            "select dynamic-ram or dynamic-disk without the fixed-size profiles"
         );
         println!("cargo:rustc-cfg=keruba_dynamic_ram");
         if dynamic_disk {
@@ -75,7 +74,7 @@ fn main() {
         if xavier {
             println!("cargo:rustc-link-arg-bin=keruba-linux=--defsym=__xavier_profile=1");
             println!("cargo:rustc-link-arg-bin=keruba-linux=--defsym=__anonymous_start=0x83e00000");
-        } else if !file_cache {
+        } else if !file_cache && !dynamic {
             println!("cargo:rustc-link-arg-bin=keruba-linux=--defsym=__anonymous_start=0x43e00000");
         }
         println!(

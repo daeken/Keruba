@@ -10,7 +10,7 @@ use super::{KERNEL, Perm, layout};
 use super::{Mmu, PAGE, clear_leaf, publish};
 
 impl Mmu {
-    #[cfg(keruba_x86)]
+    #[cfg(all(keruba_x86, not(keruba_runtime)))]
     fn location(&self, index: usize) -> usize {
         let va = layout::shared_cache_address(index).expect("shared cache index");
         let block = (va - super::OFFSET) / super::BLOCK;

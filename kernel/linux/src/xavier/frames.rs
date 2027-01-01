@@ -38,7 +38,8 @@ impl FrameMap {
         Self::from_ranges(map.ranges())
     }
 
-    fn from_ranges(ranges: &[Range<usize>]) -> Option<Self> {
+    /// Build an index from ascending, disjoint physical page ranges.
+    pub fn from_ranges(ranges: &[Range<usize>]) -> Option<Self> {
         if ranges.is_empty() || ranges.len() > MAX_BANKS {
             return None;
         }
