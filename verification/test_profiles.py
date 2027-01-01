@@ -38,6 +38,7 @@ class ProfileTests(unittest.TestCase):
                     self.assertTrue(names.isdisjoint({'M2A-HOST-TRANSITIONS', 'M2B-WINDOW-TRANSITIONS',
                                                       'M2B-PLANNER-GEOMETRY', 'M6-NET-WIRE-ARP-REPLY'}))
                     self.assertEqual('M4-NET-PROFILE' in names, net or root == 'bootstrap')
+                    self.assertEqual('M4-DATAGRAM-BATCH' in names, root == 'bootstrap')
                     self.assertEqual('M4-VIRTQUEUE-CURSOR' in names, net or root != 'initramfs')
                     self.assertEqual('M4-JOURNAL-ORDER' in names, root != 'initramfs')
                     self.assertIn('M4-SHARED-BUDGET', names)

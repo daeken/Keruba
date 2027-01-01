@@ -4,34 +4,15 @@ use crate::Kernel;
 use crate::net::udp_error::Report;
 use keruba_linux::vfs::Result;
 
+mod batch;
+use batch::{message_address, send_batch};
+
 // A single IPv4 datagram must fit the 1500-byte MTU, including both headers.
 const PAYLOAD: usize = 1472;
 pub(super) const ERRQUEUE: u32 = 0x2000;
 const TRUNC: u32 = 0x20;
 const CMSG_CLOEXEC: u32 = 0x4000_0000;
 const ERROR_SPACE: usize = 48;
-const MMSG_SIZE: usize = 64;
-const LENGTH_OFFSET: usize = 56;
-const LIMIT: usize = 1024;
-
-fn message_address(base: usize, index: usize) -> Result<(usize, usize)> {
-    let offset = index.checked_mul(MMSG_SIZE).ok_or(14)?;
-    let address = base.checked_add(offset).ok_or(14)?;
-    let result = address.checked_add(LENGTH_OFFSET).ok_or(14)?;
-    Ok((address, result))
-}
-
-// Only a failure on the first message may ask the dispatcher to block.
-// Once a datagram has been accepted, return a count, never replay the batch.
-fn send_batch(count: usize, mut send: impl FnMut(usize) -> Result<()>) -> Result<usize> {
-    let count = count.min(LIMIT);
-    for index in 0..count {
-        if let Err(error) = send(index) {
-            return if index == 0 { Err(error) } else { Ok(index) };
-        }
-    }
-    Ok(count)
-}
 
 // sock_extended_err followed by the IPv4 address of the reporting host.
 fn error_control(report: &Report, control: &mut [u8], flags: &mut u32) -> usize {
@@ -140,7 +121,7 @@ impl Kernel<'_> {
     }
 
     pub(super) fn udp_sendmmsg(&mut self, id: usize, a: [usize; 6]) -> Result<usize> {
-        send_batch(a[2] as u32 as usize, |index| {
+        send_batch(a[2], &mut |index| {
             let (address, result) = message_address(a[1], index)?;
             self.check_write(result, 4)?;
             let length = self.udp_sendmsg(id, address, a[3] as u32)?;
@@ -193,25 +174,5 @@ mod tests {
                 assert_eq!(&small[8..n], &out[8..n]);
             }
         }
-    }
-
-    #[test]
-    fn mmsg_array_uses_the_lp64_stride_and_returns_a_partial_count_once() {
-        assert_eq!(message_address(0x1000, 1), Ok((0x1040, 0x1078)));
-        assert_eq!(message_address(usize::MAX - 55, 0), Err(14));
-        assert_eq!(message_address(usize::MAX - 63, 1), Err(14));
-        assert_eq!(message_address(0, usize::MAX), Err(14));
-        assert_eq!(send_batch(0, |_| unreachable!()), Ok(0));
-        assert_eq!(send_batch(2, |_| Err(11)), Err(11));
-        for err in [11, 14, 90] {
-            let mut calls = 0;
-            let result = send_batch(5, |i| {
-                calls += 1;
-                if i == 2 { Err(err) } else { Ok(()) }
-            });
-            assert_eq!(result, Ok(2));
-            assert_eq!(calls, 3);
-        }
-        assert_eq!(send_batch(2048, |_| Ok(())), Ok(1024));
     }
 }

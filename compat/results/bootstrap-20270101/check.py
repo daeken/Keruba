@@ -27,7 +27,7 @@ MACHINES = {
 def check(here=HERE):
     control = here / 'linux-verus.txt'
     require(digest(control) == CONTROL, 'Linux proof control changed')
-    expected = proof_results(control.read_text(), 'all')
+    expected = proof_results(control.read_text(), 'all', COMMIT)
     print('Linux control,', len(expected), 'proof configurations,', sum(expected.values()), 'verified')
     first_ext4 = None
     for arch, (kernel, passed) in MACHINES.items():

@@ -40,14 +40,20 @@ python3 -B verification/profiles.py > verification/profiles.md
 python3 -B -m unittest verification.test_profiles
 ```
 
-For fresh evidence, run the verifier as described below.
-
 Install Rust through rustup. The root `rust-toolchain.toml` selects the compiler
 and bare-metal target used for the kernel. For the verifier, also install the host
 components required by the pinned Verus distribution:
 
 ```sh
 rustup component add --toolchain 1.100.1 rustc-dev llvm-tools
+```
+
+The UDP batch suite compiles the developer kernel's network tests
+with Cargo offline. On a fresh machine, first populate the Cargo cache
+for this separate workspace. The other suites use the root workspace.
+
+```sh
+cargo fetch --locked --manifest-path kernel/linux-net/Cargo.toml
 ```
 
 Download the appropriate ZIP from [Verus release 0.2026.12.06.d8ac11a](https://github.com/verus-lang/verus/releases/tag/release/0.2026.12.06.d8ac11a).
@@ -110,6 +116,7 @@ the same Rust bodies as the corresponding images.
 | [Arm immutable text snapshots](../verification/text-leaf/README.md) | Exact physical frame, no writable encoding, bounds and unique recovery for all 4,095 Server text slots |
 | [Shared page addresses](../verification/shared-cache/README.md) | Exact, aligned, disjoint pages in the 512-slot anonymous window on small kernels or the 4,096 base and 7,680 optional slots on larger kernels. The optional bank also excludes supplied boot data. |
 | [Shared mapping limits](../verification/shared-budget/README.md) | Exact pool and writeback limits for fresh anonymous mappings and overlapping file aliases, given the page counts |
+| [UDP message batches](../verification/datagram-batch/README.md) | Both LP64 addresses or overflow, bounded count, ordered attempts and the exact completed prefix on a failed call |
 | [Arm developer kernel](../verification/arm-bootstrap/README.md) | Encoding and decoding private page descriptors for the 27 additional banks |
 | [x86-64 large roots](../verification/x86-banks/README.md) | Private page words in two, four or 31 banks and immutable text below q35 firmware memory |
 | [x86-64 user leaves](../verification/x86-leaf/README.md) | Exact 64-bit word classification, physical and permission fields, round trips and uniqueness in the x86-64 frame bank |

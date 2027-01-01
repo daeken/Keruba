@@ -48,8 +48,9 @@ flags. It does not establish the correctness of DNS or the IP stack.
 - [Network tests](../../kernel/linux/src/net/tests/datagram.rs) use an
   in-memory Ethernet pair for delivery, peer filtering, shutdown,
   slot reuse and port-unreachable errors. [ABI tests](../../kernel/linux/src/socket/datagram.rs)
-  cover batch progress and control message layout. The live test uses
-  ordinary Git, glibc and Cargo inside a VM.
+  cover control message layout. The [batch proof](../../verification/datagram-batch/README.md)
+  checks message addresses and the count returned after a failed send.
+  The live test uses ordinary Git, glibc and Cargo inside a VM.
 
 Run the focused Rust tests from the repository root with the locked
 dependencies available locally.

@@ -16,7 +16,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from verification.verify import LINKED
+from verification.verify import linked_at
 
 WIDE = ('feature="bootstrap"',)
 SERVER = ('feature="server-root"',)
@@ -33,9 +33,9 @@ FOCUS = ('range', 'frame-ids', 'x86-banks', 'arm-bootstrap', 'space')
 RESULT = re.compile(r'^verification results:: (\d+) verified, (\d+) errors$', re.MULTILINE)
 
 
-def cases(full):
+def cases(full, *, revision=None):
     items = {}
-    for name in LINKED if full else FOCUS:
+    for name in linked_at(revision) if full else FOCUS:
         path = f'verification/{name}/proof.rs'
         if full or name == 'arm-bootstrap':
             items[name] = (path, ())

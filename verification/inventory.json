@@ -1389,6 +1389,22 @@
       ]
     },
     {
+      "id": "M4-DATAGRAM-BATCH",
+      "profiles": ["bootstrap"],
+      "call_sites": [
+        {"path": "kernel/linux/src/socket/datagram.rs", "anchor": "send_batch(a[2], &mut |index|"},
+        {"path": "kernel/linux/src/socket/datagram.rs", "anchor": "message_address(a[1], index)?"}
+      ],
+      "use": "Both developer kernels send UDP batches for the resolver. The caller supplies the result of each message operation. The proof excludes user memory access, packet delivery and DNS.",
+      "scope": "kernel/linux/src/socket/datagram/batch.rs and verification/datagram-batch/proof.rs, LP64 message addresses and UDP sendmmsg loop",
+      "status": "verified",
+      "claim": "The header and result addresses are base + 64 times the index and 56 bytes beyond that header, or EFAULT on overflow. The low 32 count bits select at most 1,024 ordered calls. The loop stops at the first failure, returning its error if no operation succeeded or the exact completed prefix otherwise. It never retries an entry within a batch.",
+      "check": "python3 -B verification/datagram-batch/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-NET-PROFILE",
       "profiles": ["network"],
       "call_sites": [

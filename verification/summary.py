@@ -8,9 +8,9 @@ from pathlib import Path
 import re
 
 if __package__:
-    from .verify import LINKED
+    from .verify import linked_at
 else:
-    from verify import LINKED
+    from verify import linked_at
 
 
 def require(ok, message):
@@ -74,7 +74,7 @@ def summarize(raw, revision, *, include_cases=False):
     require(log.count(standalone) == 1, 'expected one complete run including standalone checks')
     linked, rest = log.split(standalone)
     parts = re.split(r'^== linked: (\S+)\n', linked, flags=re.M)
-    require(tuple(parts[1::2]) == LINKED, 'missing, duplicated or reordered linked suite')
+    require(tuple(parts[1::2]) == linked_at(revision), 'missing, duplicated or reordered linked suite')
     suites = {name: counts(text) for name, text in zip(parts[1::2], parts[2::2], strict=True)}
     report = {
         'schema': 'keruba-verification-run/1',

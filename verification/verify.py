@@ -15,15 +15,29 @@ else:
     import profiles
 
 ROOT = Path(__file__).resolve().parent.parent
-LINKED = ("frame-window", "retirement", "text-leaf", "shared-cache", "shared-budget", "x86-leaf", "x86-banks",
-          "arm-bootstrap",
-          "elf-load", "exec-stack", "heap", "file-tail", "sparse-bitmap",
-          "frame-ids", "space", "geometry",
-          "range", "virtqueue", "handoff", "exchange", "selection", "priority",
-          "resource-lifetime", "file-copy",
-          "thread-members", "cpu-timers", "futex-wake", "ext4-record",
-          "block-range", "journal-plan", "journal-order", "journal-replay", "ext4-groups", "ext4-search", "ext4-packing",
-          "ext4-window", "ext4-length")
+BOOTSTRAP_LINKED = (
+    "frame-window", "retirement", "text-leaf", "shared-cache", "shared-budget", "x86-leaf", "x86-banks",
+    "arm-bootstrap",
+    "elf-load", "exec-stack", "heap", "file-tail", "sparse-bitmap",
+    "frame-ids", "space", "geometry",
+    "range", "virtqueue", "handoff", "exchange", "selection", "priority",
+    "resource-lifetime", "file-copy",
+    "thread-members", "cpu-timers", "futex-wake", "ext4-record",
+    "block-range", "journal-plan", "journal-order", "journal-replay", "ext4-groups", "ext4-search", "ext4-packing",
+    "ext4-window", "ext4-length",
+)
+LINKED = (*BOOTSTRAP_LINKED, "datagram-batch")
+
+
+def linked_at(revision=None):
+    """Only published bootstrap results can use the previous proof schedule."""
+    if revision in (
+        "4f701da821f7d87465d166659cbff473e9bace20",
+        "3f38da8568300604958ed229bc2b85a72cde12af",
+        "d2cdfb4666c9959d694da84851c71a313d7e9980",
+    ):
+        return BOOTSTRAP_LINKED
+    return LINKED
 
 
 def report(inventory):

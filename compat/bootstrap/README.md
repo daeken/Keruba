@@ -224,7 +224,11 @@ Use `--suite standalone` for checked arithmetic, tool tests, authority
 and memory planning. The [saved run](../results/bootstrap-20270101/x86_64/standalone/README.md)
 also includes the Rust compiler's diagnostics for the private API checks.
 
-Use `--all` for all 37 linked suites plus the standalone scripts.
+Use `--all` for the 38 linked suites plus the standalone scripts.
+The first archived runs had 37 suites. The reviewer selects their
+original schedule by full Git revision. Unknown revisions always
+require the current suite list. The new [UDP batch suite](../../verification/datagram-batch/README.md)
+uses the same offline Cargo cache as the developer kernel.
 The longest suite runs hundreds of verifier processes. Budget hours
 and space for a 2 GiB disk per suite when replaying the entire set.
 Use a guest from a revision supporting the longer verifier timeout.
@@ -248,5 +252,5 @@ python3 -B compat/bootstrap/linked.py run-x86/evidence full-x86/evidence \
 The optional case lists preserve repeated tests. The reviewer compares
 their names independent of order and checks each rejection label in
 sequence. The compiler probes have their own labels with Rust error
-codes. The 51 positive checks include one extra retirement configuration
+codes. The 52 positive checks include one extra retirement configuration
 that the normal linked script only uses for rejection tests.

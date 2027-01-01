@@ -473,7 +473,7 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **54 verified
+The [proof inventory](docs/progress.md#proof-status) records **55 verified
 claims, 6 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
@@ -482,6 +482,11 @@ When a caught signal interrupts a blocked call, the
 [register check](verification/futex-wake/README.md#restoring-registers-on-interruption)
 covers exactly which saved words change on each architecture. Building
 a signal frame and returning from it still need separate proofs.
+
+The developer kernel uses [a checked UDP loop](verification/datagram-batch/README.md)
+for batched DNS queries. If the second send fails, it reports that the
+first completed. The proof covers the address calculation and the
+count it returns. It assumes the result of each individual send.
 
 <details>
 <summary>What the thread, CPU and memory proofs assume</summary>

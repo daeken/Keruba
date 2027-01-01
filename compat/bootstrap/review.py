@@ -61,10 +61,10 @@ def normalize(launch, arch):
     return {'argv': argv, 'lines': launch['lines']}
 
 
-def proof_results(serial, mode):
+def proof_results(serial, mode, revision=None):
     """Require one ordered result per case, including repeated configurations."""
     require(mode in ('none', 'memory', 'all'), 'unknown proof mode')
-    expected = [] if mode == 'none' else list(cases(mode == 'all'))
+    expected = [] if mode == 'none' else list(cases(mode == 'all', revision=revision))
     evidence = [s for s in serial.splitlines() if s.startswith(
         ('Verus ', 'Z3 version', 'verification results::'))]
     if not expected:
@@ -124,9 +124,9 @@ def check_serial(text, stage, commit, tree, kernel, proofs, arch, *, cold=False)
         require(blocks[5] == f'Hello from Rust on {arch}!', 'compiled program did not run')
         require(blocks[6].splitlines() == [commit, tree], 'unexpected Git output')
         require(not blocks[-1], 'unexpected output from clean-tree check')
-        results = proof_results(text, proofs)
+        results = proof_results(text, proofs, commit)
         if proofs != 'none':
-            require(proof_results(blocks[7], proofs) == results, 'proof output outside verifier')
+            require(proof_results(blocks[7], proofs, commit) == results, 'proof output outside verifier')
         return results
     require(any(line.startswith('cargo 1.100.1 ') for line in lines), 'wrong Cargo')
     require(f'host: {arch}-unknown-linux-gnu' in lines, 'wrong target host')

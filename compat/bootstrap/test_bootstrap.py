@@ -129,6 +129,19 @@ class ProofTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review.proof_results('\n'.join(swapped), 'memory')
 
+    def test_old_runs_have_a_fixed_schedule_and_new_runs_require_the_batch_proof(self):
+        text = (SAVED / 'linux-verus.txt').read_text()
+        for sha in ('4f701da821f7d87465d166659cbff473e9bace20',
+                    '3f38da8568300604958ed229bc2b85a72cde12af',
+                    'd2cdfb4666c9959d694da84851c71a313d7e9980'):
+            self.assertEqual(len(review.proof_results(text, 'all', sha)), 51)
+            self.assertNotIn('datagram-batch', linked.available(sha))
+        for sha in (None, '1' * 40, 'd2cdfb4'):
+            self.assertIn('datagram-batch', linked.available(sha))
+            self.assertIn('datagram-batch', prove.cases(True, revision=sha))
+            with self.assertRaisesRegex(ValueError, 'verifier messages'):
+                review.proof_results(text, 'all', sha)
+
     def test_tool_and_result_guards(self):
         ok = 'verification results:: 1 verified, 0 errors\n'
         self.assertEqual(prove.tally(ok), 1)

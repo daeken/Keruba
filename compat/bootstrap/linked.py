@@ -8,12 +8,18 @@ from pathlib import Path
 import re
 
 from fixture import PIN, digest
-from prove import FOCUS, LINKED
+from prove import FOCUS, cases as proof_cases
 from review import GUEST_RELEASE, normalize, require, review
 from run import boot, check_exit, clean_fs, dialogue, machine, outputs, transcript
 from verification.summary import cases, counts, standalone_counts
+from verification.verify import linked_at
 
-ALL = (*LINKED, 'standalone')
+
+def available(revision=None):
+    return (*linked_at(revision), 'standalone')
+
+
+ALL = available()
 
 
 def commands(name, arch, verus_timeout=None):
@@ -83,7 +89,8 @@ def results(serial, name, source, verus_timeout=None):
     cases(log, data)
     # The linked retirement script uses its second configuration only to
     # reject bad variants. The separate offline boot verifies it positively.
-    wanted = [v for key, v in verified.items()
+    # JSON records may sort object keys. The verifier uses the schedule order.
+    wanted = [verified[key] for key in proof_cases(True, revision=source['commit'])
               if key.split('/')[0] == name and key != 'retirement/two-banks']
     require(data['verified_per_run'] == wanted, 'proofs differ from the offline boot')
     return data
@@ -122,6 +129,7 @@ def check(folder, source, names, summary=None):
             all(record[k] == source[k] for k in ('commit', 'tree', 'kernel')) and
             record['disk'] == source['runs']['second']['disk_after'], 'wrong proof inputs')
     require(set(record['runs']) == set(names) and len(names) == len(set(names)), 'wrong suite list')
+    require(set(names) <= set(available(source['commit'])), 'suite unavailable at this revision')
     if summary is not None:
         require(summary['source_revision'] == source['commit'], 'wrong Linux source revision')
     verus_timeout = record.get('verus_timeout')
@@ -151,7 +159,9 @@ def main(args):
     directory = args.cycle if args.review else args.cycle / 'evidence'
     source = review(directory, args.commit, args.tree, args.sha256, expected_proofs='all')
     arch = source.get('arch', 'x86_64')
-    names = ALL if args.all else (args.suite or FOCUS)
+    suites = available(source['commit'])
+    names = suites if args.all else (args.suite or FOCUS)
+    require(set(names) <= set(suites), 'suite unavailable at this revision')
     require(len(names) == len(set(names)), 'duplicate suite')
     folder = args.output
     if not args.review:

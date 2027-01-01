@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import unittest
 
-from verification import summary
+from verification import summary, verify
 
 
 class SummaryTests(unittest.TestCase):
@@ -27,13 +27,19 @@ test result: ok. 4 passed; 0 failed; 0 ignored;
 
     def test_truncated_or_reordered_runs_are_not_complete(self):
         result = 'verification results:: 1 verified, 0 errors\ntest result: ok. 1 passed; 0 failed;\n'
-        blocks = [f'== linked: {section}\n{result}' for section in summary.LINKED]
+        blocks = [f'== linked: {section}\n{result}' for section in verify.LINKED]
         end = ('== standalone proofs and tool checks\nverification results:: 1 verified, 0 errors\n'
                'Ran 2 tests in 1s\nOK\n== verify crates/authority/src/lib.rs\n'
                + result + 'ok: authority slice verified and tested\n== verify crates/memory-plan/src/lib.rs\n'
                + result + 'ok: M2b planner verified and host-tested\n')
         whole = ''.join(blocks) + end
         self.assertEqual(summary.summarize(whole.encode(), '1' * 40)['totals']['linked_suites'], len(blocks))
+        old = '3f38da8568300604958ed229bc2b85a72cde12af'
+        historic = ''.join(blocks[:len(verify.BOOTSTRAP_LINKED)]) + end
+        self.assertEqual(summary.summarize(historic.encode(), old)['totals']['linked_suites'], 37)
+        for raw, revision in ((historic, '1' * 40), (whole, old)):
+            with self.assertRaisesRegex(ValueError, 'linked suite'):
+                summary.summarize(raw.encode(), revision)
         for corrupt in (whole[:-10], whole + whole, whole.replace('OK\n', 'FAILED\n'),
                         ''.join(blocks[1:]) + end, ''.join(blocks[::-1]) + end, 'error: failed\n' + whole):
             with self.assertRaises(ValueError):
