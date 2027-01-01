@@ -46,6 +46,13 @@ new private copy before writing a launch record. A host error stops
 the test before QEMU starts. The diagnostic runner can still select
 the original behavior for comparison. No guest deadline changed.
 
+We then [measured the first flush](../compat/results/thread-mount-rejected-20270101/README.md#measuring-the-first-flush)
+of each workload with and without a host sync. In all eight boots
+the first sample with a completed flush showed exactly one write
+and one flush. The recorded duration of the first flush fell from
+2.94–4.18 seconds to 31.5–46.8 milliseconds. No later flush took as
+long as one second. The earlier failures remain unexplained.
+
 We also [checked copies of the interrupted disks](../compat/results/thread-mount-rejected-20270101/README.md#what-survived-on-the-external-drive).
 The retained base matched the published hash. Journal recovery was
 sufficient for both Keruba copies. The Linux copy still had incorrect

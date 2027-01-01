@@ -383,6 +383,10 @@ copy passed a read-only filesystem check. All four failed disks kept
 their original hashes. A separate [timing run for each case](thread-mount-rejected-20270101/README.md#timing-the-virtual-disk)
 recorded 91,910 completed read, write and flush requests. None reached
 the guest's 30-second deadline. The earlier cause remains open.
+[Five pairs of tests](thread-mount-rejected-20270101/README.md#preparing-the-private-disk-before-launch)
+compared syncing the new disk with waiting before launch.
+[Eight further boots](thread-mount-rejected-20270101/README.md#measuring-the-first-flush)
+isolated the time spent in the first flush on each workload.
 
 At `276814f`, version 23 added [floating-point state](../thread-fenv/README.md)
 and [futex wake operations](../thread-wake-op/README.md). The

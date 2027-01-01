@@ -331,6 +331,54 @@ Take N from `copy.elapsed_ns` in the first sync report, rounded up to
 whole milliseconds. The [tests](../../diagnostics/test_mount_repeat.py)
 verify the delay request, timing counters and launch order.
 
+### Measuring the first flush
+
+Does the delay come at the start of the boot? We repeated all four
+workloads twice more, with and without syncing the new disk before
+launch. This time the [QEMU monitor](../../diagnostics/block_latency.py)
+read the counters after a 25 ms pause between queries. It kept the last
+sample with no completed flushes and the first with at least one.
+Each boot used a fresh copy of its recorded input on the same array.
+
+| Boot | Writes at sample | Flushes at sample | Time in those flushes | Later flushes ≥1 s |
+| --- | ---: | ---: | ---: | ---: |
+| [x86-64 203fcd0, no sync](first-flush/4-direct.json.gz) | 1 | 1 | 2,936.397 ms | 0 |
+| [x86-64 203fcd0, sync](first-flush/4-sync.json.gz) | 1 | 1 | 36.925 ms | 0 |
+| [x86-64 5bdd9ab, sync](first-flush/2-sync.json.gz) | 1 | 1 | 32.657 ms | 0 |
+| [x86-64 5bdd9ab, no sync](first-flush/2-direct.json.gz) | 1 | 1 | 3,002.912 ms | 0 |
+| [Arm 9facf89, no sync](first-flush/3-direct.json.gz) | 1 | 1 | 3,855.030 ms | 0 |
+| [Arm 9facf89, sync](first-flush/3-sync.json.gz) | 1 | 1 | 31.525 ms | 0 |
+| [Arm 5858c7a, sync](first-flush/1-sync.json.gz) | 1 | 1 | 46.754 ms | 0 |
+| [Arm 5858c7a, no sync](first-flush/1-direct.json.gz) | 1 | 1 | 4,180.398 ms | 0 |
+
+Every first nonzero sample contained one completed write and one
+completed flush. The table therefore shows the time QEMU attributed
+to that first flush. QEMU times the request independently of our polling.
+A sample with two completions would give a total for the pair and
+would leave the duration of the first flush unknown.
+
+Without a host sync, the first flush took 2.94 to 4.18 seconds.
+After a host sync it took 31.5 to 46.8 milliseconds. All 1,947 later
+flushes in the eight boots took less than one second.
+
+These observations show when the delay occurred in these new boots.
+They do not identify which request took too long in three of the four
+original failures. A write count alone cannot tell us the offset of the
+write or how much time the host spent on unrelated I/O.
+
+All eight guests completed their workloads and powered down. Each
+disk passed a separate read-only filesystem check. We verified the
+original disk hashes again. The [normal Server runner](../../ubuntu/cloud.md)
+now waits for the host to sync each new copy before starting the guest.
+This keeps the same guest timeouts and leaves the original failed
+runs excluded.
+
+For each [command below](#repeating-a-previous-mount-timeout), add
+`--block-latency --first-flush`. Run a separate comparison with
+`--sync-copy` added to both commands. The [offline tests](../../diagnostics/test_mount_repeat.py)
+check the ordering of the samples, replay the timing counters and
+match each result against the console and starting inputs.
+
 ## Three four-CPU timeouts
 
 Each four-CPU guest reported `Keruba boot refused ext4 errno 110`
