@@ -106,6 +106,25 @@ captures requires the local run directories. The earlier interrupted
 [Arm comparison](../../docs/progress.md#rerunning-the-review-checks) stays
 separate from the passing run.
 
+## Thread resource use
+
+At `aeedbe7` the [Arm](thread-reclamation-aeedbe7/aarch64.json) and
+[x86-64](thread-reclamation-aeedbe7/x86_64.json) records cover 36
+boots of Linux, standard Keruba and diagnostic Keruba. Each passed
+execution and independent replay. The last live sample after 128
+joins and 32 child exits matched the zero-batch control in all ten
+pools. There were 303 private frames on Arm and 304 on x86-64.
+Both included one startup `ENOMEM` even in the control. The two
+reports retain this observation.
+
+The first attempt at a zero-batch control on each architecture
+failed a rule intended for the threaded workload. PID 1 finished
+on CPU 0 without sending work to the other CPUs. The
+[runner](../diagnostics/README.md#reclaiming-resources-after-thread-batches)
+now permits this for the empty control alone. The positive batches
+require worker activity. Run the compact checks with
+`python3 -B -m unittest discover -s compat/diagnostics`.
+
 ## Threads and shared pages without a disk
 
 The [CPU-counted initramfs comparison](shared-anon-20270101/manifest.json)

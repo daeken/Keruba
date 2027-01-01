@@ -132,6 +132,13 @@ queue. After adding that operation, all three waiters observed each of
 three broadcasts. The [Alpine thread tests](compat/alpine/threads/README.md)
 also check TLS, a single waiter, timeouts, fork and 128 create/join cycles.
 
+We also checked what stays allocated after the workers exit. A
+[small musl program](compat/diagnostics/README.md#reclaiming-resources-after-thread-batches)
+created and joined 128 threads and reaped 32 child processes. Before
+shutdown it held the same resources as a copy that ran no batches.
+On both architectures only the original process and its three console
+descriptors remained. The pipes, waits and shared pages were gone.
+
 On Ubuntu Server, Python 3.14.4 can start a thread, append a value to a
 list and join the thread. A second check starts four workers together,
 gives each one a private value and sets its CPU affinity. After eight

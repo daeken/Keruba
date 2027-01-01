@@ -42,8 +42,9 @@ def command(arch, cpus, qemu, kernel, payload):
                            'kvm' if arch == 'x86_64' else None)
 
 
-def observe(data, arch, cpus, guest):
-    suite = CHECK['suite_for'](cpus)
+def observe(data, arch, cpus, guest, *, suite=None, require_worker=True):
+    if suite is None:
+        suite = CHECK['suite_for'](cpus)
     cases = PAIR['parse_serial'](data, guest, suite=suite)
     require(cases == suite.cases, 'wrong case result or CPU count')
     lines = data.splitlines()
@@ -57,7 +58,7 @@ def observe(data, arch, cpus, guest):
                 and boot[2].startswith(b'Keruba ' + level + b' /init entry=')
                 and (cpus == 1 or boot[3] == b'Keruba SMP online=4'), 'wrong Keruba boot')
         counters = ARM['check_keruba_shutdown'](shutdown, cpus)
-        if cpus == 4:
+        if cpus == 4 and require_worker:
             require(any(row['runs'] for row in counters['per_cpu'][1:]), 'no worker ran')
         return {'cases': cases, 'shutdown': counters}
     if arch == 'aarch64':

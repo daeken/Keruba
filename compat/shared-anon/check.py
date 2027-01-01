@@ -23,7 +23,20 @@ def suite_for(cpus):
     return replace(SUITE, cases={'cpus': cpus, **SUITE.cases})
 
 
-def build(args):
+def init_entries(arch, program, library):
+    cpio = PAIRED['arm_tools']()
+    entry = cpio['Entry']
+    return [
+        entry('init', stat.S_IFREG | 0o755, program),
+        entry('lib', stat.S_IFDIR | 0o755),
+        entry(f'lib/ld-musl-{arch}.so.1', stat.S_IFREG | 0o755, library),
+        entry('dev', stat.S_IFDIR | 0o755),
+        entry('dev/console', stat.S_IFCHR | 0o600, major=5, minor=1),
+    ]
+
+
+def components(args, out, source_file):
+    """Compile one musl PID 1 and describe its initramfs inputs."""
     musl = runpy.run_path(str(COMPAT / 'alpine/threads/build.py'))
     archive, pin = musl['ARCHIVES'][args.arch]
     data = musl['FIXTURE']['_verified_archive'](args.archive or archive, pin)
@@ -33,30 +46,29 @@ def build(args):
         if not member.isfile():
             raise ValueError('expected a regular file for the musl interpreter')
         library = source.extractfile(member).read()
-    out = PAIRED['fresh'](args.out)
     headers = args.headers or musl['HEADERS']
     program = musl['compile_probe'](out, args.arch, '/' + loader, library, headers, args.clang,
-                                    program=SUITE.source)
-    cpio = PAIRED['arm_tools']()
-    entry = cpio['Entry']
-    image = out / 'initramfs.cpio'
-    image.write_bytes(cpio['pack_newc']([
-        entry('init', stat.S_IFREG | 0o755, program),
-        entry('lib', stat.S_IFDIR | 0o755),
-        entry(loader, stat.S_IFREG | 0o755, library),
-        entry('dev', stat.S_IFDIR | 0o755),
-        entry('dev/console', stat.S_IFCHR | 0o600, major=5, minor=1),
-    ]))
+                                    program=source_file)
+    entries = init_entries(args.arch, program, library)
     digest = PAIRED['digest']
-    PAIRED['write_json'](out / 'build.json', {
+    return entries, {
         'arch': args.arch, 'profile': 'initramfs', 'archive_sha256': pin,
         'headers_sha256': digest(headers), 'loader_sha256': musl['digest'](library),
-        'init_sha256': musl['digest'](program), 'payload_sha256': digest(image),
+        'init_sha256': musl['digest'](program),
         'clang': PAIRED['version'](args.clang),
         'sources': {str(path.relative_to(COMPAT)): digest(path) for path in
-                    (HERE / 'check.py', SUITE.source, COMPAT / 'alpine/threads/build.py',
+                    (HERE / 'check.py', source_file, COMPAT / 'alpine/threads/build.py',
                      COMPAT / 'alpine/probe/start.S', COMPAT / 'run-busybox-reference.py')},
-    })
+    }
+
+
+def build(args):
+    out = PAIRED['fresh'](args.out)
+    entries, recipe = components(args, out, SUITE.source)
+    image = out / 'initramfs.cpio'
+    image.write_bytes(PAIRED['arm_tools']()['pack_newc'](entries))
+    recipe['payload_sha256'] = PAIRED['digest'](image)
+    PAIRED['write_json'](out / 'build.json', recipe)
     print(image)
     return 0
 

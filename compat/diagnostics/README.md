@@ -50,6 +50,67 @@ to return one I/O error on the second or third flush of this specific
 fixture. Those positions depend on this workload. Keep these runs
 separate from normal disk checks and throw away the affected copies.
 
+## Reclaiming resources after thread batches
+
+The [musl probe](reclaim.c) runs as PID 1 on the small kernel. It
+reads one byte from `/cycles`. The same executable and loader run
+zero, one or 32 batches. The host rebuilds all three initramfs byte
+streams from the saved executables to check that only that byte
+differs.
+
+Each batch forks and reaps one child that writes to a shared page.
+Four new pthreads then use two pipes. No worker can finish until the
+parent has heard from all four. Each worker checks its TLS, writes
+one distinct word and returns its argument. The parent joins every
+worker, checks the words and its own TLS, closes both pipes and
+unmaps the page.
+
+Linux, standard Keruba and diagnostic Keruba boot each input with one
+and four CPUs. That makes 18 boots per architecture. The host checks
+the exit status, serial stream, CPU count, case results and poweroff.
+Only the diagnostic build supplies pool measurements. Every batch
+run on four CPUs must use a worker CPU. The zero-batch control can
+finish entirely on CPU 0. All three workers still have to park.
+
+The last live measurement must agree with the zero-batch control in
+all ten pools. In particular the parent may retain memory it acquired
+during libc startup. The test also checks that all five tasks were
+present together, two pipes and one shared page were in use, every
+worker ticket returned and only PID 1's poweroff was still executing.
+All guest calls except that final one must have returned. This is a
+test of observed use at the end of each run. It does not bound
+temporary allocations between samples.
+
+Use the [cached musl inputs](../alpine/threads/README.md#build-from-the-offline-cache)
+and [pinned Linux image](../blocking/README.md). Run from the repository
+root with a fresh output path.
+
+```sh
+arch=aarch64
+out="target/integration/reclaim-$arch"
+standard=$(bash scripts/linux_build.sh)
+diagnostic=$(bash scripts/linux_build.sh --diagnostics)
+python3 -B compat/diagnostics/reclaim.py build --arch "$arch" --out "$out/build"
+for mode in run review; do
+  python3 -B compat/diagnostics/reclaim.py "$mode" --arch "$arch" \
+      --kernel "$standard" --diagnostic "$diagnostic" \
+      --fixtures "$out/build" --out "$out/boots" || exit 1
+done
+```
+
+For x86-64 set `arch=x86_64` and pass `--x86_64` to both kernel builds.
+Use a KVM-capable host and pass `--linux` and `--qemu` if needed. If
+building elsewhere copy the kernels, diagnostic layout sidecar and
+the fixture's `build.json`, `musl-thread`, `musl.so` and three CPIO
+files. Keep the original paths on the QEMU host for replay. Review
+loads the saved launches, raw consoles, exit statuses and diagnostic
+records, then regenerates and compares the summary without booting.
+
+The [archived results](../results/README.md#thread-resource-use) record
+the input and log hashes, case results, CPU counters, and initial, peak
+and last occupancy. The compact tests check their arithmetic and reject
+altered reports. A full review also needs the local capture directories.
+
 ## What the record means
 
 * CPU 0 assigns a call ID on dispatch. Retries update its active row
