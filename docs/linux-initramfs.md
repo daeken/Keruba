@@ -293,6 +293,11 @@ checks every page and the total demand for tables, private frames and
 mapping identities before modifying permissions or supplying zero-filled
 pages. The 32-region limit applies to attached tables, including those
 holding file tails. Removing access to resident data preserves its contents.
+[Thread fault delivery](../compat/thread-fault/README.md) reports
+`SEGV_ACCERR` when the mapping exists but its permissions prohibit
+the access. A missing mapping gives `SEGV_MAPERR`. The paired path
+classifies a synchronous fault before a sibling syscall can change
+that mapping.
 Fork copies untouched reservations without allocating frames for them.
 The [paired reservation checks](../compat/reservations/README.md)
 include a 96 MiB span, 33 scattered pages, partial replacement and fork.

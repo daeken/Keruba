@@ -450,7 +450,17 @@ impl Kernel<'_> {
                     match file_fault {
                         Some(FileFault::BeyondEof) => SignalInfo::fault(7, 2, r.far),
                         Some(FileFault::Permission) => SignalInfo::fault(11, 2, r.far),
-                        None => SignalInfo::fault(11, 1, r.far),
+                        // File reservations cover only part of the map.
+                        // A fault on a resident read-only or PROT_NONE
+                        // page is SEGV_ACCERR, just as on x86.
+                        None => {
+                            let code = if self.memory.mapped(space, r.far) {
+                                2
+                            } else {
+                                1
+                            };
+                            SignalInfo::fault(11, code, r.far)
+                        }
                     }
                 }
                 0x22 | 0x26 => SignalInfo::fault(7, 1, r.pc),
