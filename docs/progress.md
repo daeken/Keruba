@@ -441,6 +441,26 @@ shared signal. These are hosted samples. A guest timer can run late
 until the dispatcher accounts for an interval. The tests leave
 hardware clock accuracy and time accounting outside the proof claims.
 
+The [timer arithmetic proof](../verification/cpu-timers/README.md)
+covers the initial 4 ms tick, reading the remaining time, disarming and
+one-period advancement without wraparound. Verus checked six items
+and rejected all 15 altered implementations. The timer tests ran on
+both hosted ABIs. The proof uses the sampled CPU charge as an input.
+
+## Sibling page permissions
+
+In the [permission tests](../compat/thread-fault/README.md), a worker
+accesses a page after its sibling changes the permissions. Arm reported
+a missing page on both accesses. At `af60b41` it reports a permission
+fault, matching x86-64 and Linux in
+[all eight boots](../compat/results/thread-fault-20270101/fault.json).
+The leader restored the permissions and read the original byte.
+The hosted scheduler also checks the case where one sibling wants to
+unmap the page as the other reports a fault. Classifying the fault first
+preserves the reason and address. The twelve hosted configurations
+passed 5,345 tests. The 120 disk tests skipped in this run require
+separate fixtures.
+
 ## Selecting a thread for user entry
 
 A turn now records the winning thread, group, logical VM, execution
@@ -1070,7 +1090,7 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **51 verified claims,
+The [inventory](../verification/inventory.json) has **52 verified claims,
 six conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters

@@ -4,8 +4,26 @@ use super::{EINVAL, Kernel, NS_PER_SEC, NS_PER_USEC, time_bytes};
 use crate::{GroupId, procfs::Usage};
 use keruba_linux::signal::SignalInfo;
 
-// The two Linux references report a 250 Hz virtual/profiling clock.
-pub(super) const CPU_TICK: u64 = NS_PER_SEC / 250;
+#[macro_use]
+#[path = "itimer_arithmetic.rs"]
+mod arithmetic;
+
+macro_rules! timer_data {
+    ($($item:item)*) => { $($item)* };
+}
+macro_rules! timer_methods {
+    (impl Timer {
+        $(fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+            [$($contract:tt)*] $body:block)*
+    }) => {
+        impl Timer {
+            $(fn $name($($args)*) -> $ret $body)*
+        }
+    };
+}
+itimer_source!(timer_data, timer_methods);
+const _: () = assert!(CPU_TICK == 4_000_000);
+
 const SIGVTALRM: u8 = 26;
 const SIGPROF: u8 = 27;
 const SI_KERNEL: i32 = 128;
@@ -33,14 +51,6 @@ impl CpuClock {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Timer {
-    // Absolute process CPU time. A nonzero duration always adds at
-    // least one tick, leaving zero available to mean disarmed.
-    expires: u64,
-    interval: u64,
-}
-
 impl Timer {
     const EMPTY: Self = Self {
         expires: 0,
@@ -48,44 +58,11 @@ impl Timer {
     };
 
     fn read(self, now: u64) -> [u8; 32] {
-        let left = if self.expires == 0 {
-            0
-        } else if self.expires <= now {
-            // Due at the next accounting sample, still armed.
-            CPU_TICK
-        } else {
-            self.expires - now
-        };
+        let left = self.remaining(now);
         let mut out = [0; 32];
         out[..16].copy_from_slice(&time_bytes(self.interval, NS_PER_USEC));
         out[16..].copy_from_slice(&time_bytes(left, NS_PER_USEC));
         out
-    }
-
-    fn set(&mut self, now: u64, duration: u64, interval: u64) {
-        // set_cpu_itimer adds a tick to the initial delay only.
-        // Retain a supplied interval even when the timer is disabled.
-        self.interval = interval.min(i64::MAX as u64);
-        self.expires = if duration == 0 {
-            0
-        } else {
-            now.saturating_add(duration.min(i64::MAX as u64))
-                .saturating_add(CPU_TICK)
-        };
-    }
-
-    fn expire(&mut self, now: u64) -> bool {
-        if self.expires == 0 || self.expires > now {
-            return false;
-        }
-        // Like Linux, advance one period per sample. Standard signals
-        // coalesce. Never wrap the deadline or loop over missed ticks.
-        self.expires = if self.interval == 0 {
-            0
-        } else {
-            self.expires.checked_add(self.interval).unwrap_or(0)
-        };
-        true
     }
 }
 
