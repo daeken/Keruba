@@ -1,9 +1,9 @@
 # Virtual disk requests during the SQLite service
 
-We ran 4 more Ubuntu Server boots on the same RAID10 host.
+We ran 8 more Ubuntu Server boots on the same RAID10 host.
 Each row shows one writer boot with a fresh private disk. After a
 clean shutdown, the other kernel booted a copy and read all 256 rows
-and 66 journal messages. All 2 handoffs passed. Every disk
+and 66 journal messages. All 4 handoffs passed. Every disk
 passed its offline filesystem check.
 
 The first three counts cover virtual disk requests that completed
@@ -18,11 +18,13 @@ same run. These figures come from a new set of boots. The
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [x86-64, 4 CPUs](raid-window-x4.json.gz) | Linux | 194 | 1,510 | 904 | 949 | 34.20 s |
 | [x86-64, 4 CPUs](raid-window-x4.json.gz) | Keruba | 699 | 33,222 | 4,889 | 5,096 | 73.14 s |
+| [x86-64, 1 CPU](raid-window-x1.json.gz) | Linux | 194 | 1,271 | 868 | 913 | 31.05 s |
+| [x86-64, 1 CPU](raid-window-x1.json.gz) | Keruba | 700 | 33,988 | 4,886 | 5,103 | 72.88 s |
 
-The service intervals contained 4,889 of
-5,096 completed flushes on Keruba and
-904 of 949 on Linux.
-All 5,793 interval flushes took less than one second.
+The service intervals contained 9,775 of
+10,199 completed flushes on Keruba and
+1,772 of 1,862 on Linux.
+All 11,547 interval flushes took less than one second.
 The time column sums QEMU's per-request durations. Some operations can
 overlap, so this sum may differ from elapsed wall time.
 
@@ -39,6 +41,8 @@ and the [journal ordering contract](../../../verification/journal-order/README.m
 | --- | --- | ---: | ---: | ---: |
 | x86-64, 4 CPUs | Linux | 8.01 | 12.44 | 288 |
 | x86-64, 4 CPUs | Keruba | 25.80 | 221.20 | 8 |
+| x86-64, 1 CPU | Linux | 8.01 | 12.00 | 124 |
+| x86-64, 1 CPU | Keruba | 25.80 | 226.82 | 0 |
 
 The byte counts measure traffic on the guest root disk in the same
 interval. They include filesystem metadata, other programs and any
