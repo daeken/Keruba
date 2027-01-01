@@ -1,6 +1,6 @@
 //! Execution reservations owned by the sole dispatcher. The linked methods
 //! and their Verus expansion share these bodies, including the array updates.
-use super::Choice;
+use super::{Choice, Context, Recipient, Registers};
 
 macro_rules! handoff_source {
     ($data:ident, $methods:ident, $scan:ident, $facts:ident) => {
@@ -397,6 +397,73 @@ macro_rules! paired_source {
     };
 }
 
+// The ticket names the CPU, task, execution principal and translation
+// root. Cross-check the actual saved continuation and owned root while
+// they are still in the slot. A refused reply cannot release anything.
+macro_rules! recovery_source {
+    ($method:ident) => {
+        $method! {
+            impl Outstanding<(Recipient, Context)> {
+                pub(super) fn recover(
+                    &mut self, source: usize, receipt: Ticket, frame: Registers,
+                ) -> (out: Option<(Recipient, Context)>)
+                [
+                    requires valid(old(self)),
+                    ensures
+                        valid(final(self)),
+                        step(old(self), final(self), if out.is_some() { Some(receipt) } else { None }),
+                        out.is_some() == recoverable(old(self), source, receipt),
+                        final(self).epoch == old(self).epoch,
+                        match out {
+                            None => *final(self) == *old(self),
+                            Some(pair) => {
+                                let saved = old(self).active@[source as int].unwrap().context;
+                                &&& final(self).local.is_none()
+                                &&& final(self).waiting == (if source == old(self).waiting { 0usize } else { old(self).waiting })
+                                &&& final(self).active@ == old(self).active@.update(source as int, None::<Run<(Recipient, Context)>>)
+                                &&& unreserved(final(self), receipt.slot)
+                                &&& bound(pair, receipt)
+                                &&& pair.0 == saved.0
+                                &&& pair.1.principal == saved.1.principal
+                                &&& pair.1.binding == saved.1.binding
+                                &&& pair.1.space == saved.1.space
+                                &&& pair.1.regs == frame
+                            },
+                        },
+                ]
+                {
+                    if source >= CPUS { return None; }
+                    let Some(saved) = &self.active[source] else { return None; };
+                    let (owner, ctx) = &saved.context;
+                    if owner.cpu != receipt.cpu || owner.task != receipt.task
+                        || ctx.principal != receipt.principal
+                        || ctx.binding.slot != receipt.slot
+                        || ctx.binding.generation != receipt.generation
+                        || ctx.space.key.slot != receipt.slot
+                        || ctx.space.key.generation != receipt.generation
+                    {
+                        return None;
+                    }
+                    let (recipient, mut context) = self.accept(source, receipt)?;
+                    context.regs = frame;
+                    Some((recipient, context))
+                }
+            }
+        }
+    };
+}
+
+macro_rules! recovery {
+    (impl Outstanding<($owner:ty, $state:ty)> {
+        $vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+        [$($contracts:tt)*] $body:block
+    }) => {
+        impl Outstanding<($owner, $state)> {
+            $vis fn $name($($args)*) -> $ret $body
+        }
+    };
+}
+
 macro_rules! data {
     ($($item:tt)*) => { $($item)* };
 }
@@ -431,6 +498,7 @@ macro_rules! erase {
 }
 
 handoff_source!(data, methods, scan, erase);
+recovery_source!(recovery);
 #[cfg(any(test, feature = "paired"))]
 paired_source!(methods, scan);
 
@@ -501,6 +569,111 @@ mod tests {
                 snapshots: 2,
             },
         )
+    }
+
+    fn sample_frame(pc: usize, tls: usize) -> Registers {
+        let mut frame = Registers::default();
+        frame.pc = pc;
+        frame.tls = tls;
+        frame
+    }
+
+    #[test]
+    fn mismatched_saved_metadata_never_releases_the_root_or_installs_registers() {
+        use crate::memory::test_bank;
+        let mut bank = test_bank();
+        let space = bank.space().unwrap();
+        let key = space.key;
+        let old = sample_frame(100, 7);
+        let regs = sample_frame(200, 8);
+        let ctx = bank.bind(space, old);
+        let owner = partners().0.owner;
+        let request = Outstanding::<(Recipient, Context)>::request(ctx.choice(owner));
+        let mut runs = Outstanding::new();
+        let Ok(ticket) = runs.issue(request, 4, 19, PRIVATE, (owner, ctx)) else {
+            panic!()
+        };
+        for bad in 0..7 {
+            let (saved, ctx) = &mut runs.active[1].as_mut().unwrap().context;
+            match bad {
+                0 => saved.cpu += 1,
+                1 => saved.task += 1,
+                2 => ctx.principal += 1,
+                3 => ctx.binding.slot += 1,
+                4 => ctx.binding.generation += 1,
+                5 => ctx.space.key.slot += 1,
+                _ => ctx.space.key.generation += 1,
+            }
+            assert!(runs.recover(1, ticket, regs).is_none());
+            assert_eq!(runs.sent(1), Some(19));
+            assert!(!runs.may_access(key.slot));
+            let (saved, ctx) = &mut runs.active[1].as_mut().unwrap().context;
+            assert_eq!((ctx.regs.pc, ctx.regs.tls), (100, 7));
+            *saved = owner;
+            ctx.principal = ticket.principal;
+            ctx.binding = key;
+            ctx.space.key = key;
+        }
+        let (recipient, returned) = runs.recover(1, ticket, regs).unwrap();
+        assert_eq!(recipient, owner);
+        assert_eq!((returned.regs.pc, returned.regs.tls), (200, 8));
+        assert_eq!(returned.binding, key);
+        assert_eq!(returned.space.key, key);
+        assert!(runs.may_access(key.slot));
+        assert!(runs.recover(1, ticket, old).is_none());
+        bank.destroy(returned.space);
+        bank.assert_drained();
+    }
+
+    #[test]
+    fn the_actual_paired_context_changes_registers_only_after_both_receipts() {
+        use crate::memory::test_bank;
+        let mut bank = test_bank();
+        let space = bank.space().unwrap();
+        let key = space.key;
+        let (a, b, sharing) = partners();
+        let local = bank.thread(&space, sample_frame(0, 17)).unwrap();
+        let worker = bank.bind(space, sample_frame(0, 18));
+        let mut runs = Outstanding::new();
+        let Ok((remote, here)) = runs.issue_pair(
+            worker.choice(a.owner),
+            local.choice(b.owner),
+            2,
+            20,
+            sharing,
+            (a.owner, worker),
+        ) else {
+            panic!()
+        };
+        let regs = sample_frame(0, 19);
+        assert!(runs.recover(1, remote, regs).is_none());
+        assert!(runs.withdraw_local(here));
+        for source in [0, 2, CPUS, usize::MAX] {
+            assert!(runs.recover(source, remote, regs).is_none());
+        }
+        assert!(
+            runs.recover(
+                1,
+                Ticket {
+                    epoch: remote.epoch + 1,
+                    ..remote
+                },
+                regs
+            )
+            .is_none()
+        );
+        assert_eq!(runs.held_for_test(1).1.regs.tls, 18);
+        assert!(!runs.may_access(key.slot));
+        assert!(runs.must_wait());
+        let (recipient, returned) = runs.recover(1, remote, regs).unwrap();
+        assert_eq!(recipient, a.owner);
+        assert_eq!(returned.regs.tls, 19);
+        assert_eq!(local.regs.tls, 17);
+        assert!(runs.may_access(key.slot));
+        assert!(!runs.must_wait());
+        bank.check_release(&local, &returned.space);
+        bank.destroy(returned.space);
+        bank.assert_drained();
     }
 
     #[test]

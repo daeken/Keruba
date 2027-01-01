@@ -62,7 +62,7 @@ code linked into images, including their native tests and negative
 controls. The full command runs these first, then the standalone proofs
 and the compiler attribution tests.
 
-To save a compact [record](../verification/results/1007908.json) for a
+To save a compact [record](../verification/results/e106a85.json) for a
 clean checkout, capture both output streams and wait for the full run to
 succeed. Set `VERUS` to the pinned executable as above.
 
@@ -124,7 +124,7 @@ the same Rust bodies as the corresponding images.
 | [ext4 block search](../verification/ext4-search/README.md) | Wraparound scan order, exact single-bit update, cursor advancement and exhaustion on a bounded allocation bitmap |
 | [ext4 block groups](../verification/ext4-groups/README.md) | Geometry for up to 16 groups, block coverage through the final group, disjoint bitmap slices and exact inode lookup |
 | [ext4 directory records](../verification/ext4-record/README.md) | Exact record acceptance and forward progress, aligned placement and legal final padding for both 4 KiB directory layouts |
-| [Worker return](../verification/handoff/README.md#returning-to-a-live-thread) | Paired withdrawal, matching task and VM identity, occupied-slot rejection and restoration through one admitted dispatch |
+| [Worker return](../verification/handoff/README.md#returning-to-a-live-thread) | Paired withdrawal, matching task and VM identity, [installation of the returned registers](../verification/handoff/README.md#installing-the-returned-registers), occupied-slot rejection and restoration through one admitted dispatch |
 | [SMP reservations](../verification/handoff/README.md) | Disjoint worker reservations, exact free CPU mask, required return given owner and alias counts, [paired local and worker withdrawal](../verification/handoff/README.md#withdrawing-two-attachments), context recovery, stale receipt rejection and conditions for clearing all reservations |
 | [SMP mailboxes](../verification/exchange/README.md) | Exclusive transfer of one cell permission, correct initialization and exact values at publication and claim, conditional on the raw atomic and cell adapters |
 | [Weighted turns](../verification/priority/README.md) | Eligible credits, maximum ties, saturation, rejected choices, exact winner debit and conservation away from saturation |

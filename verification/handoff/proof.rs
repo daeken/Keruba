@@ -10,7 +10,8 @@ mod production;
 #[path = "../../kernel/linux/src/recipient.rs"]
 mod recipient;
 
-use recipient::Choice;
+use recipient::{Choice, Recipient};
+use checked::{Context, Registers};
 
 mod checked {
     use vstd::prelude::*;
@@ -82,12 +83,65 @@ mod checked {
         };
     }
 
+    macro_rules! checked_recovery {
+        (impl Outstanding<($owner:ty, $state:ty)> {
+            $vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+            [$($contracts:tt)*] $body:block
+        }) => {
+            verus! {
+                impl Outstanding<($owner, $state)> {
+                    fn $name($($args)*) -> ($result: $ret) $($contracts)* $body
+                }
+            }
+        };
+    }
+
     recipient_source!(checked_data, checked_recipient);
     choice_source!(checked_choice);
     handoff_source!(checked_data, checked_methods, checked_scan, facts);
     paired_source!(checked_methods, checked_scan);
+    recovery_source!(checked_recovery);
 
     verus! {
+
+    // Expose exactly the columns read during recovery. The frame and
+    // the rest of the live address space are opaque, independent values.
+    #[derive(Clone, Copy)]
+    pub(crate) struct Registers {
+        pub(crate) payload: u64,
+    }
+
+    #[derive(Clone, Copy)]
+    pub(crate) struct SpaceKey {
+        pub(crate) slot: usize,
+        pub(crate) generation: u64,
+    }
+
+    pub(crate) struct Space {
+        pub(crate) key: SpaceKey,
+        pub(crate) payload: u64,
+    }
+
+    pub(crate) struct Context {
+        pub(crate) principal: u64,
+        pub(crate) binding: SpaceKey,
+        pub(crate) space: Space,
+        pub(crate) regs: Registers,
+    }
+
+    spec fn bound(pair: (Recipient, Context), t: Ticket) -> bool {
+        &&& pair.0.cpu == t.cpu
+        &&& pair.0.task == t.task
+        &&& pair.1.principal == t.principal
+        &&& pair.1.binding == SpaceKey { slot: t.slot, generation: t.generation }
+        &&& pair.1.space.key == pair.1.binding
+    }
+
+    spec fn recoverable(s: &Outstanding<(Recipient, Context)>, source: usize, receipt: Ticket) -> bool {
+        &&& s.local.is_none()
+        &&& exact(s, source, receipt)
+        &&& bound(s.active@[source as int].unwrap().context, receipt)
+    }
 
     spec fn disjoint(t: Ticket, u: Ticket) -> bool {
         t.cpu != u.cpu && t.task != u.task && t.principal != u.principal && t.slot != u.slot
@@ -301,6 +355,37 @@ mod checked {
         assert(s.active@ =~= old(s).active@);
         if s.accept(remote.cpu, remote).is_some() || !s.may_access(slot) { return None; }
         Some(c)
+    }
+
+    // Exercise the very same frame installation used by Memory::collect.
+    // Early or duplicate replies cannot change the frame or free the slot.
+    fn paired_recovery(
+        s: &mut Outstanding<(Recipient, Context)>, worker: Choice, local: Choice,
+        count: usize, sharing: Sharing, sent: u64, context: Context,
+        early: Registers, fresh: Registers,
+    ) -> (out: Option<(Recipient, Context)>)
+        requires
+            valid(old(s)), pairable(old(s), worker, local, count, sharing),
+            bound((worker.owner, context), requested(worker, worker.owner.cpu)),
+        ensures
+            valid(final(s)), final(s).local.is_none(), final(s).waiting == 0,
+            final(s).active@ == old(s).active@,
+            final(s).epoch as int == old(s).epoch as int + 1,
+            out == Some((worker.owner, Context { regs: fresh, ..context })),
+    {
+        let Ok((remote, here)) = s.issue_pair(
+            worker, local, count, sent, sharing, (worker.owner, context),
+        ) else { return None; };
+        if s.recover(remote.cpu, remote, early).is_some() || !s.withdraw_local(here) {
+            return None;
+        }
+        if s.may_access(remote.slot) { return None; }
+        let returned = s.recover(remote.cpu, remote, fresh)?;
+        assert(s.active@ =~= old(s).active@);
+        if s.recover(remote.cpu, remote, early).is_some() || !s.may_access(remote.slot) {
+            return None;
+        }
+        Some(returned)
     }
 
     // A retired CPU 0 acknowledgement cannot become current again.

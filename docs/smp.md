@@ -313,12 +313,15 @@ The [worker return proof](../verification/handoff/README.md#returning-to-a-live-
 composes revalidation, ticket construction and paired slot transfers
 with issue and exact receipt. A refused reservation leaves the thread and
 root in place. It tracks the root, thread identity and replacement register
-frame. Accurate task and context projections and the captured registers
-are inputs.
-The receipt alone cannot prove the platform captured them correctly.
+frame. [Recovery](../verification/handoff/README.md#installing-the-returned-registers)
+now checks the saved continuation and the actual owned root before
+removing the entry. If either disagrees with the reply, the old frame
+and reservation remain intact. Accurate task and context projections
+and the captured registers are inputs. The receipt alone cannot prove
+the platform captured them correctly.
 
-The pthread runs provide functional coverage of serialized threads sharing
-a root. The proofs above cover scheduling, reservation and exchange, with
+The pthread runs cover both serialized and paired threads sharing a
+root. The proofs above cover scheduling, reservation and exchange, with
 thread-group lifetime and futex behavior outside their scope.
 
 [Shutdown](../kernel/linux/src/process.rs) collects outstanding worker

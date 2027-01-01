@@ -54,15 +54,7 @@ def observe(raw, system, arch, cpus, *, require_pairs=False):
     result = {'windows': windows}
     if require_pairs:
         report = TRACE['observe'](raw, {}, cpus)
-        if cpus == 1:
-            return {**result, 'sample': None, 'work_overlap_ns': 0}
-        pair = next((sample for sample in report['pairs']
-                     if (sample['local'], sample['worker'], sample['cpu']) == (tid0, tid1, cpus - 1)), None)
-        require(pair is not None, 'missing phase slice for the exact TIDs on CPU 0 and the last CPU')
-        shared_start = max(start0, start1, pair['start0'], pair['start1'])
-        shared_end = min(end0, end1, pair['end0'], pair['end1'])
-        require(shared_end > shared_start, 'kernel slice has no positive overlap inside both work windows')
-        result.update(sample=pair, work_overlap_ns=shared_end - shared_start)
+        result.update(TRACE['match_work'](report, cpus, windows))
     return result
 
 

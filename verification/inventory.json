@@ -739,13 +739,13 @@
         {"path": "kernel/linux/src/selection.rs", "anchor": "winner.admit(tasks[i].choice(i), cpu)"},
         {"path": "kernel/linux/src/scheduler.rs", "anchor": "Recipient::take("},
         {"path": "kernel/linux/src/memory.rs", "anchor": ".issue(request, self.cpus, sent, sharing, (owner, context))"},
-        {"path": "kernel/linux/src/memory.rs", "anchor": ".accept(cpu, ticket)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": ".recover(cpu, ticket, regs)"},
         {"path": "kernel/linux/src/scheduler.rs", "anchor": "t.recipient(i)"}
       ],
-      "use": "CPU 0 withdraws a continuation and its root for dispatch and checks the current task identity and both empty destinations on return. The recorded VM generation is distinct from the ticket's translation-root generation.",
+      "use": "CPU 0 withdraws a continuation and its root for dispatch and checks the current task identity and both empty destinations on return. Recovery checks the saved continuation and the owned root before replacing registers. The recorded VM generation is distinct from the ticket's translation-root generation.",
       "scope": "kernel/linux/src/recipient.rs and handoff.rs, from a supplied winner and a second identity observation to issue, exact receipt and restoration",
       "status": "verified",
-      "claim": "Admission compares the last CPU, task, TID, leader, PID, VM key, execution principal and translation key. Only the CPU may change at placement. In the composed cycle a changed observation, failed reservation precheck or missing half leaves both slots and the reservation table unchanged. Restoration requires the same supplied CPU, task index, TID, group index, PID, VM index and VM generation and both slots vacant. A refused return preserves the destinations and returns both values intact. For an admissible issue and its matching receipt, the composition restores the original identity and root with the supplied new registers exactly when the recipient still agrees. The ticket derives from the placed choice. The caller supplies task and context projections, root validity, counts and trap registers.",
+      "claim": "Admission compares the last CPU, task, TID, leader, PID, VM key, execution principal and translation key. Only the CPU may change at placement. In the composed cycle a changed observation, failed reservation precheck or missing half leaves both slots and the reservation table unchanged. Restoration requires the same supplied CPU, task index, TID, group index, PID, VM index and VM generation and both slots vacant. A refused return preserves the destinations and returns both values intact. For an admissible issue and its matching receipt, the composition restores the original identity and root with the supplied new registers exactly when the recipient still agrees. The linked recovery operation checks the saved recipient's CPU and task, principal, binding and owned translation key before accepting the exact receipt. A refused recovery preserves the whole table. A successful one returns the stored recipient and context with only the registers replaced by the reply frame. In a paired cycle early and repeated replies cannot install a frame. The ticket derives from the placed choice. The caller supplies task and context projections, root validity, counts and trap registers.",
       "check": "python3 -B verification/handoff/verify.py",
       "depends_on": ["TOOL-VERUS", "M4-EXECUTION-RESERVATIONS"]
     },
@@ -756,7 +756,7 @@
         {"path": "kernel/linux/src/memory.rs", "anchor": "let request = WorkerRuns::request(placed)"},
         {"path": "kernel/linux/src/memory.rs", "anchor": ".issue_epoch(ticket, self.cpus, space.sharing(owners))"},
         {"path": "kernel/linux/src/memory.rs", "anchor": ".issue(request, self.cpus, sent, sharing,"},
-        {"path": "kernel/linux/src/memory.rs", "anchor": ".accept(cpu, ticket)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": ".recover(cpu, ticket, regs)"},
         {"path": "kernel/linux/src/paired.rs", "anchor": "self.runs.issue_pair("},
         {"path": "kernel/linux/src/paired.rs", "anchor": "self.runs.withdraw_local(here)"},
         {"path": "kernel/linux/src/memory.rs", "anchor": "self.runs.may_access(space.key.slot)"}
@@ -1480,7 +1480,7 @@
       "id": "PO-M4-SMP",
       "state": "open",
       "scope": "kernel/linux/src/{entry.S,workers.rs,exchange.rs,scheduler.rs,scheduler/paired.rs,selection.rs,platform.rs,memory.rs,paired.rs,x86} and crates/arch-aarch64",
-      "detail": "Show that the dispatcher moves the right live context into the verified reservation table and restores it to the same task when applying the returned register frame. Link the selection inputs and cursor to actual service state through signal delivery, retries and slot reuse. Relate the raw atomic and UnsafeCell operations to the verified mailbox adapters. Relate actual packet publication and acquisition to the checked value transfers. Link the request to the response across worker execution, actual CPU identity, one EL0 entry, completed stores and local translation invalidation before acknowledgement. For paired entry, link each receipt to actual withdrawal and both trap decisions to the original continuations, including exec and exit. Establish wakeup, timer and shutdown progress and show that no worker retains access when frames are reused."
+      "detail": "Show that the dispatcher moves the right live context into the verified reservation table and restores the recovered context to the same task. Connect the register and address-space projections in recovery to the actual machine state. Link the selection inputs and cursor to actual service state through signal delivery, retries and slot reuse. Relate the raw atomic and UnsafeCell operations to the verified mailbox adapters. Relate actual packet publication and acquisition to the checked value transfers. Link the request to the response across worker execution, actual CPU identity, one EL0 entry, completed stores and local translation invalidation before acknowledgement. For paired entry, link each receipt to actual withdrawal and both trap decisions to the original continuations, including exec and exit. Establish wakeup, timer and shutdown progress and show that no worker retains access when frames are reused."
     },
     {
       "id": "PO-M4-CONTEXT",

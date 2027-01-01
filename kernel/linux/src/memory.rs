@@ -508,17 +508,11 @@ impl Memory {
             );
             return None;
         };
-        let (owner, mut ctx) = self
+        let (owner, ctx) = self
             .runs
-            .accept(cpu, ticket)
-            .expect("unmatched execution receipt");
-        assert_eq!(ticket.cpu, owner.cpu);
-        assert_eq!(ticket.task, owner.task);
-        assert_eq!(ticket.principal, ctx.principal);
-        assert_eq!(ticket.slot, ctx.binding.slot);
-        assert_eq!(ticket.generation, ctx.binding.generation);
+            .recover(cpu, ticket, regs)
+            .expect("unmatched execution receipt or continuation");
         self.authorize(&ctx.space);
-        ctx.regs = regs;
         #[cfg(feature = "diagnostics")]
         crate::diagnostics::collected(cpu, sent, slice.released);
         Some((owner, ctx, slice))
