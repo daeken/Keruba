@@ -49,6 +49,27 @@ class Record(unittest.TestCase):
 
 
 class History(unittest.TestCase):
+    def test_thread_regressions_replay_the_original_profile_independently(self):
+        revisions = {'threads': '09fd0646430d6cd5c80319e08faba055bdd44765',
+                     'membership': '43a679c9db6ae870fc474aa3a1721d82cb7ab752'}
+        runs = {'first': H['inputs'](FIRST)}
+        for phase, revision in revisions.items():
+            runs[phase] = H['inputs'](FIRST.parent / phase)
+            for arch, expected in (('aarch64', 81), ('x86_64', 82)):
+                with self.subTest(phase=phase, arch=arch):
+                    H['check_pair'](runs, arch)
+                    kernel = runs[phase][0][arch]['kernels']['keruba']
+                    self.assertEqual(kernel['revision'], revision)
+                    observation = H['summary'](runs, arch)['keruba'][phase]
+                    self.assertEqual(observation['match'], expected)
+                    self.assertFalse(observation['different'])
+                    self.assertFalse(observation['skips_differ'])
+        # These are fresh runs of the same profile on different Keruba builds.
+        for pair in H['SLOTS']:
+            prior, current = (runs[phase][2][pair] for phase in revisions)
+            for name in H['TESTS']:
+                self.assertGreater(current[name], prior[name], (pair, name))
+
     def test_replay_frozen_history(self):
         report = H['publish'](FIRST.parent)
         self.assertEqual(report['manifests']['first'], H['FIRST_SHA'])

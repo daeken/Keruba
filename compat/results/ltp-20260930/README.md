@@ -165,6 +165,24 @@ python3 -B compat/ltp/record.py "$run" --review
 python3 -B compat/ltp/history.py --check "$run"
 ```
 
+## Thread membership regression
+
+[Per-command results](membership/cases.csv) · [Inputs and counts](membership/manifest.json)
+
+The Server kernels from
+[`43a679c`](https://github.com/daeken/Keruba/commit/43a679c9db6ae870fc474aa3a1721d82cb7ab752)
+track which slots belong to each process through thread exit, exec and
+slot reuse. The original 82-command profile ran in 328 new VMs with the
+same controls, settings and guest files as the first run. All 81
+comparable Arm commands and all 82 x86-64 commands still matched the
+original Linux results. Both Arm kernels skipped `futimesat01`.
+
+```sh
+run=compat/results/ltp-20260930/membership
+python3 -B compat/ltp/record.py "$run" --review
+python3 -B compat/ltp/history.py --check "$run"
+```
+
 ## Replay the original boots
 
 From the repository root, use Python 3.11 or later. The first command
