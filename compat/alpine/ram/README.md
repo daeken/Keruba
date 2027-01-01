@@ -115,3 +115,18 @@ one open while replacing its path, and checks every file again. The
 `--large` option adds a 17 MiB file and a sparse write at 8 GiB. Those
 checks are mandatory for the automated comparison. A guest with enough
 RAM can run `ram-check 4608` and `inode-check 150000 /tmp --large`.
+
+## Shared anonymous memory comparison
+
+```sh
+python3 -B scripts/xavier_alpine.py --shared 32 --smoke \
+  --linux ~/keruba-oracle/6.12.121/out/Image
+```
+
+`--shared` runs a separate test and writes its serial records under
+`target/xavier/shared/`. It accepts 3 through 128 MiB. The probe checks every
+page across `fork`, verifies that the child's `mprotect` does not affect
+its parent's alias, and wakes a futex shared by the two processes. The
+parent verifies the final data after the child unmaps its alias, then
+unmaps and remaps to check zeroing. The Keruba run also checks that
+`sysinfo` charges one backing per shared page and restores the free count.

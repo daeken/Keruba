@@ -82,7 +82,7 @@ def entries(source, program, packages):
     return items
 
 
-def archive(path, headers, packages, clang, *, capacity=False):
+def archive(path, headers, packages, clang, *, capacity=False, shared=False):
     data = BUILD['FIXTURE']['_verified_archive'](path, DIGEST)
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as source, tempfile.TemporaryDirectory() as work:
         loader = source.extractfile('.' + LOADER).read()
@@ -95,6 +95,12 @@ def archive(path, headers, packages, clang, *, capacity=False):
                 data = BUILD['compile_probe'](out, 'aarch64', LOADER, loader, headers, clang,
                                               program=SOURCE / 'ram' / (tool + '.c'), expected_tls=tls)
                 items.append(REF.Entry('usr/local/bin/' + tool, stat.S_IFREG | 0o755, data))
+        if shared:
+            out = Path(work) / 'shared-check'
+            out.mkdir()
+            data = BUILD['compile_probe'](out, 'aarch64', LOADER, loader, headers, clang,
+                                          program=SOURCE / 'ram/shared-check.c', expected_tls=0)
+            items.append(REF.Entry('usr/local/bin/shared-check', stat.S_IFREG | 0o755, data))
     print(f'{len(items)} entries, thread probe {sha256(probe).hexdigest()}')
     return REF.pack_newc(items)
 
@@ -292,6 +298,58 @@ def smoke(qemu, folder, linux, cpus=4, *, ram_mib=None, capacity=None):
         print(f'{tag} verified {capacity[0]} MiB twice, {capacity[1]} files, unlink/reuse and sparse I/O')
 
 
+def observe_shared(raw, mib, *, linux):
+    check(not any(word in raw for word in (b'SHARED FAIL', b'Kernel panic', b'panicked at',
+                                           b'Keruba boot refused', b'Oops:')), 'shared guest error')
+    suffix = f'mib={mib} pages={mib * 256}'.encode()
+    lines = [line for line in raw.splitlines() if line.startswith(b'SHARED ')]
+    check(len(lines) == 8 and lines[0] == b'SHARED BEGIN ' + suffix and
+          lines[4] == b'SHARED FORK bidirectional=ok mprotect=ok futex=ok' and
+          lines[-1] == b'SHARED PASS ' + suffix, 'incomplete shared-memory check')
+    counters = {}
+    for index, phase in [(1, 'baseline'), (2, 'mapped'), (3, 'forked'), (5, 'unmapped'), (6, 'reused')]:
+        prefix = f'SHARED SYSINFO phase={phase} '.encode()
+        match = re.fullmatch(prefix + rb'totalram=(\d+) freeram=(\d+) mem_unit=(\d+)', lines[index])
+        check(match, 'missing shared-memory accounting')
+        total, free, unit = map(int, match.groups())
+        check(0 < free <= total and unit > 0, 'invalid shared-memory accounting')
+        counters[phase] = dict(total=total * unit, free=free * unit)
+    check(len({n['total'] for n in counters.values()}) == 1, 'RAM total changed')
+    if not linux:
+        free = {phase: n['free'] for phase, n in counters.items()}
+        check(free['baseline'] - free['mapped'] >= mib << 20, 'shared frames missing from sysinfo')
+        check(0 <= free['mapped'] - free['forked'] < 8 << 20, 'fork copied shared frames')
+        check(free['baseline'] == free['unmapped'] == free['reused'], 'shared frames not returned')
+    return counters
+
+
+def smoke_shared(qemu, folder, linux, mib, *, ram_mib=None):
+    qemu = SMOKE.executable(qemu)
+    initrd = folder / 'alpine.cpio'
+    cpus = 2
+    tag = f'{"linux" if linux else "virt"}-shared-{mib}'
+    if linux:
+        REF.require_digest(linux, REF.LINUX_IMAGE_SHA)
+        command = REF.qemu_command(qemu, linux.resolve(), initrd, cpus=cpus)
+        command[command.index('-m') + 1] = '384M'
+    else:
+        command = rehearsal(qemu, folder, cpus, initrd, tag, f'{ARGS} keruba.cpus={cpus}',
+                            memory_mib=ram_mib or 2048)
+    output = folder / tag
+    output.mkdir(exist_ok=True)
+    (output / 'record.json').unlink(missing_ok=True)
+    drive = [(PROMPT, f'shared-check {mib}\n'.encode()), (PROMPT, b'exit\n')]
+    raw, err, rc = SMOKE.boot(command, 120, output, drive)
+    check(not err and rc == 0, f'{tag} failed, see {output}')
+    check((b'reboot: Power down' if linux else b'Keruba power down') in raw, 'missing guest shutdown')
+    observed = observe_shared(raw, mib, linux=linux is not None)
+    record = {'command': [str(a) for a in command], 'serial': sha256(raw).hexdigest(),
+              'kernel': REF.digest(linux if linux else folder / 'Image'), 'archive': REF.digest(initrd),
+              'mib': mib, 'sysinfo': observed}
+    (output / 'record.json').write_text(json.dumps(record, indent=2) + '\n')
+    print(f'{tag} verified {mib} MiB through fork, mprotect, shared futex and reuse')
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--archive', type=Path, default=ARCHIVE)
@@ -304,15 +362,27 @@ def main():
     cli.add_argument('--ram-mib', type=int, help='use the dynamic RAM profile and this much memory in QEMU')
     cli.add_argument('--capacity', type=int, nargs=2, metavar=('MIB', 'FILES'),
                      help='also verify a large private mapping twice and a directory of FILES entries')
+    cli.add_argument('--shared', type=int, metavar='MIB',
+                     help='run the separate anonymous MAP_SHARED comparison (3 to 128 MiB)')
     args = cli.parse_args()
+    if args.shared is not None and (args.capacity or not 3 <= args.shared <= 128):
+        cli.error('--shared requires 3 to 128 MiB and cannot be combined with --capacity')
     if args.capacity:
         if not args.ram_mib or args.capacity[0] >= args.ram_mib:
             cli.error('--capacity requires --ram-mib with room for the workload')
         capacity_commands(*args.capacity)
     packages = args.packages or args.archive.parent / 'packages'
-    initrd = archive(args.archive, args.headers, packages, args.clang, capacity=bool(args.capacity))
     if args.ram_mib is not None and not 2048 <= args.ram_mib <= 32768:
         cli.error('--ram-mib must be between 2048 and 32768')
+    initrd = archive(args.archive, args.headers, packages, args.clang, capacity=bool(args.capacity),
+                     shared=args.shared is not None)
+    if args.shared is not None:
+        folder = build_images(OUT / 'shared', 'xavier,paired,dynamic-ram', {'alpine.cpio': initrd})
+        if args.smoke:
+            smoke_shared(args.qemu, folder, None, args.shared, ram_mib=args.ram_mib)
+        if args.linux:
+            smoke_shared(args.qemu, folder, args.linux, args.shared)
+        return
     profile = 'dynamic-ram' if args.ram_mib else 'large-initrd'
     folder = build_images(OUT / ('ram' if args.ram_mib else 'alpine'), 'xavier,paired,' + profile,
                           {'alpine.cpio': initrd})
