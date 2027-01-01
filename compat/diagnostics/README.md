@@ -43,6 +43,12 @@ that the last disk flush succeeded.
 | Deferred failure | Fail the flush during the last unmap once. Preserve the first writeback error and its call ID even though `munmap` returned success. Require the shutdown error. |
 | Shutdown failure | Fail only the last flush once. Require the device error and the shutdown error, with no earlier deferred error. |
 
+Version 2 records the terminal line for each completed run. A normal
+shutdown ends with one `Keruba power down`. After an injected flush error,
+the last line must report errno 5 and require an offline check. No clean
+poweroff marker may appear. The deferred case must also name shared
+writeback. The deliberately blocked read has no shutdown marker.
+
 The disk cases each use a fresh private copy of the same 16 MiB
 unjournaled ext4 fixture. The last two use the
 [QEMU block driver's test interface](https://github.com/qemu/qemu/blob/v9.2.1/qapi/block-core.json#L3646-L3756)

@@ -528,13 +528,7 @@ impl Kernel<'_> {
         }
         self.fs.assert_drained();
         #[cfg(feature = "disk")]
-        if let Err(e) = self.disk.shutdown(&mut self.fs) {
-            #[cfg(feature = "diagnostics")]
-            crate::diagnostics::shutdown(false);
-            self.uart.write_args(format_args!(
-                "Keruba disk shutdown errno {e}, offline check required\n"
-            ));
-        }
+        let disk_status = self.disk.shutdown(&mut self.fs);
         self.memory.assert_drained();
         #[cfg(feature = "diagnostics")]
         crate::diagnostics::drained();
@@ -546,6 +540,17 @@ impl Kernel<'_> {
         }
         #[cfg(keruba_network)]
         self.net.stop();
+        // Finish the memory audit and stop the devices even on I/O error.
+        // Only a clean volume may publish the normal terminal marker.
+        #[cfg(feature = "disk")]
+        if let Err(e) = disk_status {
+            #[cfg(feature = "diagnostics")]
+            crate::diagnostics::shutdown(false);
+            self.uart.write_args(format_args!(
+                "Keruba disk shutdown errno {e}, offline check required\n"
+            ));
+            memory::poweroff()
+        }
         #[cfg(feature = "diagnostics")]
         crate::diagnostics::shutdown(true);
         self.uart.write_line("Keruba power down");

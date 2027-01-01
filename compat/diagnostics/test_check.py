@@ -118,6 +118,35 @@ class Diagnostics(unittest.TestCase):
         with self.assertRaises(ValueError):
             TEST['classify'](DIAG['decode'](raw(words)))
 
+    def test_failures_end_with_exact_error_and_never_publish_clean_poweroff(self):
+        check = TEST['check_terminal']
+        clean = b'Keruba power down'
+        for case, stage in (('deferred-failure', b'shared writeback failed, '),
+                            ('shutdown-failure', b'')):
+            error = b'Keruba disk shutdown errno 5, ' + stage + b'offline check required'
+            self.assertEqual(check([b'Keruba init wait status 0', error], case), error.decode())
+            for wrong in ([error, clean], [clean, error], [error, error], [error, b'more'],
+                          [clean], [error.replace(b'5,', b'9,')], [b'Keruba panic', error]):
+                with self.subTest(case=case, wrong=wrong), self.assertRaises(ValueError):
+                    check(wrong, case)
+            other = 'shutdown-failure' if stage else 'deferred-failure'
+            with self.assertRaisesRegex(ValueError, 'wrong forced'):
+                check([error], other)
+            with self.assertRaisesRegex(ValueError, 'unexpected shutdown'):
+                check([error, clean], 'shared-write')
+
+    def test_normal_poweroff_and_a_live_timeout_have_different_terminal_states(self):
+        check = TEST['check_terminal']
+        clean = b'Keruba power down'
+        self.assertIsNone(check([b'DIAG blocked-read ready'], 'blocked-read'))
+        with self.assertRaisesRegex(ValueError, 'blocked reader'):
+            check([clean], 'blocked-read')
+        for case in ('fd-limit', 'shared-write'):
+            self.assertEqual(check([clean], case), clean.decode())
+            for wrong in ([], [clean, clean], [clean, b'late']):
+                with self.subTest(case=case, wrong=wrong), self.assertRaisesRegex(ValueError, 'poweroff'):
+                    check(wrong, case)
+
     def test_forced_failure_changes_only_the_private_disk_backend(self):
         disk = {'driver':'raw', 'read-only':False, 'file':{'driver':'file', 'filename':'private.img'}}
         command = ['qemu', '-blockdev', json.dumps(disk)]

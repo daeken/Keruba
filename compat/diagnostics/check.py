@@ -106,6 +106,25 @@ def check_page(disk, x86):
     return check
 
 
+def check_terminal(serial, case):
+    """The last line alone must distinguish a flush error from clean poweroff."""
+    errors = [line for line in serial if b'Keruba disk shutdown errno ' in line]
+    require(not any(b'Keruba panic' in line for line in serial), 'unexpected guest panic')
+    clean = b'Keruba power down'
+    if case.endswith('-failure'):
+        stage = b'shared writeback failed, ' if case == 'deferred-failure' else b''
+        expected = b'Keruba disk shutdown errno 5, ' + stage + b'offline check required'
+        require(errors == [expected], 'wrong forced I/O failure')
+        require(clean not in serial and serial[-1:] == [expected], 'ambiguous shutdown failure')
+        return expected.decode()
+    require(not errors, 'unexpected shutdown error')
+    if case == 'blocked-read':
+        require(clean not in serial, 'blocked reader reported poweroff')
+        return None
+    require(serial[-1:] == [clean] and serial.count(clean) == 1, 'missing or duplicate poweroff')
+    return clean.decode()
+
+
 def capture(args, index, case):
     key = case if case in STEPS else WRITE
     artifact = index['artifacts'][key]
@@ -133,16 +152,7 @@ def capture(args, index, case):
     serial = (work/'serial.log').read_bytes().splitlines()
     markers = [line.decode() for line in serial if line.startswith(b'DIAG ')]
     require(markers == [f'DIAG {key} {step}' for step in STEPS[key]], f'{case}: incomplete guest')
-    errors = [line for line in serial if b'Keruba disk shutdown errno ' in line]
-    require(not any(b'Keruba panic' in line for line in serial), 'unexpected guest panic')
-    if case.endswith('-failure'):
-        require(len(errors) == 1 and errors[0].startswith(b'Keruba disk shutdown errno 5,')
-                and (b'shared writeback failed' in errors[0]) == (case == 'deferred-failure'),
-                'wrong forced I/O failure')
-    else:
-        require(not errors, 'unexpected shutdown error')
-        if case != 'blocked-read':
-            require(serial[-1:] == [b'Keruba power down'], 'missing poweroff')
+    terminal = check_terminal(serial, case)
     path = work / 'diagnostics.json'
     report = json.loads(path.read_bytes())
     require(report['arch'] == args.arch, 'wrong diagnostic architecture')
@@ -152,6 +162,7 @@ def capture(args, index, case):
     require(digest(src) == artifact['sha256'], 'pristine input changed')
     return {'case': case, 'status': status, 'sha256': digest(path), 'image': report['kernel_sha256'],
             'fixture': artifact['sha256'], 'serial': digest(work/'serial.log'), 'state': report['state'],
+            'terminal': terminal,
             'counters': report['counters'], 'pools': report['pools'], 'devices': report['devices'],
             'active': report['active']}
 
@@ -177,7 +188,7 @@ def main(argv=None):
         for case in CASES:
             runs.append(capture(args, index, case))
             print(f'PASS {case}')
-        PAIRED['write_json'](args.out/'result.json', dict(schema='keruba-diagnostic-check/1',
+        PAIRED['write_json'](args.out/'result.json', dict(schema='keruba-diagnostic-check/2',
                               arch=args.arch, cpus=args.cpus, qemu_sha256=digest(Path(args.qemu)), runs=runs))
     except (ValueError, KeyError, IndexError, OSError, subprocess.SubprocessError) as exc:
         cli.exit(1, f'diagnostic check failed: {exc}\n')
