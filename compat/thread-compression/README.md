@@ -28,6 +28,10 @@ is waiting. The kernel saves only the largest overlap for each pair, so
 a sample outside the compression windows can make the check inconclusive.
 The checker treats missing evidence as a failure.
 
+[Replay the initial comparisons](../results/thread-compression-20270101/README.md)
+to see why both four-CPU runs failed even though Python returned the
+right bytes. The same archive includes the first two successful pilots.
+
 ## Run the comparison
 
 Start from a completed [Ubuntu Server cloud comparison](../ubuntu/cloud.md)
