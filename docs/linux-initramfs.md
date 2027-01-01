@@ -464,9 +464,12 @@ full pass with all live calls blocked, the scheduler waits for a short
 timer tick, polling serial and optional devices again about 2 ms later.
 The services are serialized.
 
-The [selection rule](../verification/selection/README.md) gives a continuously
-eligible slot a turn within one table length of decisions with connected
-cursors (16 by default, 32 on Server). This gives no wall-clock bound.
+The [selection rule](../verification/selection/README.md) gives a slot that
+stays eligible in the final candidate mask a turn within one table
+length of decisions with connected cursors (16 by default, 32 on Server).
+If a live task has nonzero niceness, [weighted scheduling](smp.md#paired-user-entry)
+narrows that mask to the slots with the highest credit. The cursor bound
+only applies while a slot stays in the mask. It gives no wall-clock bound.
 
 The raw AArch64 affinity calls use a one-word mask. New processes and
 threads inherit the caller's mask, and exec preserves it. Changing a

@@ -218,16 +218,26 @@ profiles. The instrumented image has its own output path. The standard
 build with provenance omits the timing table and serial records.
 
 [The scheduler](../kernel/linux/src/scheduler/paired.rs) considers
-the next two round-robin choices in order. Both need the same process
+the next two scheduling choices in order. Both need the same process
 and address space. One must be eligible on CPU 0 and the other on a
 free worker. All other workers must be idle. The second thread must
 have no pending syscall or deliverable signal. The first turn already
-checked the process alarm. A retry, conflicting affinity, weighted
-scheduling or an unrelated next choice keeps the normal single-turn
-path. Two successful choices advance the cursor twice. The [selection
+checked the process alarm. A retry, conflicting affinity, repeat
+winner or unrelated next choice keeps the normal single-turn path. Two successful choices advance the cursor twice. The [selection
 proof](../verification/selection/README.md#choosing-a-sibling) checks
 the second selection and its CPU constraints, including a signal
 that must be delivered first.
+
+If every live task has nice zero, the scheduler takes turns in table
+order. Otherwise it uses [smooth weighted round robin](../kernel/linux/src/priority.rs).
+Each eligible slot earns `20 - nice` credits. The highest balance wins,
+ties follow the cursor and the winner pays the sum of the weights.
+A pending syscall retry can win a service turn. The second decision
+uses the balances after the first debit and the current eligibility
+snapshot. Only a successful reservation preflight commits it. In the
+hosted 2-to-1 example the two siblings share four dispatches and the
+higher-weight sibling gets four more turns alone. The policy counts
+dispatches, so early traps can yield different amounts of CPU time.
 
 [One reservation](../kernel/linux/src/paired.rs) holds the worker
 continuation and the only right to edit the address space. CPU 0
