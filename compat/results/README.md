@@ -332,11 +332,13 @@ and six musl cases. Another 32 boots exercised Ubuntu Server. The
 reviewer reproduced the full report byte for byte, including the
 build record.
 
-At `9facf89` the [x86-64 comparison](thread-gate-9facf89/x86_64.json)
-passed 80 native and 32 offline Server boots under KVM. Version 14
-covered 116 glibc and six musl cases, including [six checks of futex
-timeout arguments](../thread-arguments/README.md). The offline review
-checked the kernel build record and reproduced the report byte for byte.
+At `9facf89` the [x86-64 KVM run](thread-gate-9facf89/x86_64.json) and
+[a full AArch64 TCG repeat](thread-gate-9facf89/aarch64.json) each passed
+80 native and 32 offline Server boots. Version 14 covered 116 glibc and
+six musl cases, including [six checks of futex timeout arguments](../thread-arguments/README.md).
+Offline review checked the kernel build records and reproduced both
+reports byte for byte. The first [Arm mount failure](thread-mount-rejected-20270101/README.md)
+is still recorded separately.
 
 Version 13 at `5bdd9ab` passed [on AArch64 under TCG](thread-gate-5bdd9ab/aarch64.json)
 and [on x86-64 under KVM](thread-gate-5bdd9ab/x86_64.json). Each
