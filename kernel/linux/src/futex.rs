@@ -119,6 +119,15 @@ impl Kernel<'_> {
         }
         let [address, flags, value, timeout, _, mask] = a;
         let flags = flags as u32;
+        // Linux copies the optional timespec before validating the wait
+        // key or bitset. The same register is a count on requeue and is
+        // unused on wake. Retries above never touch the pointer again.
+        let timeout = if timeout != 0 && matches!(flags & !(PRIVATE | REALTIME), WAIT | WAIT_BITSET)
+        {
+            Some(self.read_timespec(timeout)?)
+        } else {
+            None
+        };
         let op = operation(address, flags, mask as u32)?;
         if matches!(op, REQUEUE | CMP_REQUEUE) {
             return self.requeue(op, a);
@@ -150,11 +159,7 @@ impl Kernel<'_> {
             identity,
             bits,
             expected: value as u32,
-            timeout: if timeout == 0 {
-                None
-            } else {
-                Some(self.read_timespec(timeout)?)
-            },
+            timeout,
             absolute: op == WAIT_BITSET,
             realtime: flags & REALTIME != 0,
         };
@@ -171,6 +176,25 @@ impl Kernel<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(any(feature = "disk", keruba_network)))]
+    #[test]
+    fn wait_copies_the_timeout_before_testing_the_address_and_mask() {
+        use crate::test_support::{USER, kernel};
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        let inaccessible = memory::USER_LIMIT;
+        let timeout = USER + 8;
+        k.copyout(timeout, &(-1i64).to_ne_bytes()).unwrap();
+        for cmd in [WAIT, WAIT_BITSET] {
+            let flags = (cmd | PRIVATE) as usize;
+            assert_eq!(k.futex([inaccessible, flags, 1, timeout, 0, 1]), Err(22));
+            assert_eq!(k.futex([USER + 1, flags, 1, inaccessible, 0, 1]), Err(14));
+            assert_eq!(k.futex([USER, flags, 1, inaccessible, 0, 0]), Err(14));
+            assert!(k.task().pending.futex.is_none());
+            assert_eq!(k.futex_seq, 0);
+        }
+    }
+
     #[test]
     fn wait_alignment_masks_and_clocks() {
         assert_eq!(operation(4, PRIVATE | WAKE, 0), Ok(WAKE));
