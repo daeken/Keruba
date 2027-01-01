@@ -90,11 +90,12 @@ cache and optionally Verus and Z3. The host supplies QEMU, copies
 the disk and extracts each kernel after shutdown. The guest fetches
 the source and runs the build. The Rust compiler is a trusted input.
 
-A [guest-built x86-64 kernel](compat/results/bootstrap-20270101/verus-first/README.md)
-also ran Verus and Z3 offline. All 50 positive proof runs at
-`14ff1b1` agreed with Linux. This covers individual
-[contracts](verification/profiles.md), with the verifier and solver
-supplied on the tool disk.
+At [`4f701da`](compat/results/bootstrap-20270101/README.md) the
+second x86-64 rebuild ran Verus and Z3 offline on its own checkout.
+All 51 positive proof runs matched the native Linux control. This
+covers individual [contracts](verification/profiles.md). The
+[earlier 50-case record](compat/results/bootstrap-20270101/verus-first/README.md)
+predates the Arm descriptor proof.
 
 The second x86-64 rebuild compiled and ran
 [the kernel's own tests](compat/results/bootstrap-20270101/x86_64/native/README.md).

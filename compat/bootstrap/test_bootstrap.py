@@ -3,6 +3,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -174,17 +175,59 @@ class Inputs(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cycle.check_image(path, 'x86_64')
 
+class CycleTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name) / 'copy'
+        shutil.copytree(SAVED / 'x86_64/cycle', self.folder)
+        self.path = self.folder / 'record.json'
+        self.original = json.loads(self.path.read_text())
+
+    def check(self, record):
+        self.path.write_text(json.dumps(record))
+        return review.review(self.folder, self.original['commit'], self.original['tree'],
+                             self.original['kernel'], expected_arch='x86_64', expected_proofs='all')
+
+    def test_rejects_broken_build_or_boot_chain(self):
+        for stage, key in (
+            ('linux', 'target'), ('first', 'input'), ('first', 'disk_before'),
+            ('second', 'output'), ('second', 'disk_after'), ('boot', 'disk_before'),
+            ('boot', 'input'), ('boot', 'serial'), ('boot', 'e2fsck'),
+        ):
+            record = deepcopy(self.original)
+            record['runs'][stage][key] = '0' * 64
+            with self.subTest(stage=stage, key=key), self.assertRaises(ValueError):
+                self.check(record)
+
+    def test_rejects_an_online_final_boot_or_missing_proof(self):
+        record = deepcopy(self.original)
+        boot = record['runs']['boot']
+        argv = boot['launch']['argv']
+        argv[argv.index('-netdev') + 1] = 'user,id=net0,ipv6=off'
+        with self.assertRaisesRegex(ValueError, 'unexpected boot machine'):
+            self.check(record)
+        record = deepcopy(self.original)
+        record['runs']['boot']['verified'].pop('range/bootstrap')
+        with self.assertRaisesRegex(ValueError, 'solver counts'):
+            self.check(record)
+
+    def test_rejects_a_rehashed_wrong_verifier(self):
+        path = self.folder / 'tools.json'
+        tools = json.loads(path.read_text())
+        tools['verus'] = '0' * 64
+        path.write_text(json.dumps(tools))
+        self.original['manifest'] = fixture.digest(path)
+        with self.assertRaisesRegex(ValueError, 'verifier pin'):
+            self.check(self.original)
 
 
 class NativeTests(unittest.TestCase):
     def setUp(self):
         saved = SAVED / 'x86_64/native'
         self.record = json.loads((saved / 'record.json').read_text())
-        self.source = {k: self.record[k] for k in ('commit', 'tree', 'arch')}
-        self.source.update(kernel=self.record['runs']['second']['kernel'], runs={
-            role: dict(input=row['kernel'], disk_after=row['disk'])
-            for role, row in self.record['runs'].items()
-        })
+        self.source = json.loads((saved.parent / 'cycle/record.json').read_text())
+        self.source.setdefault('arch', 'x86_64')
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)

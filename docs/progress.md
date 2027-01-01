@@ -110,6 +110,13 @@ memory rules and both descriptor formats by default. The
 27 additional banks and uses 52 Verus checks. `--full` also runs the other positive proof cases.
 The full host gate still runs the native tests and mutation checks.
 
+The [x86-64 replay at `4f701da`](../compat/results/bootstrap-20270101/README.md)
+ran all 51 positive cases, including the Arm extension, on the second
+self-built kernel. The case names and all 2,146 verified items matched
+a separate native Linux run. Each of the three release builds produced
+the same 1,235,432-byte kernel. All four boot disks passed read-only
+ext4 checks.
+
 ## A longer threaded service on 1 January
 
 The [SQLite comparison](../compat/results/thread-steady-20270101/README.md)

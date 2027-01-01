@@ -1,0 +1,37 @@
+builder# bash /opt/build.sh 4f701da821f7d87465d166659cbff473e9bace20
+== developer tools ==
+Linux (none) 6.12.121 #1 SMP Tue Nov 14 22:13:20 UTC 2023 x86_64 GNU/Linux
+git version 2.48.1
+Python 3.13.3
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+14.2.0
+== fresh checkout ==
+https://github.com/daeken/Keruba.git
+4f701da821f7d87465d166659cbff473e9bace20
+c5709236c2a141b0e87711b3042dc5df50fd7cee
+== building Keruba ==
+   Compiling heapless v0.9.4
+   Compiling byteorder v1.5.1
+   Compiling hash32 v0.3.1
+   Compiling smoltcp v0.14.0
+   Compiling stable_deref_trait v1.2.1
+   Compiling bitflags v1.3.2
+   Compiling keruba-network v0.1.0 (/work/Keruba/kernel/linux-net)
+   Compiling cfg-if v1.0.5
+   Compiling managed v0.8.0
+    Finished `release` profile [optimized] target(s) in 22.60s
+e94813cc8ddc491a13f65176fd3fa3804b08f83d42021dcd7e6d3ebb25a22b53  /work/kernel
+== clean build complete ==
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+[   29.559873] reboot: Power down

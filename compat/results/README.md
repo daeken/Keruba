@@ -1,5 +1,12 @@
 # Reading the Linux observations
 
+## Building the kernel
+
+[Two clean rebuilds](bootstrap-20270101/README.md) start with a public
+GitHub checkout and end with a newly built kernel running Rust and Verus.
+The records include the Linux control, guest transcripts, test binaries'
+hashes and an offline checker.
+
 ## What other programs wait for
 
 The [first latency series](latency-20261231.json) has one standard and
