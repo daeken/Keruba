@@ -57,6 +57,9 @@ SECTIONS {
     __image_size = __image_end - __image_start;
     /DISCARD/ : { *(.comment .note* .eh_frame* .ARM.exidx* .ARM.extab* .llvm_addrsig) }
     ASSERT(linux_start == 0x40080000, "bad arm64 Image entry")
+    /* Only small kernels use the last low block for anonymous aliases. */
+    ASSERT(!DEFINED(__anonymous_start) || __image_end <= __anonymous_start,
+           "kernel collides with anonymous shared frames")
     ASSERT(__image_end <= 0x44000000, "kernel collides with user frame bank")
     ASSERT((linux_vectors & 2047) == 0, "VBAR alignment")
 }

@@ -46,6 +46,33 @@ fn siblings_borrow_one_root_and_return_to_their_own_tls() {
 }
 
 #[test]
+fn forked_roots_with_anonymous_aliases_run_serially_until_unmap() {
+    use crate::test_support::kernel;
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    k.cpus = 4;
+    k.memory.start_workers(4);
+    k.tasks[0].affinity = 0b1111;
+    let addr = k.vm_call(222, [0, 4096, 3, 0x21, usize::MAX, 0]).unwrap();
+    assert_eq!(k.process_call(220, [17, 0, 0, 0, 0, 0]), Ok(2));
+    assert!(k.tasks[0].mm != k.tasks[1].mm);
+    for slot in 0..2 {
+        let cpu = slot + 1;
+        assert!(send(&mut k, slot, cpu));
+        assert_eq!(k.collect(cpu).unwrap().0, slot);
+        k.current = slot;
+        k.memory.activate(k.spaces[k.task().mm].space());
+        assert_eq!(k.vm_call(215, [addr, 4096, 0, 0, 0, 0]), Ok(0));
+    }
+    assert!(!send(&mut k, 0, 3));
+    assert!(!send(&mut k, 1, 1));
+    k.drain_workers();
+    k.drain_tasks();
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
 fn unrelated_roots_return_in_reverse_order_and_at_shutdown() {
     use crate::test_support::kernel;
     let mut arena = [0; 4096];

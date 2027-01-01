@@ -56,6 +56,9 @@ SECTIONS {
         . += 3 * 0x21000;
         __image_end = .;
     } :rw
+    /* Only small kernels use the last low block for anonymous aliases. */
+    ASSERT(!DEFINED(__anonymous_start) || __image_end <= __anonymous_start,
+           "kernel collides with anonymous shared frames")
     ASSERT(__image_end <= OFFSET + 0x4000000, "kernel collides with user frame bank")
     ASSERT(ap_end - ap_start <= 4096, "SIPI entry too large")
     /DISCARD/ : { *(.comment .note* .eh_frame* .llvm_addrsig) }

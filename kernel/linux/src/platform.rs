@@ -2,7 +2,6 @@
 //! dereferences stay here. The Linux personality only receives checked copies.
 #![allow(unsafe_code)]
 use super::{Effect, Ledger, Memory, Perm, Registers, user_leaf};
-#[cfg(keruba_shared)]
 #[path = "shared_leaf.rs"]
 mod shared_leaf;
 #[cfg(feature = "server-root")]
@@ -206,6 +205,16 @@ impl Tables {
         // This immutable view stops at the linked image. The input
         // reservation and transient scratch alias belong only to CPU 0.
         self.worker_ram = self.ram;
+        #[cfg(not(keruba_shared))]
+        {
+            // Reserve a privileged, non-executable CPU 0 view. A worker
+            // uses only the individual user leaves for shared pages.
+            assert!(end <= layout::SHARED.start);
+            let pa = layout::SHARED.start;
+            let block = (pa / BLOCK) % 512;
+            assert_eq!(self.ram.get(block), 0);
+            self.ram.set(block, pa as u64 | KERNEL | 1);
+        }
         for pa in (INPUTS.start..INPUTS.end).step_by(BLOCK) {
             #[cfg(feature = "large-root")]
             if layout::POOL_EXTRA.contains(&pa) || layout::SERVER_POOL.contains(&pa) {

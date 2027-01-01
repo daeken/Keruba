@@ -30,7 +30,6 @@ const TIMEOUT: i32 = 110;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Identity {
     Address(resources::Key<Vm>, usize, bool),
-    #[cfg(keruba_shared)]
     Backing(memory::SharedWord),
 }
 
@@ -60,7 +59,6 @@ fn operation(address: usize, flags: u32, bits: u32) -> Result<u32> {
 
 impl Kernel<'_> {
     fn identity(&self, mm: resources::Key<Vm>, address: usize, private: bool) -> Identity {
-        #[cfg(keruba_shared)]
         if !private && let Some(word) = self.memory.shared_word(self.spaces[mm].space(), address) {
             return Identity::Backing(word);
         }

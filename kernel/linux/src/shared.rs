@@ -12,17 +12,23 @@ use core::ops::Range;
 
 #[path = "shared_budget.rs"]
 mod budget;
+#[cfg(keruba_shared)]
 #[path = "shared_disk.rs"]
 mod disk;
 #[cfg(feature = "server-root")]
 #[path = "text_snapshot.rs"]
 mod text;
+use keruba_linux::layout::SHARED;
+#[cfg(keruba_shared)]
 use keruba_linux::{
-    layout::{SHARED, SHARED_EXTRA},
+    layout::SHARED_EXTRA,
     vfs::{Node, Vfs},
 };
 
 const BASE_SLOTS: usize = (SHARED.end - SHARED.start) / PAGE;
+#[cfg(not(keruba_shared))]
+pub(super) const SLOTS: usize = BASE_SLOTS;
+#[cfg(keruba_shared)]
 pub(super) const SLOTS: usize = BASE_SLOTS + (SHARED_EXTRA.end - SHARED_EXTRA.start) / PAGE;
 const PAGES: usize = REGION / PAGE;
 // The small profile fits in a 16-bit entry. Server has two disjoint
@@ -35,6 +41,9 @@ const WRITE_ALLOWED: Tag = 1 << (Tag::BITS - 3);
 const READ: Tag = WRITE_ALLOWED << 1;
 const WRITE: Tag = READ << 1;
 const EXEC: Tag = READ | WRITE;
+#[cfg(not(feature = "server-root"))]
+const TEXT_SLOTS: usize = 0;
+#[cfg(feature = "server-root")]
 const TEXT_SLOTS: usize =
     (keruba_linux::layout::TEXT.end - keruba_linux::layout::TEXT.start) / PAGE;
 const _: () = assert!(SLOTS + TEXT_SLOTS < WRITE_ALLOWED as usize);
@@ -90,6 +99,7 @@ impl Entry {
 enum Backing {
     Free,
     Anonymous(u64),
+    #[cfg(keruba_shared)]
     File(Node),
 }
 
@@ -98,6 +108,7 @@ enum Backing {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SharedWord {
     Anonymous(u64, usize),
+    #[cfg(keruba_shared)]
     File(Node, usize),
 }
 
@@ -197,9 +208,11 @@ impl Tables {
     fn capacity(&self) -> usize {
         if self.extra { SLOTS } else { BASE_SLOTS }
     }
+    #[cfg(keruba_shared)]
     fn live_pages(&self) -> &[Page] {
         &self.pages[..self.upper]
     }
+    #[cfg(keruba_shared)]
     fn plan(&self, node: Node, start: usize, end: usize) -> AliasPlan {
         let mut plan = AliasPlan::empty((end - start) / PAGE);
         if self.used != 0 {
@@ -297,8 +310,12 @@ impl Memory {
         let page = self.shared.pages.get(entry.index())?;
         let within = address % PAGE;
         match page.backing {
+            #[cfg(keruba_shared)]
             Backing::File(node) => Some(SharedWord::File(node, page.offset.checked_add(within)?)),
-            Backing::Anonymous(generation) => Some(SharedWord::Anonymous(generation, within)),
+            Backing::Anonymous(generation) => {
+                debug_assert_eq!(page.offset, 0);
+                Some(SharedWord::Anonymous(generation, within))
+            }
             Backing::Free => unreachable!("alias without a backing page"),
         }
     }
@@ -337,6 +354,7 @@ impl Memory {
             assert!(page.users > 0);
             match page.backing {
                 Backing::Anonymous(_) => AliasKind::Anonymous,
+                #[cfg(keruba_shared)]
                 Backing::File(_) => AliasKind::File,
                 Backing::Free => unreachable!("alias without a backing page"),
             }
@@ -358,6 +376,7 @@ impl Memory {
         } else {
             let page = &mut self.shared.pages[e.index()];
             assert!(page.backing != Backing::Free);
+            #[cfg(keruba_shared)]
             if matches!(page.backing, Backing::File(_)) && e.writable() && !page.write_reserved {
                 page.write_reserved = true;
                 self.shared.write_reserved += 1;
@@ -461,7 +480,10 @@ impl Memory {
         }
         Ok(())
     }
+}
 
+#[cfg(keruba_shared)]
+impl Memory {
     // All resource checks and fallible I/O precede any MAP_FIXED removal.
     // A replacement may use a page it is simultaneously withdrawing.
     fn check_aliases(&self, s: &Space, map: &Mapping, size: usize) -> Result<AliasPlan> {
@@ -665,6 +687,7 @@ impl Memory {
     }
 }
 
+#[cfg(keruba_shared)]
 pub(crate) struct Mapping {
     pub range: Range<usize>,
     pub node: Node,
@@ -675,5 +698,9 @@ pub(crate) struct Mapping {
 }
 
 #[cfg(test)]
+#[path = "anonymous_tests.rs"]
+mod anonymous_tests;
+
+#[cfg(all(test, keruba_shared))]
 #[path = "shared_tests.rs"]
 mod tests;

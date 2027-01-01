@@ -31,7 +31,6 @@ pub(super) struct Mmu {
     pages: BTreeMap<usize, Box<[u8; PAGE]>>,
     roots: BTreeMap<(usize, usize), usize>,
     leaves: BTreeMap<(usize, usize), Effect>,
-    #[cfg(keruba_shared)]
     aliases: BTreeMap<(usize, usize), super::shared::Entry>,
     pub(super) forged: Option<Effect>,
     pub(super) dirty: Option<usize>,
@@ -80,18 +79,15 @@ impl Mmu {
                 .any(|&(s, v)| s == slot && v / super::REGION == va / super::REGION)
         )
     }
-    #[cfg(keruba_shared)]
     pub(super) fn verify_alias(&self, slot: usize, r: usize, va: usize, e: super::shared::Entry) {
         assert_eq!(self.roots.get(&(slot, r)), Some(&(va / super::REGION)));
         assert_eq!(self.aliases.get(&(slot, va)), Some(&e));
         assert!(!self.leaves.contains_key(&(slot, va)));
     }
-    #[cfg(keruba_shared)]
     pub(super) fn add_alias(&mut self, slot: usize, r: usize, va: usize, e: super::shared::Entry) {
         assert!(self.aliases.insert((slot, va), e).is_none());
         self.verify_alias(slot, r, va, e)
     }
-    #[cfg(keruba_shared)]
     pub(super) fn remove_alias(
         &mut self,
         slot: usize,
@@ -102,18 +98,15 @@ impl Mmu {
         self.verify_alias(slot, r, va, e);
         self.aliases.remove(&(slot, va)).unwrap();
     }
-    #[cfg(keruba_shared)]
     pub(super) fn load_cache(&self, i: usize, out: &mut [u8; PAGE]) {
         out.copy_from_slice(self.pages[&(FRAMES + i)].as_ref())
     }
-    #[cfg(keruba_shared)]
     pub(super) fn store_cache(&mut self, i: usize, offset: usize, bytes: &[u8]) {
         self.pages
             .entry(FRAMES + i)
             .or_insert_with(|| Box::new([0xba; PAGE]))[offset..offset + bytes.len()]
             .copy_from_slice(bytes)
     }
-    #[cfg(keruba_shared)]
     pub(super) fn scrub_cache(&mut self, i: usize) {
         assert!(!self.aliases.values().any(|e| e.index() == i));
         self.pages.get_mut(&(FRAMES + i)).unwrap().fill(0)
@@ -161,7 +154,6 @@ impl Mmu {
         out.copy_from_slice(self.pages[&e.frame].as_ref())
     }
     fn translate(&self, addr: usize) -> (usize, Perm, usize) {
-        #[cfg(keruba_shared)]
         if let Some(entry) = self
             .aliases
             .get(&(self.active.unwrap(), addr & !(PAGE - 1)))

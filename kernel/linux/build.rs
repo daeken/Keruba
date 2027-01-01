@@ -17,12 +17,18 @@ fn main() {
         println!("cargo:rustc-cfg=keruba_x86");
     }
     println!("cargo:rustc-check-cfg=cfg(keruba_shared)");
-    if std::env::var_os("CARGO_FEATURE_LARGE_ROOT").is_some() {
+    // File aliases and writeback use the large-root cache. Anonymous
+    // aliases use the same machinery with a smaller pool in other builds.
+    let file_cache = std::env::var_os("CARGO_FEATURE_LARGE_ROOT").is_some();
+    if file_cache {
         println!("cargo:rustc-cfg=keruba_shared");
     }
     let linker = root.join(if x86 { "linker-x86_64.ld" } else { "linker.ld" });
     println!("cargo:rerun-if-changed={}", linker.display());
     if guest {
+        if !file_cache {
+            println!("cargo:rustc-link-arg-bin=keruba-linux=--defsym=__anonymous_start=0x43e00000");
+        }
         println!(
             "cargo:rustc-link-arg-bin=keruba-linux=-T{}",
             linker.display()

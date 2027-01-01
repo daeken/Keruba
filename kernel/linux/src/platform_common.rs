@@ -12,7 +12,6 @@ use user_leaf::{
 };
 
 static mut LEDGER: Ledger = Ledger::EMPTY;
-#[cfg(keruba_shared)]
 static mut SHARED_TABLES: super::shared::Tables = super::shared::Tables::EMPTY;
 static mut RESERVATIONS: super::ReservationTable = [super::Reservations::EMPTY; SPACES];
 // The linker includes the entire writeback arena in the kernel-only BSS.
@@ -119,10 +118,7 @@ unsafe fn start_personality(
         ledger,
         reservations,
         // SAFETY: one boot invocation, disjoint zero-initialized table.
-        #[cfg(keruba_shared)]
-        unsafe {
-            &mut *addr_of_mut!(SHARED_TABLES)
-        },
+        unsafe { &mut *addr_of_mut!(SHARED_TABLES) },
     );
     #[cfg(feature = "server-root")]
     let mut memory = memory;

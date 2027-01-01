@@ -104,6 +104,7 @@ impl Mmu {
         clear(&mut self.tables.users[slot].leaves[region], va / PAGE % 512);
     }
 
+    #[cfg(keruba_shared)]
     pub(in super::super) fn load_cache(&self, index: usize, out: &mut [u8; PAGE]) {
         // SAFETY: location checks the entire dedicated frame. CPU 0 alone
         // can access file bytes while user aliases are stopped.

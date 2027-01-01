@@ -6,6 +6,9 @@
 use crate::fdt::Boot;
 use core::ops::Range;
 
+#[cfg(not(keruba_shared))]
+#[path = "anonymous_geometry.rs"]
+mod anonymous;
 #[path = "geometry.rs"]
 mod geometry;
 #[cfg(keruba_shared)]
@@ -15,11 +18,30 @@ mod shared_cache;
 pub use geometry::{Error, MAX_ARCHIVE, MAX_DTB, PAGE};
 
 pub const RAM: Range<usize> = geometry::RAM_START..geometry::RAM_END;
+#[cfg(keruba_shared)]
 pub const IMAGE: Range<usize> = geometry::IMAGE_START..geometry::IMAGE_END;
+#[cfg(not(keruba_shared))]
+pub const IMAGE: Range<usize> = geometry::IMAGE_START..anonymous::START;
 pub const POOL: Range<usize> = geometry::POOL_START..geometry::POOL_END;
 pub const INPUTS: Range<usize> = geometry::INPUTS_START..geometry::INPUTS_END;
 #[cfg(feature = "large-root")]
 pub const POOL_EXTRA: Range<usize> = 0x4a00_0000..0x4e00_0000;
+// Small kernels have no high file cache. Withhold the final block of
+// the kernel reservation without moving the private bank or the inputs.
+#[cfg(not(keruba_shared))]
+pub const SHARED: Range<usize> = anonymous::START..anonymous::END;
+#[cfg(not(keruba_shared))]
+const _: () = {
+    assert!(IMAGE.end == SHARED.start && SHARED.end == POOL.start);
+    assert!(SHARED.start.is_multiple_of(2 * 1024 * 1024));
+    assert!(SHARED.end - SHARED.start == 2 * 1024 * 1024);
+    assert!(PAGE == anonymous::PAGE);
+};
+#[cfg(not(keruba_shared))]
+pub fn shared_cache_address(index: usize) -> Option<usize> {
+    anonymous::address(index)
+}
+
 /// File cache frames are distinct from private leases and the linked image.
 #[cfg(keruba_shared)]
 pub const SHARED: Range<usize> = POOL_EXTRA.end..0x4f00_0000;
@@ -156,6 +178,10 @@ pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Resul
     let disk_root = boot.disk_root().is_some();
     #[cfg(not(feature = "disk"))]
     let disk_root = false;
+    #[cfg(not(keruba_shared))]
+    if image_end > IMAGE.end {
+        return Err(Error::Image);
+    }
     let checked = geometry::admit(geometry::Candidate {
         ram_start: boot.ram_start,
         ram_size: boot.ram_size,
@@ -190,6 +216,22 @@ pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(keruba_shared))]
+    #[test]
+    fn low_shared_frames_fill_one_block_and_cannot_overlap_the_image_or_private_pool() {
+        assert_eq!(SHARED, 0x43e0_0000..0x4400_0000);
+        assert_eq!(SHARED.start, IMAGE.end);
+        assert_eq!(SHARED.end, POOL.start);
+        assert_eq!(user_pool_bytes(), 64 * 1024 * 1024);
+        for i in 0..512 {
+            assert_eq!(shared_cache_address(i), Some(IMAGE.end + i * PAGE));
+        }
+        for i in [512, 513, usize::MAX] {
+            assert_eq!(shared_cache_address(i), None);
+        }
+        assert_eq!(dtb_range(SHARED.start, 40), Err(Error::Dtb));
+    }
 
     #[cfg(keruba_shared)]
     #[test]

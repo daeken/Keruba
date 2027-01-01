@@ -12,7 +12,6 @@ use keruba_linux::{
     pvh,
 };
 
-#[cfg(keruba_shared)]
 #[path = "../shared_leaf.rs"]
 mod shared_leaf;
 #[cfg(feature = "server-root")]
@@ -169,6 +168,14 @@ impl Tables {
         }
         for (i, pt) in self.image.iter().enumerate() {
             self.ram.set(i, pt.supervisor());
+        }
+        #[cfg(not(keruba_shared))]
+        {
+            // The final image table is empty. Replace its pointer with
+            // the privileged, non-executable anonymous frame window.
+            assert!(end <= layout::SHARED.start);
+            let pa = layout::SHARED.start - OFFSET;
+            self.ram.set(pa / BLOCK, pa as u64 | KERNEL | HUGE);
         }
         // Keep private frames unmapped in the supervisor window. PVH
         // admits archives only above the last reserved bank.
