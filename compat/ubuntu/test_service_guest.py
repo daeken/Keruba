@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 import errno
 import io
 import os
@@ -109,7 +109,7 @@ class ServiceGuestTests(unittest.TestCase):
                     redirect_stdout(io.StringIO()):
                 with self.assertRaisesRegex(GUEST['ServiceError'], 'memory grew after warm-up'):
                     GUEST['run_service'](database, 1)
-            with sqlite3.connect(database) as connection:
+            with closing(sqlite3.connect(database)) as connection:
                 self.assertEqual(connection.execute('SELECT * FROM service_starts').fetchall(), [])
 
 
