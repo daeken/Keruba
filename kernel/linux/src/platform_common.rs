@@ -80,6 +80,8 @@ struct Inputs {
     #[cfg(feature = "server-root")]
     extra_shared: bool,
     archive: core::ops::Range<usize>,
+    #[cfg(keruba_pvh_ram)]
+    pvh_ram: keruba_linux::pvh::MemoryMap,
     #[cfg(keruba_runtime)]
     pages: dynamic::BootPages,
 }
@@ -99,6 +101,8 @@ unsafe fn start_personality(
         #[cfg(feature = "server-root")]
         extra_shared,
         archive,
+        #[cfg(keruba_pvh_ram)]
+        pvh_ram,
         #[cfg(keruba_runtime)]
         pages,
     } = inputs;
@@ -106,6 +110,8 @@ unsafe fn start_personality(
     let frames = pages.ledger.total();
     #[cfg(not(keruba_runtime))]
     let frames = FRAMES;
+    #[cfg(keruba_pvh_ram)]
+    uart.write_args(format_args!("Keruba PVH RAM {pvh_ram}\n"));
     let archive = if let Some(ro) = root {
         uart.write_args(format_args!(
             "Keruba root /dev/vda ext4 read_only={ro}, {} frames\n",

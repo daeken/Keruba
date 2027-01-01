@@ -33,6 +33,7 @@ include!("../platform_common.rs");
 
 const OFFSET: usize = 1 << 30;
 const BLOCK: usize = 1 << 21;
+const PCI_BASE: usize = 0xc000_0000;
 #[cfg(feature = "bootstrap")]
 const HIGH_USER_PDP: core::ops::Range<usize> = 4..8;
 #[cfg(feature = "bootstrap")]
@@ -317,7 +318,7 @@ impl Tables {
         // PAT index 3 (PCD and PWT) selects uncached device access.
         for i in 0..512 {
             self.pci
-                .set(i, (0xc000_0000 + i * BLOCK) as u64 | KERNEL | HUGE | 0x18);
+                .set(i, (PCI_BASE + i * BLOCK) as u64 | KERNEL | HUGE | 0x18);
         }
         #[cfg(feature = "bootstrap")]
         if let Some(pa) = high_mmio {
@@ -453,14 +454,40 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
             "Keruba boot refused bootstrap PCI BARs errno {errno}\n"
         ))
     });
-    #[cfg(feature = "bootstrap")]
-    let admission = pvh::admit_with_mmio(info, byte, high_mmio.clone());
     #[cfg(not(feature = "bootstrap"))]
-    let admission = pvh::admit(info, byte);
+    let high_mmio = None;
+    #[cfg(not(keruba_pvh_ram))]
+    let admission = pvh::admit_with_mmio(info, byte, high_mmio.clone());
+    #[cfg(keruba_pvh_ram)]
+    let admission = {
+        let physical = |span: core::ops::Range<usize>| span.start - OFFSET..span.end - OFFSET;
+        let image_end = (&raw const __image_end) as usize;
+        let inherited = [
+            // The low PVH stub, kernel segments, BSS, stacks and page tables.
+            0x10_0000..image_end - OFFSET,
+            physical(layout::SHARED),
+            #[cfg(keruba_shared)]
+            physical(layout::SHARED_EXTRA),
+            #[cfg(keruba_shared)]
+            physical(layout::WORKSPACE),
+            #[cfg(keruba_shared)]
+            physical(layout::WRITEBACK),
+            #[cfg(keruba_shared)]
+            physical(layout::TEXT),
+            #[cfg(feature = "bootstrap")]
+            physical(bootstrap_state()),
+            #[cfg(feature = "bootstrap")]
+            physical(layout::REMAP_SCRATCH),
+            PCI_BASE..PCI_BASE + OFFSET,
+        ];
+        pvh::admit_with_ram(info, byte, high_mmio.clone(), &inherited)
+    };
     let plan = match admission {
         Ok(plan) => plan,
         Err(e) => cpu::emergency(format_args!("Keruba boot refused {e}\n")),
     };
+    #[cfg(keruba_pvh_ram)]
+    let (plan, pvh_ram) = plan;
     let cpus = cpu::count();
     assert!(
         (1..=super::MAX_CPUS).contains(&cpus),
@@ -494,6 +521,8 @@ unsafe extern "C" fn x86_boot(info: usize, secondary: usize) -> ! {
         audit: plan.audit,
         root: plan.root,
         archive: plan.archive.start + OFFSET..plan.archive.end + OFFSET,
+        #[cfg(keruba_pvh_ram)]
+        pvh_ram,
     };
     // SAFETY: validated immutable inputs, distinct BSS arenas, one BSP.
     unsafe { start_personality(tables, uart, tick, inputs) }

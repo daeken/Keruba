@@ -26,6 +26,10 @@ fn main() {
     if x86 {
         println!("cargo:rustc-cfg=keruba_x86");
     }
+    println!("cargo:rustc-check-cfg=cfg(keruba_pvh_ram)");
+    if x86 && std::env::var_os("CARGO_FEATURE_PVH_RAM").is_some() {
+        println!("cargo:rustc-cfg=keruba_pvh_ram");
+    }
     // Larger RAM roots and disk roots share the BSS-backed namespace.
     // Only a disk build may probe devices or allocate writeback buffers.
     println!("cargo:rustc-check-cfg=cfg(keruba_dynamic_ram)");

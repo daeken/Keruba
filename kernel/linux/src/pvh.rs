@@ -4,6 +4,10 @@
 use crate::layout::{MAX_ARCHIVE, PAGE};
 use core::ops::Range;
 
+#[path = "pvh_ram.rs"]
+mod ram;
+pub use ram::{MemoryMap, memory_map};
+
 // Firmware inputs must remain inside the temporary boot map, including in
 // the larger disk-root profile. RAM descriptors can name physical pages above it.
 pub const RAM_END: usize = 512 << 20;
@@ -39,6 +43,19 @@ type Result<T> = core::result::Result<T, &'static str>;
 /// The caller supplies the physical-byte reader for the temporary RAM map.
 pub fn admit(base: usize, byte: impl Fn(usize) -> u8) -> Result<Plan> {
     admit_with_mmio(base, byte, None)
+}
+
+/// Retain the firmware RAM inventory alongside the admitted boot inputs.
+#[cfg(any(test, keruba_pvh_ram))]
+pub fn admit_with_ram(
+    base: usize,
+    byte: impl Fn(usize) -> u8,
+    high_mmio: Option<Range<usize>>,
+    inherited: &[Range<usize>],
+) -> Result<(Plan, MemoryMap)> {
+    let plan = admit_with_mmio(base, &byte, high_mmio)?;
+    let ram = memory_map(base, byte, inherited)?;
+    Ok((plan, ram))
 }
 
 #[cfg_attr(not(all(keruba_x86, feature = "bootstrap")), allow(dead_code))]
@@ -225,6 +242,52 @@ mod tests {
         }
         assert!(admit(usize::MAX, |_| unreachable!()).is_err());
     }
+    #[cfg(not(feature = "server-root"))]
+    #[test]
+    fn boot_admission_retains_actual_pvh_bounds_after_reservations() {
+        const INITRD: usize = 0x1ff0_0000;
+        const HIGH: usize = 0x1_0000_0000;
+        let mut b = boot(CMD);
+        for (p, n) in [
+            (88, (2 * PAGE + 7) as u64),
+            (304, HIGH as u64),
+            (312, (8 * PAGE) as u64),
+            (320, 1),
+        ] {
+            b[p..p + 8].copy_from_slice(&n.to_le_bytes());
+        }
+        b[56] = 3;
+        let kernel = 0x10_0000..0x360_0000;
+        let shared = 0x3e0_0000..0x400_0000;
+        let (plan, ram) =
+            admit_with_ram(8, |i| b[i], None, &[kernel.clone(), shared.clone()]).unwrap();
+
+        assert_eq!(Ok(&plan), admit(8, |i| b[i]).as_ref());
+        assert_eq!(plan.archive, INITRD..INITRD + 2 * PAGE + 7);
+        assert_eq!(
+            ram.ranges(),
+            &[
+                kernel.end..shared.start,
+                shared.end..INITRD,
+                INITRD + 3 * PAGE..RAM_END,
+                HIGH..HIGH + 8 * PAGE,
+            ],
+        );
+        assert_eq!(
+            format!("Keruba PVH RAM {ram}"),
+            "Keruba PVH RAM total_bytes=536506368 usable_bytes=478171136 reserved_bytes=58335232 banks=4",
+        );
+
+        b[304..312].copy_from_slice(&(1u64 << 40).to_le_bytes());
+        assert!(admit(8, |i| b[i]).is_ok());
+        assert_eq!(
+            admit_with_ram(8, |i| b[i], None, &[]),
+            Err("PVH RAM extent"),
+        );
+        b[56] = 0;
+        assert!(admit_with_ram(8, |i| b[i], None, &[]).is_err());
+    }
+
     #[cfg(all(feature = "large-root", not(feature = "server-root")))]
     #[test]
     fn large_root_archive_starts_above_private_and_cache_frames() {
