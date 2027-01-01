@@ -158,8 +158,9 @@ SSH sessions, 25 successive logins, live PTY hangup, writable disk
 exchange over SSH and the installer at one and four CPUs. Two additional
 checks with `--stress` require 500 immediate interrupts per kernel on
 four CPUs. Even an occasional change in the order of Linux's console
-echo fails that run. The ordinary paired test always checks the exact
-echo after a 100 ms pause.
+echo fails that run. The ordinary paired test sends Ctrl-C after a
+100 ms pause, [waits for its echo](../m4/README.md), then releases the
+shell's interrupt trap. It requires the exact transcript and status 130.
 
 The [storage runner](check_storage.py) builds a disk kernel in a fresh
 source tree, runs Rust and formatter tests and starts four independent

@@ -166,7 +166,7 @@ class ObservationTests(unittest.TestCase):
 
     def test_interactive_command_must_execute(self):
         raw = frames_for_observation(EXPECTED)
-        raw = raw.replace(b"\r\nALIVE\r\n", b"\r\n", 1)
+        raw = raw.replace(b"\r\nALIVE seen 130\r\n", b"\r\n", 1)
         with self.assertRaisesRegex(RUN_ERROR, "interactive: transcript_hex"):
             COMPARE(EXPECTED, PARSE(raw))
 
@@ -219,14 +219,14 @@ class ObservationTests(unittest.TestCase):
                 PARSE(raw.replace(frame, frame + extra, 1), linux_notices=[])
         with self.assertRaises(OBS_ERROR):
             PARSE(raw.replace(frame, frame[:-3] + notice + frame[-3:], 1), linux_notices=[])
-        interactive = raw.replace(b"^C\r\n", b"^C\r\n" + notice, 1)
+        interactive = raw.replace(b"^Cseen\r\n", b"^Cseen\r\n" + notice, 1)
         with self.assertRaises(RUN_ERROR):
             COMPARE(EXPECTED, PARSE(interactive, linux_notices=[]))
 
     def test_duplicate_ready_or_extra_prompt_is_not_normalized_away(self):
         raw = frames_for_observation(EXPECTED)
         for duplicate in (b"READY\r\n", b"READY", b"keruba$ "):
-            mutated = raw.replace(b"^C\r\n", b"^C\r\n" + duplicate, 1)
+            mutated = raw.replace(b"^Cseen\r\n", b"^Cseen\r\n" + duplicate, 1)
             with self.assertRaises(RUN_ERROR):
                 COMPARE(EXPECTED, PARSE(mutated))
 
@@ -235,17 +235,32 @@ class ObservationTests(unittest.TestCase):
         # before the echo even with the full delay and the right exit code.
         expected = b"READY\r\n^C\r\nkeruba$ "
         reordered = b"READY\r\n\r\n^Ckeruba$ "
-        raw = frames_for_observation(EXPECTED)
+        loop = RUNNER["expected_observation"](original_loop=True)
+        raw = frames_for_observation(loop)
         self.assertEqual(raw.count(expected), 1)
         observed = PARSE(raw.replace(expected, reordered))
         self.assertEqual(observed["interactive"]["status"], ["exit", 7])
         with self.assertRaisesRegex(RUN_ERROR, "interactive: transcript_hex"):
-            COMPARE(EXPECTED, observed)
+            COMPARE(loop, observed)
+
+    def test_terminal_echo_releases_only_the_pending_sigint_trap(self):
+        drive = RUNNER["DRIVE"]
+        self.assertEqual(drive[1:3], RUNNER["LOOP_DRIVE"][1:3])
+        self.assertEqual(drive[2], (b"\r\nREADY\r\n", b"\x03"))
+        self.assertEqual(drive[3], (b"^C", b"seen\n"))
+        raw = frames_for_observation(EXPECTED)
+        for old, new in ((b"^Cseen", b"seen"), (b"^Cseen", b"seen^C"),
+                         (b"^Cseen", b"^C^Cseen"), (b"ALIVE seen 130", b"ALIVE seen 0"),
+                         (b"ALIVE seen 130", b"ALIVE  130")):
+            with self.subTest(new=new):
+                self.assertEqual(raw.count(old), 1)
+                with self.assertRaisesRegex(RUN_ERROR, "interactive: transcript_hex"):
+                    COMPARE(EXPECTED, PARSE(raw.replace(old, new)))
 
     def test_reference_transcript_error_has_a_byte_offset_and_remains_a_failure(self):
         original = RUNNER["INTERACTIVE_EXPECTED"]
-        offset = original.index(b"^C\r\n")
-        changed = original.replace(b"^C\r\n", b"\r\n^C", 1)
+        offset = original.index(b"^Cseen\r\n")
+        changed = original.replace(b"^Cseen\r\n", b"seen\r\n^C", 1)
         actual = deepcopy(EXPECTED)
         actual["interactive"]["transcript_hex"] = changed.hex()
         with self.assertRaises(RUN_ERROR) as caught:
@@ -297,8 +312,18 @@ class ObservationTests(unittest.TestCase):
         validate = RUNNER["validate_timings"]
         pause = RUNNER["INTERRUPT_PAUSE_NS"]
         timings = [{"phase": i, "marker_ns": i * (pause + 1),
-                    "sent_ns": i * (pause + 1) + (pause if i == 2 else 0)} for i in range(5)]
+                    "sent_ns": i * (pause + 1) + (pause if i == 2 else 0)} for i in range(len(RUNNER["DRIVE"]))]
         validate(timings)
+        validate(timings[:-1], drive=RUNNER["LOOP_DRIVE"])
+        with self.assertRaisesRegex(RUN_ERROR, "incomplete"):
+            validate(timings, drive=RUNNER["LOOP_DRIVE"])
+        for phase, field, value in ((3, "phase", 2), (3, "marker_ns", timings[2]["sent_ns"] - 1),
+                                    (0, "phase", False), (0, "marker_ns", -1)):
+            with self.subTest(phase=phase, field=field):
+                broken = deepcopy(timings)
+                broken[phase][field] = value
+                with self.assertRaisesRegex(RUN_ERROR, "not monotonic"):
+                    validate(broken)
         early = deepcopy(timings)
         early[2]["sent_ns"] -= 1
         with self.assertRaisesRegex(RUN_ERROR, "required pause"):
@@ -384,7 +409,19 @@ class ArchiveTests(unittest.TestCase):
     def test_archive_expectation_metadata_has_explicit_exact_formats(self):
         classify = RUNNER["archive_expectation_format"]
         current = deepcopy(EXPECTED)
-        self.assertEqual(classify({"expected_observation": current}, False), "raw-crlf")
+        drive = RUNNER["archive_drive"]
+        self.assertEqual(classify({"expected_observation": current}, False), RUNNER["ACK_FORMAT"])
+        self.assertEqual(drive(RUNNER["ACK_FORMAT"]), RUNNER["DRIVE"])
+        loop = RUNNER["expected_observation"](original_loop=True)
+        self.assertEqual(classify({"expected_observation": loop}, False), "raw-crlf")
+        for label in ("raw-crlf", "legacy-lf-metadata-only", "frozen-initial-no-embedded-expectation"):
+            self.assertEqual(drive(label), RUNNER["LOOP_DRIVE"])
+        self.assertEqual(RUNNER["expected_observation"](True)["interactive"], loop["interactive"])
+        for old, new in ((current, loop), (loop, current)):
+            with self.assertRaisesRegex(RUN_ERROR, "interactive: transcript_hex"):
+                COMPARE(old, new)
+        with self.assertRaisesRegex(RUN_ERROR, "unknown interactive protocol"):
+            drive("unexpected")
         legacy = deepcopy(current)
         legacy["interactive"]["transcript_hex"] = RUNNER["LEGACY_INTERACTIVE_EXPECTED"].hex()
         self.assertEqual(classify({"expected_observation": legacy}, False), "legacy-lf-metadata-only")

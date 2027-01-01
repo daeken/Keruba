@@ -147,7 +147,7 @@ for literal expectations including file modes, file bytes and symlink targets.
 | Shebang and signal | Kernel script exec, argument with spaces, branching, real SIGTERM child status |
 | Three upstream tests | BusyBox `ash-misc/pipefail`, `ash-misc/if_false_exitcode`, `ash-redir/redir5` |
 | Generated seeds 17, 93, 513 | Deterministic positional parameters and quoting, branches, pipeline and external applet execution |
-| Interactive | Launch `/bin/sh -i` on `/dev/ttyAMA0`, verify prompt and output, send Ctrl-C after the foreground loop's ready marker, then run a second command and exit 7 |
+| Interactive | Launch `/bin/sh -i` on `/dev/ttyAMA0`, verify prompt and output, interrupt a foreground loop, acknowledge the tty echo, check status 130 and a second command, then exit 7 |
 
 The upstream scripts are extracted unchanged from the verified source tarball.
 Their expected stdout is checked against the upstream `.right` files during
@@ -183,7 +183,21 @@ is 1 MiB.
 On both kernels the host waits at least 100 ms after observing the complete
 `READY` line before sending Ctrl-C. Each boot records the observed marker and
 send times using the host monotonic clock. This delay gives the foreground loop
-time to start. In `check-20261230-08`, Linux boot 2 printed
+time to start.
+
+The live `echo-ack-crlf-v1` protocol keeps the shell in its interrupt
+trap until the tty finishes echoing Ctrl-C. The trap reads one line.
+Only after seeing the literal `^C` does the host send `seen\n`. The
+trap restores the default handler and sends SIGINT to the same shell.
+The next command must print `ALIVE seen 130` and then `1` for BusyBox
+`false`. The check compares all six inputs, the full raw transcript and
+the shell's exit status. The separate immediate-interrupt stress run
+still exercises the unsynchronized console.
+
+Older archive metadata selects the original loop. With standalone raw
+logs use `compare --original-loop` for the original 21-case transcript
+or `compare --initial` for the frozen nine cases. In
+`check-20261230-08`, Linux boot 2 printed
 `READY\r\n\r\n^Ckeruba$ ` after a 101 ms pause. The expected order was
 `READY\r\n^C\r\nkeruba$ `. The comparison failed even though the next command
 ran and the shell exited 7. The [regression test](../test_run_busybox_reference.py)

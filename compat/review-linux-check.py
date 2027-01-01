@@ -67,7 +67,7 @@ def busybox(out, root, cpus=1):
     require(installed and read(baseline)["qemu"]["path"] == str(Path(installed).resolve()), "unexpected QEMU path")
     linux, expected, initial = M4["reviewed_baseline"](baseline, cpus=cpus)
     archive = read(out / "archive/archive.json")
-    require(not initial and linux["archive"]["expectation_format"] == "raw-crlf", "need full raw corpus")
+    require(not initial and linux["archive"]["expectation_format"] == M4["ACK_FORMAT"], "need full echo-ack corpus")
     require(linux["archive"]["path"] == str(out / "archive/initramfs.cpio")
             and archive["archive"] == observed((out / "archive/initramfs.cpio").read_bytes()), "different CPIO")
     pair = read(paired / "manifest.json")

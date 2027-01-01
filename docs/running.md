@@ -393,8 +393,10 @@ Add `--stress` for 500 immediate interrupts per kernel and, with networking,
 [separate stress run](progress.md#multi-cpu-execution) both kernels
 matched all 500 interrupts and Keruba passed all 25 logins. That combined stress
 run failed because a one-CPU Linux boot omitted the `^C` echo in the
-standard interactive case. Even with its 100 ms pause, Linux sometimes
-reorders or omits the echo. The comparison requires exact bytes. See the
+original interactive case. In the current [paired test](../compat/m4/README.md)
+the shell's interrupt trap waits for the host to acknowledge the echo.
+The comparison requires exact bytes, status 130 and a working shell
+afterwards. The immediate interrupt run keeps its original timing. See the
 [measured scope](linux-compatibility.md) and
 [image contract](linux-initramfs.md).
 

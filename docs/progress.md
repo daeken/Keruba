@@ -11,6 +11,16 @@ and [open work](#boundaries-and-next-work).
 
 ## Rerunning the review checks
 
+At `e740d5b` the combined Arm network and SMP run passed 43
+checks. The second four-CPU Linux boot lost its Ctrl-C echo at byte 87
+and the runner skipped the paired check. This remains a failed run.
+Earlier [control failures](../compat/results/arm-controls-20270101.json)
+include both missing and late echoes. In the new
+[interactive test](../compat/m4/README.md) the host sends Ctrl-C to
+the foreground shell loop, then waits for the tty to echo it before
+letting the interrupt trap finish. The shell has to report status 130.
+The 500 immediate interrupts still run separately on each kernel.
+
 With no user stack override, the clean Arm integration run at `4e9ad80`
 passed all 27 checks in `scripts/linux_check.py --smp`, including the
 eight Linux and eight Keruba BusyBox boots and six dedicated SMP boots. At `e724129`

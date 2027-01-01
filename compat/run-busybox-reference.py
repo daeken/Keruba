@@ -323,7 +323,11 @@ class ObservationTimeout(ObservationError):
 STREAMS = ("stdout", "stderr")
 INTERACTIVE_START = PREFIX + b"interactive"
 INTERACTIVE_END = PREFIX + b"interactive-end"
-DRIVE = (
+# In the original loop, ash could print a newline and switch off ECHO
+# before Linux finished echoing VINTR. Keep that exact protocol for old
+# archives. The live trap waits for input before restoring the default
+# handler and re-raising SIGINT in the foreground shell.
+LOOP_DRIVE = (
     (PROMPT, b"printf 'HELLO\\n'\n"),
     (PROMPT, b"printf 'READY\\n'; while :; do :; done\n"),
     (b"\r\nREADY\r\n", b"\x03"),
@@ -331,12 +335,36 @@ DRIVE = (
     (PROMPT, b"exit 7\n"),
 )
 LEGACY_INTERACTIVE_EXPECTED = b"".join((
-    PROMPT + DRIVE[0][1] + b"HELLO\n",
-    PROMPT + DRIVE[1][1] + b"READY\n^C\n",
-    PROMPT + DRIVE[3][1] + b"ALIVE\n1\n",
-    PROMPT + DRIVE[4][1] + b"\n",
+    PROMPT + LOOP_DRIVE[0][1] + b"HELLO\n",
+    PROMPT + LOOP_DRIVE[1][1] + b"READY\n^C\n",
+    PROMPT + LOOP_DRIVE[3][1] + b"ALIVE\n1\n",
+    PROMPT + LOOP_DRIVE[4][1] + b"\n",
 ))
-INTERACTIVE_EXPECTED = LEGACY_INTERACTIVE_EXPECTED.replace(b"\n", b"\r\n")
+LOOP_EXPECTED = LEGACY_INTERACTIVE_EXPECTED.replace(b"\n", b"\r\n")
+
+ACK_FORMAT = "echo-ack-crlf-v1"
+DRIVE = (
+    (PROMPT, b"trap 'read reply; trap - INT; kill -INT $$' INT; printf 'HELLO\\n'\n"),
+    LOOP_DRIVE[1],
+    LOOP_DRIVE[2],
+    (b"^C", b"seen\n"),
+    (PROMPT, b"printf 'ALIVE %s %s\\n' \"$reply\" \"$?\"; /bin/busybox false; echo $?\n"),
+    LOOP_DRIVE[4],
+)
+INTERACTIVE_EXPECTED = b"".join((
+    PROMPT + DRIVE[0][1] + b"HELLO\n",
+    PROMPT + DRIVE[1][1] + b"READY\n^Cseen\n\n",
+    PROMPT + DRIVE[4][1] + b"ALIVE seen 130\n1\n",
+    PROMPT + DRIVE[5][1] + b"\n",
+)).replace(b"\n", b"\r\n")
+
+
+def archive_drive(archive_format):
+    if archive_format == ACK_FORMAT:
+        return DRIVE
+    if archive_format in ("raw-crlf", "legacy-lf-metadata-only", "frozen-initial-no-embedded-expectation"):
+        return LOOP_DRIVE
+    raise RunError("unknown interactive protocol")
 
 
 def record_frames(lines):
@@ -468,7 +496,7 @@ def parse_serial(raw, initial=False, *, linux_notices=None):
             "status": parse_wait(wait_record.split(" "))}}
 
 
-def expected_observation(initial=False):
+def expected_observation(initial=False, *, original_loop=False):
     return {
         "cases": {
             name: {
@@ -484,7 +512,8 @@ def expected_observation(initial=False):
             if not initial or name in INITIAL_CASE_IDS
         },
         "interactive": {
-            "transcript_hex": INTERACTIVE_EXPECTED.hex(), "status": ["exit", 7],
+            "transcript_hex": (LOOP_EXPECTED if initial or original_loop else INTERACTIVE_EXPECTED).hex(),
+            "status": ["exit", 7],
         },
     }
 
@@ -503,6 +532,8 @@ def archive_expectation_format(built, initial):
     expected = expected_observation(False)
     recorded = built.get("expected_observation")
     if recorded == expected:
+        return ACK_FORMAT
+    if recorded == expected_observation(original_loop=True):
         return "raw-crlf"
     legacy = {**expected, "interactive": {**expected["interactive"],
               "transcript_hex": LEGACY_INTERACTIVE_EXPECTED.hex()}}
@@ -578,7 +609,7 @@ def qemu_command(qemu, kernel, archive, *, cpus=1):
     ]
 
 
-def drive_qemu(command, out):
+def drive_qemu(command, out, *, drive=DRIVE):
     raw = bytearray()
     sent = []
     timings = []
@@ -597,7 +628,7 @@ def drive_qemu(command, out):
                         now = time.monotonic_ns()
                         if pending is not None and now >= pending[1]:
                             marker_ns, _ = pending
-                            command_bytes = DRIVE[phase][1]
+                            command_bytes = drive[phase][1]
                             process.stdin.write(command_bytes)
                             process.stdin.flush()
                             sent_ns = time.monotonic_ns()
@@ -610,8 +641,8 @@ def drive_qemu(command, out):
                             marker = re.search(rb"(?m)^" + re.escape(INTERACTIVE_START) + rb"\r\n", raw)
                             if marker is not None:
                                 cursor = marker.end()
-                        if cursor is not None and pending is None and phase < len(DRIVE):
-                            token, _ = DRIVE[phase]
+                        if cursor is not None and pending is None and phase < len(drive):
+                            token, _ = drive[phase]
                             found = raw.find(token, cursor)
                             if found >= 0:
                                 cursor = found + len(token)
@@ -635,8 +666,8 @@ def drive_qemu(command, out):
                         if len(raw) + len(chunk) > SERIAL_LIMIT:
                             raise ObservationError("serial log exceeds limit")
                         raw.extend(chunk)
-                if phase != len(DRIVE):
-                    raise ObservationError(f"serial ended at phase {phase}/{len(DRIVE)}")
+                if phase != len(drive):
+                    raise ObservationError(f"serial ended at phase {phase}/{len(drive)}")
                 try:
                     status = process.wait(timeout=max(0, deadline - time.monotonic()))
                 except subprocess.TimeoutExpired as error:
@@ -650,15 +681,16 @@ def drive_qemu(command, out):
                 record_json(out / "serial-timing.json", timings)
 
 
-def validate_timings(timings):
-    if not isinstance(timings, list) or len(timings) != len(DRIVE):
+def validate_timings(timings, *, drive=DRIVE):
+    if not isinstance(timings, list) or len(timings) != len(drive):
         raise RunError("interactive timing record is incomplete")
     previous = -1
     for i, event in enumerate(timings):
         if not isinstance(event, dict) or set(event) != {"phase", "marker_ns", "sent_ns"}:
             raise RunError("invalid interactive timing fields")
         marker, sent = event["marker_ns"], event["sent_ns"]
-        if type(marker) is not int or type(sent) is not int or event["phase"] != i or marker < previous or sent < marker:
+        if (type(marker) is not int or type(sent) is not int or type(event["phase"]) is not int
+                or event["phase"] != i or marker < 0 or marker < previous or sent < marker):
             raise RunError("interactive timings are not monotonic")
         if i == 2 and sent - marker < INTERRUPT_PAUSE_NS:
             raise RunError("Ctrl-C was sent before the required pause")
@@ -802,8 +834,9 @@ def linux(args):
         raise RunError("unsupported archive manifest schema")
     require_digest(archive, built["archive"]["sha256"])
     initial = built["archive"]["sha256"] == INITIAL_ARCHIVE_SHA
-    expected = expected_observation(initial)
     archive_format = archive_expectation_format(built, initial)
+    drive = archive_drive(archive_format)
+    expected = expected_observation(initial, original_loop=drive == LOOP_DRIVE)
     qemu = tool_record(tool(args.qemu), ["--version"])
     version = re.fullmatch(r"QEMU emulator version ([^ ]+)(?: .*)?", qemu["version"])
     if version is None or version[1] != QEMU_VERSION:
@@ -837,11 +870,11 @@ def linux(args):
         boot, evidence = boot_evidence(out, manifest)
         try:
             require_digest(archive, built["archive"]["sha256"])
-            raw, status = drive_qemu(command, boot)
+            raw, status = drive_qemu(command, boot, drive=drive)
             evidence["qemu_status"] = status
             if (boot / "qemu-stderr.log").read_bytes():
                 raise ObservationError("unexpected QEMU stderr")
-            validate_timings(json.loads((boot / "serial-timing.json").read_text(encoding="utf-8")))
+            validate_timings(json.loads((boot / "serial-timing.json").read_text(encoding="utf-8")), drive=drive)
             notices = []
             actual = parse_serial(raw, initial, linux_notices=notices)
             if notices:
@@ -909,7 +942,8 @@ def reviewed_baseline(path, *, cpus=1):
     built = json.loads(archive_manifest.read_text(encoding="utf-8"))
     if archive_expectation_format(built, initial) != manifest["archive"].get("expectation_format"):
         raise RunError("Linux baseline archive expectation format differs")
-    expected = expected_observation(initial)
+    drive = archive_drive(manifest["archive"]["expectation_format"])
+    expected = expected_observation(initial, original_loop=drive == LOOP_DRIVE)
     for index, run in enumerate(runs, start=1):
         if run["run"] != f"boot-{index}" or run["result"] != "pass":
             raise RunError("Linux baseline requires two successful boot observations")
@@ -927,10 +961,10 @@ def reviewed_baseline(path, *, cpus=1):
             raise RunError(f"{run['run']} result differs from its serial log")
         check_linux_transport(raw, run["qemu_status"], cpus=cpus)
         serial_input = json.loads((dirpath / "serial-input.json").read_text(encoding="utf-8"))
-        if serial_input != [command_bytes.hex() for _, command_bytes in DRIVE]:
+        if serial_input != [command_bytes.hex() for _, command_bytes in drive]:
             raise RunError(f"{run['run']} did not send the pinned interactive input")
         timings = json.loads((dirpath / "serial-timing.json").read_text(encoding="utf-8"))
-        validate_timings(timings)
+        validate_timings(timings, drive=drive)
         compare(expected, observed)
         results.append(observed)
     compare(results[0], results[1])
@@ -940,6 +974,7 @@ def reviewed_baseline(path, *, cpus=1):
 def paired(args):
     reference_path = args.baseline.resolve()
     baseline, linux_results, initial = reviewed_baseline(reference_path, cpus=args.cpus)
+    drive = archive_drive(baseline["archive"]["expectation_format"])
     kernel = args.kernel.resolve()
     kernel_sha = digest(kernel)
     command = list(baseline["qemu_argv"])
@@ -965,11 +1000,11 @@ def paired(args):
         try:
             require_digest(kernel, kernel_sha)
             require_digest(baseline["archive"]["path"], baseline["archive"]["sha256"])
-            raw, status = drive_qemu(command, boot)
+            raw, status = drive_qemu(command, boot, drive=drive)
             evidence["qemu_status"] = status
             if (boot / "qemu-stderr.log").read_bytes():
                 raise ObservationError("unexpected QEMU stderr")
-            validate_timings(json.loads((boot / "serial-timing.json").read_text(encoding="utf-8")))
+            validate_timings(json.loads((boot / "serial-timing.json").read_text(encoding="utf-8")), drive=drive)
             actual = parse_serial(raw, initial)
             check_keruba_transport(raw, status, cpus=args.cpus)
             record_json(boot / "result.json", actual)
@@ -999,7 +1034,7 @@ def diff(args):
     for notice in notices:
         print(f"Linux reference line {notice['line']}: {notice['text']}")
     candidate = parse_serial(args.candidate.read_bytes(), args.initial)
-    compare(expected_observation(args.initial), reference)
+    compare(expected_observation(args.initial, original_loop=args.original_loop), reference)
     policy = compare(reference, candidate, args.allow_deferred_policy)
     print(f"Matched {len(reference['cases']) - len(policy)} batch cases and interactive shell")
     for case in policy:
@@ -1040,7 +1075,9 @@ def main(argv=None):
     command.add_argument("reference", type=Path)
     command.add_argument("candidate", type=Path)
     command.add_argument("--allow-deferred-policy", action="store_true")
-    command.add_argument("--initial", action="store_true", help="compare the pinned nine-case development archive")
+    protocol = command.add_mutually_exclusive_group()
+    protocol.add_argument("--initial", action="store_true", help="compare the pinned nine-case development archive")
+    protocol.add_argument("--original-loop", action="store_true", help="compare the original 21-case Ctrl-C protocol")
     args = parser.parse_args(argv)
     try:
         args.action(args)

@@ -19,7 +19,7 @@ def json_sha256(value):
 
 class ArmControlTests(unittest.TestCase):
     def test_busybox_checker_rejects_the_captured_interactive_bytes(self):
-        expected = RUNNER["expected_observation"]()
+        expected = RUNNER["expected_observation"](original_loop=True)
         self.assertEqual(FIXTURE["expected_interactive"], expected["interactive"])
         self.assertEqual(FIXTURE["batch_cases"], expected["cases"])
         self.assertEqual(len(FIXTURE["batch_cases"]), 21)
@@ -76,7 +76,7 @@ class ArmControlTests(unittest.TestCase):
 
     def test_recorded_runs_failed_and_blocked_their_pairs(self):
         inputs = FIXTURE["inputs"]
-        self.assertEqual(inputs["serial_input_hex"], [command.hex() for _, command in RUNNER["DRIVE"]])
+        self.assertEqual(inputs["serial_input_hex"], [command.hex() for _, command in RUNNER["LOOP_DRIVE"]])
         self.assertEqual(inputs["launch"]["interrupt_pause_ns"], 100_000_000)
         notices = [{"line": 355, "text": "[    3.656090] hrtimer: interrupt took 13459008 ns"}]
         for run in FIXTURE["runs"]:
