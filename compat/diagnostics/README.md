@@ -118,6 +118,22 @@ the input and log hashes, case results, CPU counters, and initial, peak
 and last occupancy. The compact tests check their arithmetic and reject
 altered reports. A full review also needs the local capture directories.
 
+The `4da7c1d` ([Arm](../results/thread-reclamation-4da7c1d/aarch64.json),
+[x86-64](../results/thread-reclamation-4da7c1d/x86_64.json)) and `5858c7a`
+([Arm](../results/thread-reclamation-5858c7a/aarch64.json),
+[x86-64](../results/thread-reclamation-5858c7a/x86_64.json)) runs passed
+72 boots and independent review of their raw captures. Arm used TCG
+with QEMU 11.1.4 built natively on Linux and a relative library search
+path. x86-64 used the same KVM launcher as the preceding run. The
+Linux images and all workload fixture hashes matched the preceding run.
+
+The initial and final counts stayed at one process, task, address space
+and descriptor table, three descriptors in the current table, three
+open file descriptions, and zero pipes, shared backing pages and waits.
+Private frames went from 301 to 303 on Arm and from 302 to 304 on
+x86-64 in the zero-, one- and 32-batch boots. All 24 diagnostic boots
+recorded zero resource-limit errors.
+
 ## What the record means
 
 * CPU 0 assigns a call ID on dispatch. Retries update its active row

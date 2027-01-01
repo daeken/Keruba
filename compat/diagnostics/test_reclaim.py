@@ -105,6 +105,30 @@ class Reclamation(unittest.TestCase):
                     'debe95a4d5bea2be0c3bc1baa93618990544e26deb6d117e1da21458e4d06c62',
                 ),
             },
+            '4da7c1d': {
+                'aarch64': (
+                    '46850f7145a7cef1199373883a4ccc73be13b9dfdd26eba6324d5f3ecfe68052',
+                    '70b8ed0507af16f0807009c6add59799c1bc849a5e573c3a9c9d6ee4a462c58c',
+                    'a4f516ea12c1a79099c3f086b91cf502a6f73ffb40d9156047d9a9e423250197',
+                ),
+                'x86_64': (
+                    '921dbd102e7713f936874ef2fbf4b25bac519f1e7b4f6f3433195dc98e34ee8b',
+                    '5c384380a11d8b94997e66c91cb7ce42072c4139f4c5df4840fdb6be372cd101',
+                    'bbaf3db3ee951c4023e49546be25453d087d242ad7efbb299bccbf1ec426e48b',
+                ),
+            },
+            '5858c7a': {
+                'aarch64': (
+                    '334d90abb3a8d32562bf0bfeb824790efdd31a6ac74888c4a9ca2cbad152b38a',
+                    '1e8136a9a1c7af7f9950198b15e89362cea6046df60c195caefe25b111e0345b',
+                    '736005cd1956434cf416a7827c1c8dc8140458b9c42a6cb27ffd82be96243b94',
+                ),
+                'x86_64': (
+                    '4a7f61499d9e6f4df9a591b4132eeb7de098e9669ba2bce337c3d64821e9c7b6',
+                    'f2c8e069aecdb8aa301eed091da5b41ae37c1f9d92b03391bf22aee17db054eb',
+                    'cbbf2434ec59303a3500c0bc9dec5a3d6b408603492c200310ea4fcc8f93cfd1',
+                ),
+            },
         }
         for revision, pins in revisions.items():
             for arch, pin in pins.items():
@@ -113,6 +137,9 @@ class Reclamation(unittest.TestCase):
                     current = report(arch, revision)
                     expected = deepcopy(prior['inputs'])
                     expected['sha256'].update(zip(('keruba', 'diagnostic', 'layout'), pin, strict=True))
+                    if revision in ('4da7c1d', '5858c7a') and arch == 'aarch64':
+                        expected['sha256']['qemu'] = (
+                            '69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37')
                     self.assertEqual(current['inputs'], expected)
                     self.assertEqual(CHECK['validate'](current), CHECK['validate'](prior))
                     for old, new in zip(prior['boots'], current['boots'], strict=True):

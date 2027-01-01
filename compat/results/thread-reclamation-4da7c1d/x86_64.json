@@ -1,0 +1,884 @@
+{
+  "schema": "keruba-thread-reclamation/1",
+  "arch": "x86_64",
+  "inputs": {
+    "sha256": {
+      "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+      "keruba": "921dbd102e7713f936874ef2fbf4b25bac519f1e7b4f6f3433195dc98e34ee8b",
+      "diagnostic": "5c384380a11d8b94997e66c91cb7ce42072c4139f4c5df4840fdb6be372cd101",
+      "qemu": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "layout": "bbaf3db3ee951c4023e49546be25453d087d242ad7efbb299bccbf1ec426e48b",
+      "recipe": "c27908e50c7d12d5493d8dcb2caa809f38545c80525e93172b8aac32756a7931"
+    },
+    "payloads": {
+      "0": "2f7d25704eee7639bc114660b84c26b6c2c130e9d1a461c3fcc934e4c7930ef8",
+      "1": "f26b8885700e4e6c30263ac4b00b58bd26163c49f833eec4077e7ee864f341ce",
+      "32": "cf7181308b2df2baa6110e984a5a3153bd7438f72beba0ebe6c952c759b8a450"
+    },
+    "init_sha256": "23874e98116321f7f40aa4943264671d12569b86e89585434c39c0e367cb0f1c",
+    "loader_sha256": "cc3e02006173e4d7c11c5d37deded8749cfe7786f71a70a5c87fa6f509714647",
+    "source_sha256": "dc2a4952ae7a4f896f12d741967a35686a006be8ad8de5b37eaef6cc3004deb2",
+    "runner_sha256": "06e14df3f927f08eea0b4c035ab4a55f32d0ef001e2597d86f408b6e9a63a9d4",
+    "decoder_sha256": "6fdd801c392fd32b9e08cbf86eb41baaa8bc1e7c0cb48e94e5d5a4c3e07d58b1"
+  },
+  "boots": [
+    {
+      "cpus": 1,
+      "cycles": 0,
+      "guest": "linux",
+      "serial_sha256": "0137dc648a16792172d4dba3d980ac4ac51f16b1d53426a41bd8b43f0583ad0d",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 1,
+        "forks": 0,
+        "joins": 0
+      }
+    },
+    {
+      "cpus": 1,
+      "cycles": 0,
+      "guest": "keruba",
+      "serial_sha256": "ba8bb02580208cc2d91c8bfb1cfbaa8cb930a87545c41d8e69127f7cd91e2ca9",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 1,
+        "forks": 0,
+        "joins": 0
+      },
+      "shutdown": {
+        "parked": 0
+      }
+    },
+    {
+      "cpus": 1,
+      "cycles": 0,
+      "guest": "diagnostic",
+      "serial_sha256": "ba8bb02580208cc2d91c8bfb1cfbaa8cb930a87545c41d8e69127f7cd91e2ca9",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 1,
+        "forks": 0,
+        "joins": 0
+      },
+      "shutdown": {
+        "parked": 0
+      },
+      "diagnostics_sha256": "80720eb742f58fc0d49f45095a3f1fc93bca905f662a4a566e798fd8de2d8063",
+      "resources": {
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 304,
+            "peak": 304,
+            "capacity": 16384,
+            "initial": 302
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "issued": 0,
+        "collected": 0,
+        "blocked": 0,
+        "pool_stage": "drained",
+        "limits": {
+          "limit_errors": 0,
+          "first_limit_call": 0,
+          "first_limit_errno": 0
+        },
+        "calls": 17,
+        "returned": 16,
+        "state": "powered-off"
+      }
+    },
+    {
+      "cpus": 1,
+      "cycles": 1,
+      "guest": "linux",
+      "serial_sha256": "1a124d0c5eae5b11f3109415c7dd783afe0f36c81de49a91a144333400961a96",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 1,
+        "forks": 1,
+        "joins": 4
+      }
+    },
+    {
+      "cpus": 1,
+      "cycles": 1,
+      "guest": "keruba",
+      "serial_sha256": "2bce342a745ce5b3ad56718a888e29c83648b4087f104ce85cbd03b3febd56de",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 1,
+        "forks": 1,
+        "joins": 4
+      },
+      "shutdown": {
+        "parked": 0
+      }
+    },
+    {
+      "cpus": 1,
+      "cycles": 1,
+      "guest": "diagnostic",
+      "serial_sha256": "2bce342a745ce5b3ad56718a888e29c83648b4087f104ce85cbd03b3febd56de",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 1,
+        "forks": 1,
+        "joins": 4
+      },
+      "shutdown": {
+        "parked": 0
+      },
+      "diagnostics_sha256": "d8d5fb23eaa0d95870a8fa61a48b0ec73bf411653667529054ff00a4e7c5955a",
+      "resources": {
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 5,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 7,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 7,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 304,
+            "peak": 608,
+            "capacity": 16384,
+            "initial": 302
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 4,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "issued": 0,
+        "collected": 0,
+        "blocked": 6,
+        "pool_stage": "drained",
+        "limits": {
+          "limit_errors": 0,
+          "first_limit_call": 0,
+          "first_limit_errno": 0
+        },
+        "calls": 94,
+        "returned": 93,
+        "state": "powered-off"
+      }
+    },
+    {
+      "cpus": 1,
+      "cycles": 32,
+      "guest": "linux",
+      "serial_sha256": "3f127f5a783cbb6f9aa527ed3555e82a03f8be2a407d8dbadb66f10208a27025",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 1,
+        "forks": 32,
+        "joins": 128
+      }
+    },
+    {
+      "cpus": 1,
+      "cycles": 32,
+      "guest": "keruba",
+      "serial_sha256": "fc1f7df836ec40e4450b9f26d5230b15971f86b59727574d8231a34fce1d52db",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 1,
+        "forks": 32,
+        "joins": 128
+      },
+      "shutdown": {
+        "parked": 0
+      }
+    },
+    {
+      "cpus": 1,
+      "cycles": 32,
+      "guest": "diagnostic",
+      "serial_sha256": "fc1f7df836ec40e4450b9f26d5230b15971f86b59727574d8231a34fce1d52db",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 1,
+        "forks": 32,
+        "joins": 128
+      },
+      "shutdown": {
+        "parked": 0
+      },
+      "diagnostics_sha256": "4f3d1ba935971559cdcbd9531ea8dc875780e5a751360c0d24ad9d601c846b69",
+      "resources": {
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 5,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 7,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 7,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 304,
+            "peak": 608,
+            "capacity": 16384,
+            "initial": 302
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 4,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "issued": 0,
+        "collected": 0,
+        "blocked": 196,
+        "pool_stage": "drained",
+        "limits": {
+          "limit_errors": 0,
+          "first_limit_call": 0,
+          "first_limit_errno": 0
+        },
+        "calls": 2426,
+        "returned": 2425,
+        "state": "powered-off"
+      }
+    },
+    {
+      "cpus": 4,
+      "cycles": 0,
+      "guest": "linux",
+      "serial_sha256": "3ed046aa619619ce3c37e1808d6b91f55f7613ee3835d96884ec5c0e8411e813",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 4,
+        "forks": 0,
+        "joins": 0
+      }
+    },
+    {
+      "cpus": 4,
+      "cycles": 0,
+      "guest": "keruba",
+      "serial_sha256": "7db49a9a75a282060545759a1b9af82b78ae65f21efd034a68f76ef6c636a71c",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 4,
+        "forks": 0,
+        "joins": 0
+      },
+      "shutdown": {
+        "per_cpu": [
+          {
+            "runs": 18,
+            "timer": 1
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ],
+        "parked": 3,
+        "outstanding_at_stop": 0,
+        "migrations": 0,
+        "overlap_ns": 0
+      }
+    },
+    {
+      "cpus": 4,
+      "cycles": 0,
+      "guest": "diagnostic",
+      "serial_sha256": "7db49a9a75a282060545759a1b9af82b78ae65f21efd034a68f76ef6c636a71c",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 4,
+        "forks": 0,
+        "joins": 0
+      },
+      "shutdown": {
+        "per_cpu": [
+          {
+            "runs": 18,
+            "timer": 1
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ],
+        "parked": 3,
+        "outstanding_at_stop": 0,
+        "migrations": 0,
+        "overlap_ns": 0
+      },
+      "diagnostics_sha256": "f23e16ee3c97bf1ad5085e05f0854bae206e4600b5f7de71d44411949ad1086f",
+      "resources": {
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 4,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 304,
+            "peak": 304,
+            "capacity": 16384,
+            "initial": 302
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 1,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 0,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "issued": 0,
+        "collected": 0,
+        "blocked": 0,
+        "pool_stage": "drained",
+        "limits": {
+          "limit_errors": 0,
+          "first_limit_call": 0,
+          "first_limit_errno": 0
+        },
+        "calls": 17,
+        "returned": 16,
+        "state": "powered-off"
+      }
+    },
+    {
+      "cpus": 4,
+      "cycles": 1,
+      "guest": "linux",
+      "serial_sha256": "5f2793b7774ac429468e2afc9ba80f3cd1e5d2808eb3920ac2414f5201c63947",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 4,
+        "forks": 1,
+        "joins": 4
+      }
+    },
+    {
+      "cpus": 4,
+      "cycles": 1,
+      "guest": "keruba",
+      "serial_sha256": "576aa7ab6dba000c805654e4c8e5eca9abbc5ce9d18586816440e46c5ca7a55f",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 4,
+        "forks": 1,
+        "joins": 4
+      },
+      "shutdown": {
+        "per_cpu": [
+          {
+            "runs": 52,
+            "timer": 1
+          },
+          {
+            "runs": 43,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ],
+        "parked": 3,
+        "outstanding_at_stop": 0,
+        "migrations": 13,
+        "overlap_ns": 0
+      }
+    },
+    {
+      "cpus": 4,
+      "cycles": 1,
+      "guest": "diagnostic",
+      "serial_sha256": "23f97cec36435d73d7956522cefebf91b0c52f0330c28855ac407725e5a802d5",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 4,
+        "forks": 1,
+        "joins": 4
+      },
+      "shutdown": {
+        "per_cpu": [
+          {
+            "runs": 54,
+            "timer": 3
+          },
+          {
+            "runs": 43,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ],
+        "parked": 3,
+        "outstanding_at_stop": 0,
+        "migrations": 13,
+        "overlap_ns": 0
+      },
+      "diagnostics_sha256": "a641c7caed6942c1297bc91df6140d76a782b8dd219c0351d2454b5d663e32b1",
+      "resources": {
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 5,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 7,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 7,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 304,
+            "peak": 608,
+            "capacity": 16384,
+            "initial": 302
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 4,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "issued": 43,
+        "collected": 43,
+        "blocked": 6,
+        "pool_stage": "drained",
+        "limits": {
+          "limit_errors": 0,
+          "first_limit_call": 0,
+          "first_limit_errno": 0
+        },
+        "calls": 94,
+        "returned": 93,
+        "state": "powered-off"
+      }
+    },
+    {
+      "cpus": 4,
+      "cycles": 32,
+      "guest": "linux",
+      "serial_sha256": "17af0ea0d84ef9315e4019c1f21252eb1274696e78cc493e63c3c315e58acf64",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 4,
+        "forks": 32,
+        "joins": 128
+      }
+    },
+    {
+      "cpus": 4,
+      "cycles": 32,
+      "guest": "keruba",
+      "serial_sha256": "bc7864ceea50d31e895da68119716a7a5a57f9f2f787a83bb82140ebb265bd7a",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 4,
+        "forks": 32,
+        "joins": 128
+      },
+      "shutdown": {
+        "per_cpu": [
+          {
+            "runs": 1046,
+            "timer": 3
+          },
+          {
+            "runs": 1376,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ],
+        "parked": 3,
+        "outstanding_at_stop": 0,
+        "migrations": 416,
+        "overlap_ns": 0
+      }
+    },
+    {
+      "cpus": 4,
+      "cycles": 32,
+      "guest": "diagnostic",
+      "serial_sha256": "bc7864ceea50d31e895da68119716a7a5a57f9f2f787a83bb82140ebb265bd7a",
+      "qemu_status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "cases": {
+        "cpus": 4,
+        "forks": 32,
+        "joins": 128
+      },
+      "shutdown": {
+        "per_cpu": [
+          {
+            "runs": 1046,
+            "timer": 3
+          },
+          {
+            "runs": 1376,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ],
+        "parked": 3,
+        "outstanding_at_stop": 0,
+        "migrations": 416,
+        "overlap_ns": 0
+      },
+      "diagnostics_sha256": "550e42a3cf48b549536c3c3cd480eb41defcc62d344c3739648d6df0219d450e",
+      "resources": {
+        "pools": {
+          "tasks": {
+            "last": 1,
+            "peak": 5,
+            "capacity": 16,
+            "initial": 1
+          },
+          "spaces": {
+            "last": 1,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 1
+          },
+          "fd_tables": {
+            "last": 1,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 1
+          },
+          "current_fds": {
+            "last": 3,
+            "peak": 7,
+            "capacity": 64,
+            "initial": 3
+          },
+          "open_files": {
+            "last": 3,
+            "peak": 7,
+            "capacity": 256,
+            "initial": 3
+          },
+          "pipes": {
+            "last": 0,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 0
+          },
+          "private_frames": {
+            "last": 304,
+            "peak": 608,
+            "capacity": 16384,
+            "initial": 302
+          },
+          "waiting": {
+            "last": 0,
+            "peak": 4,
+            "capacity": 16,
+            "initial": 0
+          },
+          "processes": {
+            "last": 1,
+            "peak": 2,
+            "capacity": 16,
+            "initial": 1
+          },
+          "shared_pages": {
+            "last": 0,
+            "peak": 1,
+            "capacity": 512,
+            "initial": 0
+          }
+        },
+        "issued": 1376,
+        "collected": 1376,
+        "blocked": 192,
+        "pool_stage": "drained",
+        "limits": {
+          "limit_errors": 0,
+          "first_limit_call": 0,
+          "first_limit_errno": 0
+        },
+        "calls": 2419,
+        "returned": 2418,
+        "state": "powered-off"
+      }
+    }
+  ]
+}
