@@ -26,6 +26,10 @@ pub(crate) use xattr::Attributes;
 #[cfg(test)]
 pub(crate) mod tests;
 
+#[cfg(keruba_dynamic_disk)]
+extern crate alloc;
+#[cfg(keruba_dynamic_disk)]
+use self::alloc::vec::Vec;
 use checksum::{Checksums, InodeSeed};
 use extents::{Map, block_count};
 use format::Format;
@@ -37,10 +41,15 @@ pub(crate) use reserve::Reserve;
 pub const BLOCK_SIZE: usize = 4096;
 pub const ROOT_INO: u32 = 2;
 pub const FIRST_INO: u32 = 11;
-const MAX_GROUPS: usize = if cfg!(feature = "server-root") { 16 } else { 4 };
+const MAX_GROUPS: usize = if cfg!(any(feature = "server-root", keruba_dynamic_disk)) {
+    16
+} else {
+    4
+};
 pub(crate) const MAX_ORPHANS: usize = 32;
 const BITMAP_BITS: u32 = BLOCK_SIZE as u32 * 8;
-// The inode admission limit is independent of the device capacity.
+// Fixed-profile import tables retain their independent inode limit.
+#[cfg(not(keruba_dynamic_disk))]
 pub const MAX_INODES: u32 = 131_072;
 
 pub type Block = [u8; BLOCK_SIZE];
@@ -122,6 +131,18 @@ pub(crate) const MAX_BLOCKS: u32 = BITMAP_BITS * MAX_GROUPS as u32;
 pub const MAX_FILE_BYTES: u64 = MAX_BLOCKS as u64 * BLOCK_SIZE as u64;
 const MAP_BYTES: usize = MAX_BLOCKS as usize / 8;
 pub(crate) type AllocationMap = [u8; MAP_BYTES];
+#[cfg(keruba_dynamic_disk)]
+type ClaimedBlocks = Vec<u8>;
+#[cfg(not(keruba_dynamic_disk))]
+type ClaimedBlocks = AllocationMap;
+
+#[cfg(keruba_dynamic_disk)]
+fn heap_filled<T: Copy>(count: usize, value: T) -> Result<Vec<T>, i32> {
+    let mut items = Vec::new();
+    items.try_reserve_exact(count).map_err(|_| ENOSPC)?;
+    items.resize(count, value);
+    Ok(items)
+}
 const S_IFMT: u16 = 0xf000;
 const S_IFDIR: u16 = 0x4000;
 const S_IFREG: u16 = 0x8000;
@@ -223,7 +244,7 @@ impl Volume {
     }
 
     // A nonzero orphan head is permitted only in the journal recovery view.
-    fn load_layout(dev: &mut dyn Device, orphan_head: u32) -> Result<(Self, AllocationMap), i32> {
+    fn load_layout(dev: &mut dyn Device, orphan_head: u32) -> Result<(Self, ClaimedBlocks), i32> {
         if dev.blocks() < MIN_BLOCKS as u64 {
             return Err(EINVAL);
         }
@@ -261,7 +282,7 @@ impl Volume {
             || u64::from(blocks) > dev.blocks()
             || reserved_blocks > blocks
             || free_blocks > blocks
-            || !(256..=MAX_INODES).contains(&inodes)
+            || inodes < 256
             || !inodes.is_multiple_of(INODES_PER_BLOCK)
             || free_inodes > inodes - (FIRST_INO - 1)
             || get32(sb, 0x14) != 0
@@ -273,6 +294,10 @@ impl Volume {
             || !min_extra.is_multiple_of(4)
             || !extra_isize.is_multiple_of(4)
         {
+            return Err(EIO);
+        }
+        #[cfg(not(keruba_dynamic_disk))]
+        if inodes > MAX_INODES {
             return Err(EIO);
         }
         let journal = if format.journal {
@@ -313,7 +338,7 @@ impl Volume {
     fn validate_allocations(
         &self,
         dev: &mut dyn Device,
-        mut claimed: AllocationMap,
+        mut claimed: ClaimedBlocks,
     ) -> Result<(), i32> {
         // Server's read transport can fetch up to 16 contiguous ext4 blocks.
         const SCAN_BLOCKS: u32 = if cfg!(feature = "server-root") { 16 } else { 1 };

@@ -13,6 +13,9 @@ mod orphan;
 // because the log's offsets are strictly below 32,768 independent of home
 // block count. The table index is the full home block number.
 const _: () = assert!(MAX_LOG_BLOCKS <= locations::ESCAPED as u32);
+#[cfg(keruba_dynamic_disk)]
+type Locations = [u16];
+#[cfg(not(keruba_dynamic_disk))]
 type Locations = [u16; MAX_BLOCKS as usize];
 
 struct Reader<'a> {
@@ -181,6 +184,9 @@ impl<'a> Overlay<'a> {
         locations: &'a mut Locations,
     ) -> Result<Self, i32> {
         let (_, blocks) = geometry(sb, device.blocks())?;
+        if locations.len() < blocks as usize {
+            return Err(EIO);
+        }
         let log = Journal::load(device, sb, blocks)?;
         let mut view = Self {
             device,
@@ -195,6 +201,10 @@ impl<'a> Overlay<'a> {
             if !log.checksummed {
                 return Err(EOPNOTSUPP);
             }
+            #[cfg(keruba_dynamic_disk)]
+            let mut pending = crate::ext4::heap_filled(blocks as usize, 0u16)?;
+            #[cfg(not(keruba_dynamic_disk))]
+            let mut pending = [0; MAX_BLOCKS as usize];
             let mut scan = Reader {
                 device: view.device,
                 journal: &log,
@@ -203,7 +213,7 @@ impl<'a> Overlay<'a> {
                 left: log.len - 1,
                 sequence: log.sequence,
                 seed: log.seed(),
-                pending: &mut [0; MAX_BLOCKS as usize],
+                pending: &mut pending,
             };
             view.next = scan.scan(view.locations)?;
         }
@@ -317,14 +327,20 @@ impl Volume {
         Self::recover_into(device, sb, import)
     }
 
-    // Keep the two home-block arrays out of the ordinary mount stack and
-    // borrow them throughout the scan, validation and checkpoint.
+    // The fixed profiles keep the recovery arrays out of the ordinary
+    // mount stack. Dynamic disks size the overlay to the admitted volume.
     #[inline(never)]
     fn recover_into(
         device: &mut dyn Device,
         sb: &[u8],
         import: impl FnOnce(&Self, &mut dyn Device) -> Result<(), i32>,
     ) -> Result<Self, i32> {
+        #[cfg(keruba_dynamic_disk)]
+        let mut committed = {
+            let (_, blocks) = geometry(sb, device.blocks())?;
+            crate::ext4::heap_filled(blocks as usize, 0u16)?
+        };
+        #[cfg(not(keruba_dynamic_disk))]
         let mut committed = [0; MAX_BLOCKS as usize];
         let mut view = Overlay::load(device, sb, &mut committed)?;
         let head = get32(&view.clean, SUPER + 0xe8);

@@ -42,7 +42,12 @@ impl Groups {
         let blocks = get32(sb, 4);
         let per_group = get32(sb, 0x20);
         let ipg = get32(sb, 0x28);
-        let shape = Geometry::new(blocks, per_group, get32(sb, 0), ipg)?;
+        let inodes = get32(sb, 0);
+        let shape = Geometry::new(blocks, per_group, inodes, ipg)?;
+        #[cfg(not(keruba_dynamic_disk))]
+        if inodes > MAX_INODES {
+            return Err(EIO);
+        }
         if per_group != get32(sb, 0x24) {
             return Err(EIO);
         }
@@ -138,7 +143,10 @@ impl Groups {
 
     /// Reserve each static metadata block exactly once. Inode 7 owns the
     /// growth reservations, so the separate resize pass claims those.
-    fn claims(&self, blocks: u32, reserved: u16) -> Result<AllocationMap, i32> {
+    fn claims(&self, blocks: u32, reserved: u16) -> Result<ClaimedBlocks, i32> {
+        #[cfg(keruba_dynamic_disk)]
+        let mut claimed = heap_filled(self.shape.count() * self.shape.per_group() as usize / 8, 0)?;
+        #[cfg(not(keruba_dynamic_disk))]
         let mut claimed = [0; MAP_BYTES];
         let mut claim = |block: u32| {
             if block >= blocks || bit_set(&claimed, block) {
@@ -189,7 +197,7 @@ impl Format {
 // Group starts and per-group lengths are byte aligned, even when the last
 // group is short. Keep a flat cache for the allocator and reconstruct a
 // padded 4 KiB block for disk and checksum operations.
-fn padded(map: &AllocationMap, range: core::ops::Range<usize>) -> Block {
+fn padded(map: &[u8], range: core::ops::Range<usize>) -> Block {
     let mut block = [0xff; BLOCK_SIZE];
     block[..range.len()].copy_from_slice(&map[range]);
     block
@@ -200,7 +208,7 @@ impl Volume {
         &mut self,
         dev: &mut dyn Device,
         descriptors: &Block,
-    ) -> Result<AllocationMap, i32> {
+    ) -> Result<ClaimedBlocks, i32> {
         let groups = &self.groups;
         let claimed = groups.claims(self.blocks, self.format.reserved_gdt)?;
         for n in 0..groups.shape.count() {

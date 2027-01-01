@@ -18,6 +18,9 @@ const SLOTS: usize = MAX_ORPHANS + MAX_GROUPS * 2 + 2;
 struct Cleanup<'a, 'b> {
     view: &'a mut Overlay<'b>,
     keys: [u32; SLOTS],
+    #[cfg(keruba_dynamic_disk)]
+    data: crate::ext4::Vec<Block>,
+    #[cfg(not(keruba_dynamic_disk))]
     data: [Block; SLOTS],
     used: usize,
 }
@@ -69,6 +72,9 @@ pub(super) fn recover(
     let mut cleanup = Cleanup {
         view,
         keys: [0; SLOTS],
+        #[cfg(keruba_dynamic_disk)]
+        data: crate::ext4::heap_filled(SLOTS, [0; BLOCK_SIZE])?,
+        #[cfg(not(keruba_dynamic_disk))]
         data: [[0; BLOCK_SIZE]; SLOTS],
         used: 0,
     };

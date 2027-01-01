@@ -9,7 +9,6 @@ macro_rules! group_geometry_source {
         $item! { const MAX_BITS_PER_GROUP: u32 = 32768; }
         $item! { const MAX_BLOCKS: u32 = MAX_GROUPS as u32 * MAX_BITS_PER_GROUP; }
         $item! { const MIN_INODES: u32 = 256; }
-        $item! { const MAX_INODES: u32 = 131072; }
         $item! { const EIO: i32 = 5; }
         $item! { const EOPNOTSUPP: i32 = 95; }
 
@@ -85,7 +84,7 @@ macro_rules! group_geometry_source {
                         assert(count as int == covering_groups(blocks as int, per_group as int));
                         assert(expected as int == covering_groups(blocks as int, per_group as int) * ipg as int);
                     }
-                    if inodes < MIN_INODES || inodes > MAX_INODES || inodes != expected {
+                    if inodes < MIN_INODES || inodes != expected {
                         return Err(EIO);
                     }
                     Ok(Self { blocks, per_group, inodes, ipg, count })
@@ -247,11 +246,32 @@ mod tests {
     }
 
     #[test]
+    fn all_inode_slots_in_sixteen_full_groups_are_addressable() {
+        let geometry = Geometry::new(524288, 32768, 524288, 32768).unwrap();
+        for group in 0..16 {
+            let first = group as u32 * 32768 + 1;
+            assert_eq!(geometry.inode_location(first), Some((group, 0)));
+            assert_eq!(geometry.inode_location(first + 32767), Some((group, 32767)));
+            assert_eq!(
+                geometry.inode_slot(group),
+                Some(group * 4096..(group + 1) * 4096)
+            );
+        }
+        assert_eq!(geometry.inode_location(0), None);
+        assert_eq!(geometry.inode_location(524289), None);
+        assert_eq!(geometry.inode_location(u32::MAX), None);
+        assert_eq!(geometry.inode_slot(16), None);
+    }
+
+    #[test]
     fn rejects_inconsistent_counts_alignment_and_excess_groups() {
         for (blocks, per_group, inodes, ipg) in [
             (2047, 2048, 256, 256),
             (524289, 32768, 131072, 8192),
-            (524288, 32768, 131328, 8208),
+            (524288, 32768, 131327, 8208),
+            (524288, 32768, 524287, 32768),
+            (524288, 32768, 524289, 32768),
+            (524288, 32768, 524288, 32784),
             (2048, 0, 256, 256),
             (2048, 2049, 256, 256),
             (2048, 2048, 256, 255),

@@ -58,7 +58,7 @@ mod checked {
     spec fn admissible(blocks: u32, per_group: u32, inodes: u32, ipg: u32) -> bool {
         &&& geometry_fields(blocks, per_group, ipg)
         &&& blocks as int <= 16 * per_group as int
-        &&& 256 <= inodes <= 131072
+        &&& 256 <= inodes
         &&& inodes as int == covering_groups(blocks as int, per_group as int) * ipg as int
     }
 
@@ -119,7 +119,7 @@ mod checked {
 
     spec fn inode_slot_result(g: Geometry, n: usize, result: Option<Range<usize>>) -> bool {
         slot_result(g, n, g.ipg, result) && match result {
-            Some(range) => range.end <= 16384,
+            Some(range) => range.end <= 65536,
             None => true,
         }
     }
@@ -164,16 +164,9 @@ mod checked {
     proof fn inode_bitmap_bound(g: Geometry, n: usize, end: usize)
         requires valid(g), n < g.count,
                  end as int == (n as int + 1) * (g.ipg as int / 8),
-        ensures end <= 16384,
+        ensures end <= 65536,
     {
-        let width = g.ipg as int;
-        let groups = g.count as int;
-        let bytes = width / 8;
-        lemma_fundamental_div_mod(width, 8);
-        assert(width == bytes * 8);
-        ordered_offsets(n as int + 1, groups, bytes);
-        assert(groups * width == (groups * bytes) * 8) by (nonlinear_arith)
-            requires width == bytes * 8;
+        bitmap_bounds(n as int, g.ipg as int / 8);
     }
 
     proof fn adjacent_product(n: int, width: int)
