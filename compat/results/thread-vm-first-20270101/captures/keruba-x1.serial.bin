@@ -1,0 +1,47 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+
+K-THREADS ready x86_64 01,02,03,04,05,06
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN vm-identity
+KERUBA-PTHREAD 01 STEP 01 live child reported its own PID and TID, its parent PID and a separate stack
+KERUBA-PTHREAD 01 STEP 02 both processes observed writes in the shared VM and waitpid reaped status 71
+KERUBA-PTHREAD 01 PASS vm-identity
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN vm-files
+KERUBA-PTHREAD 02 STEP 01 child set FD_CLOEXEC, read a and closed its copy, parent kept the descriptor and read b at offset 1
+KERUBA-PTHREAD 02 PASS vm-files
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN vm-clear-tid
+KERUBA-PTHREAD 03 STEP 01 CLONE_PARENT_SETTID published the separately waitable child's live TID
+KERUBA-PTHREAD 03 STEP 02 child exit cleared the TID word and woke the requeued waiter
+KERUBA-PTHREAD 03 PASS vm-clear-tid
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN vm-private-futex
+KERUBA-PTHREAD 04 STEP 01 child's FUTEX_WAKE_PRIVATE woke the parent's queued FUTEX_WAIT_PRIVATE
+KERUBA-PTHREAD 04 PASS vm-private-futex
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN vm-exec
+KERUBA-PTHREAD 05 STEP 01 replacement child mapped a zeroed page at the address where the parent retained the old page
+KERUBA-PTHREAD 05 STEP 02 both processes kept independent writes at the same address and waitpid reaped the exec child
+KERUBA-PTHREAD 05 PASS vm-exec
+
+K-THREADS end 05 0
+K-THREADS start 06
+KERUBA-PTHREAD 06 BEGIN vm-altstack
+KERUBA-PTHREAD 06 STEP 01 child reported SS_DISABLE and the parent retained its alternate stack registration
+KERUBA-PTHREAD 06 PASS vm-altstack
+
+K-THREADS end 06 0
+K-THREADS done
+Keruba power down

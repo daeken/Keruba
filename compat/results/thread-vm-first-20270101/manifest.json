@@ -1,0 +1,427 @@
+{
+  "boots": {
+    "before-a1": {
+      "case_exits": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "qemu_status": 0,
+      "serial_original_sha256": "47d555c983a10e78d5d7ae5609c0f105aed2b8c59e878d2836bfb68cc16e5f97",
+      "serial_retained_sha256": "47d555c983a10e78d5d7ae5609c0f105aed2b8c59e878d2836bfb68cc16e5f97",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "before-a4": {
+      "case_exits": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "qemu_status": 0,
+      "serial_original_sha256": "70e9617e3f6e7a7eaa6fd00ca50fe64e5f17ab7a412ebc855c070099c7d350c4",
+      "serial_retained_sha256": "70e9617e3f6e7a7eaa6fd00ca50fe64e5f17ab7a412ebc855c070099c7d350c4",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "before-x1": {
+      "case_exits": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "qemu_status": 0,
+      "serial_original_sha256": "2f80e0f4f554d24ade938d89344ea2beedaa0cb76d0dcbf730b32c5d35787d86",
+      "serial_retained_sha256": "2f80e0f4f554d24ade938d89344ea2beedaa0cb76d0dcbf730b32c5d35787d86",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "before-x4": {
+      "case_exits": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "qemu_status": 0,
+      "serial_original_sha256": "139e0357f30585f13f991890ff3e8376e878fe6b65fb18a84c384ec0ae8760c6",
+      "serial_retained_sha256": "139e0357f30585f13f991890ff3e8376e878fe6b65fb18a84c384ec0ae8760c6",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "keruba-a1": {
+      "case_exits": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "qemu_status": 0,
+      "serial_original_sha256": "5e19afddd9cddf40ddf37bb4ffc716c9c85ece2508753bbc29d4c570094299be",
+      "serial_retained_sha256": "5e19afddd9cddf40ddf37bb4ffc716c9c85ece2508753bbc29d4c570094299be",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "keruba-a4": {
+      "case_exits": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "qemu_status": 0,
+      "serial_original_sha256": "1d83e23354391766a2668d019a59c4ffaacc3445db2f62fa8f23f09291dce8c9",
+      "serial_retained_sha256": "1d83e23354391766a2668d019a59c4ffaacc3445db2f62fa8f23f09291dce8c9",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "keruba-x1": {
+      "case_exits": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "qemu_status": 0,
+      "serial_original_sha256": "d5f36f4a439a388fcc7df104b88f94097a1b4c1f944d971caf1102c40b03cd1d",
+      "serial_retained_sha256": "d5f36f4a439a388fcc7df104b88f94097a1b4c1f944d971caf1102c40b03cd1d",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "keruba-x4": {
+      "case_exits": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "qemu_status": 0,
+      "serial_original_sha256": "cc4d0090d02c4148bf440e39bd5448de8de8a10d8dcf5ceaff1ce4c301441b41",
+      "serial_retained_sha256": "cc4d0090d02c4148bf440e39bd5448de8de8a10d8dcf5ceaff1ce4c301441b41",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "linux-a1": {
+      "case_exits": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "qemu_status": 0,
+      "serial_original_sha256": "b4241e6d03d2cbf7ef40ae9ce361fb5d9930ca1a1e9c46a7b621b5f6c2e31935",
+      "serial_retained_sha256": "c44a1aaa94f704d326c5537a6b05dfa8c04b292d4f23dfc756646ec3fc50ceb9",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "linux-a4": {
+      "case_exits": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "qemu_status": 0,
+      "serial_original_sha256": "367ab12437dcd6bc05e6ceec2ed6841362bf86a9e91c2a15440088aa76427198",
+      "serial_retained_sha256": "1667a92ab532ce711fc983d8313d27d8820fe3ac1e70b8c70a0badd47119b348",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "linux-x1": {
+      "case_exits": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "qemu_status": 0,
+      "serial_original_sha256": "44eebcec7471227707ff853595299fb2ce31929279a1d49c263e8b4a6d67b786",
+      "serial_retained_sha256": "dda1d81a52150a720a5b27c087c7bcbbf3f9bd82830303dc6705a88e8eb57e02",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "linux-x4": {
+      "case_exits": [
+        0,
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      "qemu_status": 0,
+      "serial_original_sha256": "48bfaba50758b6126dc6a35bc80d0f92724bde48aaba594fc4f9a84e2dfd50fa",
+      "serial_retained_sha256": "405803104093a2df51d155ddd7adbb9ff191856163d222ddd215f6a05d1b1d13",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "cases": [
+    "01",
+    "02",
+    "03",
+    "04",
+    "05",
+    "06"
+  ],
+  "commands": {
+    "a1": [
+      "$QEMU",
+      "-machine",
+      "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+      "-global",
+      "fw_cfg_mem.dma_enabled=off",
+      "-no-user-config",
+      "-cpu",
+      "cortex-a72",
+      "-accel",
+      "tcg,thread=single",
+      "-smp",
+      "1",
+      "-m",
+      "512M",
+      "-nodefaults",
+      "-netdev",
+      "user,id=net0,restrict=on,ipv6=off",
+      "-device",
+      "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+      "-object",
+      "rng-random,filename=/dev/urandom,id=rng0",
+      "-device",
+      "virtio-rng-device,rng=rng0",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-serial",
+      "stdio",
+      "-no-reboot",
+      "-kernel",
+      "$KERNEL",
+      "-append",
+      "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03,04,05,06",
+      "-global",
+      "virtio-mmio.force-legacy=false",
+      "-blockdev",
+      "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+      "-device",
+      "virtio-blk-device,drive=rootfs",
+      "-rtc",
+      "base=2025-01-01T00:00:00,clock=vm"
+    ],
+    "a4": [
+      "$QEMU",
+      "-machine",
+      "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+      "-global",
+      "fw_cfg_mem.dma_enabled=off",
+      "-no-user-config",
+      "-cpu",
+      "cortex-a72",
+      "-accel",
+      "tcg,thread=multi",
+      "-smp",
+      "4",
+      "-m",
+      "512M",
+      "-nodefaults",
+      "-netdev",
+      "user,id=net0,restrict=on,ipv6=off",
+      "-device",
+      "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+      "-object",
+      "rng-random,filename=/dev/urandom,id=rng0",
+      "-device",
+      "virtio-rng-device,rng=rng0",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-serial",
+      "stdio",
+      "-no-reboot",
+      "-kernel",
+      "$KERNEL",
+      "-append",
+      "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03,04,05,06",
+      "-global",
+      "virtio-mmio.force-legacy=false",
+      "-blockdev",
+      "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+      "-device",
+      "virtio-blk-device,drive=rootfs",
+      "-rtc",
+      "base=2025-01-01T00:00:00,clock=vm"
+    ],
+    "x1": [
+      "$QEMU",
+      "-machine",
+      "pc-q35-9.2",
+      "-accel",
+      "kvm",
+      "-cpu",
+      "host,-x2apic",
+      "-smp",
+      "1",
+      "-m",
+      "512M",
+      "-no-user-config",
+      "-nodefaults",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-serial",
+      "stdio",
+      "-no-reboot",
+      "-kernel",
+      "$KERNEL",
+      "-netdev",
+      "user,id=net0,restrict=on,ipv6=off",
+      "-device",
+      "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+      "-object",
+      "rng-random,filename=/dev/urandom,id=rng0",
+      "-device",
+      "virtio-rng-pci,disable-legacy=on,rng=rng0",
+      "-blockdev",
+      "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+      "-device",
+      "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+      "-append",
+      "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03,04,05,06",
+      "-rtc",
+      "base=2025-01-01T00:00:00,clock=vm"
+    ],
+    "x4": [
+      "$QEMU",
+      "-machine",
+      "pc-q35-9.2",
+      "-accel",
+      "kvm",
+      "-cpu",
+      "host,-x2apic",
+      "-smp",
+      "4",
+      "-m",
+      "512M",
+      "-no-user-config",
+      "-nodefaults",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-serial",
+      "stdio",
+      "-no-reboot",
+      "-kernel",
+      "$KERNEL",
+      "-netdev",
+      "user,id=net0,restrict=on,ipv6=off",
+      "-device",
+      "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+      "-object",
+      "rng-random,filename=/dev/urandom,id=rng0",
+      "-device",
+      "virtio-rng-pci,disable-legacy=on,rng=rng0",
+      "-blockdev",
+      "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+      "-device",
+      "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+      "-append",
+      "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03,04,05,06",
+      "-rtc",
+      "base=2025-01-01T00:00:00,clock=vm"
+    ]
+  },
+  "guest_source_sha256": "faeaeefd16fbc137112f79d583a781cf2167394ed0dd04eb494c9481d59acea4",
+  "inputs": {
+    "aarch64": {
+      "disk_sha256": "569c70bb4ce7d14359aa964e2feed8153bf2285e427039ad7dbcdb033e856d33",
+      "kernel_sha256": {
+        "before": "f608bc45552f9f7b3cd496dd2a9332a9b9f01b7637888340383fcba46aaf3cba",
+        "keruba": "2a2805996f9b27b198a6e4779dde91465799294b090986b689141ae7e4982628",
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
+      },
+      "pthread_sha256": "2ac93b8f7a5233ace54689bab465253acf924cd5ae4af035c0bc851342ebe9bc",
+      "qemu_executable_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37"
+    },
+    "x86_64": {
+      "disk_sha256": "2fd02ab1fbd4aa69b4a7dab44e4f2357c94d281820e91541e7a0c4b43ea78d4d",
+      "kernel_sha256": {
+        "before": "5882ce5a06db1efe2f38f11a50e5e96998f0b150ace33e558b8bac9eb3f31b90",
+        "keruba": "5fcb0a84e7d59261f65b9b14ce42002b440fd21e1e38e53199f11a5e06773628",
+        "linux": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b"
+      },
+      "pthread_sha256": "4225d7853f29d396e82905d1fbda2764aef10576b24beae5dee5167a9e93e6c4",
+      "qemu_launcher_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59"
+    }
+  },
+  "keruba_revisions": {
+    "before": "4da7c1de675d98074fff2db0e313467c0666b16d",
+    "keruba": "5858c7a2545a01a5eb9932ec45e2711ca4bb6462"
+  },
+  "linux_release": "6.12.121",
+  "pairs": {
+    "a1": {
+      "blocked_cases": {},
+      "matched_cases": [
+        "01",
+        "02",
+        "03",
+        "04",
+        "05",
+        "06"
+      ]
+    },
+    "a4": {
+      "blocked_cases": {},
+      "matched_cases": [
+        "01",
+        "02",
+        "03",
+        "04",
+        "05",
+        "06"
+      ]
+    },
+    "x1": {
+      "blocked_cases": {},
+      "matched_cases": [
+        "01",
+        "02",
+        "03",
+        "04",
+        "05",
+        "06"
+      ]
+    },
+    "x4": {
+      "blocked_cases": {
+        "03": "linux-x4"
+      },
+      "matched_cases": [
+        "01",
+        "02",
+        "04",
+        "05",
+        "06"
+      ]
+    }
+  },
+  "schema": "keruba-thread-vm-first/1",
+  "ubuntu_base": "26.04.1"
+}

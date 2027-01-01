@@ -1,0 +1,38 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+
+K-THREADS ready aarch64 01,02,03,04,05,06
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN vm-identity
+KERUBA-PTHREAD 01 FAIL line=55 value=-1 errno=22 child
+
+K-THREADS end 01 1
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN vm-files
+KERUBA-PTHREAD 02 FAIL line=55 value=-1 errno=22 child
+
+K-THREADS end 02 1
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN vm-clear-tid
+KERUBA-PTHREAD 03 FAIL line=55 value=-1 errno=22 child
+
+K-THREADS end 03 1
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN vm-private-futex
+KERUBA-PTHREAD 04 FAIL line=55 value=-1 errno=22 child
+
+K-THREADS end 04 1
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN vm-exec
+KERUBA-PTHREAD 05 FAIL line=55 value=-1 errno=22 child
+
+K-THREADS end 05 1
+K-THREADS start 06
+KERUBA-PTHREAD 06 BEGIN vm-altstack
+KERUBA-PTHREAD 06 FAIL line=55 value=-1 errno=22 child
+
+K-THREADS end 06 1
+K-THREADS done
+Keruba power down
