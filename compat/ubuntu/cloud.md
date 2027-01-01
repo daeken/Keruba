@@ -78,6 +78,37 @@ python3 -B compat/ubuntu/systemd_console.py run --cloud --writable target/ubuntu
 Never run two writers on the same disk. Exit the shell and wait for
 `Keruba power down` before opening the image elsewhere.
 
+### Choose where the writable copy lives
+
+For an interactive Arm boot, `--disk` selects the pristine input.
+By default QEMU writes to a temporary copy under the checkout's
+`target/integration` directory. If the checkout lives on a removable
+drive, moving only the input image leaves the active guest disk on
+that drive. A [USB disconnect](../results/thread-mount-rejected-20270101/README.md#when-the-volume-disappeared)
+interrupted three guests using writable copies during testing.
+
+Use `--disk-dir` to choose an existing directory on a stable volume.
+For example, if your home directory is on the internal SSD, run
+these commands after creating the image above.
+
+```sh
+mkdir -p "$HOME/keruba-disks"
+python3 -B compat/ubuntu/systemd_console.py run --cloud --disk target/ubuntu-server.img --disk-dir "$HOME/keruba-disks"
+```
+
+Each run gets its own temporary directory there. The launcher removes
+it when the session ends. If the named directory is missing, the
+launcher stops. Use `--writable` alone for a disk you want to keep.
+`--disk-dir` moves only the temporary guest disk. The checkout,
+compiler outputs and input image must still be available when the run starts.
+
+For [automated checks](cloud_check.py), the first positional argument
+sets the output directory, including the writable disks. Choose a
+new path on the intended volume and use that same path with `--review`.
+Other workloads such as the
+[Python thread tests](../threads/README.md#ubuntu-server-python)
+also keep their own disks under the output directory you give them.
+
 ## Run a Python service
 
 At the `ubuntu#` prompt, ask Ubuntu's systemd to run the installed

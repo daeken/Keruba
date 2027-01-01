@@ -265,6 +265,11 @@ python3 -B compat/ubuntu/systemd_console.py create --cloud target/ubuntu-server.
 python3 -B compat/ubuntu/systemd_console.py run --cloud --disk target/ubuntu-server.img
 ```
 
+The temporary disk goes under `target/integration` by default. If the
+checkout is on a removable drive, add [`--disk-dir` and an existing
+directory on the internal drive](compat/ubuntu/cloud.md#choose-where-the-writable-copy-lives)
+to the `run` command. The `--disk` option selects the starting image.
+
 Here's what the four-CPU guest reported.
 
 ```text

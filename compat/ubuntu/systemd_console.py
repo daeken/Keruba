@@ -172,6 +172,15 @@ def prepare_disk(output, source=None):
 
 
 def run(args):
+    if args.disk_dir is not None:
+        if args.writable is not None:
+            raise ValueError('--disk-dir selects a disposable disk and cannot be used with --writable')
+        # Do not recreate a missing mount point or fall back to the checkout.
+        work = args.disk_dir.expanduser().resolve(strict=True)
+        if not work.is_dir():
+            raise ValueError(f'expected a directory for the temporary disk: {work}')
+    else:
+        work = WORK
     qemu = CONSOLE['qemu_binary'](args.qemu)
     if args.linux:
         kernel = CONSOLE['linux_image']()
@@ -190,8 +199,9 @@ def run(args):
             raise ValueError(f'expected a writable Ubuntu systemd console image file: {disk}')
         print(f'Opening a local root shell. Changes will persist in {disk}.', file=sys.stderr)
         return launch(disk)
-    WORK.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=WORK, prefix='keruba-systemd-console-') as staging:
+    if args.disk_dir is None:
+        work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work, prefix='keruba-systemd-console-') as staging:
         disk = Path(staging) / 'root.img'
         prepare = runpy.run_path(str(HERE / 'cloud.py'))['prepare_disk'] if args.cloud else prepare_disk
         prepare(disk, args.disk)
@@ -214,6 +224,8 @@ def main(argv=None):
     disks = boot.add_mutually_exclusive_group()
     disks.add_argument('--disk', type=Path, help='pristine image to copy (default: build offline)')
     disks.add_argument('--writable', type=Path, help='boot and modify an existing systemd console image in place')
+    boot.add_argument('--disk-dir', type=Path,
+                      help='existing directory for the temporary disk (default: target/integration)')
     boot.add_argument('--cpus', type=int, choices=(1, 4), default=4)
     boot.add_argument('--qemu', default='qemu-system-aarch64')
     args = cli.parse_args(argv)

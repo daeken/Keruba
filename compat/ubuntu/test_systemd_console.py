@@ -63,6 +63,46 @@ class UbuntuSystemdConsole(unittest.TestCase):
                 prepare(rejected, output)
             self.assertFalse(rejected.exists())
 
+    def test_console_places_only_its_disposable_copy_in_the_requested_directory(self):
+        source = self.work / 'pinned.img'
+        source.write_bytes(b'pristine')
+        location = self.work / 'guest disks'
+        location.mkdir()
+        marker = location / 'keep'
+        marker.write_bytes(b'unrelated')
+
+        def launch(command, **kwargs):
+            drive = json.loads(command[command.index('-blockdev') + 1])
+            disk = Path(drive['file']['filename'])
+            self.assertEqual(disk.parent.parent, expected.resolve())
+            self.assertEqual(disk.read_bytes(), b'pristine')
+            disk.write_bytes(b'guest changes')
+            self.assertEqual(source.read_bytes(), b'pristine')
+            return 0
+
+        for extra, expected in [([], WORK), (['--disk-dir', str(location)], location)]:
+            with (self.subTest(location=expected), redirect_stderr(io.StringIO()),
+                  patch.dict(CONSOLE, qemu_binary=lambda _: '/qemu', keruba_image=lambda _: Path('/Image')),
+                  patch.dict(SYSTEMD['_publish'].__globals__, DISK_SHA=CONSOLE['sha'](source)),
+                  patch.dict(CONSOLE['DISK']['SHELL'], bridge=launch)):
+                self.assertEqual(SYSTEMD['main'](['run', '--disk', str(source), *extra]), 0)
+                self.assertEqual(list(location.iterdir()), [marker])
+                self.assertEqual(marker.read_bytes(), b'unrelated')
+                self.assertEqual(source.read_bytes(), b'pristine')
+
+    def test_console_never_falls_back_from_an_invalid_disk_directory(self):
+        disk, missing = self.work / 'existing.img', self.work / 'missing'
+        disk.write_bytes(b'keep')
+        lookup = Mock()
+        for directory, extra in [(missing, []), (disk, []), (self.work, ['--writable', str(disk)])]:
+            with (self.subTest(directory=directory), patch.dict(CONSOLE, qemu_binary=lookup),
+                  redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc):
+                SYSTEMD['main'](['run', '--cloud', '--disk-dir', str(directory), *extra])
+            self.assertEqual(exc.exception.code, 1)
+        lookup.assert_not_called()
+        self.assertFalse(missing.exists())
+        self.assertEqual(disk.read_bytes(), b'keep')
+
     def test_writable_launch_uses_the_existing_image_and_restricted_qemu(self):
         disk = self.work / 'modified.img'
         disk.write_bytes(b'guest changes')
