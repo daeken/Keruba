@@ -6,10 +6,19 @@ mod board;
 mod cpus;
 #[path = "xavier/frames.rs"]
 mod frames;
+#[cfg(feature = "xavier-storage")]
+#[path = "../../xavier/gpt.rs"]
+pub mod gpt;
 #[path = "xavier/layout.rs"]
 pub mod layout;
 #[path = "xavier/ram.rs"]
 mod ram;
+#[cfg(feature = "xavier-storage")]
+#[path = "../../xavier/storage_map.rs"]
+pub mod storage_map;
+#[cfg(feature = "xavier-storage")]
+#[path = "xavier/storage_window.rs"]
+pub mod storage_window;
 
 use crate::fdt::Boot;
 pub use board::{Board, identify};

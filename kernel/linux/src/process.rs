@@ -542,6 +542,12 @@ impl Kernel<'_> {
             ));
             memory::poweroff()
         }
+        #[cfg(feature = "xavier-storage")]
+        if let Err(e) = self.blocks.stop() {
+            self.uart
+                .write_args(format_args!("Keruba controller shutdown errno {e}\n"));
+            memory::poweroff()
+        }
         self.fs.assert_drained();
         #[cfg(feature = "disk")]
         let disk_status = self.disk.shutdown(&mut self.fs, &self.uart);

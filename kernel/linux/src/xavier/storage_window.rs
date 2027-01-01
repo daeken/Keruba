@@ -1,0 +1,68 @@
+//! Only the boot CPU's EL1 scratch table carries these register pages.
+//! Slot zero is reserved for the temporary frame alias, 1..=4 for TCU
+//! and GIC. Device addresses are never user addresses.
+use super::{
+    layout,
+    storage_map::{APPL, ATU, DBI, MEM, MMC, P2U},
+};
+use crate::layout::PAGE;
+
+pub const SLOT: usize = 5;
+pub const BAR_BYTES: usize = 4 * PAGE;
+pub const PAGES: [usize; 18] = [
+    0x03c0_0000,
+    0x03c9_0000, // HSP dimensions and BPMP doorbell
+    0x4004_e000,
+    0x4004_f000, // IVC
+    MMC,
+    MMC + 0xf000, // host and command queue config
+    P2U,
+    P2U + 0x10000,
+    P2U + 0x20000,
+    P2U + 0x30000,
+    APPL,
+    DBI,
+    DBI + 0x20000,
+    ATU,
+    MEM,
+    MEM + PAGE,
+    MEM + 2 * PAGE,
+    MEM + 3 * PAGE,
+];
+const _: () = assert!(SLOT + PAGES.len() <= 512);
+
+pub fn alias(physical: usize) -> Option<usize> {
+    let index = PAGES
+        .iter()
+        .position(|&base| base == physical & !(PAGE - 1))?;
+    Some(layout::RAM.end + (SLOT + index) * PAGE + physical % PAGE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_the_dedicated_storage_pages_resolve() {
+        for (i, pa) in PAGES.into_iter().enumerate() {
+            assert!(pa.is_multiple_of(PAGE));
+            assert_eq!(
+                alias(pa + PAGE - 1),
+                Some(layout::RAM.end + (SLOT + i + 1) * PAGE - 1)
+            );
+            assert!(!super::super::Board::Xavier.devices().contains(&pa));
+        }
+        for pa in [
+            0,
+            0x4004_d000,
+            0x03c1_0000,
+            0x1410_0000,
+            0x141a_0000,
+            DBI + PAGE,
+            MMC + PAGE,
+            MEM + BAR_BYTES,
+            layout::RAM.start,
+        ] {
+            assert_eq!(alias(pa), None);
+        }
+    }
+}

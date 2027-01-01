@@ -7,6 +7,8 @@
 //! from the runtime heap. The disk profile can
 //! also operate on ranges without a resident copy.
 
+#[cfg(feature = "xavier-storage")]
+mod block;
 #[cfg(feature = "large-root")]
 pub mod cgroup;
 #[cfg(feature = "disk")]
@@ -60,6 +62,8 @@ const ENOTDIR: i32 = 20;
 const EISDIR: i32 = 21;
 const EINVAL: i32 = 22;
 const ENOSPC: i32 = 28;
+#[cfg(feature = "xavier-storage")]
+const EROFS: i32 = 30;
 #[cfg(keruba_dynamic_ram)]
 const EMLINK: i32 = 31;
 const ESPIPE: i32 = 29;
@@ -74,7 +78,7 @@ pub const S_IFDIR: u32 = 0o040000;
 pub const S_IFREG: u32 = 0o100000;
 pub const S_IFLNK: u32 = 0o120000;
 pub const S_IFCHR: u32 = 0o020000;
-#[cfg(feature = "disk")]
+#[cfg(any(feature = "disk", feature = "xavier-storage"))]
 pub const S_IFBLK: u32 = 0o060000;
 const PERMS: u32 = 0o7777;
 const S_ISGID: u32 = 0o2000;
@@ -1256,11 +1260,16 @@ impl<'a> Vfs<'a> {
     }
 
     fn open_existing(&mut self, node: Node, options: OpenOptions) -> Result<()> {
-        let kind = self.inode(node)?.kind();
+        let inode = self.inode(node)?;
+        let kind = inode.kind();
         if options.directory && kind != S_IFDIR {
             return Err(ENOTDIR);
         }
         if !options.path_only {
+            #[cfg(feature = "xavier-storage")]
+            if options.write || options.truncate {
+                inode.check_block_write()?;
+            }
             #[cfg(feature = "disk")]
             if matches!(kind, S_IFBLK | tmpfs::S_IFSOCK) {
                 // These inodes are mount or socket names rather than regular I/O endpoints.
@@ -1272,7 +1281,7 @@ impl<'a> Vfs<'a> {
             if kind == S_IFDIR && (options.write || options.create || options.truncate) {
                 return Err(EISDIR);
             }
-            if options.require_owner && self.inode(node)?.metadata.uid != 0 {
+            if options.require_owner && inode.metadata.uid != 0 {
                 return Err(EPERM);
             }
             let proc_write =
@@ -2078,8 +2087,12 @@ impl<'a> Vfs<'a> {
         if mask & !7 != 0 {
             return Err(EINVAL);
         }
-        if mask & 2 != 0 && self.writable_proc_file(node)?.is_none() {
-            self.writable(node)?;
+        if mask & 2 != 0 {
+            #[cfg(feature = "xavier-storage")]
+            inode.check_block_write()?;
+            if self.writable_proc_file(node)?.is_none() {
+                self.writable(node)?;
+            }
         }
         if mask & 1 != 0
             && inode.kind() != S_IFDIR
@@ -2364,6 +2377,8 @@ impl<'a> Vfs<'a> {
         self.writable(node)?;
         let index = self.inode_index(node)?;
         let inode = &self.inodes[index];
+        #[cfg(feature = "xavier-storage")]
+        inode.check_block_write()?;
         check_regular(inode)?;
         #[cfg(feature = "large-root")]
         if inode.cgroup_field.is_some() {
@@ -2428,6 +2443,8 @@ impl<'a> Vfs<'a> {
     pub fn truncate(&mut self, node: Node, len: u64) -> Result<()> {
         self.writable(node)?;
         let index = self.inode_index(node)?;
+        #[cfg(feature = "xavier-storage")]
+        self.inodes[index].check_block_write()?;
         check_regular(&self.inodes[index])?;
         if self.inodes[index]
             .memfd_seals
@@ -2735,6 +2752,10 @@ impl<'a> Vfs<'a> {
 
     pub fn seek(&self, node: Node, offset: u64, delta: i64, whence: i32) -> Result<u64> {
         let inode = self.inode(node)?;
+        #[cfg(feature = "xavier-storage")]
+        if inode.kind() == S_IFBLK {
+            return Err(ENXIO);
+        }
         if inode.kind() == S_IFCHR {
             return Err(ESPIPE);
         }
@@ -2881,6 +2902,8 @@ fn check_regular(inode: &Inode) -> Result<()> {
         S_IFREG => Ok(()),
         S_IFDIR => Err(EISDIR),
         S_IFCHR => Err(ENXIO),
+        #[cfg(feature = "xavier-storage")]
+        S_IFBLK => Err(ENXIO),
         _ => Err(EINVAL),
     }
 }

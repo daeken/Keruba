@@ -53,6 +53,8 @@ pub(super) fn kernel(arena: &mut [u8]) -> Kernel<'_> {
     let mut tables = crate::resources::Pool::new();
     tasks[0].fd_table = tables.put_files(tables.vacant().unwrap(), crate::Fds::new());
     Kernel {
+        #[cfg(feature = "xavier-storage")]
+        blocks: crate::block::Blocks::empty(),
         tables,
         spaces,
         memory,

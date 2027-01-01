@@ -50,6 +50,8 @@ pub(super) struct Mmu {
 }
 
 pub struct Boot {
+    #[cfg(feature = "xavier-storage")]
+    pub storage: Option<ports::Ports>,
     pub cmdline: keruba_linux::vfs::info::CommandLine,
     pub cpus: usize,
     pub audit: bool,
@@ -225,7 +227,13 @@ unsafe fn start_personality(
             core::slice::from_raw_parts_mut(base, blocks)
         }
     };
+    #[cfg(feature = "xavier-storage")]
+    // SAFETY: only the boot CPU comes here. Its EL1 root includes the
+    // checked storage pages only for the physical Xavier handoff.
+    let storage = (runtime::board() == Board::Xavier).then(|| unsafe { ports::Ports::claim() });
     crate::start(Boot {
+        #[cfg(feature = "xavier-storage")]
+        storage,
         cmdline,
         cpus,
         uart,

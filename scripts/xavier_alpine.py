@@ -85,7 +85,46 @@ def entries(source, program, packages, *, arch='aarch64'):
     return items
 
 
-def archive(path, headers, packages, clang, *, capacity=False, shared=False, arch='aarch64', include_dir=None):
+def storage_probe(out, headers, clang):
+    """Build the same static musl binary for the Linux control and the kit."""
+    out.mkdir(parents=True, exist_ok=True)
+    include = out / 'include'
+    BUILD['unpack_headers'](headers, include)
+    files = ('crt1.o', 'crti.o', 'libc.a', 'crtn.o')
+    pins = {name: sha for sha, name in
+            (line.split() for line in BUILD['HEADER_PINS'].read_text().splitlines() if line)}
+    def package(path, name):
+        data = BUILD['FIXTURE']['_verified_archive'](path, pins[name])
+        return tarfile.open(fileobj=io.BytesIO(data), mode='r:gz', ignore_zeros=True)
+
+    with package(headers, BUILD['HEADERS'].name) as apk:
+        for name in files:
+            item = apk.getmember('usr/lib/' + name)
+            check(item.isfile(), 'expected a regular musl object')
+            (out / name).write_bytes(apk.extractfile(item).read())
+    # Static musl's printf also needs the compiler's quad precision helpers.
+    gcc = 'gcc-14.2.0-r6.apk'
+    with package(headers.parent / gcc, gcc) as apk:
+        obj = apk.getmember('usr/lib/gcc/aarch64-alpine-linux-musl/14.2.0/libgcc.a')
+        check(obj.isfile(), 'expected a regular compiler runtime')
+        (out / 'libgcc.a').write_bytes(apk.extractfile(obj).read())
+    compiler = BUILD['SMOKE']['executable'](clang)
+    linker = BUILD['SMOKE']['linker_for'](BUILD['SMOKE']['executable']('rustc'))
+    source = ROOT / 'compat/xavier/storage-read.c'
+    subprocess.run([compiler, '--target=aarch64-linux-musl', '-std=c11', '-O2', '-Wall',
+                    '-Wextra', '-Werror', '-fno-stack-protector', '-nostdlibinc', '-isystem',
+                    include, '-c', source, '-o', out / 'storage.o'], check=True)
+    binary = out / 'storage-read'
+    subprocess.run([linker, '-flavor', 'gnu', '-static', '-s', '--build-id=none',
+                    '-o', binary, out / 'crt1.o', out / 'crti.o', out / 'storage.o',
+                    out / 'libc.a', out / 'libgcc.a', out / 'crtn.o'], check=True)
+    result = binary.read_bytes()
+    print('storage-read', sha256(result).hexdigest())
+    return result
+
+
+def archive(path, headers, packages, clang, *, capacity=False, shared=False, arch='aarch64',
+            include_dir=None, storage=False):
     digest = BUILD['ARCHIVES'][arch][1]
     loader_path = f'/lib/ld-musl-{arch}.so.1'
     if arch == 'x86_64' and include_dir is None:
@@ -96,6 +135,10 @@ def archive(path, headers, packages, clang, *, capacity=False, shared=False, arc
         probe = BUILD['compile_probe'](Path(work), arch, loader_path, loader, headers, clang,
                                        include_dir=include_dir)
         items = entries(source, probe, packages, arch=arch)
+        if storage:
+            check(arch == 'aarch64', 'physical storage requires Xavier')
+            reader = storage_probe(Path(work) / 'storage', headers, clang)
+            items.append(REF.Entry('usr/local/bin/storage-read', stat.S_IFREG | 0o755, reader))
         tools = [('ram-check', 0), ('inode-check', 1)] if capacity else []
         if shared:
             tools.append(('shared-check', 0))
@@ -475,12 +518,16 @@ def main():
     cli.add_argument('--qemu', default='qemu-system-aarch64')
     cli.add_argument('--smoke', action='store_true')
     cli.add_argument('--linux', type=Path)
+    cli.add_argument('--storage', action='store_true',
+                     help='take over Xavier eMMC and PCIe C0 for read-only block access')
     cli.add_argument('--ram-mib', type=int, help='use the dynamic RAM profile and this much memory in QEMU')
     cli.add_argument('--capacity', type=int, nargs=2, metavar=('MIB', 'FILES'),
                      help='also verify a large private mapping twice and a directory of FILES entries')
     cli.add_argument('--shared', type=int, metavar='MIB',
                      help='also check anonymous MAP_SHARED, fork and futex wake (at least 3 MiB)')
     args = cli.parse_args()
+    if args.storage and args.ram_mib is None:
+        args.ram_mib = 2048
     if args.shared is not None and not 3 <= args.shared < min(65536, args.ram_mib or 2048):
         cli.error('--shared requires at least 3 MiB and room in guest RAM')
     if args.capacity:
@@ -491,17 +538,20 @@ def main():
     if args.ram_mib is not None and not 2048 <= args.ram_mib <= 32768:
         cli.error('--ram-mib must be between 2048 and 32768')
     initrd = archive(args.archive, args.headers, packages, args.clang, capacity=bool(args.capacity),
-                     shared=args.shared is not None)
+                     shared=args.shared is not None, storage=args.storage)
     if args.shared is not None and not args.capacity:
-        folder = build_images(OUT / 'shared', 'xavier,paired,dynamic-ram', {'alpine.cpio': initrd})
+        name = 'storage-alpine' if args.storage else 'shared'
+        profile = 'xavier-storage' if args.storage else 'xavier,dynamic-ram'
+        folder = build_images(OUT / name, profile + ',paired', {'alpine.cpio': initrd})
         if args.smoke:
             smoke_shared(args.qemu, folder, None, args.shared, ram_mib=args.ram_mib)
         if args.linux:
             smoke_shared(args.qemu, folder, args.linux, args.shared, ram_mib=args.ram_mib)
         return
     profile = 'dynamic-ram' if args.ram_mib else 'large-initrd'
-    folder = build_images(OUT / ('ram' if args.ram_mib else 'alpine'), 'xavier,paired,' + profile,
-                          {'alpine.cpio': initrd})
+    name = 'storage-alpine' if args.storage else ('ram' if args.ram_mib else 'alpine')
+    features = 'xavier-storage,paired' if args.storage else 'xavier,paired,' + profile
+    folder = build_images(OUT / name, features, {'alpine.cpio': initrd})
     if args.smoke:
         smoke(args.qemu, folder, None, ram_mib=args.ram_mib, capacity=args.capacity, shared=args.shared)
     if args.linux:

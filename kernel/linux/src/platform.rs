@@ -28,6 +28,9 @@ const _: () = {
     assert!(text_leaf::START as usize == layout::TEXT.start);
     assert!(text_leaf::FRAMES * PAGE == layout::TEXT.end - layout::TEXT.start);
 };
+#[cfg(feature = "xavier-storage")]
+#[path = "xavier/ports.rs"]
+mod ports;
 #[cfg(keruba_xavier)]
 #[path = "xavier/runtime.rs"]
 mod runtime;
@@ -415,7 +418,16 @@ impl Tables {
                     self.worker_gic.set(index + 1, page);
                 }
             }
-            // No temporary alias, serial console or loader inputs on a worker.
+            #[cfg(feature = "xavier-storage")]
+            if board == Board::Xavier {
+                use keruba_linux::xavier::storage_window::{PAGES, SLOT};
+                for (slot, pa) in PAGES.into_iter().enumerate() {
+                    assert_eq!(self.scratch.get(SLOT + slot), 0);
+                    assert_eq!(self.worker_gic.get(SLOT + slot), 0);
+                    self.scratch.set(SLOT + slot, pa as u64 | DEVICE | 3);
+                }
+            }
+            // No temporary alias, serial, storage or loader inputs on a worker.
             self.worker_ram
                 .set((SCRATCH / BLOCK) % 512, self.worker_gic.descriptor());
         }

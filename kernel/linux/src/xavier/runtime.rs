@@ -97,6 +97,12 @@ pub(super) unsafe fn preflight(dtb: usize) -> Handoff {
         part(),
         counter_hz()
     ));
+    #[cfg(feature = "xavier-storage")]
+    if board == Board::Xavier && !xavier::storage_map::available(tree) {
+        uart.write_line("Keruba boot refused unexpected storage layout");
+        uart.sync();
+        reset()
+    }
     #[cfg(keruba_runtime)]
     let Some((_, boot, cpus, map)) =
         xavier::parse_memory(tree, (&raw const super::__image_end) as usize, dtb)
@@ -147,7 +153,7 @@ pub(super) fn logical_id() -> usize {
     id
 }
 
-fn board() -> Board {
+pub(super) fn board() -> Board {
     if Board::Xavier.accepts(part()) {
         Board::Xavier
     } else {

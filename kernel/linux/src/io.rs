@@ -217,6 +217,8 @@ impl Kernel<'_> {
                         }
                         size
                     }
+                    #[cfg(feature = "xavier-storage")]
+                    None if self.blocks.get(n).is_some() => self.blocks.read(n, off, out)?,
                     None => self.fs.read_with_options(n, off, out, noatime)?,
                 };
                 if pos.is_none() {
@@ -702,6 +704,23 @@ impl Kernel<'_> {
         let target = self.fd_target(fd)?;
         if self.files.getfl(self.fds(), fd)? & O_PATH != 0 {
             return Err(EBADF);
+        }
+        #[cfg(feature = "xavier-storage")]
+        if let Target::File(node) = target
+            && let Some(area) = self.blocks.get(node)
+        {
+            let bytes = area.bytes;
+            match request {
+                0x125e => self.copyout(arg, &1i32.to_le_bytes())?, // BLKROGET
+                0x1260 => self.copyout(arg, &(bytes / 512).to_le_bytes())?, // BLKGETSIZE
+                0x1268 => self.copyout(arg, &512i32.to_le_bytes())?, // BLKSSZGET
+                0x80081272 => self.copyout(arg, &bytes.to_le_bytes())?, // BLKGETSIZE64
+                0x80081270 => {
+                    self.copyout(arg, &(1u32 << bytes.trailing_zeros().min(12)).to_le_bytes())?
+                } // BLKBSZGET
+                _ => return Err(ENOTTY),
+            }
+            return Ok(0);
         }
         // PIDFD_GET_INFO has an extensible size in the ioctl command.
         if request & 0xc000_ffff == 0xc000_ff0b

@@ -5,6 +5,8 @@
 #![cfg_attr(test, allow(dead_code, unused_imports))]
 #![deny(unsafe_code)]
 
+#[cfg(feature = "xavier-storage")]
+mod block;
 mod blocking;
 #[cfg(feature = "large-root")]
 mod cgroup;
@@ -155,6 +157,8 @@ struct Kernel<'a> {
     stats: scheduler::Stats,
     audit: bool,
     net: net::Network<'a>,
+    #[cfg(feature = "xavier-storage")]
+    blocks: block::Blocks<'a>,
     #[cfg(feature = "disk")]
     disk: disk::Disk<'a>,
     uart: Uart,
@@ -357,7 +361,28 @@ fn start(boot: memory::Boot) -> ! {
         boot.uart
             .write_args(format_args!("Keruba SMP online={}\n", boot.cpus));
     }
+    #[cfg(feature = "xavier-storage")]
+    #[allow(unused_mut)]
+    let mut blocks = block::Blocks::empty();
+    #[cfg(all(feature = "xavier-storage", not(test)))]
+    let mut ports = boot.storage;
+    #[cfg(all(feature = "xavier-storage", not(test)))]
+    if let Some(media) = ports.as_mut() {
+        media.open(&boot.uart);
+        if let Err(e) = blocks.attach(media, &mut fs, |name, sectors, count| {
+            boot.uart.write_args(format_args!(
+                "Keruba {name} sectors={sectors} partitions={count} read_only=true\n"
+            ));
+        }) {
+            let _ = blocks.stop();
+            boot.uart
+                .write_args(format_args!("Keruba disk setup failed errno {e}\n"));
+            memory::poweroff();
+        }
+    }
     let mut kernel = Kernel {
+        #[cfg(feature = "xavier-storage")]
+        blocks,
         cpus: boot.cpus,
         stats: scheduler::Stats::new(memory::nanos()),
         memory: mem,

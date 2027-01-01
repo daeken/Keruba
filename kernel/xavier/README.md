@@ -218,3 +218,34 @@ The extra `--write-test` option on `nvme_qtest.py` creates a second,
 writable **temporary QEMU fixture**. It checks a flush, controller
 restart, and full byte comparison after two writes. The board test
 does not include the write commands.
+
+### Block devices in Alpine
+
+```sh
+python3 -B scripts/xavier_alpine.py --storage --smoke
+```
+
+This opt-in image uses the normal four-CPU RAM root. Build inputs
+are the [Alpine fixture](../../compat/alpine/ram/README.md) and the
+pinned musl-dev and GCC packages in the same directory. The compiler
+runtime links a static copy of [storage-read](../../compat/xavier/storage-read.c)
+that can also run under Linux. The outputs are under
+`target/xavier/storage-alpine/`. Use the Alpine CBoot arguments and
+the matching `Image` and `alpine.cpio` in a separate boot option.
+
+On the Xavier the boot CPU maps 18 privileged register pages and
+keeps five DMA pages inside the kernel image. The board personality
+recognizes the two drives before it starts init. A valid GPT adds
+one read-only block node per occupied slot. QEMU virt skips the
+Tegra hardware. On real hardware, run
+
+```sh
+storage-read /dev/mmcblk0 /dev/mmcblk0p1
+storage-read /dev/nvme0n1 /dev/nvme0n1p1
+```
+
+Each call verifies both GPT headers and arrays, compares the whole
+device and partition views of the ext4 superblock, and checks reads,
+seeks and short reads at EOF. The first number on the size line
+is the drive capacity in bytes and the second is the partition
+capacity. These nodes do not provide writes or a disk root.

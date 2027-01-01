@@ -14,6 +14,11 @@ fn main() {
         std::env::var("KERUBA_X86_TEST").as_deref() == Ok("1")
     };
     println!("cargo:rustc-check-cfg=cfg(keruba_xavier)");
+    // The standalone storage probe shares drivers with this image.
+    println!("cargo:rustc-check-cfg=cfg(disk_read)");
+    println!(
+        "cargo:rustc-check-cfg=cfg(feature, values(\"xavier-storage\", \"xavier-storage-write\"))"
+    );
     let xavier = std::env::var_os("CARGO_FEATURE_XAVIER").is_some();
     if xavier {
         assert!(
