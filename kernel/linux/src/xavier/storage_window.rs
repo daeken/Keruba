@@ -9,7 +9,14 @@ use crate::layout::PAGE;
 
 pub const SLOT: usize = 5;
 pub const BAR_BYTES: usize = 4 * PAGE;
-pub const PAGES: [usize; 18] = [
+#[cfg(feature = "xavier-ethernet")]
+use super::storage_map::ethernet::{EQOS, GPIO, PADS};
+#[cfg(feature = "xavier-ethernet")]
+const EQOS_DMA: usize = EQOS + PAGE;
+#[cfg(feature = "xavier-ethernet")]
+const EQOS_PADS: usize = EQOS + 8 * PAGE;
+
+pub const PAGES: [usize; 18 + 5 * cfg!(feature = "xavier-ethernet") as usize] = [
     0x03c0_0000,
     0x03c9_0000, // HSP dimensions and BPMP doorbell
     0x4004_e000,
@@ -28,6 +35,16 @@ pub const PAGES: [usize; 18] = [
     MEM + PAGE,
     MEM + 2 * PAGE,
     MEM + 3 * PAGE,
+    #[cfg(feature = "xavier-ethernet")]
+    GPIO,
+    #[cfg(feature = "xavier-ethernet")]
+    PADS,
+    #[cfg(feature = "xavier-ethernet")]
+    EQOS,
+    #[cfg(feature = "xavier-ethernet")]
+    EQOS_DMA,
+    #[cfg(feature = "xavier-ethernet")]
+    EQOS_PADS,
 ];
 const _: () = assert!(SLOT + PAGES.len() <= 512);
 
@@ -42,7 +59,7 @@ pub fn alias(physical: usize) -> Option<usize> {
 mod tests {
     use super::*;
     #[test]
-    fn only_the_dedicated_storage_pages_resolve() {
+    fn only_the_dedicated_peripheral_pages_resolve() {
         for (i, pa) in PAGES.into_iter().enumerate() {
             assert!(pa.is_multiple_of(PAGE));
             assert_eq!(
@@ -58,6 +75,9 @@ mod tests {
             0x1410_0000,
             0x141a_0000,
             DBI + PAGE,
+            0x0249_2000,
+            0x0221_3000,
+            0x0244_4000,
             MMC + PAGE,
             MEM + BAR_BYTES,
             layout::RAM.start,

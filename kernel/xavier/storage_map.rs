@@ -1,6 +1,10 @@
 //! Admit only the CBoot resource layout used by the AGX Xavier kit.
 //! Byte comparisons keep malformed, disabled and repeated nodes out.
 use super::board::{self, Board, Visitor};
+#[cfg(any(test, feature = "xavier-ethernet"))]
+#[path = "ethernet_map.rs"]
+pub mod ethernet;
+
 pub const MMC: usize = 0x0346_0000;
 pub const APPL: usize = 0x1418_0000;
 pub const DBI: usize = 0x3800_0000;

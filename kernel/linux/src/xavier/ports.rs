@@ -10,11 +10,11 @@ use keruba_linux::{
 };
 
 #[path = "../../../xavier/bpmp.rs"]
-mod bpmp;
+pub(super) mod bpmp;
 #[path = "../../../xavier/emmc.rs"]
 mod emmc;
 #[path = "../../../xavier/host.rs"]
-mod host;
+pub(super) mod host;
 #[path = "../../../xavier/nvme.rs"]
 mod nvme;
 #[path = "../../../xavier/pcie.rs"]

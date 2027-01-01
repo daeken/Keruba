@@ -19,6 +19,7 @@ fn main() {
     println!(
         "cargo:rustc-check-cfg=cfg(feature, values(\"xavier-storage\", \"xavier-storage-write\"))"
     );
+    println!("cargo:rustc-check-cfg=cfg(feature, values(\"xavier-ethernet\"))");
     let xavier = std::env::var_os("CARGO_FEATURE_XAVIER").is_some();
     if xavier {
         assert!(

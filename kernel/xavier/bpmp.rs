@@ -45,8 +45,20 @@ pub const C0_POWER: u16 = 21;
 
 #[derive(Clone, Copy)]
 pub enum Reset {
+    #[cfg(any(test, feature = "xavier-ethernet"))]
+    Eqos = 17,
     Core = 116,
     Apb = 121,
+}
+
+#[cfg(any(test, feature = "xavier-ethernet"))]
+#[derive(Clone, Copy)]
+#[repr(u16)]
+pub enum EthernetClock {
+    Axi = 32,
+    Ptp = 33,
+    Rx = 34,
+    Tx = 35,
 }
 
 pub struct Channel {
@@ -170,6 +182,25 @@ impl Channel {
         self.request(hw, 69, [4 << 16, 1 << 8, 0]).map(|_| ())
     }
 
+    #[cfg(any(test, feature = "xavier-ethernet"))]
+    pub fn enable_eqos(&mut self, hw: &mut impl Io, clock: EthernetClock) -> Result<(), Error> {
+        self.request(hw, 22, [(7 << 24) | clock as u32, 0, 0])
+            .map(|_| ())
+    }
+
+    #[cfg(any(test, feature = "xavier-ethernet"))]
+    pub fn eqos_rate(
+        &mut self,
+        hw: &mut impl Io,
+        clock: EthernetClock,
+        hz: u32,
+    ) -> Result<u64, Error> {
+        // SET_RATE takes a reserved word and a little-endian i64. These
+        // clock rates fit in 32 bits and request() zeroes the high word.
+        let [lo, hi] = self.request(hw, 22, [(2 << 24) | clock as u32, 0, hz])?;
+        Ok(u64::from(lo) | (u64::from(hi) << 32))
+    }
+
     pub fn c0_clock(&mut self, hw: &mut impl Io) -> Result<(), Error> {
         self.request(hw, 22, [(7 << 24) | u32::from(C0_CLOCK), 0, 0])
             .map(|_| ())
@@ -260,6 +291,24 @@ mod tests {
         hw.stalled = true;
         assert_eq!(channel.power(&mut hw, 21), Err(Error::Timeout));
         assert_eq!(channel.power(&mut hw, 21), Err(Error::Busy));
+    }
+
+    #[test]
+    fn eqos_clock_and_reset_layout() {
+        let mut hw = Firmware::default();
+        let mut channel = Channel::open(&mut hw).unwrap();
+        channel.enable_eqos(&mut hw, EthernetClock::Axi).unwrap();
+        assert_eq!(hw.read(TX + FRAME + 8), 0x07000020);
+        channel
+            .eqos_rate(&mut hw, EthernetClock::Tx, 125_000_000)
+            .unwrap();
+        assert_eq!(hw.read(TX + FRAME + 8), 0x02000023);
+        assert_eq!(hw.read(TX + FRAME + 12), 0);
+        assert_eq!(hw.read(TX + FRAME + 16), 125_000_000);
+        assert_eq!(hw.read(TX + FRAME + 20), 0);
+        channel.reset(&mut hw, Reset::Eqos, true).unwrap();
+        assert_eq!(hw.read(TX + FRAME + 8), 1);
+        assert_eq!(hw.read(TX + FRAME + 12), 17);
     }
 
     #[test]
