@@ -16,8 +16,10 @@ On that boot, [one directory held a million live files](compat/results/xavier-20
 We replaced half of them and checked all million again. Parent and
 child also shared a 2 GiB mapping in both directions.
 The board uses a [RAM root](compat/alpine/ram/README.md). Its firmware
-loads the files from eMMC. Keruba has no Xavier storage or Ethernet
-driver yet.
+loads the files from eMMC. A [separate Keruba probe](compat/results/xavier-20270101/storage/README.md)
+talked to the board firmware and read the eMMC controller registers.
+The PCIe port for the SSD had power but its clock was off. The
+Alpine kernel has no Xavier disk or Ethernet driver yet.
 
 We saved the [first serial output](compat/results/xavier-20270101/README.md),
 the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md),

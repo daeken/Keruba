@@ -8,6 +8,9 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+STORAGE_RECORDS = {
+    'storage': 'd48fec84ad64e707e89cc1d4563da784e6d5fc79d95255e24affee149b33305b',
+}
 RECORD = 'ba561f527bac144bc27e297c1d17d32f4b31d97eeed2beb5c6f88a6585d18884'
 KERNEL_RECORD = 'a6f9a281a2b6df39d285e6813c5062f53e786dbd081f4319f9107ec6c60e1c8d'
 MEMORY_RECORD = 'f3cc63c5a85624c04a54f60f699f274a6a2804c9900b3a96d858f0c250f1b5e9'
@@ -45,7 +48,7 @@ def check_repeats(folder, record, output, repeat_raw):
 
 
 def check(raw=None, image=None, *, kernel=False, smp=False, alpine=False, memory=False, initrd=None,
-          elf=None, repeat_raw=None):
+          elf=None, repeat_raw=None, storage=None):
     if alpine or memory:
         sys.path.insert(0, str(HERE))
         import alpine_check
@@ -53,6 +56,8 @@ def check(raw=None, image=None, *, kernel=False, smp=False, alpine=False, memory
         return alpine_check.check(mode, pin, checked, require, raw=raw,
                                   image=image, initrd=initrd, elf=elf)
     folder, pinned = HERE, RECORD
+    if storage:
+        folder, pinned = HERE / storage, STORAGE_RECORDS[storage]
     if kernel:
         folder, pinned = HERE / 'kernel', KERNEL_RECORD
     if smp:
@@ -79,7 +84,7 @@ def check(raw=None, image=None, *, kernel=False, smp=False, alpine=False, memory
                 hashlib.sha256(sent).hexdigest() == record['input']['sha256'], 'changed commands')
     if smp:
         check_repeats(folder, record, output, repeat_raw)
-    if kernel or smp:
+    if kernel or smp or storage:
         for key, supplied in [('initrd', initrd), ('elf', elf)]:
             if supplied:
                 checked(supplied, record[key])
@@ -109,12 +114,17 @@ if __name__ == '__main__':
     mode.add_argument('--smp', action='store_true', help='check three physical SMP boots')
     mode.add_argument('--alpine', action='store_true', help='check the first physical Alpine boot')
     mode.add_argument('--memory', action='store_true', help='check the million-file Xavier boot')
+    mode.add_argument('--storage', nargs='?', const='storage', choices=STORAGE_RECORDS,
+                      help='check the first storage handoff or a later device run')
     parser.add_argument('--repeat-raw', type=Path, help='private repeat-boots.rx for the SMP runs')
     parser.add_argument('--initrd', type=Path, help='initrd archive for the selected boot')
     parser.add_argument('--elf', type=Path, help='kernel ELF with symbols')
     args = parser.parse_args()
-    if (args.initrd or args.elf) and not (args.kernel or args.smp or args.alpine or args.memory):
-        parser.error('--initrd and --elf require --kernel, --smp, --alpine or --memory')
+    if args.storage and args.initrd:
+        parser.error('the standalone storage Image has no initrd')
+    if (args.initrd or args.elf) and not (
+            args.kernel or args.smp or args.alpine or args.memory or args.storage):
+        parser.error('--initrd and --elf require a matching boot selection')
     if args.repeat_raw and not args.smp:
         parser.error('--repeat-raw requires --smp')
     check(**vars(args))
