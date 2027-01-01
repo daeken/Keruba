@@ -63,13 +63,22 @@ next cyclic winner on the original free mask. On refusal it leaves the
 input cursor alone. It cannot advance past a different process, a pending
 retry or an incompatible CPU assignment to pick a later sibling.
 
-The two placements agree on process and VM keys and name distinct
-live slots. The linked check revalidates the first choice, including
-its assigned CPU. It combines the second thread's pending signals with
-the supplied group signals and excludes an unmasked delivery. A worker
-needs an eligible CPU 0 peer. A local first choice needs an eligible
-worker. The proof checks that both placements satisfy the initial free
-mask and their own affinity masks. The separate [reservation check](../handoff/README.md#withdrawing-two-attachments)
+Both winners must still match their saved identities, including their
+previous CPU. They must name distinct live slots with the same process
+and VM keys. The second thread's signals and the supplied group signals
+are checked together to exclude an unmasked delivery.
+
+The placement step tries the first thread on a worker and the second
+on CPU 0. If that fails it tries the same two slots with the local
+and worker roles exchanged. Each accepted assignment matches both
+affinity masks and the current free mask. For eligible siblings,
+`legal_assignment` shows that any valid split between CPU 0 and a
+worker rules out refusal at this step. The lowest eligible worker wins.
+The hosted test enumerates both affinities, free mask and saved CPU
+of the first winner. It compares all 16,384 combinations against the
+six ordered CPU assignments.
+
+The separate [reservation check](../handoff/README.md#withdrawing-two-attachments)
 requires matching root generations, distinct TIDs and principals and
 a vacant worker table.
 

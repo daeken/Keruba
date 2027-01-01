@@ -37,7 +37,7 @@ impl Kernel<'_> {
             first,
             self.process().dispositions.shared.pending(),
         );
-        let peer = peer?;
+        let (first, peer) = peer?;
         let pair = if first.owner.cpu == 0 {
             Pair {
                 local: first,
@@ -82,8 +82,8 @@ impl Kernel<'_> {
                 second.owner.task,
             ));
         }
-        self.stats
-            .enter(&mut self.tasks[second.owner.task], second.owner.cpu);
+        self.stats.enter(&mut self.tasks[l], 0);
+        self.stats.enter(&mut self.tasks[w], cpu);
         assert_eq!(self.tasks[w].choice(w), Some(pair.worker));
         assert_eq!(self.tasks[l].choice(l), Some(pair.local));
         assert_eq!(self.current, first.owner.task);
@@ -120,7 +120,7 @@ impl Kernel<'_> {
         self.memory.activate(self.spaces[mm].space());
         self.account_slice(l, local);
         self.account_slice(w, worker);
-        let (a, b) = if first == pair.local {
+        let (a, b) = if first.owner.task == l {
             ((pair.local, local), (pair.worker, worker))
         } else {
             ((pair.worker, worker), (pair.local, local))

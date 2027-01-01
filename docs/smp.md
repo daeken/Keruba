@@ -223,10 +223,17 @@ and address space. One must be eligible on CPU 0 and the other on a
 free worker. All other workers must be idle. The second thread must
 have no pending syscall or deliverable signal. The first turn already
 checked the process alarm. A retry, conflicting affinity, repeat
-winner or unrelated next choice keeps the normal single-turn path. Two successful choices advance the cursor twice. The [selection
-proof](../verification/selection/README.md#choosing-a-sibling) checks
-the second selection and its CPU constraints, including a signal
-that must be delivered first.
+winner or unrelated next choice keeps the normal single-turn path.
+Two successful choices advance the cursor twice.
+
+Suppose thread A can run on CPUs 0 and 1 and the next thread B can
+run only on CPU 1. A third thread can use CPU 0. The single-thread
+placement would send A to CPU 1, leaving no place for B. The paired
+scheduler first tries the worker for A and CPU 0 for B. If that fails,
+it tries CPU 0 for A and a worker for B. The [selection proof](../verification/selection/README.md#choosing-a-sibling)
+shows that either permitted arrangement is sufficient for these same
+two winners at this step. The memory service must still admit the pair.
+Only the final assignments update migration counts and last CPU.
 
 If every live task has nice zero, the scheduler takes turns in table
 order. Otherwise it uses [smooth weighted round robin](../verification/priority/README.md).

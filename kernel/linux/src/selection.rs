@@ -167,23 +167,46 @@ macro_rules! placement_source {
     };
 }
 
-// The first turn completed service and placement. Try only the next
-// ordinary winner. Return the original cursor on every refusal, even if
-// some later thread would fit. The process supplies the shared signal
-// bits once, only after checking that the group is still alive.
+// Both choices refer to their saved identities. The preferred order
+// gives CPU 0 to the second thread and a worker to the first. When the
+// second thread needs the worker, try the same two winners in reverse
+// CPU positions. Never skip a scheduling choice to fill a CPU.
 #[allow(unused_macros)]
 macro_rules! peer_source {
     ($step:ident, $proof:ident) => {
         $step! {
-            fn place_peer(
-                tasks: &[Task; TASKS], lead: Choice, winner: Choice, free: usize, shared: u64,
-            ) -> (out: Option<Choice>)
+            fn split_cpus(
+                tasks: &[Task; TASKS], lead: Choice, winner: Choice, free: usize, local_first: bool,
+            ) -> (out: Option<(Choice, Choice)>)
             [
                 ensures
                     match out {
-                        None => !partners(tasks, lead, winner, free, shared)
-                            || placement(tasks, winner.owner.task, complement(lead, free), None),
-                        Some(peer) => admitted_peer(tasks, lead, winner, free, shared, peer),
+                        None => !fits(tasks, lead, winner, free, local_first),
+                        Some((a, b)) => assigned(tasks, lead, winner, free, local_first, a, b),
+                    },
+            ]
+            {
+                let local = free & 1usize;
+                let workers = free & !1usize;
+                let first = place(tasks, lead, if local_first { local } else { workers })?;
+                let second = place(tasks, winner, if local_first { workers } else { local })?;
+                $proof! {
+                    partition(tasks@[lead.owner.task as int].affinity, free, local_first, first.owner.cpu);
+                    partition(tasks@[winner.owner.task as int].affinity, free, !local_first, second.owner.cpu);
+                }
+                Some((first, second))
+            }
+        }
+
+        $step! {
+            fn place_peer(
+                tasks: &[Task; TASKS], lead: Choice, winner: Choice, free: usize, shared: u64,
+            ) -> (out: Option<(Choice, Choice)>)
+            [
+                ensures
+                    match out {
+                        None => !can_team(tasks, lead, winner, free, shared),
+                        Some(pair) => admitted_peer(tasks, lead, winner, free, shared, pair),
                     },
             ]
             {
@@ -192,25 +215,17 @@ macro_rules! peer_source {
                 if a.task >= TASKS || b.task >= TASKS || a.task == b.task
                     || a.leader != b.leader || a.pid != b.pid
                     || a.vm != b.vm || a.generation != b.generation
-                    || a.cpu >= MAX_CPUS || tasks[a.task].pending.is_some()
-                    || lead.admit(tasks[a.task].choice(a.task), a.cpu).is_none()
                 {
-                    return None;
-                }
-                let bit = 1usize << a.cpu;
-                if tasks[a.task].affinity & bit == 0 || free & bit == 0 {
                     return None;
                 }
                 let signals = &tasks[b.task].signals;
                 if (signals.pending() | shared) & !signals.mask() != 0 {
                     return None;
                 }
-                let remaining = if a.cpu == 0 { free & !1usize } else { free & 1usize };
-                let peer = place(tasks, winner, remaining)?;
-                $proof! {
-                    split_placement(tasks@[b.task as int].affinity, free, lead, peer.owner.cpu);
+                if let Some(pair) = split_cpus(tasks, lead, winner, free, false) {
+                    return Some(pair);
                 }
-                Some(peer)
+                split_cpus(tasks, lead, winner, free, true)
             }
         }
 
@@ -218,7 +233,7 @@ macro_rules! peer_source {
             pub(super) fn pick_peer(
                 tasks: &[Task; TASKS], blocked: &[bool; TASKS], start: usize,
                 free: usize, lead: Choice, shared: u64,
-            ) -> (out: (usize, Option<Choice>))
+            ) -> (out: (usize, Option<(Choice, Choice)>))
             [
                 requires start < TASKS,
                 ensures
@@ -231,8 +246,8 @@ macro_rules! peer_source {
                                     refused_peer(tasks, blocked, start, free, lead, shared, n, w)
                         },
                         Some(peer) => {
-                            &&& first(tasks, blocked, free, start, out.0, Some(peer.owner.task))
-                            &&& advances(tasks, blocked, free, start, out.0, Some(peer.owner.task))
+                            &&& first(tasks, blocked, free, start, out.0, Some(peer.1.owner.task))
+                            &&& advances(tasks, blocked, free, start, out.0, Some(peer.1.owner.task))
                             &&& exists |winner: Choice| #[trigger]
                                 admitted_peer(tasks, lead, winner, free, shared, peer)
                         }

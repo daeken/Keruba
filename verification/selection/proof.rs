@@ -267,51 +267,107 @@ spec fn placement(tasks: &[Task; TASKS], selected: usize, free: usize, cpu: Opti
     }
 }
 
-spec fn complement(lead: Choice, free: usize) -> usize {
-    if lead.owner.cpu == 0 { free & !1usize } else { free & 1usize }
+spec fn side(free: usize, local: bool) -> usize {
+    if local { free & 1usize } else { free & !1usize }
 }
 
-spec fn partners(tasks: &[Task; TASKS], lead: Choice, winner: Choice, free: usize, shared: u64) -> bool {
+spec fn fits(tasks: &[Task; TASKS], lead: Choice, winner: Choice, free: usize, local: bool) -> bool {
+    &&& ready(tasks, lead) && ready(tasks, winner)
+    &&& !placement(tasks, lead.owner.task, side(free, local), None)
+    &&& !placement(tasks, winner.owner.task, side(free, !local), None)
+}
+
+spec fn placed_on(tasks: &[Task; TASKS], old: Choice, actual: Choice,
+                  free: usize, local: bool) -> bool {
+    let n = actual.owner.cpu;
+    &&& actual == Choice { owner: Recipient { cpu: n, ..old.owner }, ..old }
+    &&& placement(tasks, old.owner.task, side(free, local), Some(n))
+    &&& allowed(tasks@[old.owner.task as int].affinity, free, n as int)
+    &&& (n == 0) == local
+}
+
+spec fn assigned(tasks: &[Task; TASKS], lead: Choice, winner: Choice, free: usize, local: bool,
+                 a: Choice, b: Choice) -> bool {
+    &&& fits(tasks, lead, winner, free, local)
+    &&& placed_on(tasks, lead, a, free, local)
+    &&& placed_on(tasks, winner, b, free, !local)
+    &&& a.owner.cpu != b.owner.cpu
+}
+
+spec fn partners(tasks: &[Task; TASKS], lead: Choice, winner: Choice, shared: u64) -> bool {
     let a = lead.owner;
     let b = winner.owner;
     let signals = tasks@[b.task as int].signals;
     &&& ready(tasks, lead) && ready(tasks, winner) && a.task != b.task
     &&& a.leader == b.leader && a.pid == b.pid
     &&& a.vm == b.vm && a.generation == b.generation
-    &&& a.cpu < MAX_CPUS && allowed(tasks@[a.task as int].affinity, free, a.cpu as int)
     &&& (signals.pending | shared) & !signals.mask == 0
 }
 
+spec fn can_team(tasks: &[Task; TASKS], lead: Choice, winner: Choice, free: usize, shared: u64) -> bool {
+    &&& partners(tasks, lead, winner, shared)
+    &&& fits(tasks, lead, winner, free, false) || fits(tasks, lead, winner, free, true)
+}
+
 spec fn admitted_peer(tasks: &[Task; TASKS], lead: Choice, winner: Choice, free: usize,
-                      shared: u64, peer: Choice) -> bool {
-    let n = peer.owner.cpu;
-    &&& partners(tasks, lead, winner, free, shared)
-    &&& peer == Choice { owner: Recipient { cpu: n, ..winner.owner }, ..winner }
-    &&& placement(tasks, winner.owner.task, complement(lead, free), Some(n))
-    &&& allowed(tasks@[winner.owner.task as int].affinity, free, n as int)
-    &&& (lead.owner.cpu == 0) != (n == 0)
-    &&& n != lead.owner.cpu
+                      shared: u64, pair: (Choice, Choice)) -> bool {
+    &&& can_team(tasks, lead, winner, free, shared)
+    &&& assigned(tasks, lead, winner, free,
+        !fits(tasks, lead, winner, free, false), pair.0, pair.1)
 }
 
 spec fn refused_peer(tasks: &[Task; TASKS], blocked: &[bool; TASKS], start: usize,
                      free: usize, lead: Choice, shared: u64, next: usize, winner: Choice) -> bool {
     &&& first(tasks, blocked, free, start, next, Some(winner.owner.task))
     &&& present(tasks, winner)
-    &&& !partners(tasks, lead, winner, free, shared)
-        || placement(tasks, winner.owner.task, complement(lead, free), None)
+    &&& !can_team(tasks, lead, winner, free, shared)
 }
 
-proof fn split_placement(mask: usize, free: usize, lead: Choice, n: usize)
-    requires n < MAX_CPUS, allowed(mask, complement(lead, free), n as int),
-    ensures allowed(mask, free, n as int), (lead.owner.cpu == 0) != (n == 0),
+proof fn partition(mask: usize, free: usize, local: bool, n: usize)
+    requires n < MAX_CPUS, allowed(mask, side(free, local), n as int),
+    ensures allowed(mask, free, n as int), (n == 0) == local,
 {
-    if lead.owner.cpu == 0 {
-        assert(n != 0 && free & (1usize << n) != 0) by (bit_vector)
-            requires n < 4usize, (free & !1usize) & (1usize << n) != 0;
-    } else {
+    if local {
         assert(n == 0 && free & (1usize << n) != 0) by (bit_vector)
             requires n < 4usize, (free & 1usize) & (1usize << n) != 0;
+    } else {
+        assert(n != 0 && free & (1usize << n) != 0) by (bit_vector)
+            requires n < 4usize, (free & !1usize) & (1usize << n) != 0;
     }
+}
+
+// Any legal local/worker assignment for these exact two choices rules
+// out the refusal condition, even if one choice normally takes the CPU
+// needed by the other.
+proof fn on_side(tasks: &[Task; TASKS], i: usize, free: usize, n: usize)
+    requires i < TASKS, n < MAX_CPUS, allowed(tasks@[i as int].affinity, free, n as int),
+    ensures !placement(tasks, i, side(free, n == 0), None),
+{
+    let mask = tasks@[i as int].affinity;
+    if n == 0 {
+        assert((free & 1usize) & 1usize != 0usize && (1usize << 0usize) == 1usize) by (bit_vector)
+            requires free & (1usize << 0usize) != 0;
+        assert(allowed(mask, side(free, true), 0));
+    } else {
+        assert((free & !1usize) & (1usize << n) != 0) by (bit_vector)
+            requires 1usize <= n < 4usize, free & (1usize << n) != 0;
+        assert(allowed(mask, side(free, false), n as int));
+        assert(has_worker(mask, side(free, false), MAX_CPUS as int));
+    }
+}
+
+proof fn legal_assignment(tasks: &[Task; TASKS], lead: Choice, winner: Choice,
+                          free: usize, shared: u64, a: usize, b: usize)
+    requires
+        partners(tasks, lead, winner, shared),
+        a < MAX_CPUS, b < MAX_CPUS, (a == 0) != (b == 0),
+        allowed(tasks@[lead.owner.task as int].affinity, free, a as int),
+        allowed(tasks@[winner.owner.task as int].affinity, free, b as int),
+    ensures can_team(tasks, lead, winner, free, shared),
+{
+    on_side(tasks, lead.owner.task, free, a);
+    on_side(tasks, winner.owner.task, free, b);
+    assert(fits(tasks, lead, winner, free, a == 0));
 }
 
 proof fn only_local(mask: usize, free: usize)
