@@ -35,6 +35,44 @@ sender PID. The [offline test](../../diagnostics/test_mount_repeat.py)
 checks that these messages still disqualify an otherwise successful
 QEMU exit.
 
+### What survived on the external drive
+
+We read a retained 2 GiB Ubuntu Server image and all three interrupted
+disks from the laptop's external volume. The base image matched the
+[fixture hash](../../ubuntu/cloud.py) and the starting hash in all
+three launch files. It passed all five read-only filesystem checks.
+
+The [disk observations](interrupted-disks.json) include two reads of
+each original, the ext4 feature flags, the checker output and the hashes
+of the private copies. The three interrupted images needed journal
+recovery. We ran `e2fsck -p -E journal_only` **only on copies**. We then
+ran `e2fsck -fn` on each recovered copy.
+
+| Interrupted guest | After journal recovery |
+| --- | --- |
+| Keruba `g8b-a` | All five passes completed without a warning. |
+| Keruba `g9-a` | All five passes completed without a warning. |
+| Linux `g11-a` | Free-block and free-inode counts still disagreed with the checker's counts. |
+
+For Linux, the first check after journal recovery reported 210,638 free
+blocks against 208,583 counted, and 10,907 free inodes against 10,889
+counted. **The command still exited zero.** The Ubuntu disk checker
+[rejects that exact output](../../ubuntu/test_cloud.py), even when
+the recovery flag is clear.
+
+A second Linux copy reproduced both discrepancies. We ran `e2fsck -fp`
+on that copy only. It returned 1 and the next read-only check returned
+zero with all five passes and no warning. The final free counts were
+208,531 blocks and 10,889 inodes. The copies were temporary. We never
+mounted the originals or wrote recovery changes back to them. Every
+original matched its hash after inspection.
+
+These tests check ext4 structure. They cannot say which application
+writes reached the disk, whether another copy elsewhere is intact or
+what interrupted the connection. All three runs remain excluded.
+Recheck the records with
+`python3 -B -m unittest compat.diagnostics.test_interrupted_disks`.
+
 ### Mount timeouts on the server
 
 The [host activity samples](host-samples.json) cover the same four

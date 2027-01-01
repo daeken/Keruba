@@ -24,6 +24,14 @@ passed a read-only ext4 check. All four original disks still matched
 their post-failure hashes. We cannot attribute the timeout to a single
 cause from the host counters.
 
+We also [checked copies of the interrupted disks](../compat/results/thread-mount-rejected-20270101/README.md#what-survived-on-the-external-drive).
+The retained base matched the published hash. Journal recovery was
+sufficient for both Keruba copies. The Linux copy still had incorrect
+free-block and free-inode counts. The read-only checker printed both
+discrepancies and exited zero. A [regression test](../compat/ubuntu/test_cloud.py)
+feeds that actual output through both host modes of the Ubuntu checker.
+Both reject it. A separate repaired copy passed a fresh read-only check.
+
 ## Rerunning the review checks
 
 At `e740d5b` the combined Arm network and SMP run passed 43

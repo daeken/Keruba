@@ -117,8 +117,13 @@ Four [Ubuntu Server boots](compat/results/thread-mount-rejected-20270101/README.
 timed out while mounting ext4. All four used the test host's local RAID
 volume. [All four workloads passed](compat/results/thread-mount-rejected-20270101/README.md#four-repeats-on-the-same-array)
 when we ran them one at a time from fresh copies on that array.
-The cause of the timeouts remains open. We excluded three separate
-Arm runs that reported I/O errors on an external drive.
+The cause of the timeouts remains open.
+
+Three different Arm guests saw I/O errors on an external drive.
+[The Ubuntu base image was intact](compat/results/thread-mount-rejected-20270101/README.md#what-survived-on-the-external-drive).
+Both Keruba disks passed a filesystem check after journal recovery
+on private copies. The Linux disk needed further repair on a copy.
+All three interrupted runs remain excluded.
 
 [![Four-CPU Alpine boot showing Linux 6.12.121-keruba in OpenRC and uname](docs/images/alpine-aarch64.png)](docs/images/alpine-aarch64.png)
 
