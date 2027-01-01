@@ -119,6 +119,30 @@ impl AsRef<[u8]> for SnapshotPage {
     }
 }
 
+#[cfg(keruba_dynamic_ram)]
+fn map_file_snapshot(
+    memory: &mut crate::memory::Memory,
+    space: &mut crate::memory::Space,
+    file: keruba_linux::vfs::FileView<'_>,
+    range: core::ops::Range<usize>,
+    offset: usize,
+    perm: Perm,
+    replace: bool,
+) -> Result<()> {
+    let backed = file.len().saturating_sub(offset).min(range.len());
+    memory.map_private(space, range, perm, backed, replace, |off| {
+        let mut page = SnapshotPage {
+            bytes: [0; PAGE],
+            len: PAGE.min(backed - off),
+        };
+        assert_eq!(
+            file.read(offset + off, &mut page.bytes[..page.len]),
+            page.len
+        );
+        page
+    })
+}
+
 impl Kernel<'_> {
     fn brk(&mut self, want: usize) -> usize {
         let t = &mut self.spaces[self.tasks[self.current].mm];
@@ -279,19 +303,15 @@ impl Kernel<'_> {
             #[cfg(keruba_dynamic_ram)]
             {
                 let file = self.fs.file_view(node)?;
-                let backed = file.len().saturating_sub(offset).min(bytes);
-                self.memory
-                    .map_private(s, start..start + bytes, perm, backed, replace, |off| {
-                        let mut page = SnapshotPage {
-                            bytes: [0; PAGE],
-                            len: PAGE.min(backed - off),
-                        };
-                        assert_eq!(
-                            file.read(offset + off, &mut page.bytes[..page.len]),
-                            page.len
-                        );
-                        page
-                    })?;
+                map_file_snapshot(
+                    &mut self.memory,
+                    s,
+                    file,
+                    start..start + bytes,
+                    offset,
+                    perm,
+                    replace,
+                )?;
             }
             #[cfg(not(keruba_dynamic_ram))]
             {
@@ -467,4 +487,42 @@ impl Kernel<'_> {
             _ => Err(38),
         }
     }
+}
+
+#[cfg(all(test, keruba_dynamic_disk))]
+#[test]
+fn sparse_memfd_private_snapshot_copies_holes_and_resident_bytes() {
+    use keruba_linux::vfs::Vfs;
+
+    let mut fs = Vfs::new_disk_heap(|| (32 << 20, 32 << 20));
+    let file = fs.memfd(b"sparse", 0).unwrap().node();
+    let far = (8usize << 30) + PAGE;
+    assert_eq!(
+        fs.write(file, far as u64, b"tail", false),
+        Ok((4, (far + 4) as u64))
+    );
+
+    let mut memory = crate::memory::test_bank();
+    let mut space = memory.space().unwrap();
+    memory.activate(&space);
+    map_file_snapshot(
+        &mut memory,
+        &mut space,
+        fs.file_view(file).unwrap(),
+        START..START + 2 * PAGE,
+        far - PAGE,
+        Perm::Read,
+        false,
+    )
+    .unwrap();
+    let mut sample = [0xff; 8];
+    memory.read(&space, START + PAGE - 2, &mut sample).unwrap();
+    assert_eq!(&sample, b"\0\0tail\0\0");
+
+    fs.truncate(file, 0).unwrap();
+    assert_eq!(fs.blocks(file), Ok(0));
+    memory.read(&space, START + PAGE - 2, &mut sample).unwrap();
+    assert_eq!(&sample, b"\0\0tail\0\0");
+    memory.destroy(space);
+    memory.assert_drained();
 }

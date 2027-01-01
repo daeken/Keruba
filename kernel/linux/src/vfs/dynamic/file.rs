@@ -6,6 +6,7 @@ use crate::layout::PAGE;
 pub(in crate::vfs) struct Page {
     index: usize,
     bytes: Vec<u8>,
+    initialized: bool,
 }
 
 const INLINE_BYTES: usize = 16;
@@ -17,14 +18,9 @@ pub(in crate::vfs) enum HeapFile {
 }
 
 impl HeapFile {
-    // The disk cache borrows a contiguous extent even for empty files.
-    pub(in crate::vfs) const EMPTY: Self = if cfg!(keruba_dynamic_disk) {
-        Self::Dense(Vec::new())
-    } else {
-        Self::Inline {
-            bytes: [0; INLINE_BYTES],
-            len: 0,
-        }
+    pub(in crate::vfs) const EMPTY: Self = Self::Inline {
+        bytes: [0; INLINE_BYTES],
+        len: 0,
     };
 
     pub(in crate::vfs) fn new(data: &[u8]) -> Result<Self> {
@@ -44,22 +40,40 @@ impl HeapFile {
 
     #[cfg(keruba_dynamic_disk)]
     pub(in crate::vfs) fn dense(&self) -> &[u8] {
-        let Self::Dense(bytes) = self else {
-            unreachable!("disk extent is contiguous")
-        };
-        bytes
+        match self {
+            Self::Inline { bytes, len } => &bytes[..usize::from(*len)],
+            Self::Dense(bytes) => bytes,
+            Self::Sparse { .. } => unreachable!("disk extent is contiguous"),
+        }
     }
 
     #[cfg(keruba_dynamic_disk)]
     pub(in crate::vfs) fn dense_mut(&mut self) -> &mut [u8] {
-        let Self::Dense(bytes) = self else {
-            unreachable!("disk extent is contiguous")
-        };
-        bytes
+        match self {
+            Self::Inline { bytes, len } => &mut bytes[..usize::from(*len)],
+            Self::Dense(bytes) => bytes,
+            Self::Sparse { .. } => unreachable!("disk extent is contiguous"),
+        }
     }
 
     #[cfg(keruba_dynamic_disk)]
     pub(in crate::vfs) fn grow_dense(&mut self, requested: usize, minimum: usize) -> Result<usize> {
+        if let Self::Inline { bytes, len } = self {
+            let mut spill = Vec::new();
+            if requested > INLINE_BYTES && reserve(&mut spill, requested).is_ok() {
+                spill.extend_from_slice(&bytes[..usize::from(*len)]);
+                *self = Self::Dense(spill);
+            } else {
+                let available = requested.min(INLINE_BYTES);
+                if available < minimum {
+                    return Err(ENOSPC);
+                }
+                let end = available.max(usize::from(*len));
+                bytes[usize::from(*len)..end].fill(0);
+                *len = end as u8;
+                return Ok(available);
+            }
+        }
         let Self::Dense(bytes) = self else {
             unreachable!("disk extent is contiguous")
         };
@@ -115,7 +129,92 @@ impl HeapFile {
         }
     }
 
-    pub(in crate::vfs) fn write(&mut self, offset: usize, input: &[u8]) -> Result<usize> {
+    fn missing_pages(&self, start: usize, end: usize) -> impl Iterator<Item = usize> + '_ {
+        let (prefix, pages) = self.parts();
+        let first = (start / PAGE).max(prefix.len().div_ceil(PAGE));
+        let mut next = pages.partition_point(|page| page.index < first);
+        (first..end.div_ceil(PAGE)).filter(move |&index| {
+            if pages.get(next).is_some_and(|page| page.index == index) {
+                next += 1;
+                false
+            } else {
+                true
+            }
+        })
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(in crate::vfs) fn reserve_range(
+        &mut self,
+        start: usize,
+        end: usize,
+        page_limit: usize,
+    ) -> Result<()> {
+        let remaining = page_limit.saturating_sub(self.resident_pages());
+        let count = self
+            .missing_pages(start, end)
+            .take(remaining.saturating_add(1))
+            .count();
+        if count > remaining {
+            return Err(ENOSPC);
+        }
+        if count == 0 {
+            return Ok(());
+        }
+
+        // Stage every new page before changing the file. A failed
+        // allocation must leave existing reservations and EOF untouched.
+        let mut prepared = Vec::new();
+        reserve(&mut prepared, count)?;
+        for index in self.missing_pages(start, end) {
+            prepared.push(Page {
+                index,
+                bytes: super::zeroed(PAGE)?,
+                initialized: false,
+            });
+        }
+        match self {
+            Self::Inline { bytes, len } => {
+                let mut prefix = Vec::new();
+                reserve(&mut prefix, usize::from(*len))?;
+                prefix.extend_from_slice(&bytes[..usize::from(*len)]);
+                *self = Self::Sparse {
+                    prefix,
+                    pages: prepared,
+                };
+            }
+            Self::Dense(bytes) => {
+                *self = Self::Sparse {
+                    prefix: core::mem::take(bytes),
+                    pages: prepared,
+                };
+            }
+            Self::Sparse { pages, .. } => {
+                reserve(pages, count)?;
+                pages.append(&mut prepared);
+                pages.sort_unstable_by_key(|page| page.index);
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::vfs) fn write(
+        &mut self,
+        offset: usize,
+        mut input: &[u8],
+        page_limit: usize,
+    ) -> Result<usize> {
+        let end = offset + input.len();
+        let remaining = page_limit.saturating_sub(self.resident_pages());
+        if remaining < end.div_ceil(PAGE) - offset / PAGE
+            && let Some(page) = self.missing_pages(offset, end).nth(remaining)
+        {
+            let writable = (page * PAGE).saturating_sub(offset);
+            if writable == 0 {
+                return Err(ENOSPC);
+            }
+            input = &input[..writable];
+        }
         if let Self::Inline { bytes, len } = self {
             let current = usize::from(*len);
             let requested = offset + input.len();
@@ -190,7 +289,8 @@ impl HeapFile {
                 Err(error) if written == 0 => return Err(error),
                 Err(_) => break,
             };
-            page[in_page..in_page + len].copy_from_slice(&input[written..written + len]);
+            page.bytes[in_page..in_page + len].copy_from_slice(&input[written..written + len]);
+            page.initialized = true;
             written += len;
         }
         Ok(written)
@@ -221,9 +321,18 @@ impl HeapFile {
         }
     }
 
-    pub(in crate::vfs) fn blocks(&self) -> u64 {
+    fn resident_pages(&self) -> usize {
         let (prefix, pages) = self.parts();
-        (prefix.len().div_ceil(PAGE) + pages.len()) as u64 * (PAGE / 512) as u64
+        prefix.len().div_ceil(PAGE) + pages.len()
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(in crate::vfs) fn resident_bytes(&self) -> usize {
+        self.resident_pages() * PAGE
+    }
+
+    pub(in crate::vfs) fn blocks(&self) -> u64 {
+        self.resident_pages() as u64 * (PAGE / 512) as u64
     }
 
     pub(in crate::vfs) fn seek(&self, at: usize, len: usize, want_data: bool) -> Result<u64> {
@@ -238,12 +347,14 @@ impl HeapFile {
         }
         let next = pages.partition_point(|extent| extent.index < page);
         if want_data {
-            return pages
-                .get(next)
-                .map_or(Err(ENXIO), |extent| Ok(at.max(extent.index * PAGE) as u64));
+            let extent = pages[next..]
+                .iter()
+                .find(|extent| extent.initialized)
+                .ok_or(ENXIO)?;
+            return Ok(at.max(extent.index * PAGE) as u64);
         }
         for extent in &pages[next..] {
-            if extent.index != page {
+            if extent.index != page || !extent.initialized {
                 break;
             }
             page += 1;
@@ -252,7 +363,7 @@ impl HeapFile {
     }
 }
 
-fn writable_page(pages: &mut Vec<Page>, index: usize) -> Result<&mut [u8]> {
+fn writable_page(pages: &mut Vec<Page>, index: usize) -> Result<&mut Page> {
     let position = match pages.binary_search_by_key(&index, |page| page.index) {
         Ok(position) => position,
         Err(position) => {
@@ -260,11 +371,18 @@ fn writable_page(pages: &mut Vec<Page>, index: usize) -> Result<&mut [u8]> {
             let mut bytes = Vec::new();
             reserve(&mut bytes, PAGE)?;
             bytes.resize(PAGE, 0);
-            pages.insert(position, Page { index, bytes });
+            pages.insert(
+                position,
+                Page {
+                    index,
+                    bytes,
+                    initialized: false,
+                },
+            );
             position
         }
     };
-    Ok(&mut pages[position].bytes)
+    Ok(&mut pages[position])
 }
 
 // A truncate always succeeds once its metadata is valid. Release a major

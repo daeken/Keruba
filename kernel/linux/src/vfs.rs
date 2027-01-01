@@ -1017,11 +1017,7 @@ impl<'a> Vfs<'a> {
             return Ok(u64::from(self.data_blocks(i)) * (crate::ext4::BLOCK_SIZE as u64 / 512));
         }
         #[cfg(keruba_dynamic_ram)]
-        if !cfg!(keruba_dynamic_disk)
-            && self.heap_memory.is_some()
-            && !node.special()
-            && self.inodes[i].kind() == S_IFREG
-        {
+        if !node.special() && self.inodes[i].kind() == S_IFREG && self.sparse_heap(i) {
             return Ok(self.inodes.contents(i).blocks());
         }
         Ok(match self.inodes[i].kind() {
@@ -1369,15 +1365,19 @@ impl<'a> Vfs<'a> {
         let (start, capacity, contents) = if self.heap_memory.is_some() {
             #[cfg(keruba_dynamic_disk)]
             {
-                if self.on_ext4(parent)
-                    && self.inodes.disk_bytes_held() + data.len() > self.ext4_cache_capacity()
-                {
-                    return Err(ENOSPC);
-                }
-                if metadata.mode & S_IFMT == S_IFREG {
-                    self.pages.prepare(index, data.len())?;
-                }
-                (0, data.len(), HeapFile::new(data)?)
+                let contents = HeapFile::new(data)?;
+                let capacity = if self.on_ext4(parent) {
+                    if self.inodes.disk_bytes_held() + data.len() > self.ext4_cache_capacity() {
+                        return Err(ENOSPC);
+                    }
+                    if metadata.mode & S_IFMT == S_IFREG {
+                        self.pages.prepare(index, data.len())?;
+                    }
+                    data.len()
+                } else {
+                    contents.resident_bytes()
+                };
+                (0, capacity, contents)
             }
             #[cfg(not(keruba_dynamic_disk))]
             {
@@ -1413,7 +1413,11 @@ impl<'a> Vfs<'a> {
         }
         metadata.nlink = if dir { 2 } else { u32::from(entry.is_some()) };
         metadata.size = data.len() as u64;
-        if metadata.mode & S_IFMT == S_IFREG && capacity != 0 {
+        #[cfg(feature = "disk")]
+        let track_pages = caller_arena || disk_ino.is_some();
+        #[cfg(not(feature = "disk"))]
+        let track_pages = caller_arena;
+        if metadata.mode & S_IFMT == S_IFREG && capacity != 0 && track_pages {
             self.pages.resize(index, data.len());
             self.pages.write(index, 0, data.len());
         }
@@ -2085,18 +2089,36 @@ impl<'a> Vfs<'a> {
         &mut self.ram[extent.start..extent.start + extent.capacity]
     }
 
-    fn file_data(&self, _node: Node, inode: &Inode) -> Result<&[u8]> {
+    #[cfg(keruba_dynamic_ram)]
+    fn sparse_heap(&self, _index: usize) -> bool {
         #[cfg(keruba_dynamic_disk)]
-        if self.heap_memory.is_some() && !_node.special() {
-            return Ok(self.extent_bytes(_node.index));
+        if self.inodes[_index].backing.is_some() {
+            return false;
         }
+        self.heap_memory.is_some()
+    }
+
+    #[cfg(keruba_dynamic_ram)]
+    fn sparse_page_limit(&self, _index: usize) -> usize {
+        #[cfg(keruba_dynamic_disk)]
+        if let Some(slot) = self.inodes[_index].tmpfs {
+            return self.tmpfs_data_limit(slot, _index) / crate::layout::PAGE;
+        }
+        usize::MAX
+    }
+
+    fn file_data(&self, _node: Node, inode: &Inode) -> Result<&[u8]> {
         #[cfg(keruba_dynamic_ram)]
-        if !cfg!(keruba_dynamic_disk) && self.heap_memory.is_some() && !_node.special() {
+        if !_node.special() && self.sparse_heap(_node.index) {
             return self
                 .inodes
                 .contents(_node.index)
                 .contiguous(inode.data.len)
                 .ok_or(ENOSPC);
+        }
+        #[cfg(keruba_dynamic_disk)]
+        if self.heap_memory.is_some() && !_node.special() {
+            return Ok(self.extent_bytes(_node.index));
         }
         Ok(self.data(inode))
     }
@@ -2150,7 +2172,7 @@ impl<'a> Vfs<'a> {
         if inode.unloaded() {
             return Err(ENOSPC);
         }
-        let storage = if !cfg!(keruba_dynamic_disk) && self.heap_memory.is_some() {
+        let storage = if self.sparse_heap(usize::from(node.index)) {
             FileStorage::Heap(self.inodes.contents(node.index))
         } else {
             FileStorage::Borrowed(self.file_data(node, inode)?)
@@ -2291,7 +2313,7 @@ impl<'a> Vfs<'a> {
         self.check_memfd_write(index, offset, buf.len())?;
         let offset = usize::try_from(offset).map_err(|_| ENOSPC)?;
         #[cfg(keruba_dynamic_ram)]
-        if !cfg!(keruba_dynamic_disk) && self.heap_memory.is_some() {
+        if self.sparse_heap(index) {
             let end = offset
                 .checked_add(buf.len())
                 .ok_or(ENOSPC)?
@@ -2299,12 +2321,15 @@ impl<'a> Vfs<'a> {
             if end <= offset {
                 return Err(ENOSPC);
             }
-            let count = self
-                .inodes
-                .contents_mut(index)
-                .write(offset, &buf[..end - offset])?;
+            let page_limit = self.sparse_page_limit(index);
+            let count =
+                self.inodes
+                    .contents_mut(index)
+                    .write(offset, &buf[..end - offset], page_limit)?;
             let next = offset + count;
             self.set_len(index, self.inodes[index].data.len.max(next));
+            #[cfg(feature = "disk")]
+            self.notify_file(node, inotify::MODIFY, None);
             return Ok((count, next as u64));
         }
         let limit = self.data_length_limit(index);
@@ -2350,14 +2375,16 @@ impl<'a> Vfs<'a> {
         let len = usize::try_from(len).map_err(|_| ENOSPC)?;
         let old_len = self.inodes[index].data.len;
         #[cfg(keruba_dynamic_ram)]
-        if !cfg!(keruba_dynamic_disk) && self.heap_memory.is_some() {
+        if self.sparse_heap(index) {
             if len > i64::MAX as usize {
                 return Err(ENOSPC);
             }
-            if len < old_len {
+            if len <= old_len {
                 self.inodes.contents_mut(index).truncate(len);
             }
             self.set_len(index, len);
+            #[cfg(feature = "disk")]
+            self.notify_file(node, inotify::MODIFY, None);
             return Ok(());
         }
         // This eager file cache cannot invalidate live aliases on shrink.
@@ -2400,16 +2427,34 @@ impl<'a> Vfs<'a> {
     }
 
     fn set_len(&mut self, index: usize, len: usize) {
-        let inode = &mut self.inodes[index];
-        #[cfg(not(feature = "disk"))]
-        let page_len = len;
-        #[cfg(feature = "disk")]
-        let page_len = inode.tmpfs.map_or(len, |_| inode.data.capacity);
         #[cfg(keruba_dynamic_ram)]
-        let arena = cfg!(keruba_dynamic_disk) || self.heap_memory.is_none();
+        let sparse = self.sparse_heap(index);
         #[cfg(not(keruba_dynamic_ram))]
-        let arena = true;
-        if arena {
+        let sparse = false;
+        #[cfg(keruba_dynamic_disk)]
+        if sparse {
+            let inode = self.inodes[index];
+            let capacity = self.inodes.contents(index).resident_bytes();
+            if capacity != inode.data.capacity {
+                self.account_tmpfs(inode.tmpfs, (1, inode.data.capacity), (1, capacity));
+                self.inodes.set(
+                    index,
+                    Inode {
+                        data: Extent {
+                            capacity,
+                            ..inode.data
+                        },
+                        ..inode
+                    },
+                );
+            }
+        }
+        let inode = &mut self.inodes[index];
+        if !sparse {
+            #[cfg(not(feature = "disk"))]
+            let page_len = len;
+            #[cfg(feature = "disk")]
+            let page_len = inode.tmpfs.map_or(len, |_| inode.data.capacity);
             self.pages.resize(index, page_len);
         }
         inode.changed(true);
@@ -2642,7 +2687,7 @@ impl<'a> Vfs<'a> {
                     return Err(ENOSPC);
                 }
                 #[cfg(keruba_dynamic_ram)]
-                if !cfg!(keruba_dynamic_disk) && self.heap_memory.is_some() {
+                if self.sparse_heap(usize::from(node.index)) {
                     return self.inodes.contents(node.index).seek(
                         delta as usize,
                         inode.data.len,

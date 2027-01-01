@@ -22,6 +22,22 @@ impl Vfs<'_> {
         let index = self.inode_index(node)?;
         check_regular(&self.inodes[index])?;
         let end = usize::try_from(end).map_err(|_| ENOSPC)?;
+        #[cfg(keruba_dynamic_disk)]
+        if self.sparse_heap(index) {
+            let page_limit = self.sparse_page_limit(index);
+            self.inodes
+                .contents_mut(index)
+                .reserve_range(offset as usize, end, page_limit)?;
+            let old_len = self.inodes[index].data.len;
+            let len = if mode & KEEP_SIZE == 0 {
+                old_len.max(end)
+            } else {
+                old_len
+            };
+            self.set_len(index, len);
+            self.notify_file(node, inotify::MODIFY, None);
+            return Ok(());
+        }
         if end > self.data_length_limit(index) {
             return Err(ENOSPC);
         }

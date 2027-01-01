@@ -1412,7 +1412,7 @@ fn tmpfs_heap_exceeds_the_legacy_arena_and_releases_its_bytes() {
 #[cfg(keruba_dynamic_disk)]
 #[test]
 fn tmpfs_heap_allocation_failure_preserves_contents_and_unwritten_state() {
-    use crate::layout::{FILE_ARENA, PAGE};
+    use crate::layout::PAGE;
     let mut disk = image(256);
     let mut fs = Vfs::new_disk_heap(test_heap_bytes);
     let root = mounted(&mut fs, &mut disk);
@@ -1421,16 +1421,19 @@ fn tmpfs_heap_allocation_failure_preserves_contents_and_unwritten_state() {
     assert_eq!(fs.write(file, 0, b"kept", false), Ok((4, 4)));
     let before = fs.stat(file).unwrap();
     let room = fs.statfs(tmp).unwrap();
-    dynamic::fail_after(0);
-    assert_eq!(fs.truncate(file, (2 * PAGE) as u64), Err(ENOSPC));
+    let offset = (8i64 << 30) + PAGE as i64;
+    dynamic::fail_after(2);
+    assert_eq!(
+        fs.fallocate_tmpfs(file, 1, offset, (2 * PAGE) as i64),
+        Err(ENOSPC)
+    );
     assert_eq!(fs.stat(file), Ok(before));
     assert_eq!(fs.statfs(tmp), Ok(room));
     dynamic::fail_after(0);
-    assert_eq!(fs.write(file, PAGE as u64, b"x", false), Err(ENOSPC));
+    assert_eq!(fs.write(file, offset as u64, b"x", false), Err(ENOSPC));
     assert_eq!(fs.regular(file), Ok(&b"kept"[..]));
     assert_eq!(fs.blocks(file), Ok(8));
 
-    let offset = (FILE_ARENA + PAGE) as i64;
     fs.fallocate_tmpfs(file, 1, offset, PAGE as i64).unwrap();
     assert_eq!(fs.stat(file).unwrap().size, 4);
     assert_eq!(fs.blocks(file), Ok(16));
@@ -1513,4 +1516,69 @@ fn large_ext4_ranges_preserve_data_without_a_resident_heap_extent() {
     assert_eq!(&bytes, b"\0\0tail");
     fs.release(file).unwrap();
     fs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+}
+
+#[cfg(keruba_dynamic_disk)]
+#[test]
+fn sparse_tmpfs_eight_gib_hole_charges_only_resident_pages() {
+    use crate::layout::PAGE;
+    let mut disk = image(256);
+    let mut fs = Vfs::new_disk_heap(test_heap_bytes);
+    let root = mounted(&mut fs, &mut disk);
+    let tmp = heap_tmpfs(&mut fs, root, b"size=8k");
+    let file = create(&mut fs, tmp, b"sparse").unwrap();
+    let far = (8u64 << 30) + PAGE as u64;
+    let len = far + 4;
+    assert_eq!(fs.write(file, 0, b"head", false), Ok((4, 4)));
+    assert!(matches!(
+        fs.inodes.contents(file.index),
+        HeapFile::Inline { .. }
+    ));
+    assert_eq!(fs.write(file, far, b"tail", false), Ok((4, len)));
+    assert_eq!(fs.stat(file).unwrap().size, len);
+    assert_eq!(fs.blocks(file), Ok(16));
+    assert_eq!(fs.inodes.contents(file.index).resident_bytes(), 2 * PAGE);
+    assert_eq!(fs.statfs(tmp).unwrap().free, 0);
+    assert_eq!(fs.seek(file, 0, 0, 4), Ok(PAGE as u64));
+    assert_eq!(fs.seek(file, 0, PAGE as i64, 3), Ok(far));
+
+    let mut bytes = [0xff; 6];
+    let view = fs.file_view(file).unwrap();
+    assert_eq!(view.len(), len as usize);
+    assert_eq!(view.read((far - 2) as usize, &mut bytes), bytes.len());
+    assert_eq!(&bytes, b"\0\0tail");
+    assert_eq!(
+        fs.write(file, far + PAGE as u64, b"next", false),
+        Err(ENOSPC)
+    );
+    assert_eq!(fs.stat(file).unwrap().size, len);
+    assert_eq!(fs.write(file, len, b"!", false), Ok((1, len + 1)));
+    assert_eq!(
+        fs.write(file, PAGE as u64 - 1, b"xy", false),
+        Ok((1, PAGE as u64))
+    );
+    let mut boundary = [0xff; 2];
+    assert_eq!(
+        fs.read_at(file, PAGE as u64 - 1, &mut boundary),
+        Ok(boundary.len())
+    );
+    assert_eq!(&boundary, b"x\0");
+
+    fs.truncate(file, far + 2).unwrap();
+    fs.truncate(file, len).unwrap();
+    assert_eq!(fs.read_at(file, far - 2, &mut bytes), Ok(bytes.len()));
+    assert_eq!(&bytes, b"\0\0ta\0\0");
+    fs.truncate(file, 4).unwrap();
+    assert_eq!(fs.blocks(file), Ok(8));
+    assert_eq!(fs.statfs(tmp).unwrap().free, 1);
+    assert!(fs.inodes.contents(file.index).contiguous(4).is_some());
+    fs.truncate(file, len).unwrap();
+    assert_eq!(fs.read_at(file, far - 2, &mut bytes), Ok(bytes.len()));
+    assert_eq!(bytes, [0; 6]);
+    assert_eq!(fs.inodes.contents(file.index).resident_bytes(), PAGE);
+    assert_eq!(fs.seek(file, 0, PAGE as i64, 3), Err(ENXIO));
+    fs.unlink(tmp, b"sparse", false).unwrap();
+    assert_eq!(fs.statfs(tmp).unwrap().free, 1);
+    fs.release(file).unwrap();
+    assert_eq!(fs.statfs(tmp).unwrap().free, 2);
 }
