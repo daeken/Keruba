@@ -6,6 +6,10 @@ SQLite connections. One comparison comprises four boots. Linux and Keruba
 write to separate copies of the same pristine Ubuntu Server root. Each
 then reads its peer's database and journal on a fresh copy of the result.
 
+For a [separate comparison](interval.md) we sampled the disk just before
+and after the service ran. The full-boot counts below come from the
+original measurements.
+
 ## First run
 
 [Four x86-64 KVM boots](ram-plain-x4.json.gz) used four vCPUs, a

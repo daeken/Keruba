@@ -44,3 +44,10 @@ class RepeatedServiceTests(unittest.TestCase):
                     field = field[key]
                 field[fields[-1]] = replacement
                 S['replay'](changed, 'x86_64', 4, False, ref['x86_64'])
+
+    def test_missing_timing_data_is_not_a_plain_boot(self):
+        ref = json.loads((ROOT.parent / 'thread-compression-20270101/references.json').read_bytes())
+        data = json.loads(gzip.decompress((ROOT / 'raid-timed-x4.json.gz').read_bytes()))
+        del data['logs']['linux-to-keruba']['latency']
+        with self.assertRaisesRegex(ValueError, 'missing or unexpected timing record'):
+            S['replay'](data, 'x86_64', 4, True, ref['x86_64'])

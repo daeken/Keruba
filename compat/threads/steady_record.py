@@ -90,10 +90,9 @@ def replay(data, arch, cpus, timed, reference, *, interval=False):
                         steady=C['observations'](lines, prior['steady'] if prior else None))
         observed['warning_changes'] = C['SERVICE']['warnings'](
             observed, reference, cpus, guest=C['GUEST'], target=C['TARGET'], raw=raw)
+        require(('latency' in case) == timed, 'missing or unexpected timing record')
         if timed:
             observed['latency'] = timing['review'](case['latency'], case['launch_sha256'])
-        else:
-            require('latency' not in case, 'unexpected timing record')
         require(('interval' in case) == sample, 'missing or unexpected service interval')
         if sample:
             observed['interval'] = C['INTERVAL']['review'](case['interval'], case['latency'],
@@ -143,6 +142,7 @@ def collect(directory, build):
 # The first comparison used a temporary RAM-backed root. Later runs on
 # the storage host have separate records and device measurements.
 RUNS = {
+    'raid-window-x4': '4a725020a9a8d2c55d97daff7d713c1f3c4072383296c3fb246cf53e4d41ebe2',
     'ram-plain-x4': 'b21de3331263dd157cff62678af9a4fc1a080916487a372e5e0508459a68c3ba',
     'raid-plain-x4': '18e7bbbb60b86921d4b8f00dd92fc620695e90290b85222d30880a60b69e8bc4',
     'raid-timed-x4': '6d1138ce11f646639f34ba5d7605434f18292a2582cea3de10d695b2826af0ce',

@@ -93,6 +93,37 @@ class IntervalTests(unittest.TestCase):
                 target[keys[-1]] = value
                 B['review'](changed, *rest)
 
+    def test_saved_measurements_use_the_writer_and_report_the_same_counts(self):
+        record = runpy.run_path(str(HERE / 'steady_record.py'))
+        root = record['ROOT']
+        ref = json.loads((root.parent / 'thread-compression-20270101/references.json').read_bytes())
+        paths = sorted(root.glob('raid-window-*.json.gz'))
+        self.assertTrue(paths)
+        for path in paths:
+            data = json.loads(gzip.decompress(path.read_bytes()))
+            arch, cpus = data['report']['arch'], data['report']['cpus']
+            args = arch, cpus, True, ref[arch]
+            reviewed = record['replay'](data, *args, interval=True)
+            for boot in data['report']['boots'][:2]:
+                stats = reviewed['writers'][boot['system']]
+                self.assertEqual(stats['interval'], boot['interval'])
+                self.assertGreater(stats['interval']['flush']['operations'], 0)
+            for change in ('reader', 'mode', 'another-boot', 'totals', 'absent'):
+                with self.subTest(name=path.name, change=change), self.assertRaises(ValueError):
+                    changed = copy.deepcopy(data)
+                    logs = changed['logs']
+                    if change == 'reader':
+                        logs['keruba-to-linux']['interval'] = logs['linux']['interval']
+                    elif change == 'mode':
+                        del changed['report']['service_interval']
+                    elif change == 'another-boot':
+                        logs['keruba']['interval'] = logs['linux']['interval']
+                    elif change == 'totals':
+                        changed['report']['boots'][1]['interval']['flush']['operations'] += 1
+                    else:
+                        del logs['linux']['interval']
+                    record['replay'](changed, *args, interval=True)
+
     def test_nonmonotone_histogram_bins_and_inconsistent_time(self):
         record, boot, whole, *rest = readings()
         for names, size in ((('wr', 'write'), 2), (('rd', 'read'), 1)):
