@@ -1,0 +1,57 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready aarch64 01,02,03,04,05,06
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN futex2-private
+KERUBA-PTHREAD 01 STEP 01 disjoint masks left both private waiters queued
+KERUBA-PTHREAD 01 STEP 02 typed and legacy wakes released each other's matching waiter
+KERUBA-PTHREAD 01 PASS futex2-private
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN futex2-shared
+KERUBA-PTHREAD 02 STEP 01 a private wake left the shared waiter on its backing offset
+KERUBA-PTHREAD 02 STEP 02 the shared typed wake crossed aliases and the waiter saw the published word
+KERUBA-PTHREAD 02 PASS futex2-shared
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN futex2-requeue
+KERUBA-PTHREAD 03 STEP 01 a changed source value made typed requeue return EAGAIN
+KERUBA-PTHREAD 03 STEP 02 typed requeue woke one waiter and moved the other with its original mask
+KERUBA-PTHREAD 03 PASS futex2-requeue
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN futex2-deadlines
+KERUBA-PTHREAD 04 STEP 01 a typed wait returned EAGAIN after the expected word had changed
+KERUBA-PTHREAD 04 STEP 02 expired absolute monotonic and realtime waits returned ETIMEDOUT
+KERUBA-PTHREAD 04 PASS futex2-deadlines
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN futex2-arguments
+KERUBA-PTHREAD 05 STEP 01 word widths and timed clock selection matched the 32-bit ABI
+KERUBA-PTHREAD 05 STEP 02 both requeue descriptors were checked before comparing the source
+KERUBA-PTHREAD 05 PASS futex2-arguments
+
+K-THREADS end 05 0
+K-THREADS start 06
+KERUBA-PTHREAD 06 BEGIN futex2-signals
+KERUBA-PTHREAD 06 STEP 01 both typed waits restarted and rechecked the original word
+KERUBA-PTHREAD 06 STEP 02 without restart both waits returned EINTR and both queues were empty
+KERUBA-PTHREAD 06 PASS futex2-signals
+
+K-THREADS end 06 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1655 timer=20
+Keruba SMP cpu=1 runs=54 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=47 overlap_ns=210336
+Keruba power down

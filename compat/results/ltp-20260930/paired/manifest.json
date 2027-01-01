@@ -1,0 +1,997 @@
+{
+  "cases_sha256": "87ec20faae9c0a1ca46ee18100f7cf10df5b920296be04b5aa206f1a1a3affa2",
+  "platforms": {
+    "aarch64": {
+      "fixture": {
+        "arch": "aarch64",
+        "artifacts": {
+          "bin/brk02": "9cdb7c3584eb88f20e6d70f442f9fc152be866607df7fd8cd00a5deb417bbab3",
+          "bin/clock_getres01": "01edf8db3fbec90072201f52299734c8e1997f03389c2f65fb28ca940d611ef2",
+          "bin/clock_nanosleep04": "bd046d0fd8a50b00e9f5128aea20717babe96db8a18679298410b6bce204082a",
+          "bin/close02": "fc4a3731ee7620bb07422d03afddca60423dbd4fe240477ea08ac920aeb08eaa",
+          "bin/dup01": "9b97d68615837f0a642a6410341a8c77d65546073fa6c45abe108d27de92ebeb",
+          "bin/dup02": "83ecacc46aaaaa9208deb3d1d0037a710e3aca42b33411de2e8ceb94209f0478",
+          "bin/dup206": "140e47486e5d09eab257871163ed3888efca0e809721d59a5a4edc25a21b6592",
+          "bin/dup207": "077e9571182a20004f358bd7e232d25c162d0aae5ee43d50b1ca2b8ace9cb404",
+          "bin/dup3_02": "ec56fc8ac6c8d086d7241eca576ced8a41969207176bd0f229de4521ca01f864",
+          "bin/fchdir01": "3a5806f60945e8a113bcd1867cef84983ebd79b5fd8a114457f744bb2fb19b0c",
+          "bin/fchdir02": "652a17fe7a4bcf92a576470b3015528ba6b0d0093f4174f5fdaec0d5e431ce68",
+          "bin/fcntl02": "35ce85ff246d6c5285f0e30a3ea86ce866ced09d864508b029f1ec3a4fbdd5fd",
+          "bin/fcntl03": "f4d931b4fd2d1403a96de65887dec7ba6e9118904aa5737c57fca39ec87b0e9d",
+          "bin/fcntl04": "4e228dce08592368009b85b5ea37d606a9f0be6f53cf989f0e98a4d06a9fe0ce",
+          "bin/fcntl05": "1ad306fdc60c3b45243f4dc18451db48cf7909eed4c75d173baa4bc76cc85247",
+          "bin/fcntl08": "4e0999f9f8fc81aa888f18a1f703ea3c69c2218c0ab0cfabbf6702b098c8dac5",
+          "bin/fcntl29": "698f603cf6eefce180c0bc7346c15868ca1c43ac7c5d943bae9b74469bb5163d",
+          "bin/fdatasync01": "a2004693bf26cb18df1d1e86ef82bfb876d31716d4b6d989343eb185b58b1559",
+          "bin/fork01": "57cbe2d5c4cffdf2c94f558f3efb2763f1dfec642b935de130e8f5cb118e24d5",
+          "bin/fork08": "4ddb38a94af3519612ff0be2451716df514423e59c7a9c2d613d280e7ac4e531",
+          "bin/fork10": "a2c5dbfdf3bbc088f578aa14688d58fa787b9917415ddf971a201950ed9c0178",
+          "bin/fstat02": "03ccef4b6ca98d2447c7234879a4311a5830b4814f98c22f4e949c02d42c1f58",
+          "bin/fstatat01": "d72beee20dcc6f4132d244c86e93a83a7706471de2e795fa19c84b34875983e8",
+          "bin/ftruncate01": "91ab6301f193b2b9e8414abbd151e5f89dbc01a1aaed159512dbcd15a4e5a32b",
+          "bin/futimesat01": "5adbf9c03789349a898fbc51012299fd8edf8f2251c367f78a7d33e2af61609b",
+          "bin/getcwd02": "9c13b5522e40c0e629c531be70514854a7524f8ab388647c9b4004004752296a",
+          "bin/getcwd03": "36eec7c3f0fd2f9a294691325345e460ffdd7ccc7e6b4d0f61b52f771cea34b0",
+          "bin/getpgid01": "dcd92595a3eac7901da0307e1fd7f91c8edee96ccb4ffb8509046b2d7a800fb1",
+          "bin/getpgrp01": "000836bbefbc87630515759a6ffba5acd269e6fa7f3573f081ce9b28f5c7f8ab",
+          "bin/getppid01": "0d7ae04bbb3cdd509f62a8371846abb76df139a2b164066c0f7ea03de7e0e747",
+          "bin/getppid02": "167d635b2c96a0fb0db29622a58b3ef69e4ab793282f7b65aecdce0b5d1bb9e8",
+          "bin/gettid01": "5036b27f8bd933cf1e197fa0fcfd9f8a6a02c0748254e69dcec6de9d4569367b",
+          "bin/link02": "32945a72ad2ceae54ba5aca748fabe174b6c28854e02f98b1ba4fce23002477b",
+          "bin/lseek01": "960493851e0c4b11ed057be9250cbfc1f2eda8a86ba1303afba6c87e488c97fd",
+          "bin/lseek11": "74fb3d8905f7856ca9648cec8c599cb86926189203521bea293bdef97bd1ae32",
+          "bin/lstat01": "6949d3f7efdb0bb768f574502e4c6c1495e1644cf84c16944e2d08865e5efe6d",
+          "bin/mkdirat01": "f49e3f894b3d5ead21fdea131c1d53f91869fcf322f21d71cfbfbd283da94541",
+          "bin/mmap17": "23fc331b5004337e4ed73f22fe7a2b38a676fd28dc29e6cf57aece4eef2237fb",
+          "bin/mmap19": "7955c5d9f331a1ed0453412f3e691771dbbc53c6742ba9f0f0f2ef7548806e67",
+          "bin/nanosleep04": "cda55748f2bdd99fe05c1ea3c371f22ec9f4d90de2cb8be9250ae2d00ff3d75f",
+          "bin/open03": "6dec0db0f0a5e36c8b25ace3e2cee281eace8b317e7ae8712e5c1128fdfe81ca",
+          "bin/open09": "0687b3681b0b5d0edb2266ffd1da3be7d652e0330096c4993829e7b787131e30",
+          "bin/open15": "ac6a896e21c2e43d31416629fee466fd79769c72ebe3e113d94ebce437450c58",
+          "bin/openat01": "98e5c4903a1017ef2e12c7ba7a8bf6a00c6d43a5115751d4a14ebfc7fd2d8601",
+          "bin/pipe01": "3c57edd8e9b34b0640a14091c473bd2ef3401d986dd7210a82479ddc648307f7",
+          "bin/pipe03": "271ba96c151768995f7ffb2b21f61b8b6a0950ec648187eda290efd922910143",
+          "bin/pipe08": "58b51140327eb63fb17ebe78c4d9c9a8249a0dc407b50c9fab6b08e03ca8581b",
+          "bin/pipe10": "918a8d99da91e66526eefccefd2daefbebd28f99db49a6bf52e2c71826971744",
+          "bin/pipe14": "54be5a9711b5b8c9fb006f7b06fe0dab13d17725db7781d9dbcc4cdc515f9e2f",
+          "bin/pipe2_01": "8dbf5a0ca0ec7977e14dd5b29cec3e6de2f36312cc8a15b80a87a3ce980ae860",
+          "bin/pread01": "0157a9337422820b32da4d61fe443fe567b9fc783c3a1f9f61e68d6d056402e8",
+          "bin/pread02": "d527384f412cd29d8c3ee1013cd5eaff55a6c3b4818ecd43ccf58476008b504c",
+          "bin/preadv01": "cdf84f7371623873bfd32598e7fd0e57f06e7bb8066db86aa69487ac8526996d",
+          "bin/preadv201": "c8f0b622619a2beb262413720e043aeba94df2de93337ff111d19425b0e789d4",
+          "bin/pwrite01": "f04089d8165ee3f4288a6aa44ce3de843045455161be98a4a55316dd95592b31",
+          "bin/pwrite04": "5ef16cd914c28e4fd98eb66ac1ba399742c25e80eaba840dd737cb6e4fcf4f7c",
+          "bin/pwritev01": "8261ef0a3967abd6aa7588e4148ffb6ec5743baec331e4b56ee73ffaa95246d4",
+          "bin/pwritev201": "2871aa64c182e0105f0ef0e0c0925da0fed2c38b2f80fd19b6a9eadd2b88d6ae",
+          "bin/read01": "ded545829cd897fb3d577170b4e3f824fd5020c261560315dd6382320d31578c",
+          "bin/read04": "a610dcc49491e653c6b07d2b2122543b7d0c4a5acccad8890ea1386c74c6a8b1",
+          "bin/readlinkat01": "ba6520c149180ff69b2ec25898642ef41bfe2e9c29c5a3c18f140eb815254ab1",
+          "bin/readlinkat02": "1b8c6ef3917eecb8070368ac97c19e78680818014c2728fbb58660fc19f7178a",
+          "bin/renameat201": "4d539ff77a408012d292ce6e0916180c40e1413588505ed0aea5f6bc7949f679",
+          "bin/rmdir01": "c8ae9bdc15a15e383e583e6ac16f37b85a230e495d8d258155482470ca1fa008",
+          "bin/sched_yield01": "17aeb986e1d6c7c87ab343f3ef535e56886c05885825e79e6fb960797a425cb9",
+          "bin/stat02": "61246b455fb96a60993d94e300b450a158b51ceb8257a249d748682668ff2e83",
+          "bin/statx02": "5a63777fcf14fd1a5b244d290d408e74bcae15ade2d1c3293644dbde862260aa",
+          "bin/symlink04": "249a0f71dc047145f92cf5e2feee2195e8519305597054bfcda6dbe7b92960b3",
+          "bin/symlinkat01": "04b3e4038d95a3e764505c11faf6ade0a32034ce249022f872725dfa6a659e8d",
+          "bin/time01": "1ad68934d522e1c4dfc1670ca733a1337894527366ada0201893326ad95f0840",
+          "bin/truncate02": "374ad456a108e021e0d4ea1862411bc4fdb0e79ec494fd020230c8e1e80b30b7",
+          "bin/uname01": "beccae40a810a794b74e1ec993558643f7d648022f3b11dc3a95b073ca162045",
+          "bin/unlinkat01": "4d63b64ca68f894a3c10fe313ae1ed08ac7d6cd9005b617c65740854079540bc",
+          "bin/wait01": "f4a46d169fc03fb0201a43aef284c050df8d9a03bde6b2dde4bf9a090a891b30",
+          "bin/wait02": "91011236f26f420ac1c17a64960ea985c74269bf9fd65bdbd7a0e9b8e312b85e",
+          "bin/wait401": "8ff12896e5b254c439de93792b8b1c9b0997d6c37ba2bb2bd62ba2763c3dda0d",
+          "bin/waitid01": "fe8ff96110a2ddaee2a98d880182ee4ed74f4bf69c569f0b5a477b742cce262c",
+          "bin/waitid03": "39cf1ed0fe82f9c38d832501010d7edb714d76f1bf3e11b7d3ee3fa440a86e99",
+          "bin/waitid05": "1f2f91b88e32eb2b6cc640ff664b478a3dadbce0d11800dc339fddd21324ffbb",
+          "bin/waitid06": "e96781908159ad997c9789d700410e1d0bab337aec14a363ce3b27f04a30e3c0",
+          "bin/waitid11": "0f5f3eee72b0b0432b2b71484eed94ced275ab317dc48ad75472715359dd8bb5",
+          "bin/write06": "87e7694b3dfeb9df0064fd089f3a512ed0178b6ea9295f5e5e4373867cc0f819",
+          "config.h": "f46687996a7b401f647cc5d1226a61754b20d2e6b5baff6b1dcba3abbcc33dc7"
+        },
+        "builder": "debian@sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f",
+        "busybox_sha256": "825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5",
+        "disk_sha256": "9fb13350658c2ea702499506dba7c2187b180cfe97acae5a3e6bc8272c720e6d",
+        "files": {
+          "arm64.sha256": "b4f708e794fd863b5a73d902de832f5ca501206e737cab37fec4d74fa22e6d9e",
+          "build-in-container.sh": "646949ddb74ed10f2bef6a9b031218a244a4adfd1d63e6bc904b7d86789fdff5",
+          "fd.tsv": "a4ceed709eddab57545d8397a8b711ddb8de21916a24d20cc905d2183852a1c5",
+          "guest.sh": "784aeeaf563dc1baf01102fe928b27ea4f88ed8029851c663416e104bcb41334",
+          "path.tsv": "4bec1f97570ca50501bea3aeacdafd1853bef7e1813f87d17e6fecc7d9d04db9",
+          "process.tsv": "6bf8af12c310ee2acce44ce03655d5ec6963aa0b0a88a4c94dad9212738d85f9"
+        },
+        "release": "20260930",
+        "tag_object": "a6bade7fde883afac61429197a28a643de239f6b",
+        "tar_sha256": "b9837481134fa6eabce91c2fba57d96695f81360468f83e11e6982584ad4d29d",
+        "ubuntu_base_sha256": "5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd",
+        "upstream": "2279d708c817db657611a30c427c7d06c4360049"
+      },
+      "kernels": {
+        "keruba": {
+          "arch": "aarch64",
+          "capture_sha256": "019f90c16b052e61999bc1e3c07c6d956791e2f231dbee074bed95ddd5114196",
+          "cpus": 1,
+          "kernel_sha256": "03328d03423277e0e5575aa46f692930c237e56517d41bcfcdd2763c8e46e8e5",
+          "memory_mib": 512,
+          "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+          "qemu_version": "QEMU emulator version 11.1.4",
+          "raw_manifest_sha256": "b4e76d7e92c96f191a7dd6ef1bdbab6e5483a110458c8a348556d5930e3e4247",
+          "raw_result_sha256": "a250a68c3ab7fd1110fa502d012fe6401bb85240b2681b06d12336eeb4d4c8d2",
+          "revision": "4860947babcf47c978ee11b8b6990b7c6932802d",
+          "system": "keruba",
+          "timeout": 120
+        },
+        "linux": {
+          "arch": "aarch64",
+          "capture_sha256": "f5c3dd08ddfc65c5c2642c9b091c59ec4a2d8188607d527466d97886e2cc4d16",
+          "cpus": 1,
+          "kernel_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+          "memory_mib": 512,
+          "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+          "qemu_version": "QEMU emulator version 11.1.4",
+          "raw_manifest_sha256": "180805c4bc88e060ecab064c337b50f8e945650e832eeabb778368596d9f770a",
+          "raw_result_sha256": "48ef25a5340743462831df01ef97d341c82440cc474cbe3b0be9dd309ea4a3ab",
+          "revision": "6.12.121",
+          "system": "linux",
+          "timeout": 120
+        }
+      }
+    },
+    "x86_64": {
+      "fixture": {
+        "arch": "x86_64",
+        "artifacts": {
+          "bin/brk02": "02182a85f62a56544e928e29e656b5b39ea8bb713a3fc4437abc7db172557a6c",
+          "bin/clock_getres01": "f0dbe7a253bade239eea38566e54fd58ff7355e9075a92fecfc63495856318e2",
+          "bin/clock_nanosleep04": "3c3edd14bed1c6ffea3bb88161a2576d3b21a0ed894fbad2d1fd6faae80c3472",
+          "bin/close02": "1d178c50a0568af97a08c25709f87e838b2d5b817f0a76074bfd326a1c484e01",
+          "bin/dup01": "7703ef9d3df242867e6038ef63b189c47f44c64826d29a6eee3111751ef71bb8",
+          "bin/dup02": "d61e5b072c1b319e23944e6b20262b277cbd21d46868ca7826dad8e328ab97f5",
+          "bin/dup206": "c874dc7c3c7300403ff503bdca6099e8f2d9a87cb217831c918df8b44275e4d9",
+          "bin/dup207": "803a0ba9acc4bbf912a29c5d0c7463ba60008b9b8beb2faf3fb407056e7f61ee",
+          "bin/dup3_02": "f4363c54bba8dda39f9b6cb19b7fb18067f51b46bb3309650af6a5d9fa5483e5",
+          "bin/fchdir01": "c426391d727d6d47990ad662aaea2f0a2bdbf9fe20e6dadafad58b5ae4c5a313",
+          "bin/fchdir02": "c1b7c4de2625d05765b2cff75860d561b1bd6bfcce17249d942d7b682cab5a35",
+          "bin/fcntl02": "dce308717c3d1e6502c8ad9fcb2089be6e3ca3f70ba786ce7052d44cc39c2c03",
+          "bin/fcntl03": "74f5ce0dfb0c20ae5e080385255f71f86e76c0081415d8b81cd62ddce5f9c3c0",
+          "bin/fcntl04": "a3d60019582c229347874ccef642456be10664ad39a8e5cf53124baabe7454f6",
+          "bin/fcntl05": "b3c0608350d00f534b6bc2a26c4bdb0150d96c6e7eaa4b63f1bd1591ef61bb1b",
+          "bin/fcntl08": "7128df26e7bbb346069eb4e83d048f60bb7c94d34f02804b629b402e3fc88d46",
+          "bin/fcntl29": "c38e8247b6f0df0f7cd0b06d6684f63d635cc5b8563ca8cd13379ec70567ffb8",
+          "bin/fdatasync01": "1084391216ad94d11a523e95170a41eedf8d01d5b366e04021a34584705eb670",
+          "bin/fork01": "c8a6674171cd9a6e07a26a61c7e8664a5e759ee57268e0de7d6124b1cb4b6ce5",
+          "bin/fork08": "20e15cd944b611b20566a5416beb79e56445a11d4294818b57169d36d27fc986",
+          "bin/fork10": "d390f7e13f60f031e511fe632960fcf656bfaf12be049dcd031d94a1636f8538",
+          "bin/fstat02": "42d377c265fa0bb2a13685c1f61f3da743b451ca64fdc21d5016c6d701e37c7a",
+          "bin/fstatat01": "bd92e738ab5b95b1ef15cf1b7a8b853e45a979fb04f81871ddf038f13a0cf022",
+          "bin/ftruncate01": "ea4214748ea538692bd7dbd720c453bccaf0aab0b88a4d3917b52bb05ea6ce41",
+          "bin/futimesat01": "37cb76a50aefa76e65364756582fd16429cf132dbe3f8e7b8ea1eb36709698dc",
+          "bin/getcwd02": "9d15c746eaa08081d083681848462a990b8f629f9913ff0989619b1137ceea73",
+          "bin/getcwd03": "b83967cdaa7f8b0d3b35fc4c7a200ff2571ccb407fafcc25bab3ea6992120131",
+          "bin/getpgid01": "036f64f2b8ad212663822bda979182e5281c9e564d1de23410f6c4aa83d2df87",
+          "bin/getpgrp01": "2686e4c65c2f98baee93bbe451e18d37505c6963e22c13e0950285e4a7f2aa57",
+          "bin/getppid01": "9a915bb610b14a62a1ab848780dee98bf3177033347b8a4aba8ac5c87d69938f",
+          "bin/getppid02": "4cb3a187520b531cf311c558e488ca1ef99e1f2e86a967dd2714e5950589f7a0",
+          "bin/gettid01": "b35468d2f98ae2a68d01cbdc69e3a9c23e07c23c8c011dc35364067db1fab589",
+          "bin/link02": "75f06a264926a49e6f9491b3aa65b44fc8593f394629e935a211c8a177ecd458",
+          "bin/lseek01": "e294dfad2c6368a8fb611a34d83e257818b47c839a61ab268a384725fc2f3370",
+          "bin/lseek11": "980e935b4bfe515975b90422a4c453308986a88a8b7250f987c051a18f94501e",
+          "bin/lstat01": "89036842d92348c7198bcbea246687c28ee24983772d7d5f3bc565cf4b1ce172",
+          "bin/mkdirat01": "267b5d73a430cc373e4f82a3ace3f795eeac25613f30fb0c7c42498970c173c8",
+          "bin/mmap17": "a0ecff823fd3ca14a4c1ca25d775cdcd87837259116344a2f958d890b60945f0",
+          "bin/mmap19": "014de1dfcb89136a5fcf54b380713de45908acbf072289b4843e1fe16794a91c",
+          "bin/nanosleep04": "f918e49e0a8d7e435455fe840c6afec567ceb592c3f9d837c87d5e40540dad01",
+          "bin/open03": "2fa8ef37730146060df70210d467f8aa5cb6449d4b0efbcd48591b95765ce073",
+          "bin/open09": "f8cf653c7f4f6789790a722c90124330b5fe797b023b7dd325c85d70f14c228b",
+          "bin/open15": "4675529ff2941dba5c7b7285b56cf45110cfe8c52b73b9a162f3d181dda2a5d7",
+          "bin/openat01": "c98fba0b18fa4ad8f169b11ff79fedc691e9c7c6a17878c81fa6618e86e81065",
+          "bin/pipe01": "947ed49d1fa283f0a8851aa3a2648af32a41927dc4cd99ee7d8ced78d6dfcf23",
+          "bin/pipe03": "bd8f3cdbe8c3a8be3979b40bc66acfa765a7490843680d678b331db1b9739d30",
+          "bin/pipe08": "94d477fab267048842074ba5effde9a4dc1b0d400d540b271401b353aab5f6bd",
+          "bin/pipe10": "56ba754d8c67061935b671b099d7fbede79dddfa4bb8cf262778c9c7a7a8a442",
+          "bin/pipe14": "d86edcad2d95fc177206ae792f2f5693ab630a810d39edaa3bd95a9ae6ccb097",
+          "bin/pipe2_01": "68b0d1d1beffff568b0d6f675d7aaf12e6abe25aaeb27d22f5d24017058228c7",
+          "bin/pread01": "760ab774407326252dc33b3e11f387dc3575952b25b2b7d32402126d1daf41c2",
+          "bin/pread02": "975055f694788a0fcdc526b5fc18fa6f94794de877be1cdfeb4f4d9c51e87c2b",
+          "bin/preadv01": "6e5b213dea339fac7b81873cf890acd5b79afc242a76a9a9f37e80024dd3db0e",
+          "bin/preadv201": "4cb782619cd13958084357f024d8a14b26b503a6a5f05d3561509932e095ee53",
+          "bin/pwrite01": "c80402edd9d9b049763109dc46d9a2a6bef08030151e6502707e8806f2cc2e8e",
+          "bin/pwrite04": "1191abb909a9374bf3394c77037756b3d9d3644dcbd9ce6662496472679576b4",
+          "bin/pwritev01": "7401159bb6f45d01cc8a582b4e357800591ebf37c512d2437328d4409eba4c0a",
+          "bin/pwritev201": "36b246ade1d640e385c448c417053b70b4dc91d65cbfb980161b263d97d125e6",
+          "bin/read01": "5aa8ba65c06de227d0d275b656413acde2ae1b5fed6855660a6ba632c8e83747",
+          "bin/read04": "254c0d30370f1f3a0ffff5277f87d63321543231818c03bb89c1816091a0c588",
+          "bin/readlinkat01": "505345a9b905a201bee2bb485fec058b8328e65de7b01a9ebec862ddb934879f",
+          "bin/readlinkat02": "fb18428c3946158e0d29723d75ff6f7891c612c798ab3de2fd5d5640897c49fc",
+          "bin/renameat201": "1233266f9c9b2248d679fe8a5ffa2eddd611a69377939ff46c0cb488470f4d6f",
+          "bin/rmdir01": "e0373ba9f49c40fd64075c95a9fa2551a4c1fee53e56446a912fae4537fa901a",
+          "bin/sched_yield01": "b1b9188b0c229d11dc8e7811685d8370de012ac86e84ffaa30735ffe7f59c210",
+          "bin/stat02": "6e02e5b42c72384e55122f71d69ce7dfbaa1105f00c09d86f9344dfd910dd8a3",
+          "bin/statx02": "d17616653a86c0b2d0a0226032fba490b68d79bd68b037db94ee9ff79dbe512c",
+          "bin/symlink04": "5daabe51dc79e6429fa943dc0ae31d23597df88f73c8647e11fe4f5cbf7a61cc",
+          "bin/symlinkat01": "e4bd2c5496c080ce27cf3eac10ee49556c29e910fe0e29336f2e9a5d5dfca0d5",
+          "bin/time01": "4aca08669746ac97bebaaf6ec57c68a015997927f64371118fe6ef10a2c2b5fb",
+          "bin/truncate02": "7578497d453d570706a9538102e66b7a550fedba5bb284975bb6f71d84925b03",
+          "bin/uname01": "292dc5e3ac9e677d3757f0dbb31435f93c11131c81fc67c1fb41994a55a99b0e",
+          "bin/unlinkat01": "278e5077a140773b5c3167d0c75d0823585dda49d899bb2f2c3eb2d3de709ef6",
+          "bin/wait01": "a675c03bcffcf67dd819656b2c43b40ff2f0c7d98573c0cd298a1f41a70a01d2",
+          "bin/wait02": "e115db8850ea190a635ecd0ffdbcf20305c9de5ebea047a3903f0f4574d884f1",
+          "bin/wait401": "7b934be5c70dad9e34062f16a95eec61016d79e4b90169e45d2ed9023754bc51",
+          "bin/waitid01": "5ff342ce5c3ddfca9212f33fb05438268bb4355808fd58a5ce4b42ef898c8589",
+          "bin/waitid03": "1272394832fbcf3e4611b3fbe89b3dd0893dff345b68d0c5be5124564f2a61a4",
+          "bin/waitid05": "317e627a0543cc66cc2080ff6a1ce42ae01b7e20336442aca680dfc7280e92f9",
+          "bin/waitid06": "26d1886e3594ca323be08515bba4ece6792cab9c3131765a44851c456658feae",
+          "bin/waitid11": "2e305776828c44d8f6008567f72cec050daefb13a8bd70d21e1ee09a54c3be4d",
+          "bin/write06": "45592b7ffa87b368bb9e3783f2aeca63ae2920315d428ed8d3bda1b8f5bd7391",
+          "config.h": "ba3f9cbf512a38b98348524124eb0161f1fb9ea92684eb9bbaa627ea17f0c121"
+        },
+        "builder": "debian@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f",
+        "busybox_sha256": "37a231ea6e957223e8961bcca06bdeafb13587a6530b5ff21fb8240ecd352346",
+        "disk_sha256": "e092f150066cb1e537a14ee389ba25620e28d5b1001164ca9ae8554edac70b5e",
+        "files": {
+          "amd64.sha256": "08ea408c4f37a62c38f4ccf0834d00c42907898952df6dbe24d8ce80f887776b",
+          "build-in-container.sh": "646949ddb74ed10f2bef6a9b031218a244a4adfd1d63e6bc904b7d86789fdff5",
+          "fd.tsv": "a4ceed709eddab57545d8397a8b711ddb8de21916a24d20cc905d2183852a1c5",
+          "guest.sh": "784aeeaf563dc1baf01102fe928b27ea4f88ed8029851c663416e104bcb41334",
+          "path.tsv": "4bec1f97570ca50501bea3aeacdafd1853bef7e1813f87d17e6fecc7d9d04db9",
+          "process.tsv": "6bf8af12c310ee2acce44ce03655d5ec6963aa0b0a88a4c94dad9212738d85f9"
+        },
+        "release": "20260930",
+        "tag_object": "a6bade7fde883afac61429197a28a643de239f6b",
+        "tar_sha256": "b9837481134fa6eabce91c2fba57d96695f81360468f83e11e6982584ad4d29d",
+        "ubuntu_base_sha256": "a496a960472ce474a59590b8987d3a1135d3cbef1991f3b1abe8cacfea8bf85a",
+        "upstream": "2279d708c817db657611a30c427c7d06c4360049"
+      },
+      "kernels": {
+        "keruba": {
+          "arch": "x86_64",
+          "capture_sha256": "b9a40de6d7409b22480e832bd8617a30cf045cd6757a49c53980e8223df934dc",
+          "cpus": 1,
+          "kernel_sha256": "bdb245ceab37d9f117394e484dd1465f4ab3bbe0bd78ce29a8394e515abe5d9e",
+          "memory_mib": 512,
+          "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+          "qemu_version": "QEMU emulator version 9.2.1 (Debian 1:9.2.1+ds-1ubuntu5.2)",
+          "raw_manifest_sha256": "4061ca8e25a43ed05c5baa6e3057bf3e58be3c5a8ead52b3ee610ec6f7a4145b",
+          "raw_result_sha256": "7192e462c35ad15ede9268495bb1ef128f85721cc168a690c14ca906bbc22bbc",
+          "revision": "4860947babcf47c978ee11b8b6990b7c6932802d",
+          "system": "keruba",
+          "timeout": 120
+        },
+        "linux": {
+          "arch": "x86_64",
+          "capture_sha256": "c5f24d8ce680bc73bd67ca56c3abee1b4fb40dcfd48497d7811eb2f914bbf000",
+          "cpus": 1,
+          "kernel_sha256": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+          "memory_mib": 512,
+          "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+          "qemu_version": "QEMU emulator version 9.2.1 (Debian 1:9.2.1+ds-1ubuntu5.2)",
+          "raw_manifest_sha256": "ca7dafebb811d754b87a300e728276a0783691096c07b80bf3e41a6b6799b364",
+          "raw_result_sha256": "db8e014677591da277bb3dced78bf68486445752c5795d3e10dea6b35f7e741c",
+          "revision": "6.12.121",
+          "system": "linux",
+          "timeout": 120
+        }
+      }
+    }
+  },
+  "schema": "keruba-ltp-pair/1",
+  "summary": {
+    "aarch64": {
+      "comparison": {
+        "both-pass": 81,
+        "reference-skip": 1
+      },
+      "keruba": {
+        "broken": 0,
+        "fail": 0,
+        "guest": 0,
+        "harness": 0,
+        "partial": 0,
+        "pass": 81,
+        "signal": 0,
+        "skip": 1,
+        "timeout": 0,
+        "warning": 0
+      },
+      "linux": {
+        "broken": 0,
+        "fail": 0,
+        "guest": 0,
+        "harness": 0,
+        "partial": 0,
+        "pass": 81,
+        "signal": 0,
+        "skip": 1,
+        "timeout": 0,
+        "warning": 0
+      }
+    },
+    "x86_64": {
+      "comparison": {
+        "both-pass": 82
+      },
+      "keruba": {
+        "broken": 0,
+        "fail": 0,
+        "guest": 0,
+        "harness": 0,
+        "partial": 0,
+        "pass": 82,
+        "signal": 0,
+        "skip": 0,
+        "timeout": 0,
+        "warning": 0
+      },
+      "linux": {
+        "broken": 0,
+        "fail": 0,
+        "guest": 0,
+        "harness": 0,
+        "partial": 0,
+        "pass": 82,
+        "signal": 0,
+        "skip": 0,
+        "timeout": 0,
+        "warning": 0
+      }
+    }
+  },
+  "tests": [
+    {
+      "args": [],
+      "behavior": "Rejects both a negative descriptor and one that has already been closed.",
+      "directory": "close",
+      "id": "close02",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Duplicates a regular file descriptor and checks that both descriptors report the same inode.",
+      "directory": "dup",
+      "id": "dup01",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Returns EBADF for a negative descriptor and an unused descriptor number.",
+      "directory": "dup",
+      "id": "dup02",
+      "requires": "Descriptor 1500 is closed",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Returns the existing descriptor when both dup2 arguments name the same open file descriptor.",
+      "directory": "dup2",
+      "id": "dup206",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that seeking before or after dup2 determines what the duplicate reads.",
+      "directory": "dup2",
+      "id": "dup207",
+      "requires": "Writable tmpfs, descriptor 10 available",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Returns EINVAL when the descriptor numbers match or the flags are invalid.",
+      "directory": "dup3",
+      "id": "dup3_02",
+      "requires": "None",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Duplicates an open file descriptor at or above each requested minimum.",
+      "directory": "fcntl",
+      "id": "fcntl02",
+      "requires": "Writable tmpfs, descriptor limit above 100",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Reads the descriptor flags of a newly opened regular file.",
+      "directory": "fcntl",
+      "id": "fcntl03",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Reports read/write access mode for a newly opened read/write file.",
+      "directory": "fcntl",
+      "id": "fcntl04",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Reports that a byte-range lock would not conflict and leaves the other lock fields intact.",
+      "directory": "fcntl",
+      "id": "fcntl05",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Accepts the append and nonblocking status flags on a read/write file descriptor.",
+      "directory": "fcntl",
+      "id": "fcntl08",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Duplicates a file descriptor with the close-on-exec flag set.",
+      "directory": "fcntl",
+      "id": "fcntl29",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks the resulting positions and reads for seeks relative to the start, current position, and end of a file.",
+      "directory": "lseek",
+      "id": "lseek01",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks data and hole positions in a small sparse file and verifies the data read after seeking.",
+      "directory": "lseek",
+      "id": "lseek11",
+      "requires": "Writable tmpfs, 4 KiB pages",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Creates and opens a regular file with read/write access.",
+      "directory": "open",
+      "id": "open03",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Rejects writes on a read-only descriptor and reads on a write-only descriptor.",
+      "directory": "open",
+      "id": "open09",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that data written through a symlink is visible through the regular file's original path.",
+      "directory": "open",
+      "id": "open15",
+      "requires": "Writable tmpfs with symlinks",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks relative and absolute path lookup and rejects invalid directory descriptors.",
+      "directory": "openat",
+      "id": "openat01",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Writes a short buffer to an unnamed pipe and reads it back.",
+      "directory": "pipe",
+      "id": "pipe01",
+      "requires": "Unnamed pipes",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Returns EBADF when reading from the write end or writing to the read end.",
+      "directory": "pipe",
+      "id": "pipe03",
+      "requires": "Unnamed pipes",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Returns EPIPE and delivers SIGPIPE when a writer has no reader.",
+      "directory": "pipe",
+      "id": "pipe08",
+      "requires": "Unnamed pipes, SIGPIPE handler",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that a child reads bytes queued on the pipe by its parent before the fork.",
+      "directory": "pipe",
+      "id": "pipe10",
+      "requires": "Unnamed pipes, one forked child",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Returns EOF once the last writer closes and the queued bytes have been consumed.",
+      "directory": "pipe",
+      "id": "pipe14",
+      "requires": "Unnamed pipes",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks creation with no flags and inspects close-on-exec, packet-mode, and nonblocking flags.",
+      "directory": "pipe2",
+      "id": "pipe2_01",
+      "requires": "Unnamed pipes",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Reads known data at several offsets without advancing the current file position.",
+      "directory": "pread",
+      "id": "pread01",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that a negative offset, an unnamed pipe, and a directory return their documented errors.",
+      "directory": "pread",
+      "id": "pread02",
+      "requires": "Writable tmpfs, unnamed pipes",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Reads file data through valid vectors at explicit offsets without moving the file position.",
+      "directory": "preadv",
+      "id": "preadv01",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks data and file positions for both explicit offsets and offset -1 with flags set to zero.",
+      "directory": "preadv2",
+      "id": "preadv201",
+      "requires": "Writable tmpfs, glibc preadv2",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Writes at several offsets, checks that the current position is preserved, and reads back the resulting data.",
+      "directory": "pwrite",
+      "id": "pwrite01",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that Linux appends a positioned write on an append-opened file without changing the current position.",
+      "directory": "pwrite",
+      "id": "pwrite04",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Writes a small buffer through valid vectors at explicit offsets and reads it back without a change in file position.",
+      "directory": "pwritev",
+      "id": "pwritev01",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks written data and file positions for both explicit offsets and offset -1 with flags set to zero.",
+      "directory": "pwritev2",
+      "id": "pwritev201",
+      "requires": "Writable tmpfs, glibc pwritev2",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Reads from a rewound regular file after writing test data.",
+      "directory": "read",
+      "id": "read01",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that a read larger than a short file returns exactly its contents and byte count.",
+      "directory": "read",
+      "id": "read04",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that a write on an append-opened file extends it at EOF and advances the descriptor position.",
+      "directory": "write",
+      "id": "write06",
+      "requires": "Writable tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that a directory descriptor can be used to change the working directory.",
+      "directory": "fchdir",
+      "id": "fchdir01",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that fchdir returns EBADF for an invalid descriptor.",
+      "directory": "fchdir",
+      "id": "fchdir02",
+      "requires": "none",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that fdatasync succeeds on a regular file after a short write.",
+      "directory": "fdatasync",
+      "id": "fdatasync01",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks descriptor metadata for a file with two hard links, including its mode, ownership, size, and link count.",
+      "directory": "fstat",
+      "id": "fstat02",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks metadata lookup by absolute and relative path and verifies errors for invalid descriptors and flags.",
+      "directory": "fstatat",
+      "id": "fstatat01",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Shrinks and extends an open file and checks its size, preserved bytes, and zero-filled extension.",
+      "directory": "ftruncate",
+      "id": "ftruncate01",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks timestamp updates through absolute and relative paths and the errors for unsuitable descriptors.",
+      "directory": "futimesat",
+      "id": "futimesat01",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that getcwd returns the same directory with caller-provided and library-allocated buffers.",
+      "directory": "getcwd",
+      "id": "getcwd02",
+      "requires": "tmpfs TMPDIR and glibc",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that entering a directory through its symlink yields the target directory's working path.",
+      "directory": "getcwd",
+      "id": "getcwd03",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Creates a hard link and checks that both names report the same increased link count.",
+      "directory": "link",
+      "id": "link02",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that lstat reports the symlink's type, ownership, and target-string length.",
+      "directory": "lstat",
+      "id": "lstat01",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks directory creation through absolute and relative paths and rejects unsuitable directory descriptors.",
+      "directory": "mkdirat",
+      "id": "mkdirat01",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Reads the same symlink target using absolute paths, relative paths, and an empty path with a link descriptor.",
+      "directory": "readlinkat",
+      "id": "readlinkat01",
+      "requires": "tmpfs with O_PATH support",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks errors for a zero buffer size, missing paths, non-symlinks, and unsuitable descriptors.",
+      "directory": "readlinkat",
+      "id": "readlinkat02",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks name exchange, no-replace behavior, and error returns for missing paths and conflicting flags.",
+      "directory": "renameat2",
+      "id": "renameat201",
+      "requires": "tmpfs with exchange and no-replace support",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Removes a newly created empty directory and confirms its path is gone.",
+      "directory": "rmdir",
+      "id": "rmdir01",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks that stat reports the total bytes written in fixed-size and varying-size chunks.",
+      "directory": "stat",
+      "id": "stat02",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks size through an empty path on a file descriptor and verifies that no-follow reports the symlink inode.",
+      "directory": "statx",
+      "id": "statx02",
+      "requires": "tmpfs and statx ABI",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Creates symlinks to existing and missing targets and confirms both are symlinks.",
+      "directory": "symlink",
+      "id": "symlink04",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Checks link creation through directory descriptors and pathname variants, including ordinary descriptor errors.",
+      "directory": "symlinkat",
+      "id": "symlinkat01",
+      "requires": "tmpfs and non-directory stdin",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Shrinks and extends a file by pathname and checks its contents and unchanged open-file offset.",
+      "directory": "truncate",
+      "id": "truncate02",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "Removes regular files and an empty directory and checks errors for unsuitable descriptors and flags.",
+      "directory": "unlinkat",
+      "id": "unlinkat01",
+      "requires": "tmpfs",
+      "surface": "files-fd"
+    },
+    {
+      "args": [],
+      "behavior": "The program break can grow three pages, change protection on one page, and shrink back across the resulting regions.",
+      "directory": "brk",
+      "id": "brk02",
+      "requires": "4 KiB pages and glibc brk/sbrk",
+      "surface": "vm"
+    },
+    {
+      "args": [],
+      "behavior": "Supported clocks accept clock_getres with or without an output buffer, and an invalid clock ID returns EINVAL.",
+      "directory": "clock_getres",
+      "id": "clock_getres01",
+      "requires": "LP64 libc and raw clock APIs",
+      "surface": "time-random"
+    },
+    {
+      "args": [],
+      "behavior": "A short absolute sleep succeeds on both clocks through the libc and raw syscall variants.",
+      "directory": "clock_nanosleep",
+      "id": "clock_nanosleep04",
+      "requires": "Real-time and monotonic clocks",
+      "surface": "time-random"
+    },
+    {
+      "args": [],
+      "behavior": "The PID returned to the parent matches the child's recorded PID and waitpid reports the child's exit status.",
+      "directory": "fork",
+      "id": "fork01",
+      "requires": "Writable temporary directory and one child",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "Closing an inherited descriptor in one child leaves the other child able to read and advance the shared offset.",
+      "directory": "fork",
+      "id": "fork08",
+      "requires": "Writable temporary directory and two children",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "The parent and children observe offset changes on a file descriptor inherited across fork.",
+      "directory": "fork",
+      "id": "fork10",
+      "requires": "Writable temporary directory and two sequential children",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "Process group queries agree with the inherited group and with the group recorded for PID 1.",
+      "directory": "getpgid",
+      "id": "getpgid01",
+      "requires": "/proc/1/stat, a live process group leader, and one child",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "The returned parent PID stays within the kernel's configured PID maximum.",
+      "directory": "getppid",
+      "id": "getppid01",
+      "requires": "/proc/sys/kernel/pid_max",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "The child's parent PID matches its parent's PID and the PID returned by fork matches the child's own PID.",
+      "directory": "getppid",
+      "id": "getppid02",
+      "requires": "One shared anonymous page and one child",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "getpgrp returns the same process group ID as getpgid for the calling process.",
+      "directory": "getpgrp",
+      "id": "getpgrp01",
+      "requires": "Current process group",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "In a single-threaded process, the raw thread ID equals the raw process ID and the PID recorded in procfs.",
+      "directory": "gettid",
+      "id": "gettid01",
+      "requires": "/proc/self/status",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "A second private mapping requested over an existing one fails with EEXIST.",
+      "directory": "mmap",
+      "id": "mmap17",
+      "requires": "Writable temporary directory and MAP_FIXED_NOREPLACE",
+      "surface": "vm"
+    },
+    {
+      "args": [],
+      "behavior": "Private mappings of two small files read the right contents before and after unmapping and remapping them.",
+      "directory": "mmap",
+      "id": "mmap19",
+      "requires": "Writable temporary directory and two 4 KiB mapping pages",
+      "surface": "vm"
+    },
+    {
+      "args": [],
+      "behavior": "Out-of-range seconds or nanoseconds in an otherwise accessible timespec return EINVAL.",
+      "directory": "nanosleep",
+      "id": "nanosleep04",
+      "requires": "glibc nanosleep",
+      "surface": "time-random"
+    },
+    {
+      "args": [],
+      "behavior": "A call to sched_yield returns zero.",
+      "directory": "sched_yield",
+      "id": "sched_yield01",
+      "requires": "Normal scheduler policy",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "The call succeeds with or without an output pointer and stores the same value it returns when given one.",
+      "directory": "time",
+      "id": "time01",
+      "requires": "glibc time",
+      "surface": "time-random"
+    },
+    {
+      "args": [],
+      "behavior": "uname succeeds and reports Linux as the system name.",
+      "directory": "uname",
+      "id": "uname01",
+      "requires": "Linux UTS identity",
+      "surface": "system-interfaces"
+    },
+    {
+      "args": [],
+      "behavior": "wait returns ECHILD when there are no children to reap.",
+      "directory": "wait",
+      "id": "wait01",
+      "requires": "No child processes",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "wait returns the PID and normal exit status of the child.",
+      "directory": "wait",
+      "id": "wait02",
+      "requires": "One child process",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "wait4 accepts a resource-usage buffer and returns the selected child's PID and normal zero exit status.",
+      "directory": "wait4",
+      "id": "wait401",
+      "requires": "Parent process state in procfs and one child",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "Waiting for an exited child returns its PID, exit status, and normal-exit notification fields.",
+      "directory": "waitid",
+      "id": "waitid01",
+      "requires": "One child process",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "A nonblocking waitid for exited children returns ECHILD when there are no children.",
+      "directory": "waitid",
+      "id": "waitid03",
+      "requires": "No child processes",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "waitid finds the exited child in its process group and reports ECHILD for an unrelated group.",
+      "directory": "waitid",
+      "id": "waitid05",
+      "requires": "Current process group and one child",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "waitid finds the exited child by PID and reports ECHILD for a different PID.",
+      "directory": "waitid",
+      "id": "waitid06",
+      "requires": "One child process",
+      "surface": "process"
+    },
+    {
+      "args": [],
+      "behavior": "waitid reports the child's PID and identifies SIGKILL as the cause of termination.",
+      "directory": "waitid",
+      "id": "waitid11",
+      "requires": "Signal delivery to one child process",
+      "surface": "process"
+    }
+  ]
+}

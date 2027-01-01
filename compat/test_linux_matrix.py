@@ -113,8 +113,12 @@ class MatrixTests(unittest.TestCase):
                 self.assertEqual(x86["checks"], 34)
                 self.assertEqual(x86["immediate_interrupts_per_kernel"], 500)
 
-    def test_waitable_vm_thread_build_preserves_both_userland_comparisons(self):
-        prefix = "thread-regression-5858c7a/"
+    def test_thread_builds_with_a_synchronized_interrupt_prompt(self):
+        for revision in ("5858c7a", "4860947"):
+            with self.subTest(revision=revision):
+                self._check_synchronized_prompt(f"thread-regression-{revision}/")
+
+    def _check_synchronized_prompt(self, prefix):
         arm = result(prefix + "arm64")
         x86 = result(prefix + "x86_64")
         self._check_thread_userland_comparisons(arm, x86)
@@ -139,6 +143,8 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(x86["checks"], 32)
         self.assertIsNone(x86["immediate_interrupts_per_kernel"])
 
+    def test_waitable_vm_separate_immediate_interrupt_images(self):
+        x86 = result("thread-regression-5858c7a/x86_64")
         stress = result("x86_64-immediate-ec9a39f")
         self.assertEqual(stress["runs"]["keruba"]["kernel_sha256"], x86["kernels"]["image.Image"])
         self.assertEqual(stress["runs"]["linux"]["kernel_sha256"], x86["corpus"]["linux"]["sha256"])
@@ -167,7 +173,7 @@ class MatrixTests(unittest.TestCase):
                     self.assertGreater(run["smp"]["overlap_ns"], 0)
 
     def test_thread_build_context_and_storage_match_the_same_x86_image(self):
-        for revision in ("f0e96a6", "e82dbfe", "5858c7a"):
+        for revision in ("f0e96a6", "e82dbfe", "5858c7a", "4860947"):
             with self.subTest(revision=revision):
                 self._thread_build_context_and_storage_match_the_same_x86_image(f"thread-regression-{revision}/")
 
@@ -196,8 +202,12 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(len(profile["suites"]), 39)
             self.assertEqual(effects(profile["suites"]), effects(before["suites"]), n)
 
-    def test_waitable_vm_x86_disk_checks_use_the_reviewed_images(self):
-        comparison = result("thread-regression-5858c7a/x86_64")
+    def test_thread_x86_disk_checks_use_the_reviewed_images(self):
+        for revision in ("5858c7a", "4860947"):
+            with self.subTest(revision=revision):
+                self._check_thread_x86_disk_images(result(f"thread-regression-{revision}/x86_64"))
+
+    def _check_thread_x86_disk_images(self, comparison):
         ssh = comparison["ssh_disk"]
         self.assertEqual(comparison["install"].keys(), {"1", "4"})
         for cpus, install in comparison["install"].items():
@@ -219,7 +229,7 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(boots["keruba-inspect"]["output_sha256"], boots["linux-inspect"]["output_sha256"])
 
     def test_additional_arm_smp_run_uses_reviewed_images(self):
-        for revision in ("e82dbfe", "5858c7a"):
+        for revision in ("e82dbfe", "5858c7a", "4860947"):
             with self.subTest(revision=revision):
                 self._check_additional_arm_smp(f"thread-regression-{revision}/")
 

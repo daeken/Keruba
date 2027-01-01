@@ -802,6 +802,31 @@ WAKE_OP = Suite(
     linux_x86=SYNC.linux_x86, init_may_run=True,
 )
 
+FUTEX2 = Suite(
+    name='futex2', result=HERE.parent / 'results/thread-futex2-20270101',
+    revision='c46d51a8407ad13e8dcf17011c4c30b1554ef459',
+    cases=case_map('futex2-private', 'futex2-shared', 'futex2-requeue', 'futex2-deadlines',
+                   'futex2-arguments', 'futex2-signals'),
+    inputs=input_map({
+        'aarch64': {
+            **RUST.inputs['aarch64'],
+            'disk_sha256': '8f34437147abe2dcfa729297d1e4546d8bb447c10ec7c67835ad1ced46b63e2e',
+            'pthread_sha256': '5c058b21889080555f44b3374a8ba06cf504234b6b31742c5ed803fa8216e2b7',
+            'keruba_sha256': '092f58bb6e3f2b1e387bab5c595f8231d4173849459240a9325c2fae323fc60b',
+        },
+        'x86_64': {
+            **RUST.inputs['x86_64'],
+            'disk_sha256': '60d718ac12d860de53fd48926e8904d93d6cb432a3f54c101b8534c34f2fe26a',
+            'pthread_sha256': '3c2d92e6395615fdd22b28de6875dca3f4ae68541f6477a6c710a51387d6e495',
+            'keruba_sha256': '51b54d44f8f06eca8847c1f5b7c10c01612cf081594e09a083f8cbbfbaf0c64d',
+        },
+    }),
+    payload_sha='9450a3d32f9109819ae2f6190c252b77137f8a640aef3b8d58886899f587c0b2',
+    capture_prefix='ftx3', capture_candidate='keruba', disk='ftx3/{deb}/root.img',
+    binary='ftx3/pthread-{deb}', kernel='fxPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -1069,7 +1094,7 @@ def main(argv=None):
     make.add_argument('out', type=Path)
     make.add_argument('--x86-linux', type=Path, help='path to the pinned x86 Linux bzImage')
     archives = {**SUITES, PLACED_WAKE.name: PLACED_WAKE, RUST.name: RUST, FENV.name: FENV,
-                WAKE_OP.name: WAKE_OP}
+                WAKE_OP.name: WAKE_OP, FUTEX2.name: FUTEX2}
     for parser in (check, make):
         parser.add_argument('--suite', choices=archives, default=NATIVE.name, help='baseline suite (default: native)')
     args = cli.parse_args(argv)

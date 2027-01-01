@@ -202,6 +202,27 @@ python3 -B compat/ltp/record.py "$run" --review
 python3 -B compat/ltp/history.py --check "$run"
 ```
 
+## Paired Server revision
+
+[Per-command results](paired/cases.csv) · [Inputs and counts](paired/manifest.json)
+
+At [`4860947`](https://github.com/daeken/Keruba/commit/4860947babcf47c978ee11b8b6990b7c6932802d)
+we repeated all 82 commands on Linux and Keruba for both architectures
+in 328 fresh VMs. Both kernels passed 81 and skipped `futimesat01`
+on Arm. Both passed all 82 on x86-64. The entire table matches the
+[earlier repeat](repeat/cases.csv) byte for byte.
+
+The Keruba kernel hashes match the ordinary Server controls in the
+[Python compression tests](../thread-compression-20270101/README.md#full-comparisons).
+The LTP profile uses **one CPU**. It checks for changes in syscall
+behavior. The compression tests measure actual overlap on four CPUs.
+
+```sh
+run=compat/results/ltp-20260930/paired
+python3 -B compat/ltp/record.py "$run" --review
+python3 -B compat/ltp/history.py --check "$run"
+```
+
 ## Replay the original boots
 
 From the repository root, use Python 3.11 or later. The first command

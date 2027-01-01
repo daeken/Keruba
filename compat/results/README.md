@@ -143,6 +143,23 @@ passed at every CPU count in that run. The [offline replay](../test_x86_immediat
 reconstructs the 1,000 console responses from the ordered byte runs.
 The original boot and shutdown streams stay in the local evidence.
 
+At `4860947babcf47c978ee11b8b6990b7c6932802d` we checked that the
+Server scheduling work left the ordinary profiles working. The
+[Arm comparison](thread-regression-4860947/arm64.json) passed 45 checks.
+A [second Arm run](thread-regression-4860947/arm64-smp.json) repeated
+12 multicore boots. The [x86-64 comparison](thread-regression-4860947/x86_64.json)
+passed 32 checks under KVM. Both architectures matched the 21 BusyBox
+cases, the complete 258-byte interactive transcript and the SSH checks.
+The extra 500-interrupt stress test was outside these runs.
+
+The [32 x86-64 context boots](thread-regression-4860947/x86_64-context.json)
+used the same serial and network kernels as the comparison. The
+[776 x86-64 storage boots](thread-regression-4860947/x86_64-ext4.json)
+used its disk kernel. All 39 suites matched at each of one through
+four CPUs. The reviewer ran twice and found the expected 16 volumes
+requiring recovery and 760 clean volumes. These are separate from
+the [Server mount timeouts](thread-mount-rejected-20270101/README.md).
+
 The [first rejected four-CPU AArch64 musl control](thread-musl-rejected-20270101/README.md)
 records the `48db0b5` thread gate. Both one-CPU captures passed strict
 review. Four-CPU Linux reported six passing pthread cases and a clean
@@ -310,7 +327,7 @@ passed. These experiments are separate from the standard comparison below.
 
 [Python compression on Ubuntu Server](thread-compression-20270101/README.md)
 shows the first failure to overlap under weighted scheduling and the
-two successful pilots. Full comparisons at `203fcd0` and `e7c85ad` measured about
+two successful pilots. Full comparisons at `203fcd0`, `e7c85ad` and `4860947` measured about
 2 ms of overlap on four CPUs and none on one CPU on both architectures.
 The replay retains the two failures. The x86-64 one-CPU measurement is
 a repeat after the mount timeout described below.
@@ -334,6 +351,16 @@ At `46aa634`, [all eight boots](thread-wake-op-20270101/wake-op.json)
 matched Linux on both architectures with one and four CPUs. This is a
 separate comparison outside the combined gate.
 
+### Typed futex calls
+
+The [six typed futex tests](../thread-futex2/README.md) cover single-word
+waits, wakes and requeue. We kept the [incorrect signal expectation](thread-futex2-20270101/expectation.json)
+from the early Linux controls. The corrected tests
+[all hit missing system calls](thread-futex2-20270101/initial.json)
+at `276814f`. The [first implementation](thread-futex2-20270101/restart.json)
+passed five. At `c46d51a` [all six matched](thread-futex2-20270101/futex2.json)
+on Linux and Keruba at both CPU counts on both architectures.
+
 ## Combined thread comparisons
 
 [Three four-CPU Server boots](thread-mount-rejected-20270101/README.md)
@@ -345,6 +372,21 @@ disk byte for byte. We verified journal recovery on a separate copy.
 [Repeating those three boots](thread-mount-rejected-20270101/README.md#separate-repeats-on-ram-backed-disks)
 using RAM-backed copies of the same inputs succeeded. The cause of the
 original timeouts remains open.
+
+At `48ce6e6` the scheduler considered both CPU assignments for the
+selected siblings. The version 19 comparison added per-thread nice
+values. Both [Arm](thread-gate-48ce6e6/aarch64.json) and
+[x86-64](thread-gate-48ce6e6/x86_64.json) passed 104 native and 32
+offline Server boots each. Replaying every saved boot reproduced
+both reports byte for byte.
+
+With weighted selection at `203fcd0`, both the
+[Arm](thread-gate-203fcd0/aarch64.json) and
+[x86-64](thread-gate-203fcd0/x86_64.json) runs passed version 18.
+Each ran 100 native boots and 32 offline Server boots. Replay produced
+identical reports on both architectures. The [separate compression
+test](thread-compression-20270101/README.md#full-comparisons)
+observed both workers running together during their calls.
 
 The first Server candidate with paired user execution enabled by
 default at `f57ec50` passed the version 18 comparison on
@@ -770,7 +812,8 @@ on rebuilt images. A separate [reproduction of the first run](ltp-20260930/READM
 confirmed the original results after rebuilding the old kernels.
 Fresh runs on the [threaded kernel](ltp-20260930/README.md#threaded-kernel-regression),
 after [membership changes](ltp-20260930/README.md#thread-membership-regression)
-and after [heap mapping changes](ltp-20260930/README.md#heap-mapping-regression)
+after [heap mapping changes](ltp-20260930/README.md#heap-mapping-regression)
+and at the [paired Server revision](ltp-20260930/README.md#paired-server-revision)
 matched Linux on all 81 comparable Arm commands and all 82 on x86-64.
 
 The [Ubuntu Server syscall results](ubuntu-syscalls-2026-12-31.json)

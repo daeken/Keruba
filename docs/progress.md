@@ -9,6 +9,16 @@ with one to four QEMU CPUs. CPU 0 owns kernel services. Independent
 processes can run in parallel. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
 
+## Host storage on 1 January
+
+The [four Ubuntu mount timeouts](../compat/results/thread-mount-rejected-20270101/README.md#where-the-disk-images-lived)
+came from one Linux host with a local ext4 volume on RAID10. They are
+separate from three interrupted Arm boots on an external volume.
+The host samples, launch hashes and console hashes let us identify
+the original runs. They leave the latency of individual guest requests
+unknown. We kept the stopped disks. The [repeat runner](../compat/diagnostics/mount_repeat.py)
+uses new private copies and checks each starting hash.
+
 ## Rerunning the review checks
 
 At `e740d5b` the combined Arm network and SMP run passed 43
@@ -528,6 +538,13 @@ one measured entry on each CPU overlapped **inside both work windows**
 for about 2 ms. The one-CPU runs recorded no pairs. These are guest
 intervals. No speedup or physical CPU throughput follows from them.
 
+After changes to the Server dispatcher, `4860947` passed the ordinary
+[Arm](../compat/results/thread-regression-4860947/arm64.json) and
+[x86-64](../compat/results/thread-regression-4860947/x86_64.json)
+comparisons. In the [x86-64 storage checks](../compat/results/thread-regression-4860947/x86_64-ext4.json)
+all 39 suites kept their expected effects on one through four CPUs.
+The separate Ubuntu Server thread gate checks the paired path.
+
 The [placement proof](../verification/selection/README.md#choosing-a-sibling)
 at `85dbf31` checks the second round-robin choice, the CPU left for it
 and the exact identity check after servicing the other trap. With 16
@@ -559,6 +576,9 @@ checks new captures against the same Linux reference.
 The [threaded kernel run](../compat/results/ltp-20260930/README.md#threaded-kernel-regression)
 at `09fd064` and the [membership run](../compat/results/ltp-20260930/README.md#thread-membership-regression)
 at `43a679c` matched again with 328 new Linux and Keruba boots each.
+The [Server comparison](../compat/results/ltp-20260930/README.md#paired-server-revision)
+at `4860947` also matched all 163 comparable results with the original
+one-CPU settings. The first run stays unchanged.
 
 We repeated the original test with [rebuilt pre-fix kernels](../compat/results/ltp-20260930/README.md#rebuilding-the-first-kernels).
 The first and rebuilt tables are byte-identical. This adds 164

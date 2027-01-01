@@ -113,6 +113,11 @@ measures timers, fork/exec and shared writes on both architectures.
 An optional [diagnostic build](compat/diagnostics/README.md) records the
 last calls, waits and disk errors without putting them on the console.
 
+Four [Ubuntu Server boots](compat/results/thread-mount-rejected-20270101/README.md)
+timed out while mounting ext4. All four used the test host's local RAID
+volume. The array was busy during those runs. We have not established
+what caused the timeouts.
+
 [![Four-CPU Alpine boot showing Linux 6.12.121-keruba in OpenRC and uname](docs/images/alpine-aarch64.png)](docs/images/alpine-aarch64.png)
 
 [See the SSH session and package install](docs/images/alpine-aarch64-ssh.png)
@@ -139,9 +144,10 @@ gave the same verdict and pass count. [Compare the 82 commands](compat/results/l
 or [inspect the original logs](compat/results/ltp-20260930/README.md).
 We also [rebuilt the original kernels](compat/results/ltp-20260930/README.md#rebuilding-the-first-kernels)
 and reproduced the first results, including the setup errors.
-Fresh runs after changes to [thread membership](compat/results/ltp-20260930/README.md#thread-membership-regression)
-and [heap mappings](compat/results/ltp-20260930/README.md#heap-mapping-regression)
-still matched Linux on every comparable command. These numbers describe
+The [thread membership](compat/results/ltp-20260930/README.md#thread-membership-regression),
+[heap mapping](compat/results/ltp-20260930/README.md#heap-mapping-regression)
+and [paired Server](compat/results/ltp-20260930/README.md#paired-server-revision)
+revisions still matched Linux on every comparable command. These numbers describe
 the selected commands only.
 
 ## Boot Alpine Linux on AArch64

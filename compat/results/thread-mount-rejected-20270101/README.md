@@ -14,10 +14,24 @@ All three were interrupted. In the Linux control, QEMU reported
 excluded those incomplete runs. They are separate from the four guest
 mount timeouts here.
 
-The RAID device had I/O in progress for at least 97% of each ten-minute
-host reporting interval around the four timeouts. That observation
-describes all traffic on a shared device. It cannot identify the time
-spent on an individual VM request or establish the cause of a timeout.
+The [host activity samples](host-samples.json) cover the same four
+launch and console files. Times below are UTC on 1 January 2027.
+The two file modification times bracket each recorded run to the
+second as recorded by the host. The activity figure comes from the backing device's
+roughly ten-minute `sar -d -p` interval ending at or just after the
+console file was written.
+
+| Guest | Launch file | Console file | Host sample | Busy |
+| --- | --- | --- | --- | ---: |
+| Arm `5858c7a` | 04:59:09 | 05:00:01 | 04:50:01–05:00:01 | 99.51% |
+| Arm `9facf89` | 05:06:33 | 05:07:21 | 05:00:01–05:10:00 | 99.59% |
+| x86-64 `5bdd9ab` | 05:27:07 | 05:27:49 | 05:20:00–05:30:03 | 97.71% |
+| x86-64 `203fcd0` | 07:43:55 | 07:44:54 | 07:40:01–07:50:01 | 100.00% |
+
+“Busy” is the fraction of the interval with I/O in progress. The JSON
+also records the mean queue length and mean I/O time in milliseconds.
+All three measures describe the whole array. They cannot tell us how
+long any one request waited or establish why a guest timed out.
 
 ## Three four-CPU timeouts
 
@@ -100,3 +114,28 @@ using `e2fsck -p -E journal_only` on that copy. The
 A second [read-only check](flush-x86_64-203fcd0/replay/verify.txt)
 completed all five passes without a warning. The original disk was
 hashed again and was unchanged.
+
+## Repeating a previous mount timeout
+
+[`mount_repeat.py`](../../diagnostics/mount_repeat.py) uses the original
+kernel, QEMU, guest input and disk digests. The console driver and VM
+settings must match before launch. It writes a new private disk and
+checks the result again offline. On a Linux host with the retained
+[Ubuntu Server inputs](../../ubuntu/cloud.md), run one case at a time.
+
+```sh
+python3 -B compat/diagnostics/mount_repeat.py aarch64-5858c7a "$out" \
+    --cloud-run "$cloud" --kernel "$kernel" --writer-disk "$linux_output" \
+    --device "$block_device"
+python3 -B compat/diagnostics/mount_repeat.py aarch64-5858c7a "$out" \
+    --cloud-run "$cloud" --kernel "$kernel" --writer-disk "$linux_output" \
+    --review
+```
+
+Use the corresponding architecture and revision from `--help` for each
+other case. Omit `--writer-disk` when the input is a pristine root.
+Choose a backing block device by its kernel name. The runner verifies
+that it backs the new image and reads its aggregate counters just before
+and after QEMU. These counts include other processes on the host.
+[Offline tests](../../diagnostics/test_mount_repeat.py) reconstruct all
+four planned launches from their original observations.

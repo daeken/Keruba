@@ -1,0 +1,38 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+
+K-THREADS ready aarch64 01,02,03,04,05,06
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN futex2-private
+KERUBA-PTHREAD 01 FAIL line=206 result=-1 errno=38 wake_typed(&target, 1, PRIVATE_WORD)
+
+K-THREADS end 01 1
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN futex2-shared
+KERUBA-PTHREAD 02 FAIL line=254 result=-1 errno=38 wake_typed(&alias->target, 8, SHARED_WORD)
+
+K-THREADS end 02 1
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN futex2-requeue
+KERUBA-PTHREAD 03 FAIL line=287 result=-1 errno=38 requeue_typed(&source, &target, published)
+
+K-THREADS end 03 1
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN futex2-deadlines
+KERUBA-PTHREAD 04 FAIL line=312 result=-1 errno=38 wait_typed(&word, initial, 1, PRIVATE_WORD, &future, CLOCK_MONOTONIC)
+
+K-THREADS end 04 1
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN futex2-arguments
+KERUBA-PTHREAD 05 FAIL line=326 result=-1 errno=38 syscall(SYS_futex_wake, &source, 0UL, 1, PRIVATE_WORD)
+
+K-THREADS end 05 1
+K-THREADS start 06
+KERUBA-PTHREAD 06 BEGIN futex2-signals
+KERUBA-PTHREAD 06 FAIL line=400 result=-1 errno=38 wake_typed(&probe, 1, PRIVATE_WORD)
+
+K-THREADS end 06 1
+K-THREADS done
+Keruba power down

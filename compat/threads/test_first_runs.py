@@ -208,18 +208,68 @@ class InitialComparisonTests(unittest.TestCase):
             '04': (1, 'line=276 result=5 errno=0 atomic_load(&second)'),
         })
 
+    def test_before_typed_calls(self):
+        old = replace(record.WAKE_OP, revision='276814fe0cb757c338249b56e1ee759ec5b28de9')
+        self.check_failures(record.FUTEX2, old, {
+            '01': (0, 'line=206 result=-1 errno=38 wake_typed(&target, 1, PRIVATE_WORD)'),
+            '02': (0, 'line=254 result=-1 errno=38 wake_typed(&alias->target, 8, SHARED_WORD)'),
+            '03': (0, 'line=287 result=-1 errno=38 requeue_typed(&source, &target, published)'),
+            '04': (0, 'line=312 result=-1 errno=38 wait_typed(&word, initial, 1, PRIVATE_WORD, &future, CLOCK_MONOTONIC)'),
+            '05': (0, 'line=326 result=-1 errno=38 syscall(SYS_futex_wake, &source, 0UL, 1, PRIVATE_WORD)'),
+            '06': (0, 'line=400 result=-1 errno=38 wake_typed(&probe, 1, PRIVATE_WORD)'),
+        })
+
+    def test_before_typed_signal_fix(self):
+        old = replace(record.FUTEX2, revision='36e8909f25f052f3145876de6860c4ae436429bc', inputs={
+            'aarch64': {'keruba_sha256': '602aa14902622f72fc5983874621bfd8651dde36613dda95173d98268c69a416'},
+            'x86_64': {'keruba_sha256': 'd07790ba502dbf287fc9c6ac95e9fbe95f316d5679d9ac4a83023bcc67c0b0f7'},
+        })
+        self.check_failures(record.FUTEX2, old, {
+            '06': (0, 'line=391 result=4 errno=0 w.error'),
+        }, phase='restart')
+
+    def test_original_typed_signal_expectation_disagreed_with_linux(self):
+        # This guest used the old futex timeout rule as its expectation.
+        suite = record.FUTEX2
+        report = (suite.result / 'expectation.json').read_bytes()
+        self.assertEqual(record.sha(report), '6de14b555f1ecdcf38ca6a4e591534efbd11b8515cdc9be119e60c115809a280')
+        boots = json.loads(report)['boots']
+        self.assertEqual(len(boots), 4)
+        self.assertEqual(record.sha((record.HERE.parent / 'thread-futex2/pthread.c').read_bytes()),
+                         'e9f79bbcf75cd8103486d3f980a833f8a39f17a348be043c256377635faf6e8b')
+        for key, arch, cpus, system in record.profiles():
+            if system != 'linux':
+                continue
+            with self.subTest(boot=key):
+                row = boots[key]
+                launch = row['launch']
+                pins = dict(suite.inputs[arch], disk_sha256=launch['disk_sha256'])
+                self.assertNotEqual(pins['disk_sha256'], suite.inputs[arch]['disk_sha256'])
+                record.check_launch(launch, arch, cpus, system, suite=replace(suite, inputs={arch: pins}))
+                raw = (suite.result / 'expectation' / f'{key}.serial.bin').read_bytes()
+                self.assertEqual(record.sha(raw), row['serial_retained_sha256'])
+                self.assertEqual(row['stderr_sha256'], record.sha(b''))
+                self.assertEqual(row['qemu_status'], 0)
+                result = record.BASE['observe'](raw, system, arch, suite.cases)
+                self.assertEqual([rc for _, rc, _ in result], [0, 0, 0, 0, 0, 1])
+                self.assertEqual([line for line in raw.splitlines() if line.startswith(b'KERUBA-PTHREAD 06 ')], [
+                    b'KERUBA-PTHREAD 06 BEGIN futex2-signals',
+                    b'KERUBA-PTHREAD 06 STEP 01 an untimed typed wait restarted and rechecked the original word',
+                    b'KERUBA-PTHREAD 06 FAIL line=391 result=11 errno=0 w.error',
+                ])
+
     def test_before_arm_permission_classification(self):
         self.check_failures(record.FAULT, record.ITIMER, {
             case: (1, 'line=74 result=1 observed') for case in ('01', '02')
         }, matching_arches=('x86_64',))
 
-    def check_failures(self, current, old, failures, *, matching_arches=()):
+    def check_failures(self, current, old, failures, *, matching_arches=(), phase='initial'):
         # The same probe disks ran against the earlier suite's Keruba images.
         inputs = {arch: dict(pins, keruba_sha256=old.inputs[arch]['keruba_sha256'])
                   for arch, pins in current.inputs.items()}
         suite = replace(current, inputs=inputs)
-        report = json.loads((suite.result / 'initial.json').read_bytes())
-        self.assertEqual(report['schema'], f'keruba-pthread-{current.name}-initial/1')
+        report = json.loads((suite.result / f'{phase}.json').read_bytes())
+        self.assertEqual(report['schema'], f'keruba-pthread-{current.name}-{phase}/1')
         self.assertEqual(report['keruba_revision'], old.revision)
         self.assertEqual(report['cases'], dict(suite.cases))
         boots = report['boots']
@@ -245,11 +295,11 @@ class InitialComparisonTests(unittest.TestCase):
                 self.assertIs(type(row['qemu_status']), int)
                 self.assertEqual(row['qemu_status'], 0)
                 for kind in ('serial', 'stderr'):
-                    path = suite.result / 'initial' / f'{key}.{kind}.bin'
+                    path = suite.result / phase / f'{key}.{kind}.bin'
                     paths.add(path)
                     self.assertEqual(record.sha(path.read_bytes()), row[kind + '_sha256'])
                 self.assertEqual(row['stderr_sha256'], record.sha(b''))
-                raw = (suite.result / 'initial' / f'{key}.serial.bin').read_bytes()
+                raw = (suite.result / phase / f'{key}.serial.bin').read_bytes()
                 result = record.BASE['observe'](raw, system, arch, suite.cases)
                 self.assertEqual(row['exits'], expected)
                 self.assertEqual(result, [(case, rc, rc == 0) for case, rc in
@@ -263,7 +313,7 @@ class InitialComparisonTests(unittest.TestCase):
                     shutdown, cpus, init_may_run=suite.init_may_run)
                 self.assertEqual(counters['parked'], row['parked_workers'])
         self.assertEqual(len(boots), 4)
-        self.assertEqual(paths, set((suite.result / 'initial').iterdir()))
+        self.assertEqual(paths, set((suite.result / phase).iterdir()))
 
     def test_matching_boots(self):
         for suite, rev in [
@@ -276,6 +326,7 @@ class InitialComparisonTests(unittest.TestCase):
             (record.CLONE3, 'e106a854282b0e958846475707193fb56320ed6c'),
             (record.ATFORK, 'e106a854282b0e958846475707193fb56320ed6c'),
             (record.CAPACITY, 'e849168f56ea87ebb4df5b3f03563fc35910c818'),
+            (record.FUTEX2, 'c46d51a8407ad13e8dcf17011c4c30b1554ef459'),
             (record.WAKE_OP, '46aa634ba54e7c51e8b62651421089618e52a316'),
             (record.FAULT, 'af60b419038e2d29429b8b52102c8168fd760747'),
             (record.ITIMER, '3f5626e2749dce42b5b809f371406fa620746836'),

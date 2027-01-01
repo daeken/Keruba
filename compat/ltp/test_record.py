@@ -52,7 +52,8 @@ class History(unittest.TestCase):
     def test_thread_regressions_replay_the_original_profile_independently(self):
         revisions = {'threads': '09fd0646430d6cd5c80319e08faba055bdd44765',
                      'membership': '43a679c9db6ae870fc474aa3a1721d82cb7ab752',
-                     'heap': 'cba3a93f975fdd7baa93929e38b53fe5f0c29d40'}
+                     'heap': 'cba3a93f975fdd7baa93929e38b53fe5f0c29d40',
+                     'paired': '4860947babcf47c978ee11b8b6990b7c6932802d'}
         runs = {'first': H['inputs'](FIRST)}
         for phase, revision in revisions.items():
             runs[phase] = H['inputs'](FIRST.parent / phase)
@@ -65,6 +66,17 @@ class History(unittest.TestCase):
                     self.assertEqual(observation['match'], expected)
                     self.assertFalse(observation['different'])
                     self.assertFalse(observation['skips_differ'])
+        # The same standard Server kernels also ran the measured workload's controls.
+        index = FIRST.parent.parent / 'thread-compression-20270101/index.json'
+        comparisons = json.loads(index.read_bytes())['comparisons']
+        for arch in ('aarch64', 'x86_64'):
+            kernel = runs['paired'][0][arch]['kernels']['keruba']
+            self.assertEqual(kernel['cpus'], 1)
+            for cpus in (1, 4):
+                control = comparisons[f'traps-{arch}-{cpus}.json.gz']
+                self.assertEqual(kernel['kernel_sha256'], control['standard'])
+        self.assertEqual((FIRST.parent / 'paired/cases.csv').read_bytes(),
+                         (FIRST.parent / 'repeat/cases.csv').read_bytes())
         # These are fresh runs of the same profile on different Keruba builds.
         for before, after in zip(runs, tuple(runs)[1:]):
             for pair in H['SLOTS']:

@@ -35,3 +35,25 @@ Use the [Ubuntu Base fixture](../threads/README.md#run-the-ubuntu-base-compariso
 and choose `--probe futex2` in `compat/threads/build.py`. Select cases
 `01 02 03 04 05 06` on one and four CPUs. Run `check.py` on the saved
 serial output to verify the complete ordered observations.
+
+## What changed
+
+The [original Linux runs](../results/thread-futex2-20270101/expectation.json)
+exposed an incorrect assumption in case 06. They used an earlier test
+binary. The following comparisons all use the corrected binary on each
+architecture. The numbers count passing cases per guest. Each result
+held on one and four CPUs in both Arm TCG and x86-64 KVM.
+
+| Guest | Cases passed | Observation |
+| --- | --- | --- |
+| [Keruba before support](../results/thread-futex2-20270101/initial.json) at `276814f` | 0/6 | Each case encountered `ENOSYS`. |
+| [First implementation](../results/thread-futex2-20270101/restart.json) at `36e8909` | 5/6 | The timed wait still returned `EINTR` with restart enabled. |
+| [Linux 6.12.121 and Keruba](../results/thread-futex2-20270101/futex2.json) at [`c46d51a`](https://github.com/daeken/Keruba/commit/c46d51a8407ad13e8dcf17011c4c30b1554ef459) | 6/6 | Both restarted waits returned `EAGAIN` after the value changed. |
+
+The results cover 32-bit words. Vector waits, NUMA placement and
+priority inheritance remain outside this comparison.
+
+```sh
+python3 -B compat/threads/record.py review --suite futex2
+python3 -B -m unittest compat.threads.test_first_runs.InitialComparisonTests
+```
