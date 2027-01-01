@@ -80,6 +80,21 @@ def check_positive(source, control):
     linked.check_counts('standalone', control['standalone'], source)
 
 
+def compare_acceleration(machine, source, expected):
+    """Both Arm bootstrap chains used the same tools, base disk and Linux kernel."""
+    folder = machine / 'tcg'
+    require(digest(folder / 'record.json') == 'ff44ee75d4bad5bfdaa4f86a0fda9f2733159e54c588a8db20c6e3ff5066e3c5',
+            'Arm software emulation record changed')
+    other = review(folder, source['commit'], source['tree'], source['kernel'],
+                   expected_arch='aarch64', expected_cold=True, expected_proofs='all')
+    require((source['accel'], other['accel']) == ('hvf', 'tcg'), 'different Arm accelerators')
+    require(source['manifest'] == other['manifest'] and
+            source['runs']['linux']['input'] == other['runs']['linux']['input'],
+            'different Arm tools, base disk or Linux kernel')
+    require(other['runs']['boot']['verified'] == expected, 'emulated Arm proof results differ')
+    print('aarch64 on HVF and TCG, six matching builds, both proof runs agree')
+
+
 def compare(directory, commit, tree, control, machines, *, cold, git=False, totals=None, edits=None):
     """Check a complete chain at a single public revision against native Linux."""
     proof = directory / 'linux-verus.txt'
@@ -108,6 +123,8 @@ def compare(directory, commit, tree, control, machines, *, cold, git=False, tota
             provenance.check_source(source, json.loads((machine / 'cycle/tools.json').read_text()))
         if commit == 'e98c618c523ce6a0142e4c22cc13b94c0eefd1c3' and arch in HISTORY_RECORDS:
             check_history(directory.parent / 'history', source, git)
+            if arch == 'aarch64':
+                compare_acceleration(machine, source, expected)
         fetched = len(source['runs']['second'].get('crates', ()))
         print(arch, source['bytes'], 'bytes, two matching rebuilds,', fetched,
               'crates fetched per build, all proof configurations match Linux')
@@ -219,6 +236,10 @@ def check(here=HERE, *, git=False):
             'd2cdfb4666c9959d694da84851c71a313d7e9980',
             '535785a486bc36f633431b8fc3fd34b0db33eb22',
             'eee5c98a3d6d4f429d9f13a81b59cd8e93988e90f86db6fce4c5a8fb0991d862', {
+                'aarch64': (
+                    'f49042abc76385337c6b683dbfee84c8f24be9dc4352141604ef1852d84db4fc',
+                    'f9c551419258950062ec983e92db8aa842a3f1b3d5675f2c38a7569a5b8207e7',
+                ),
                 'x86_64': (
                     '4132eeb581440f8b0c8316228156bd6d811826ca05fb2198a6908fbf63215ad0',
                     '78848563b921b9651d04492c547da37be63fe15e256e4deaa3f94b11b12390d5',

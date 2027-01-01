@@ -1,0 +1,1596 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba EL0 /sbin/init entry=0x400640 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cat /proc/version
+Linux version 6.12.121-keruba Keruba Linux personality
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git --version
+git version 2.53.0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# rustc -V
+rustc 1.100.1 (20ddd0171 2026-11-25)
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# echo 'fn main(){println!("Hello from Rust on {}!", std::env::consts::ARCH)}' >/work/hello.rs
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# rustc /work/hello.rs -o /work/hello && /work/hello
+Hello from Rust on aarch64!
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --no-progress --full && git rev-parse HEAD 'HEAD^{tree}'
+d2cdfb4666c9959d694da84851c71a313d7e9980
+535785a486bc36f633431b8fc3fd34b0db33eb22
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# python3 -B compat/bootstrap/prove.py --full
+Verus 0.2026.12.06.d8ac11a d8ac11accc6e2977d3f2b528d81cca437b47f18f
+Z3 version 4.16.0 - 64 bit
+Verus check 1/51 frame-window
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+  --> verification/frame-window/proof.rs:62:5
+   |
+62 | /     fn two_withdrawals(first: Request, next: Request, pass: ScrubPass, space: Space, pe: Pe, certain: bool)
+63 | |         -> (ok: bool)
+   | |____________________^
+
+note: function body check finished in 2 seconds
+  --> verification/frame-window/proof.rs:62:5
+   |
+62 | /     fn two_withdrawals(first: Request, next: Request, pass: ScrubPass, space: Space, pe: Pe, certain: bool)
+63 | |         -> (ok: bool)
+   | |____________________^
+
+verification results:: 89 verified, 0 errors
+Verus passed frame-window 132.61s
+Verus check 2/51 retirement
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:190:7
+    |
+190 | proof fn translated_readback(word: u64, pa: u64, shifted: u64)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 3 seconds
+   --> verification/retirement/leaf.rs:190:7
+    |
+190 | proof fn translated_readback(word: u64, pa: u64, shifted: u64)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:203:7
+    |
+203 | proof fn exact_extra_address(word: u64, pa: u64, frame: usize, perm: Perm)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+   --> verification/retirement/leaf.rs:203:7
+    |
+203 | proof fn exact_extra_address(word: u64, pa: u64, frame: usize, perm: Perm)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:233:1
+    |
+233 | fn round_trip(i: usize, p: Perm) -> (ok: bool)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 3 seconds
+   --> verification/retirement/leaf.rs:233:1
+    |
+233 | fn round_trip(i: usize, p: Perm) -> (ok: bool)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:262:1
+    |
+262 | fn profile_round_trip(i: usize, p: Perm) -> (ok: bool)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 10 seconds
+   --> verification/retirement/leaf.rs:262:1
+    |
+262 | fn profile_round_trip(i: usize, p: Perm) -> (ok: bool)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:270:1
+    |
+270 | fn profile_canonical(word: u64) -> (ok: bool)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+   --> verification/retirement/leaf.rs:270:1
+    |
+270 | fn profile_canonical(word: u64) -> (ok: bool)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+...
+320 |   readback_with_record!(readback_and_record, encode, decode, 16384);
+    |   ----------------------------------------------------------------- in this macro invocation
+
+note: function body check finished in 2 seconds
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+...
+320 |   readback_with_record!(readback_and_record, encode, decode, 16384);
+    |   ----------------------------------------------------------------- in this macro invocation
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+...
+321 |   readback_with_record!(profile_readback_and_record, profile_encode, profile_decode, 32768);
+    |   ----------------------------------------------------------------------------------------- in this macro invocation
+
+note: function body check finished in 12 seconds
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+...
+321 |   readback_with_record!(profile_readback_and_record, profile_encode, profile_decode, 32768);
+    |   ----------------------------------------------------------------------------------------- in this macro invocation
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/server.rs:125:11
+    |
+125 |       proof fn server_translated_readback(word: u64, pa: u64, frame: usize, slot: usize,
+    |  ___________^
+126 | |                                         shift: u64, shifted: u64)
+    | |_________________________________________________________________^
+
+note: function body check finished in 5 seconds
+   --> verification/retirement/server.rs:125:11
+    |
+125 |       proof fn server_translated_readback(word: u64, pa: u64, frame: usize, slot: usize,
+    |  ___________^
+126 | |                                         shift: u64, shifted: u64)
+    | |_________________________________________________________________^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/server.rs:162:5
+    |
+162 |     fn server_round_trip(i: usize, p: Perm) -> (ok: bool)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 33 seconds
+   --> verification/retirement/server.rs:162:5
+    |
+162 |     fn server_round_trip(i: usize, p: Perm) -> (ok: bool)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/server.rs:170:5
+    |
+170 |     fn server_canonical(word: u64) -> (ok: bool)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 7 seconds
+   --> verification/retirement/server.rs:170:5
+    |
+170 |     fn server_canonical(word: u64) -> (ok: bool)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+    |
+   ::: verification/retirement/server.rs:194:5
+    |
+194 |       readback_with_record!(server_readback_and_record, encode, decode, 65536);
+    |       ------------------------------------------------------------------------ in this macro invocation
+
+note: function body check finished in 28 seconds
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+    |
+   ::: verification/retirement/server.rs:194:5
+    |
+194 |       readback_with_record!(server_readback_and_record, encode, decode, 65536);
+    |       ------------------------------------------------------------------------ in this macro invocation
+
+verification results:: 97 verified, 0 errors
+Verus passed retirement 438.30s
+Verus check 3/51 retirement/two-banks
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:190:7
+    |
+190 | proof fn translated_readback(word: u64, pa: u64, shifted: u64)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 3 seconds
+   --> verification/retirement/leaf.rs:190:7
+    |
+190 | proof fn translated_readback(word: u64, pa: u64, shifted: u64)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:203:7
+    |
+203 | proof fn exact_extra_address(word: u64, pa: u64, frame: usize, perm: Perm)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+   --> verification/retirement/leaf.rs:203:7
+    |
+203 | proof fn exact_extra_address(word: u64, pa: u64, frame: usize, perm: Perm)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:233:1
+    |
+233 | fn round_trip(i: usize, p: Perm) -> (ok: bool)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 3 seconds
+   --> verification/retirement/leaf.rs:233:1
+    |
+233 | fn round_trip(i: usize, p: Perm) -> (ok: bool)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:262:1
+    |
+262 | fn profile_round_trip(i: usize, p: Perm) -> (ok: bool)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 23 seconds
+   --> verification/retirement/leaf.rs:262:1
+    |
+262 | fn profile_round_trip(i: usize, p: Perm) -> (ok: bool)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+...
+320 |   readback_with_record!(readback_and_record, encode, decode, 16384);
+    |   ----------------------------------------------------------------- in this macro invocation
+
+note: function body check finished in 3 seconds
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+...
+320 |   readback_with_record!(readback_and_record, encode, decode, 16384);
+    |   ----------------------------------------------------------------- in this macro invocation
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+...
+321 |   readback_with_record!(profile_readback_and_record, profile_encode, profile_decode, 32768);
+    |   ----------------------------------------------------------------------------------------- in this macro invocation
+
+note: function body check finished in 15 seconds
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+...
+321 |   readback_with_record!(profile_readback_and_record, profile_encode, profile_decode, 32768);
+    |   ----------------------------------------------------------------------------------------- in this macro invocation
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+  --> verification/retirement/proof.rs:48:5
+   |
+48 | /     fn retire_reprotect_reuse(
+49 | |         first: Effect,
+50 | |         revised: Effect,
+51 | |         recycled: Effect,
+52 | |         other_space: SpaceKey,
+53 | |     ) -> (ok: bool)
+   | |__________________^
+
+note: function body check finished in 2 seconds
+  --> verification/retirement/proof.rs:48:5
+   |
+48 | /     fn retire_reprotect_reuse(
+49 | |         first: Effect,
+50 | |         revised: Effect,
+51 | |         recycled: Effect,
+52 | |         other_space: SpaceKey,
+53 | |     ) -> (ok: bool)
+   | |__________________^
+
+verification results:: 74 verified, 0 errors
+Verus passed retirement/two-banks 302.55s
+Verus check 4/51 text-leaf
+verification results:: 34 verified, 0 errors
+Verus passed text-leaf 96.35s
+Verus check 5/51 shared-cache
+verification results:: 26 verified, 0 errors
+Verus passed shared-cache 84.60s
+Verus check 6/51 shared-budget
+verification results:: 6 verified, 0 errors
+Verus passed shared-budget 76.07s
+Verus check 7/51 x86-leaf
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+  --> verification/x86-leaf/proof.rs:24:22
+   |
+21 | /     macro_rules! checked_step {
+22 | |         ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+23 | |             [$($contract:tt)*] $body:block) => {
+24 | |             verus! { fn $name($($args)*) -> ($result: $ret) $($contract)* $body }
+   | |                      ^^
+25 | |         };
+26 | |     }
+   | |_____- this note originates in the macro `checked_step` which comes from the expansion of the macro `user_leaf_source`
+...
+67 |       user_leaf_source!(checked_data, checked_step);
+   |       --------------------------------------------- in this macro invocation
+
+note: function body check finished in 7 seconds
+  --> verification/x86-leaf/proof.rs:24:22
+   |
+21 | /     macro_rules! checked_step {
+22 | |         ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+23 | |             [$($contract:tt)*] $body:block) => {
+24 | |             verus! { fn $name($($args)*) -> ($result: $ret) $($contract)* $body }
+   | |                      ^^
+25 | |         };
+26 | |     }
+   | |_____- this note originates in the macro `checked_step` which comes from the expansion of the macro `user_leaf_source`
+...
+67 |       user_leaf_source!(checked_data, checked_step);
+   |       --------------------------------------------- in this macro invocation
+
+verification results:: 35 verified, 0 errors
+Verus passed x86-leaf 119.59s
+Verus check 8/51 x86-banks
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+  --> verification/x86-banks/../../kernel/linux/src/x86/user_leaf.rs:56:13
+   |
+ 5 | macro_rules! user_leaf_source {
+...
+56 |             pub(super) fn decode(word: u64) -> (out: Result<Option<(usize, Perm)>, ()>)
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: verification/x86-banks/proof.rs:45:9
+   |
+45 |         user_leaf_source!(checked_data, checked_step);
+   |         --------------------------------------------- in this macro invocation
+
+note: function body check finished in 17 seconds
+  --> verification/x86-banks/../../kernel/linux/src/x86/user_leaf.rs:56:13
+   |
+ 5 | macro_rules! user_leaf_source {
+...
+56 |             pub(super) fn decode(word: u64) -> (out: Result<Option<(usize, Perm)>, ()>)
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: verification/x86-banks/proof.rs:45:9
+   |
+45 |         user_leaf_source!(checked_data, checked_step);
+   |         --------------------------------------------- in this macro invocation
+
+verification results:: 70 verified, 0 errors
+Verus passed x86-banks 389.08s
+Verus check 9/51 x86-banks/server
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/x86-banks/proof.rs:205:7
+    |
+205 | proof fn private_round_trip(frame: usize, perm: Perm, word: u64)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 4 seconds
+   --> verification/x86-banks/proof.rs:205:7
+    |
+205 | proof fn private_round_trip(frame: usize, perm: Perm, word: u64)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+  --> verification/x86-banks/../../kernel/linux/src/x86/user_leaf.rs:56:13
+   |
+ 5 | macro_rules! user_leaf_source {
+...
+56 |             pub(super) fn decode(word: u64) -> (out: Result<Option<(usize, Perm)>, ()>)
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: verification/x86-banks/proof.rs:45:9
+   |
+45 |         user_leaf_source!(checked_data, checked_step);
+   |         --------------------------------------------- in this macro invocation
+
+note: function body check finished in 16 seconds
+  --> verification/x86-banks/../../kernel/linux/src/x86/user_leaf.rs:56:13
+   |
+ 5 | macro_rules! user_leaf_source {
+...
+56 |             pub(super) fn decode(word: u64) -> (out: Result<Option<(usize, Perm)>, ()>)
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: verification/x86-banks/proof.rs:45:9
+   |
+45 |         user_leaf_source!(checked_data, checked_step);
+   |         --------------------------------------------- in this macro invocation
+
+verification results:: 70 verified, 0 errors
+Verus passed x86-banks/server 329.04s
+Verus check 10/51 x86-banks/bootstrap
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/x86-banks/proof.rs:205:7
+    |
+205 | proof fn private_round_trip(frame: usize, perm: Perm, word: u64)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 18 seconds
+   --> verification/x86-banks/proof.rs:205:7
+    |
+205 | proof fn private_round_trip(frame: usize, perm: Perm, word: u64)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/x86-banks/proof.rs:233:7
+    |
+233 | proof fn exact_private_words(word: u64)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 4 seconds
+   --> verification/x86-banks/proof.rs:233:7
+    |
+233 | proof fn exact_private_words(word: u64)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+  --> verification/x86-banks/../../kernel/linux/src/x86/user_leaf.rs:56:13
+   |
+ 5 | macro_rules! user_leaf_source {
+...
+56 |             pub(super) fn decode(word: u64) -> (out: Result<Option<(usize, Perm)>, ()>)
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: verification/x86-banks/proof.rs:45:9
+   |
+45 |         user_leaf_source!(checked_data, checked_step);
+   |         --------------------------------------------- in this macro invocation
+
+note: function body check finished in 15 seconds
+  --> verification/x86-banks/../../kernel/linux/src/x86/user_leaf.rs:56:13
+   |
+ 5 | macro_rules! user_leaf_source {
+...
+56 |             pub(super) fn decode(word: u64) -> (out: Result<Option<(usize, Perm)>, ()>)
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: verification/x86-banks/proof.rs:45:9
+   |
+45 |         user_leaf_source!(checked_data, checked_step);
+   |         --------------------------------------------- in this macro invocation
+
+verification results:: 70 verified, 0 errors
+Verus passed x86-banks/bootstrap 357.32s
+Verus check 11/51 arm-bootstrap
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/arm-bootstrap/proof.rs:220:7
+    |
+220 | proof fn translated_classify(word: u64, pa: u64, bank: u64, shifted: u64)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+   --> verification/arm-bootstrap/proof.rs:220:7
+    |
+220 | proof fn translated_classify(word: u64, pa: u64, bank: u64, shifted: u64)
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+verification results:: 52 verified, 0 errors
+Verus passed arm-bootstrap 268.95s
+Verus check 12/51 elf-load
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+  --> verification/elf-load/proof.rs:18:22
+   |
+15 | /     macro_rules! checked_step {
+16 | |         ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+17 | |             [$($contract:tt)*] $body:block) => {
+18 | |             verus! { fn $name($($args)*) -> ($result: $ret) $($contract)* $body }
+   | |                      ^^
+19 | |         };
+20 | |     }
+   | |_____- this note originates in the macro `checked_step` which comes from the expansion of the macro `elf_load_source`
+...
+38 |       elf_load_source!(checked_data, checked_step, checked_scan);
+   |       ---------------------------------------------------------- in this macro invocation
+
+note: function body check finished in 4 seconds
+  --> verification/elf-load/proof.rs:18:22
+   |
+15 | /     macro_rules! checked_step {
+16 | |         ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+17 | |             [$($contract:tt)*] $body:block) => {
+18 | |             verus! { fn $name($($args)*) -> ($result: $ret) $($contract)* $body }
+   | |                      ^^
+19 | |         };
+20 | |     }
+   | |_____- this note originates in the macro `checked_step` which comes from the expansion of the macro `elf_load_source`
+...
+38 |       elf_load_source!(checked_data, checked_step, checked_scan);
+   |       ---------------------------------------------------------- in this macro invocation
+
+verification results:: 19 verified, 0 errors
+Verus passed elf-load 120.87s
+Verus check 13/51 exec-stack
+verification results:: 19 verified, 0 errors
+Verus passed exec-stack 100.00s
+Verus check 14/51 heap
+verification results:: 6 verified, 0 errors
+Verus passed heap 85.16s
+Verus check 15/51 file-tail
+verification results:: 45 verified, 0 errors
+Verus passed file-tail 336.17s
+Verus check 16/51 sparse-bitmap
+verification results:: 13 verified, 0 errors
+Verus passed sparse-bitmap 257.03s
+Verus check 17/51 frame-ids
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+  --> verification/frame-ids/proof.rs:59:25
+   |
+44 | /         macro_rules! checked_frame_step {
+45 | |             ($name:ident => $value:expr) => {
+46 | |                 ::vstd::prelude::verus! {
+47 | |                     impl<const N: usize> FrameIds<N> {
+...  |
+59 | |                         fn $name($($args)*) -> ($result : $ret)
+   | |                         ^^
+...  |
+64 | |             };
+65 | |         }
+   | |_________- this note originates in the macro `checked_frame_step` which comes from the expansion of the macro `frame_ids_source`
+...
+76 |           frame_ids_source!(checked_data, checked_frame_step, checked_frame_proof; FrameIndex);
+   |           ------------------------------------------------------------------------------------ in this macro invocation
+
+note: function body check finished in 6 seconds
+  --> verification/frame-ids/proof.rs:59:25
+   |
+44 | /         macro_rules! checked_frame_step {
+45 | |             ($name:ident => $value:expr) => {
+46 | |                 ::vstd::prelude::verus! {
+47 | |                     impl<const N: usize> FrameIds<N> {
+...  |
+59 | |                         fn $name($($args)*) -> ($result : $ret)
+   | |                         ^^
+...  |
+64 | |             };
+65 | |         }
+   | |_________- this note originates in the macro `checked_frame_step` which comes from the expansion of the macro `frame_ids_source`
+...
+76 |           frame_ids_source!(checked_data, checked_frame_step, checked_frame_proof; FrameIndex);
+   |           ------------------------------------------------------------------------------------ in this macro invocation
+
+verification results:: 47 verified, 0 errors
+Verus passed frame-ids 144.14s
+Verus check 18/51 frame-ids/bootstrap
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+  --> verification/frame-ids/proof.rs:59:25
+   |
+44 | /         macro_rules! checked_frame_step {
+45 | |             ($name:ident => $value:expr) => {
+46 | |                 ::vstd::prelude::verus! {
+47 | |                     impl<const N: usize> FrameIds<N> {
+...  |
+59 | |                         fn $name($($args)*) -> ($result : $ret)
+   | |                         ^^
+...  |
+64 | |             };
+65 | |         }
+   | |_________- this note originates in the macro `checked_frame_step` which comes from the expansion of the macro `frame_ids_source`
+...
+76 |           frame_ids_source!(checked_data, checked_frame_step, checked_frame_proof; FrameIndex);
+   |           ------------------------------------------------------------------------------------ in this macro invocation
+
+note: function body check finished in 3 seconds
+  --> verification/frame-ids/proof.rs:59:25
+   |
+44 | /         macro_rules! checked_frame_step {
+45 | |             ($name:ident => $value:expr) => {
+46 | |                 ::vstd::prelude::verus! {
+47 | |                     impl<const N: usize> FrameIds<N> {
+...  |
+59 | |                         fn $name($($args)*) -> ($result : $ret)
+   | |                         ^^
+...  |
+64 | |             };
+65 | |         }
+   | |_________- this note originates in the macro `checked_frame_step` which comes from the expansion of the macro `frame_ids_source`
+...
+76 |           frame_ids_source!(checked_data, checked_frame_step, checked_frame_proof; FrameIndex);
+   |           ------------------------------------------------------------------------------------ in this macro invocation
+
+verification results:: 47 verified, 0 errors
+Verus passed frame-ids/bootstrap 148.27s
+Verus check 19/51 space
+verification results:: 76 verified, 0 errors
+Verus passed space 131.53s
+Verus check 20/51 space/bootstrap
+verification results:: 76 verified, 0 errors
+Verus passed space/bootstrap 135.80s
+Verus check 21/51 geometry
+verification results:: 27 verified, 0 errors
+Verus passed geometry 103.14s
+Verus check 22/51 range
+verification results:: 17 verified, 0 errors
+Verus passed range 140.20s
+Verus check 23/51 range/bootstrap
+verification results:: 17 verified, 0 errors
+Verus passed range/bootstrap 170.77s
+Verus check 24/51 virtqueue
+verification results:: 12 verified, 0 errors
+Verus passed virtqueue 177.07s
+Verus check 25/51 handoff
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/proof.rs:38:23
+    |
+ 31 | /     macro_rules! checked_methods {
+ 32 | |         (impl<$param:ident> $ty:ident<$arg:ident> {
+ 33 | |             $($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+ 34 | |             [$($contracts:tt)*] $body:block)*
+...   |
+ 38 | |                     $(fn $name($($args)*) -> ($result : $ret)
+    | |                       ^^
+...   |
+ 43 | |         };
+ 44 | |     }
+    | |_____- this note originates in the macro `checked_methods` which comes from the expansion of the macro `handoff_source`
+...
+109 |       handoff_source!(checked_data, checked_methods, checked_scan, facts);
+    |       ------------------------------------------------------------------- in this macro invocation
+
+note: function body check finished in 7 seconds
+   --> verification/handoff/proof.rs:38:23
+    |
+ 31 | /     macro_rules! checked_methods {
+ 32 | |         (impl<$param:ident> $ty:ident<$arg:ident> {
+ 33 | |             $($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+ 34 | |             [$($contracts:tt)*] $body:block)*
+...   |
+ 38 | |                     $(fn $name($($args)*) -> ($result : $ret)
+    | |                       ^^
+...   |
+ 43 | |         };
+ 44 | |     }
+    | |_____- this note originates in the macro `checked_methods` which comes from the expansion of the macro `handoff_source`
+...
+109 |       handoff_source!(checked_data, checked_methods, checked_scan, facts);
+    |       ------------------------------------------------------------------- in this macro invocation
+
+note: function body check finished in 3 seconds
+   --> verification/handoff/proof.rs:38:23
+    |
+ 31 | /     macro_rules! checked_methods {
+ 32 | |         (impl<$param:ident> $ty:ident<$arg:ident> {
+ 33 | |             $($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+ 34 | |             [$($contracts:tt)*] $body:block)*
+...   |
+ 38 | |                     $(fn $name($($args)*) -> ($result : $ret)
+    | |                       ^^
+...   |
+ 43 | |         };
+ 44 | |     }
+    | |_____- this note originates in the macro `checked_methods` which comes from the expansion of the macro `handoff_source`
+...
+109 |       handoff_source!(checked_data, checked_methods, checked_scan, facts);
+    |       ------------------------------------------------------------------- in this macro invocation
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/proof.rs:101:21
+    |
+ 94 | /     macro_rules! checked_recovery {
+ 95 | |         (impl Outstanding<($owner:ty, $state:ty)> {
+ 96 | |             $vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+ 97 | |             [$($contracts:tt)*] $body:block
+...   |
+101 | |                     fn $name($($args)*) -> ($result: $ret) $($contracts)* $body
+    | |                     ^^
+...   |
+104 | |         };
+105 | |     }
+    | |_____- this note originates in the macro `checked_recovery` which comes from the expansion of the macro `recovery_source`
+...
+111 |       recovery_source!(checked_recovery);
+    |       ---------------------------------- in this macro invocation
+
+note: function body check finished in 2 seconds
+   --> verification/handoff/proof.rs:101:21
+    |
+ 94 | /     macro_rules! checked_recovery {
+ 95 | |         (impl Outstanding<($owner:ty, $state:ty)> {
+ 96 | |             $vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+ 97 | |             [$($contracts:tt)*] $body:block
+...   |
+101 | |                     fn $name($($args)*) -> ($result: $ret) $($contracts)* $body
+    | |                     ^^
+...   |
+104 | |         };
+105 | |     }
+    | |_____- this note originates in the macro `checked_recovery` which comes from the expansion of the macro `recovery_source`
+...
+111 |       recovery_source!(checked_recovery);
+    |       ---------------------------------- in this macro invocation
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+  --> verification/handoff/proof.rs:38:23
+   |
+31 | /     macro_rules! checked_methods {
+32 | |         (impl<$param:ident> $ty:ident<$arg:ident> {
+33 | |             $($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+34 | |             [$($contracts:tt)*] $body:block)*
+...  |
+38 | |                     $(fn $name($($args)*) -> ($result : $ret)
+   | |                       ^^
+...  |
+43 | |         };
+44 | |     }
+   | |_____- this note originates in the macro `checked_methods` which comes from the expansion of the macro `local_cycle_source`
+   |
+  ::: verification/handoff/local.rs:3:1
+   |
+ 3 |   local_cycle_source!(checked_methods);
+   |   ------------------------------------ in this macro invocation
+
+note: function body check finished in 2 seconds
+  --> verification/handoff/proof.rs:38:23
+   |
+31 | /     macro_rules! checked_methods {
+32 | |         (impl<$param:ident> $ty:ident<$arg:ident> {
+33 | |             $($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+34 | |             [$($contracts:tt)*] $body:block)*
+...  |
+38 | |                     $(fn $name($($args)*) -> ($result : $ret)
+   | |                       ^^
+...  |
+43 | |         };
+44 | |     }
+   | |_____- this note originates in the macro `checked_methods` which comes from the expansion of the macro `local_cycle_source`
+   |
+  ::: verification/handoff/local.rs:3:1
+   |
+ 3 |   local_cycle_source!(checked_methods);
+   |   ------------------------------------ in this macro invocation
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/local.rs:143:1
+    |
+143 | / fn checked_pair_cycle(
+144 | |     s: &mut Outstanding<(Recipient, Context)>, worker: Choice, local: Choice,
+145 | |     count: usize, sharing: Sharing, sent: u64, context: Context,
+146 | |     early: Registers, fresh: Registers, table: u64, idle: u64,
+147 | |     regs: &mut Registers, engine: &mut LocalEngine<'_>,
+148 | | ) -> (out: Option<(Recipient, Context)>)
+    | |_______________________________________^
+
+note: function body check finished in 8 seconds
+   --> verification/handoff/local.rs:143:1
+    |
+143 | / fn checked_pair_cycle(
+144 | |     s: &mut Outstanding<(Recipient, Context)>, worker: Choice, local: Choice,
+145 | |     count: usize, sharing: Sharing, sent: u64, context: Context,
+146 | |     early: Registers, fresh: Registers, table: u64, idle: u64,
+147 | |     regs: &mut Registers, engine: &mut LocalEngine<'_>,
+148 | | ) -> (out: Option<(Recipient, Context)>)
+    | |_______________________________________^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/proof.rs:101:21
+    |
+ 94 | /     macro_rules! checked_recovery {
+ 95 | |         (impl Outstanding<($owner:ty, $state:ty)> {
+ 96 | |             $vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+ 97 | |             [$($contracts:tt)*] $body:block
+...   |
+101 | |                     fn $name($($args)*) -> ($result: $ret) $($contracts)* $body
+    | |                     ^^
+...   |
+104 | |         };
+105 | |     }
+    | |_____- this note originates in the macro `checked_recovery` which comes from the expansion of the macro `pair_bridge_source`
+    |
+   ::: verification/handoff/bridge.rs:5:1
+    |
+  5 |   pair_bridge_source!(checked_recovery);
+    |   ------------------------------------- in this macro invocation
+
+note: function body check finished in 2 seconds
+   --> verification/handoff/proof.rs:101:21
+    |
+ 94 | /     macro_rules! checked_recovery {
+ 95 | |         (impl Outstanding<($owner:ty, $state:ty)> {
+ 96 | |             $vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+ 97 | |             [$($contracts:tt)*] $body:block
+...   |
+101 | |                     fn $name($($args)*) -> ($result: $ret) $($contracts)* $body
+    | |                     ^^
+...   |
+104 | |         };
+105 | |     }
+    | |_____- this note originates in the macro `checked_recovery` which comes from the expansion of the macro `pair_bridge_source`
+    |
+   ::: verification/handoff/bridge.rs:5:1
+    |
+  5 |   pair_bridge_source!(checked_recovery);
+    |   ------------------------------------- in this macro invocation
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/bridge.rs:134:1
+    |
+134 | / fn issued_transfer(
+135 | |     s: &mut Reservations, worker: Choice, local: Choice, count: usize,
+136 | |     sharing: Sharing, sent: u64, context: Context, table: u64, idle: u64,
+137 | |     regs: &mut Registers, engine: &mut LocalEngine<'_>,
+138 | | ) -> (out: Option<(Recipient, Context, Slice, Slice)>)
+    | |_____________________________________________________^
+
+note: function body check finished in 2 seconds
+   --> verification/handoff/bridge.rs:134:1
+    |
+134 | / fn issued_transfer(
+135 | |     s: &mut Reservations, worker: Choice, local: Choice, count: usize,
+136 | |     sharing: Sharing, sent: u64, context: Context, table: u64, idle: u64,
+137 | |     regs: &mut Registers, engine: &mut LocalEngine<'_>,
+138 | | ) -> (out: Option<(Recipient, Context, Slice, Slice)>)
+    | |_____________________________________________________^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/proof.rs:338:5
+    |
+338 | /     fn pair_cycle<C>(
+339 | |         s: &mut Outstanding<C>, worker: Choice, local: Choice, count: usize, sharing: Sharing,
+340 | |         sent: u64, context: C, attempt: Ticket, reply: Ticket, slot: usize,
+341 | |     ) -> (out: Option<C>)
+    | |________________________^
+
+note: function body check finished in 38 seconds
+   --> verification/handoff/proof.rs:338:5
+    |
+338 | /     fn pair_cycle<C>(
+339 | |         s: &mut Outstanding<C>, worker: Choice, local: Choice, count: usize, sharing: Sharing,
+340 | |         sent: u64, context: C, attempt: Ticket, reply: Ticket, slot: usize,
+341 | |     ) -> (out: Option<C>)
+    | |________________________^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/proof.rs:372:5
+    |
+372 | /     fn paired_recovery(
+373 | |         s: &mut Outstanding<(Recipient, Context)>, worker: Choice, local: Choice,
+374 | |         count: usize, sharing: Sharing, sent: u64, context: Context,
+375 | |         early: Registers, fresh: Registers,
+376 | |     ) -> (out: Option<(Recipient, Context)>)
+    | |___________________________________________^
+
+note: function body check finished in 8 seconds
+   --> verification/handoff/proof.rs:372:5
+    |
+372 | /     fn paired_recovery(
+373 | |         s: &mut Outstanding<(Recipient, Context)>, worker: Choice, local: Choice,
+374 | |         count: usize, sharing: Sharing, sent: u64, context: Context,
+375 | |         early: Registers, fresh: Registers,
+376 | |     ) -> (out: Option<(Recipient, Context)>)
+    | |___________________________________________^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/proof.rs:414:5
+    |
+414 | /     fn round_trip<C>(s: &mut Outstanding<C>, t: Ticket, count: usize, sharing: Sharing, x: C, y: C)
+415 | |         -> (out: Option<(C, C)>)
+    | |_______________________________^
+
+note: function body check finished in 3 seconds
+   --> verification/handoff/proof.rs:414:5
+    |
+414 | /     fn round_trip<C>(s: &mut Outstanding<C>, t: Ticket, count: usize, sharing: Sharing, x: C, y: C)
+415 | |         -> (out: Option<(C, C)>)
+    | |_______________________________^
+
+note: while loop has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/proof.rs:639:9
+    |
+639 |         while cpu < count
+    |         ^^^^^^^^^^^^^^^^^
+
+note: while loop finished in 18 seconds
+   --> verification/handoff/proof.rs:639:9
+    |
+639 |         while cpu < count
+    |         ^^^^^^^^^^^^^^^^^
+
+note: while loop has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/proof.rs:654:9
+    |
+654 |         while i < CPUS
+    |         ^^^^^^^^^^^^^^
+
+note: while loop finished in 2 seconds
+   --> verification/handoff/proof.rs:654:9
+    |
+654 |         while i < CPUS
+    |         ^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/proof.rs:625:5
+    |
+625 | /     fn drain_pass<C>(s: &mut Outstanding<C>, count: usize, replies: [Option<Ticket>; CPUS])
+626 | |         -> (out: ([Option<C>; CPUS], bool))
+    | |__________________________________________^
+
+note: function body check finished in 5 seconds
+   --> verification/handoff/proof.rs:625:5
+    |
+625 | /     fn drain_pass<C>(s: &mut Outstanding<C>, count: usize, replies: [Option<Ticket>; CPUS])
+626 | |         -> (out: ([Option<C>; CPUS], bool))
+    | |__________________________________________^
+
+verification results:: 87 verified, 0 errors
+Verus passed handoff 534.46s
+Verus check 26/51 exchange
+verification results:: 28 verified, 0 errors
+Verus passed exchange 120.84s
+Verus check 27/51 selection
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+  --> verification/selection/proof.rs:40:18
+   |
+37 | / macro_rules! checked_step {
+38 | |     ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+39 | |         [$($contract:tt)*] $body:block) => {
+40 | |         verus! { fn $name($($args)*) -> ($result: $ret) $($contract)* $body }
+   | |                  ^^
+41 | |     };
+42 | | }
+   | |_- this note originates in the macro `checked_step` which comes from the expansion of the macro `peer_source`
+...
+68 |   peer_source!(checked_step, facts);
+   |   --------------------------------- in this macro invocation
+
+note: function body check finished in 2 seconds
+  --> verification/selection/proof.rs:40:18
+   |
+37 | / macro_rules! checked_step {
+38 | |     ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+39 | |         [$($contract:tt)*] $body:block) => {
+40 | |         verus! { fn $name($($args)*) -> ($result: $ret) $($contract)* $body }
+   | |                  ^^
+41 | |     };
+42 | | }
+   | |_- this note originates in the macro `checked_step` which comes from the expansion of the macro `peer_source`
+...
+68 |   peer_source!(checked_step, facts);
+   |   --------------------------------- in this macro invocation
+
+verification results:: 56 verified, 0 errors
+Verus passed selection 575.31s
+Verus check 28/51 selection/server
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+  --> verification/selection/proof.rs:40:18
+   |
+37 | / macro_rules! checked_step {
+38 | |     ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+39 | |         [$($contract:tt)*] $body:block) => {
+40 | |         verus! { fn $name($($args)*) -> ($result: $ret) $($contract)* $body }
+   | |                  ^^
+41 | |     };
+42 | | }
+   | |_- this note originates in the macro `checked_step` which comes from the expansion of the macro `peer_source`
+...
+68 |   peer_source!(checked_step, facts);
+   |   --------------------------------- in this macro invocation
+
+note: function body check finished in 3 seconds
+  --> verification/selection/proof.rs:40:18
+   |
+37 | / macro_rules! checked_step {
+38 | |     ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+39 | |         [$($contract:tt)*] $body:block) => {
+40 | |         verus! { fn $name($($args)*) -> ($result: $ret) $($contract)* $body }
+   | |                  ^^
+41 | |     };
+42 | | }
+   | |_- this note originates in the macro `checked_step` which comes from the expansion of the macro `peer_source`
+...
+68 |   peer_source!(checked_step, facts);
+   |   --------------------------------- in this macro invocation
+
+verification results:: 56 verified, 0 errors
+Verus passed selection/server 565.39s
+Verus check 29/51 priority
+verification results:: 23 verified, 0 errors
+Verus passed priority 123.74s
+Verus check 30/51 priority/server
+verification results:: 23 verified, 0 errors
+Verus passed priority/server 100.14s
+Verus check 31/51 resource-lifetime
+verification results:: 34 verified, 0 errors
+Verus passed resource-lifetime 122.72s
+Verus check 32/51 resource-lifetime/server
+verification results:: 34 verified, 0 errors
+Verus passed resource-lifetime/server 129.08s
+Verus check 33/51 file-copy
+verification results:: 21 verified, 0 errors
+Verus passed file-copy 89.28s
+Verus check 34/51 file-copy/server
+verification results:: 21 verified, 0 errors
+Verus passed file-copy/server 96.53s
+Verus check 35/51 thread-members
+verification results:: 45 verified, 0 errors
+Verus passed thread-members 690.44s
+Verus check 36/51 cpu-timers
+verification results:: 6 verified, 0 errors
+Verus passed cpu-timers 108.28s
+Verus check 37/51 futex-wake
+verification results:: 136 verified, 0 errors
+Verus passed futex-wake 1036.62s
+Verus check 38/51 futex-wake/server
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/futex-wake/proof.rs:46:18
+    |
+ 43 | / macro_rules! checked_step {
+ 44 | |     ($vis:vis fn $name:ident $(<$t:ident : $bound:ident>)? ($($args:tt)*) -> ($out:ident : $ret:ty)
+ 45 | |         [$($contract:tt)*] $body:block) => {
+ 46 | |         verus! { fn $name $(<$t: $bound>)? ($($args)*) -> ($out: $ret) $($contract)* $body }
+    | |                  ^^
+ 47 | |     };
+ 48 | | }
+    | |_- this note originates in the macro `checked_step` which comes from the expansion of the macro `restart_source`
+...
+107 |   restart_source!(checked_step, facts);
+    |   ------------------------------------ in this macro invocation
+
+note: function body check finished in 2 seconds
+   --> verification/futex-wake/proof.rs:46:18
+    |
+ 43 | / macro_rules! checked_step {
+ 44 | |     ($vis:vis fn $name:ident $(<$t:ident : $bound:ident>)? ($($args:tt)*) -> ($out:ident : $ret:ty)
+ 45 | |         [$($contract:tt)*] $body:block) => {
+ 46 | |         verus! { fn $name $(<$t: $bound>)? ($($args)*) -> ($out: $ret) $($contract)* $body }
+    | |                  ^^
+ 47 | |     };
+ 48 | | }
+    | |_- this note originates in the macro `checked_step` which comes from the expansion of the macro `restart_source`
+...
+107 |   restart_source!(checked_step, facts);
+    |   ------------------------------------ in this macro invocation
+
+verification results:: 136 verified, 0 errors
+Verus passed futex-wake/server 814.99s
+Verus check 39/51 ext4-record
+verification results:: 2 verified, 0 errors
+Verus passed ext4-record 56.64s
+Verus check 40/51 block-range
+verification results:: 11 verified, 0 errors
+Verus passed block-range 58.90s
+Verus check 41/51 journal-plan
+verification results:: 17 verified, 0 errors
+Verus passed journal-plan 62.90s
+Verus check 42/51 journal-order
+verification results:: 10 verified, 0 errors
+Verus passed journal-order 75.10s
+Verus check 43/51 journal-replay
+verification results:: 15 verified, 0 errors
+Verus passed journal-replay 193.28s
+Verus check 44/51 ext4-groups
+verification results:: 36 verified, 0 errors
+Verus passed ext4-groups 89.80s
+Verus check 45/51 ext4-search
+verification results:: 7 verified, 0 errors
+Verus passed ext4-search 98.63s
+Verus check 46/51 ext4-packing
+verification results:: 6 verified, 0 errors
+Verus passed ext4-packing 56.72s
+Verus check 47/51 ext4-window
+verification results:: 7 verified, 0 errors
+Verus passed ext4-window 57.32s
+Verus check 48/51 ext4-length
+verification results:: 7 verified, 0 errors
+Verus passed ext4-length 56.63s
+Verus check 49/51 checked-byte-end
+verification results:: 1 verified, 0 errors
+Verus passed checked-byte-end 54.10s
+Verus check 50/51 authority
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:2501:5
+     |
+2501 |     fn lineage_snapshot_of(&self, anchor: GrantKey) -> (r: [Option<GrantKey>; TOTAL_SLOTS])
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 5 seconds
+    --> crates/authority/src/lib.rs:2501:5
+     |
+2501 |     fn lineage_snapshot_of(&self, anchor: GrantKey) -> (r: [Option<GrantKey>; TOTAL_SLOTS])
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:2580:5
+     |
+2580 |     fn use_grant(&mut self, ctx: &AuthCtx, h: Handle, effect: Effect) -> (r: Result<UseReceipt, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:2580:5
+     |
+2580 |     fn use_grant(&mut self, ctx: &AuthCtx, h: Handle, effect: Effect) -> (r: Result<UseReceipt, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:2665:5
+     |
+2665 |     fn retain(&mut self, ctx: &AuthCtx, h: Handle, effect: Effect) -> (r: Result<UseReceipt, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 4 seconds
+    --> crates/authority/src/lib.rs:2665:5
+     |
+2665 |     fn retain(&mut self, ctx: &AuthCtx, h: Handle, effect: Effect) -> (r: Result<UseReceipt, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:2752:5
+     |
+2752 | /     fn begin_revoke(
+2753 | |         &mut self,
+2754 | |         ctx: &AuthCtx,
+2755 | |         revoker: Handle,
+2756 | |         target: Handle,
+2757 | |         disposition: Disposition,
+2758 | |     ) -> (r: Result<Ticket, Error>)
+     | |__________________________________^
+
+note: function body check finished in 7 seconds
+    --> crates/authority/src/lib.rs:2752:5
+     |
+2752 | /     fn begin_revoke(
+2753 | |         &mut self,
+2754 | |         ctx: &AuthCtx,
+2755 | |         revoker: Handle,
+2756 | |         target: Handle,
+2757 | |         disposition: Disposition,
+2758 | |     ) -> (r: Result<Ticket, Error>)
+     | |__________________________________^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:6281:17
+     |
+6281 | broadcast proof fn done_preserves_inv(old: &Core, new: &Core, key: EffectKey)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 9 seconds
+    --> crates/authority/src/lib.rs:6281:17
+     |
+6281 | broadcast proof fn done_preserves_inv(old: &Core, new: &Core, key: EffectKey)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:5770:7
+     |
+5770 | proof fn frame_preserves_inv(old: &Core, new: &Core)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 311 seconds
+    --> crates/authority/src/lib.rs:5770:7
+     |
+5770 | proof fn frame_preserves_inv(old: &Core, new: &Core)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:2962:5
+     |
+2962 |     fn deliver_done(&mut self, done: SyntheticDone) -> (r: Result<(), Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:2962:5
+     |
+2962 |     fn deliver_done(&mut self, done: SyntheticDone) -> (r: Result<(), Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:7110:17
+     |
+7110 |   broadcast proof fn finalize_preserves_inv(
+     |  _________________^
+7111 | |     old: &Core,
+7112 | |     new: &Core,
+7113 | |     ticket: Ticket,
+7114 | |     completion: Completion,
+7115 | | )
+     | |_^
+
+note: function body check finished in 85 seconds
+    --> crates/authority/src/lib.rs:7110:17
+     |
+7110 |   broadcast proof fn finalize_preserves_inv(
+     |  _________________^
+7111 | |     old: &Core,
+7112 | |     new: &Core,
+7113 | |     ticket: Ticket,
+7114 | |     completion: Completion,
+7115 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:3055:5
+     |
+3055 |     fn attenuate(&mut self, ctx: &AuthCtx, parent: Handle, rights: Rights, scope: Scope) -> (r: Result<Handle, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 5 seconds
+    --> crates/authority/src/lib.rs:3055:5
+     |
+3055 |     fn attenuate(&mut self, ctx: &AuthCtx, parent: Handle, rights: Rights, scope: Scope) -> (r: Result<Handle, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:3161:5
+     |
+3161 | /     fn delegate(
+3162 | |         &mut self,
+3163 | |         ctx: &AuthCtx,
+3164 | |         parent: Handle,
+...    |
+3168 | |         scope: Scope,
+3169 | |     ) -> (r: Result<Handle, Error>)
+     | |__________________________________^
+
+note: function body check finished in 12 seconds
+    --> crates/authority/src/lib.rs:3161:5
+     |
+3161 | /     fn delegate(
+3162 | |         &mut self,
+3163 | |         ctx: &AuthCtx,
+3164 | |         parent: Handle,
+...    |
+3168 | |         scope: Scope,
+3169 | |     ) -> (r: Result<Handle, Error>)
+     | |__________________________________^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:4035:7
+     |
+4035 | proof fn install_ledger_record(old: &Core, new: &Core, idx: int, g: Grant)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 8 seconds
+    --> crates/authority/src/lib.rs:4035:7
+     |
+4035 | proof fn install_ledger_record(old: &Core, new: &Core, idx: int, g: Grant)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:6662:7
+     |
+6662 |   proof fn install_keeps_cut_ledger(
+     |  _______^
+6663 | |     old: &Core,
+6664 | |     new: &Core,
+6665 | |     idx: int,
+6666 | |     g: Grant,
+6667 | |     r_old: RetirementRecord,
+6668 | | )
+     | |_^
+
+note: function body check finished in 7 seconds
+    --> crates/authority/src/lib.rs:6662:7
+     |
+6662 |   proof fn install_keeps_cut_ledger(
+     |  _______^
+6663 | |     old: &Core,
+6664 | |     new: &Core,
+6665 | |     idx: int,
+6666 | |     g: Grant,
+6667 | |     r_old: RetirementRecord,
+6668 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:4223:17
+     |
+4223 | broadcast proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 11 seconds
+    --> crates/authority/src/lib.rs:4223:17
+     |
+4223 | broadcast proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:4602:17
+     |
+4602 |   broadcast proof fn exec_install_preserves_inv(
+     |  _________________^
+4603 | |     old: &Core,
+4604 | |     new: &Core,
+4605 | |     h: Handle,
+...    |
+4609 | |     scope: Scope,
+4610 | | )
+     | |_^
+
+note: function body check finished in 8 seconds
+    --> crates/authority/src/lib.rs:4602:17
+     |
+4602 |   broadcast proof fn exec_install_preserves_inv(
+     |  _________________^
+4603 | |     old: &Core,
+4604 | |     new: &Core,
+4605 | |     h: Handle,
+...    |
+4609 | |     scope: Scope,
+4610 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:5488:17
+     |
+5488 |   broadcast proof fn retain_preserves_inv(
+     |  _________________^
+5489 | |     old: &Core,
+5490 | |     new: &Core,
+5491 | |     ctx: &AuthCtx,
+...    |
+5494 | |     receipt: UseReceipt,
+5495 | | )
+     | |_^
+
+note: function body check finished in 5 seconds
+    --> crates/authority/src/lib.rs:5488:17
+     |
+5488 |   broadcast proof fn retain_preserves_inv(
+     |  _________________^
+5489 | |     old: &Core,
+5490 | |     new: &Core,
+5491 | |     ctx: &AuthCtx,
+...    |
+5494 | |     receipt: UseReceipt,
+5495 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:7639:7
+     |
+7639 | proof fn revoke_live(old: &Core, new: &Core, r: RetirementRecord)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 5 seconds
+    --> crates/authority/src/lib.rs:7639:7
+     |
+7639 | proof fn revoke_live(old: &Core, new: &Core, r: RetirementRecord)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:7824:7
+     |
+7824 | proof fn revoke_ledger(old: &Core, new: &Core, ctx: &AuthCtx, target: Handle, ticket: Ticket)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 12 seconds
+    --> crates/authority/src/lib.rs:7824:7
+     |
+7824 | proof fn revoke_ledger(old: &Core, new: &Core, ctx: &AuthCtx, target: Handle, ticket: Ticket)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:3299:5
+     |
+3299 |     fn dispatch(&mut self, ctx: &AuthCtx, request: Request) -> (r: Result<Response, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 9 seconds
+    --> crates/authority/src/lib.rs:3299:5
+     |
+3299 |     fn dispatch(&mut self, ctx: &AuthCtx, request: Request) -> (r: Result<Response, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:3608:7
+     |
+3608 | proof fn inv_at_boot(c: &Core, m: &Manifest, instance: InstanceId)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 3 seconds
+    --> crates/authority/src/lib.rs:3608:7
+     |
+3608 | proof fn inv_at_boot(c: &Core, m: &Manifest, instance: InstanceId)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8182:1
+     |
+8182 | pub fn successful_scenario() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 14 seconds
+    --> crates/authority/src/lib.rs:8182:1
+     |
+8182 | pub fn successful_scenario() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8307:1
+     |
+8307 | pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 730 seconds
+    --> crates/authority/src/lib.rs:8307:1
+     |
+8307 | pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8593:1
+     |
+8593 | pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 39 seconds
+    --> crates/authority/src/lib.rs:8593:1
+     |
+8593 | pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8785:1
+     |
+8785 | pub fn revoke_witness_old_ticket_while_occupied() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 18 seconds
+    --> crates/authority/src/lib.rs:8785:1
+     |
+8785 | pub fn revoke_witness_old_ticket_while_occupied() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+verification results:: 217 verified, 0 errors
+Verus passed authority 1530.55s
+Verus check 51/51 memory-plan
+verification results:: 60 verified, 0 errors
+Verus passed memory-plan 86.62s
+Verus complete 51 checks
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# changes=$(git status --porcelain) && test -z "$changes"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

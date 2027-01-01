@@ -58,10 +58,11 @@ distribution boots have so far been tested in virtual machines.
 ## Building inside Keruba
 
 The [first empty-cache cycle](../compat/results/bootstrap-20270101/cold-first/README.md)
-on x86-64 at `d2cdfb4` downloaded and checked all eight crates in
-each build. All 1,253,016 release bytes matched across Linux and two
-successive Keruba builds. The second boot ran the 51 positive proof
-configurations in that checkout.
+at `d2cdfb4` downloaded and checked all eight crates for each build.
+We ran x86-64 with KVM and emulated Arm on the same host. Both
+successive Keruba releases matched the Linux controls, down to the
+last byte of 1,024,000 on Arm and 1,253,016 on x86-64. The
+second kernel on each machine ran all 51 positive proof configurations.
 
 The [empty-cache run](../compat/results/bootstrap-20270101/cold/README.md)
 at `e98c618` passed on AArch64 and x86-64. Each guest used DNS, cloned
@@ -69,6 +70,8 @@ the pinned revision from GitHub and downloaded all eight locked crates.
 Both generations matched their Linux control byte for byte. The rebuilt
 kernels ran all 52 positive proof configurations. Arm passed 584 Rust
 tests and x86-64 passed 592. The four sets of eleven ext4 images matched.
+A second Arm run under [software emulation](../compat/results/bootstrap-20270101/cold/README.md#repeat-the-arm-run-on-an-x86-64-host)
+produced identical release bytes and proof counts.
 We [edited the source on Arm](../compat/results/bootstrap-20270101/cold/aarch64/edit/restore.serial.txt)
 and [on x86-64](../compat/results/bootstrap-20270101/cold/x86_64/edit/restore.serial.txt),
 booted both changes, restored the file with Git and recovered the

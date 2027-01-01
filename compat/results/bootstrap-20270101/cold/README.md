@@ -41,6 +41,23 @@ The new [UDP batch proof](../../../../verification/datagram-batch/README.md)
 checks the iteration order, addresses and return count in the send loop.
 It does not cover DNS, the network stack or the whole kernel.
 
+## Repeat the Arm run on an x86-64 host
+
+QEMU also ran the Arm guest through software emulation (TCG) on an
+x86-64 machine. It used the same [tools and base disk](aarch64/tcg/tools.json)
+and the same Linux control kernel as the Apple silicon run. The three
+VMs fetched new copies of the repository and all eight crates.
+
+| Arm guest | Linux control | First Keruba | Second Keruba | Final boot |
+| --- | ---: | ---: | ---: | --- |
+| QEMU TCG | [18m 29s](aarch64/tcg/linux.serial.txt) | [41m 38s](aarch64/tcg/first.serial.txt) | [31m 02s](aarch64/tcg/second.serial.txt) | [Rust and Verus](aarch64/tcg/boot.serial.txt) |
+
+The [record](aarch64/tcg/record.json) gives the same release digest.
+We copied the three emulated builds back to the Mac and compared each
+of them to each of the three HVF builds. **All six Arm files were
+identical.** The emulated kernel also booted offline and matched all
+52 proof counts. The Arm tests below used HVF.
+
 ## Rust tests on the rebuilt kernels
 
 Each Linux and Keruba pair used copies of their own build disks.

@@ -138,6 +138,10 @@ for byte** on each architecture.
 | [AArch64 on Apple silicon](compat/results/bootstrap-20270101/cold/aarch64/cycle/boot.serial.txt) | 1,024,000 | 52 / 52 | [584 / 584](compat/results/bootstrap-20270101/cold/aarch64/ext4/second.serial.txt) |
 | [x86-64 on KVM](compat/results/bootstrap-20270101/cold/x86_64/cycle/boot.serial.txt) | 1,253,016 | 52 / 52 | [592 / 592](compat/results/bootstrap-20270101/cold/x86_64/ext4/second.serial.txt) |
 
+We repeated the Arm bootstrap under
+[software emulation on x86-64](compat/results/bootstrap-20270101/cold/README.md#repeat-the-arm-run-on-an-x86-64-host).
+All six Arm releases matched byte for byte.
+
 Each second-generation kernel booted offline, compiled a new Rust
 program and ran Verus and Z3 on the checkout it had just built.
 The verifier reported 2,154 successes across 52 runs, including
