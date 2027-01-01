@@ -1,0 +1,199 @@
+{
+  "schema": "keruba-x86-immediate-ctrl-c/1",
+  "result": "failed",
+  "failure": {
+    "check": "immediate-linux",
+    "iteration": 307,
+    "detail": "The Linux newline preceded the Ctrl-C echo in one tail. Both launchers exited successfully."
+  },
+  "provenance": {
+    "keruba_revision": "ec9a39f1c79c7fe5bf69bcb0951a23a95404b189",
+    "linux_reference": {
+      "version": "6.12.121",
+      "revision": "9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4"
+    },
+    "manifest_schema": "keruba-x86-comparison/1",
+    "source_fingerprints": {
+      "kernel_sources": "40c8e2caec5a27b89fade578aece08bc113a815f00c1fab78a8ca7d4ba49f527",
+      "test_sources": "8bdcec64db3fa2a5edda4740841122e44b8cfbe1e7dabfe36371fa45b371b557"
+    },
+    "sha256": {
+      "immediate-keruba/events.json": "143e392f74c91a327a7c72369af4600584a6bc30fad02dfeed272294f153b7a8",
+      "immediate-keruba/serial.bin": "bd8c715db1bab9f8e785c36e63bd3cb92199a8ba0500c9224444eda8c82db93b",
+      "immediate-keruba.log": "43d94cc3cd62bbe6f561dbc5781a2f1fb02b8ff7eb40636ac51a7f112cf2a552",
+      "immediate-linux/events.json": "25c2df82de66a1c119c7a19f1f63a6b6c2c4a7a4136c741bae713f2109e5308e",
+      "immediate-linux/serial.bin": "051a53453076f240358a8eac4d7f0fbbd5e18669b9bea2588edab1ab9545e6aa",
+      "immediate-linux.log": "a5583d2d9ffb003169f1163c3f868bb0be0a431551e75b7a26f2c049dc99263a",
+      "manifest.json": "a4b62496e0a2748f95fe20e2312033d6429aa963ff253f3967301019de17509e"
+    }
+  },
+  "inputs": {
+    "arch": "x86_64",
+    "cpus": 4,
+    "accel": "kvm",
+    "machine": "pc-q35-9.2",
+    "qemu": {
+      "version": "QEMU emulator version 9.2.1 (Debian 1:9.2.1+ds-1ubuntu5.2)",
+      "sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59"
+    },
+    "busybox_version": "1.37.0",
+    "busybox_sha256": "37a231ea6e957223e8961bcca06bdeafb13587a6530b5ff21fb8240ecd352346",
+    "launcher_sha256": "55b9899b9e420b5400ffff35b67080f977216d2e8856ff4b6595175e6ccd5273",
+    "test_sha256": "d6fddb60367035fb66fd488b42042bb7a8f1ce35d15774c45415e9b8c9e1251a",
+    "requested_iterations_per_guest": 500,
+    "pause_ms": 0,
+    "writer": "printf",
+    "workload_hex": "7072696e74662027524143455f52454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650a",
+    "ready_marker_hex": "0d0a524143455f52454144590d0a",
+    "interrupt_hex": "03",
+    "exit_hex": "657869740a",
+    "prompt_hex": "6b65727562612420",
+    "expected_tail_hex": "5e430d0a6b65727562612420"
+  },
+  "tail_encoding": "Each run gives the first zero-based event ID, repetition count and exact tail bytes in hex. Runs expand in event order.",
+  "runs": {
+    "linux": {
+      "check": "immediate-linux",
+      "check_status": 1,
+      "launcher_status": 0,
+      "kernel_sha256": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15",
+      "initramfs_sha256": "12ba3c617f926100c4789853ff7c306a6cc5abc242aca6250619cf0faa26ec58",
+      "test_argv": [
+        "<python3>",
+        "-B",
+        "compat/shell/test_immediate.py",
+        "--x86_64",
+        "--qemu",
+        "<qemu>",
+        "--accel",
+        "kvm",
+        "--busybox",
+        "<busybox>",
+        "--linux-image",
+        "<kernel>",
+        "--cpus",
+        "4",
+        "--iterations",
+        "500",
+        "--out",
+        "<output>"
+      ],
+      "launcher_argv": [
+        "<python3>",
+        "-B",
+        "scripts/linux_shell.py",
+        "--linux-image",
+        "<kernel-snapshot>",
+        "--cpus",
+        "4",
+        "--archive-out",
+        "<initramfs>",
+        "--x86_64",
+        "--accel",
+        "kvm",
+        "--busybox",
+        "<busybox>",
+        "--qemu",
+        "<qemu>"
+      ],
+      "completed": 500,
+      "matching": 499,
+      "unexpected_tail_iterations": [
+        307
+      ],
+      "duplicate_ready_iterations": [],
+      "completion_log_line": "Completed 500 iterations; unexpected tails: 1 [307]; duplicate READY: 0 []",
+      "serial_session": {
+        "offset": 199,
+        "length": 34000,
+        "sha256": "7e3bf9c469629e1021723ac067eae24d4ddaab159a7b0b178076fd824d3adcee"
+      },
+      "tail_runs": [
+        {
+          "first_iteration": 0,
+          "count": 307,
+          "tail_hex": "5e430d0a6b65727562612420"
+        },
+        {
+          "first_iteration": 307,
+          "count": 1,
+          "tail_hex": "0d0a5e436b65727562612420"
+        },
+        {
+          "first_iteration": 308,
+          "count": 192,
+          "tail_hex": "5e430d0a6b65727562612420"
+        }
+      ]
+    },
+    "keruba": {
+      "check": "immediate-keruba",
+      "check_status": 0,
+      "launcher_status": 0,
+      "kernel_sha256": "6179f1a334c114a6ba115c9eb02c0665e54b936289fd86cdcc2483779e83b57c",
+      "initramfs_sha256": "12ba3c617f926100c4789853ff7c306a6cc5abc242aca6250619cf0faa26ec58",
+      "test_argv": [
+        "<python3>",
+        "-B",
+        "compat/shell/test_immediate.py",
+        "--x86_64",
+        "--qemu",
+        "<qemu>",
+        "--accel",
+        "kvm",
+        "--busybox",
+        "<busybox>",
+        "--kernel",
+        "<kernel>",
+        "--cpus",
+        "4",
+        "--iterations",
+        "500",
+        "--out",
+        "<output>"
+      ],
+      "launcher_argv": [
+        "<python3>",
+        "-B",
+        "scripts/linux_shell.py",
+        "--kernel",
+        "<kernel-snapshot>",
+        "--cpus",
+        "4",
+        "--archive-out",
+        "<initramfs>",
+        "--x86_64",
+        "--accel",
+        "kvm",
+        "--busybox",
+        "<busybox>",
+        "--qemu",
+        "<qemu>"
+      ],
+      "completed": 500,
+      "matching": 500,
+      "unexpected_tail_iterations": [],
+      "duplicate_ready_iterations": [],
+      "completion_log_line": "Completed 500 iterations; unexpected tails: 0 []; duplicate READY: 0 []",
+      "serial_session": {
+        "offset": 345,
+        "length": 34000,
+        "sha256": "86998c45fbe9344ac5ee62d12cae736e07c4d6bb1fefa5bcca40a0226ee71944"
+      },
+      "tail_runs": [
+        {
+          "first_iteration": 0,
+          "count": 500,
+          "tail_hex": "5e430d0a6b65727562612420"
+        }
+      ]
+    }
+  },
+  "regular_paired_check_statuses": {
+    "paired": 0,
+    "paired-2cpu": 0,
+    "paired-3cpu": 0,
+    "paired-4cpu": 0
+  },
+  "scope": "The regular paired checks use a synchronized Ctrl-C sequence. This capture covers the separate four-CPU stress test with zero configured pause, sending Ctrl-C as soon as the complete READY marker is read. It retains the stress iteration bytes and checksums of the local originals. The boot and shutdown streams, original launch paths and absolute host monotonic timestamps are excluded from the replay."
+}

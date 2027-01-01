@@ -91,6 +91,14 @@ passed all 34 checks, including 500 immediate interrupts per kernel.
 independent review. The 16 deliberately interrupted transactions needed
 recovery. All other volumes were clean.
 
+The [x86-64 immediate Ctrl-C run](x86_64-immediate-ec9a39f.json)
+at `ec9a39f` failed. On four CPUs Linux printed `\r\n^C` in place of
+`^C\r\n` at zero-based iteration 307. All 499 other Linux iterations
+and all 500 Keruba iterations matched. Both regular paired series
+passed at every CPU count in that run. The [offline replay](../test_x86_immediate.py)
+reconstructs the 1,000 console responses from the ordered byte runs.
+The original boot and shutdown streams stay in the local evidence.
+
 The [first rejected four-CPU AArch64 musl control](thread-musl-rejected-20270101/README.md)
 records the `48db0b5` thread gate. Both one-CPU captures passed strict
 review. Four-CPU Linux reported six passing pthread cases and a clean
