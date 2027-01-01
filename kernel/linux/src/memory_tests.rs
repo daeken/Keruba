@@ -313,6 +313,14 @@ fn file_tail_survives_fork_and_can_be_protected_replaced_and_unmapped() {
     let mut child = m.duplicate(&s).unwrap();
     assert_eq!(child.resident(), 1);
     assert!(m.mapped(&child, tail));
+    assert_eq!(
+        s.pages(),
+        PageStats {
+            mapped: 3,
+            resident: 1
+        }
+    );
+    assert_eq!(child.pages(), s.pages());
     assert_eq!(m.lookup(&child, tail), None);
     assert_eq!(
         m.file_fault(&child, tail, false, false),
@@ -343,16 +351,44 @@ fn file_tail_survives_fork_and_can_be_protected_replaced_and_unmapped() {
     .unwrap();
     m.activate(&child);
     assert_eq!(m.file_fault(&child, tail, false, false), None);
+    assert_eq!(
+        child.pages(),
+        PageStats {
+            mapped: 3,
+            resident: 2
+        }
+    );
     m.read(&child, tail, &mut data).unwrap();
     assert_eq!(data, [0; 4]);
     m.unmap(&mut child, tail + PAGE, end).unwrap();
     assert!(!m.mapped(&child, tail + PAGE));
+    assert_eq!(
+        child.pages(),
+        PageStats {
+            mapped: 2,
+            resident: 2
+        }
+    );
+    assert_eq!(
+        s.pages(),
+        PageStats {
+            mapped: 3,
+            resident: 1
+        }
+    );
     assert_eq!(
         m.file_fault(&s, tail + PAGE, false, false),
         Some(FileFault::BeyondEof)
     );
     m.unmap(&mut s, tail, end).unwrap();
     assert!(s.region(tail).is_none());
+    assert_eq!(
+        s.pages(),
+        PageStats {
+            mapped: 1,
+            resident: 1
+        }
+    );
     m.destroy(child);
     m.destroy(s);
     m.assert_drained();

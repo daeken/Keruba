@@ -192,6 +192,7 @@ pub struct Space {
     #[cfg(feature = "bootstrap")]
     directory: [u16; LIMIT / REGION],
     resident: usize,
+    file_tails: usize,
     sparse: usize,
     shared: usize,
     #[cfg(feature = "server-root")]
@@ -234,9 +235,16 @@ impl Space {
     }
 
     pub fn pages(&self) -> PageStats {
+        // Every worker dispatch takes this snapshot, including short
+        // system calls. Avoid scanning 34,816 slots for a small process.
+        let resident = self.resident();
+        debug_assert_eq!(
+            resident + self.file_tails,
+            self.regions.iter().map(|r| r.count).sum::<usize>()
+        );
         PageStats {
-            mapped: self.sparse + self.regions.iter().map(|r| r.count).sum::<usize>(),
-            resident: self.resident(),
+            mapped: self.sparse + resident + self.file_tails,
+            resident,
         }
     }
     pub fn resident(&self) -> usize {
@@ -451,6 +459,7 @@ impl Memory {
             #[cfg(feature = "bootstrap")]
             directory: [0; LIMIT / REGION],
             resident: 0,
+            file_tails: 0,
             sparse: 0,
             shared: 0,
             #[cfg(feature = "server-root")]
@@ -785,6 +794,7 @@ impl Memory {
         assert!(retirement::permitted(text, perm));
         reservations.reserve(va, perm, text);
         s.regions[r].count += 1;
+        s.file_tails += 1;
     }
     /// Prepare a private page at a time. The temporary writable mapping is
     /// retired before publishing even a read-only user leaf. No RX/RW aliases.
@@ -993,6 +1003,7 @@ impl Memory {
                 return;
             }
             if self.reservations[s.key.slot].files[r].clear(va) {
+                s.file_tails -= 1;
                 self.release_region_page(s, r);
             } else if let Some(e) = self.effect(s, va) {
                 let receipt = self.detach(s, r, e);
@@ -1181,6 +1192,7 @@ impl Memory {
             assert_eq!(s.regions[i].base, EMPTY);
         }
         assert_eq!(s.resident(), 0);
+        assert_eq!(s.file_tails, 0);
         if s.sparse != 0 {
             self.reservations[key.slot].clear_anonymous();
         }
