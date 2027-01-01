@@ -612,6 +612,30 @@ ATFORK = Suite(
     linux_x86=SYNC.linux_x86, init_may_run=True,
 )
 
+CAPACITY = Suite(
+    name='capacity', result=HERE.parent / 'results/thread-capacity-20270101',
+    revision='e849168f56ea87ebb4df5b3f03563fc35910c818',
+    cases=case_map('fork-capacity-outputs', 'fork-capacity-pipe', 'fork-capacity-lock', 'fork-capacity-pthread'),
+    inputs=input_map({
+        'aarch64': {
+            **ATFORK.inputs['aarch64'],
+            'disk_sha256': 'fe15f0b7d427e64b863104f84aafc37f8ed4f5dcbf61440452fccc703d7dda44',
+            'pthread_sha256': '44bc64df0f16b983760976a2e5c50c6582b890957fd5ff005b527792264e7ec7',
+            'keruba_sha256': '234cb2ab979f99b5e973787040ac107134f2c819df329822482e2f1cb3dacb88',
+        },
+        'x86_64': {
+            **ATFORK.inputs['x86_64'],
+            'disk_sha256': '101be43ca8c5cd8c712a4fec2d2931267101d77d7298effd45f341be39ce738f',
+            'pthread_sha256': 'abf7f9c14ed549047d4a14781a67f9cc1ee429a548dda8453b035c4e26427ecd',
+            'keruba_sha256': 'c06d68dba310c35847b31b2790ab5402426ea2bbe62860f20a9c674f6be2f92e',
+        },
+    }),
+    payload_sha='f173bcb7139f7360184d0917f8e249279e02d6d8ac54ac2df0dfb1bbaddcb4c2',
+    capture_prefix='cap2', capture_candidate='keruba', disk='cap2/{deb}/root.img',
+    binary='cap2/pthread-{deb}', kernel='rollPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -637,7 +661,7 @@ PLACED_WAKE = Suite(
 SUITES = MappingProxyType({
     suite.name: suite for suite in (
         NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES,
-        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS, CLONE3, ATFORK,
+        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS, CLONE3, ATFORK, CAPACITY,
     )
 })
 

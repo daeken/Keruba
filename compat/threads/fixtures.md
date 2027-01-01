@@ -1,7 +1,7 @@
 # Prepare thread gate fixtures offline
 
 Run the fixture builder from the repository root on the macOS development
-host. It creates twenty-three Ubuntu Base images and one Alpine image for a single
+host. It creates twenty-four Ubuntu Base images and one Alpine image for a single
 guest architecture. The gate uses the same inputs for both kernels.
 
 ## Cached inputs and tools
@@ -27,7 +27,7 @@ guest architecture. The gate uses the same inputs for both kernels.
 
 Cache the inputs before invoking the command. The original builders
 verify the pins and run their containers without network access or image
-pulls. Allow space for 6 GiB of logical image data and temporary formatter
+pulls. Allow space for 7 GiB of logical image data and temporary formatter
 files. Build each architecture into a separate new directory.
 
 ```sh
@@ -40,14 +40,14 @@ The output contains `native.img`, `exit.img`, `sync.img`, `process.img`,
 `requeue.img`, `procfs.img`, `ioprio.img`, `cpu.img`, `affinity.img`, `limits.img`,
 `release.img`, `files.img`, `tid.img`, `vm.img`, `robust.img`, `wake.img`,
 `failed.img`, `interrupt.img`, `arguments.img`, `fdshare.img`, `locks.img`, `clone3.img`,
-`atfork.img` and `musl.img`. Each is read-only.
-The command prints its SHA-256 hash when all twenty-four builds succeed. A builder
+`atfork.img`, `capacity.img` and `musl.img`. Each is read-only.
+The command prints its SHA-256 hash when all twenty-five builds succeed. A builder
 failure stops the sequence and leaves the output directory empty. Use a
 new destination on retry.
 
 ## Transfer to the QEMU host
 
-Create a new destination directory on the QEMU host. Copy all twenty-four
+Create a new destination directory on the QEMU host. Copy all twenty-five
 images together, keeping their names and read-only modes. For example,
 set `QEMU_HOST` and `QEMU_FIXTURES` to that host and directory.
 
@@ -58,4 +58,4 @@ rsync -aS "$fixtures/" "$QEMU_HOST:$QEMU_FIXTURES/"
 On the QEMU host, run `(cd "$QEMU_FIXTURES" && sha256sum *.img)` and
 compare each digest to the preparation output. Pass that directory as
 `--fixtures` to [the thread gate](gate.py) for the same architecture. Use
-`--part native` to run the twenty-four fixture suites independently.
+`--part native` to run the twenty-five fixture suites independently.

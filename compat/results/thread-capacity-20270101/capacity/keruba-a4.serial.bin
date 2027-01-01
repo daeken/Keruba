@@ -1,0 +1,42 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready aarch64 01,02,03,04
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN fork-capacity-outputs
+KERUBA-PTHREAD 01 STEP 01 the full table yielded EMFILE, both output words were unchanged and waitpid yielded ECHILD
+KERUBA-PTHREAD 01 STEP 02 the parent got a close-on-exec pidfd in the freed slot and reaped exit 73
+KERUBA-PTHREAD 01 PASS fork-capacity-outputs
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN fork-capacity-pipe
+KERUBA-PTHREAD 02 STEP 01 both parent writers sent bytes after EMFILE and the reader reached EOF after the last close
+KERUBA-PTHREAD 02 STEP 02 the retry put its pidfd in the former writer slot and the child was reaped
+KERUBA-PTHREAD 02 PASS fork-capacity-pipe
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN fork-capacity-lock
+KERUBA-PTHREAD 03 STEP 01 a separate process saw the parent's write lock and could not acquire it after EMFILE
+KERUBA-PTHREAD 03 STEP 02 the parent still owned the record lock after the recovered child was reaped
+KERUBA-PTHREAD 03 PASS fork-capacity-lock
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN fork-capacity-pthread
+KERUBA-PTHREAD 04 STEP 01 a live pthread completed eight EMFILE and one-slot recovery cycles and reaped every child
+KERUBA-PTHREAD 04 PASS fork-capacity-pthread
+
+K-THREADS end 04 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1510 timer=24
+Keruba SMP cpu=1 runs=66 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=66 overlap_ns=386464
+Keruba power down

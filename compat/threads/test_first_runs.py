@@ -12,7 +12,27 @@ def checker(suite):
     return runpy.run_path(str(record.HERE.parent / f'thread-{suite.name}/check.py'))
 
 
+def before_fork_cancellation():
+    digests = {
+        'aarch64': '0c4490ab7cbb7312aa8f0cd58d3b8a3bbfc5b7ead3b020f907f3bb79adf631af',
+        'x86_64': '6a4232c674eaf73f8cf772f1f6b502aff032ef5d80bd47edab20ce96acb36187',
+    }
+    suite = record.CAPACITY
+    return replace(suite, revision='4b8342ebcdab980809f104822598a87214c228f1',
+                   inputs={key: dict(pins, keruba_sha256=digests[key]) for key, pins in suite.inputs.items()},
+                   result=suite.result / 'before', capture_candidate='before',
+                   kernel='copyPin-server-{short}.kernel')
+
+
 class InitialComparisonTests(unittest.TestCase):
+    def test_before_and_after_copy_cancellation(self):
+        old = before_fork_cancellation()
+        self.assertEqual(record.review(old.result, suite=old), 8)
+        for key, _, _, system in record.profiles():
+            if system == 'linux':
+                data = f'capacity/{key}.serial.bin'
+                self.assertEqual((old.result / data).read_bytes(), (record.CAPACITY.result / data).read_bytes())
+
     def test_before_private_wake_fix(self):
         self.check_failures(record.WAKE, record.ROBUST, {
             '01': (0, 'line=145 result=-1 errno=14 wake(word, FUTEX_WAKE_PRIVATE, 0)'),
@@ -119,6 +139,7 @@ class InitialComparisonTests(unittest.TestCase):
             (record.LOCKS, '761deca296a148d2368499f97b9f030b97f9c5b9'),
             (record.CLONE3, 'e106a854282b0e958846475707193fb56320ed6c'),
             (record.ATFORK, 'e106a854282b0e958846475707193fb56320ed6c'),
+            (record.CAPACITY, 'e849168f56ea87ebb4df5b3f03563fc35910c818'),
         ]:
             with self.subTest(suite=suite.name):
                 self.assertEqual(suite.revision, rev)

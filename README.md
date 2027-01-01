@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 141 cases on 1 and 4 CPUs | 141 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 145 cases on 1 and 4 CPUs | 145 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -126,6 +126,9 @@ copying the table adds two references. If any addition would overflow,
 the kernel leaves every count unchanged. If a later step fails, such
 as opening a pidfd at the descriptor limit, [cancelling the copy](verification/file-copy/README.md#cancelling-an-unpublished-copy)
 restores the original counts without closing a parent file.
+[Four tests](compat/thread-capacity/README.md) fill a 12-descriptor
+table and retry with one free slot. A worker repeats the cycle eight
+times, reaping every child.
 [Six lock tests](compat/thread-locks/README.md) show why the distinction
 matters. Two threads in one process can block each other when they have
 separate tables, while two processes sharing a table can unlock each

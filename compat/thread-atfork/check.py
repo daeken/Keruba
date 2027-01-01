@@ -21,14 +21,7 @@ CASES = {
            'the parent restored its mask and retained the thread-directed and process-directed pending signals'),
 }
 
-for directory in Path(__file__).resolve().parents:
-    markers_path = directory / 'compat/threads/markers.py'
-    if markers_path.is_file():
-        break
-else:
-    raise FileNotFoundError('compat/threads/markers.py is required in the Keruba checkout')
-
-markers = runpy.run_path(str(markers_path))
+markers = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'threads/markers.py'))
 payload, main = markers['checker'](__doc__, CASES, 'glibc atfork')
 
 

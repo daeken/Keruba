@@ -399,6 +399,14 @@ The CPU clock suite was added after this run.
 
 ## Threads on Ubuntu
 
+With all 12 descriptor slots in use, a [pidfd request](../thread-capacity/README.md)
+failed before publishing a child. The parent retained its pipe aliases
+and record lock. Freeing one slot let the next request succeed. All
+16 observations per kernel matched Linux on AArch64 and x86-64 with
+one and four CPUs, both [before](thread-capacity-20270101/before/capacity.json)
+and [after](thread-capacity-20270101/capacity.json) the change at `e849168`.
+The two comparisons use the same four Linux boots.
+
 At `e106a85` all five [glibc fork cases](../thread-atfork/README.md)
 matched Linux 6.12.121 on their first run. The [eight boot records](thread-atfork-20270101/atfork.json)
 cover AArch64 and x86-64 with one and four CPUs. The leader stayed live
