@@ -1,0 +1,57 @@
+{
+  "aarch64": {
+    "boots": [
+      {
+        "cpus": 4,
+        "system": "linux",
+        "warnings": [
+          "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+          "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+          "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored"
+        ]
+      },
+      {
+        "cpus": 4,
+        "system": "keruba",
+        "warnings": [
+          "Failed to set RLIMIT_CORE: Operation not permitted",
+          "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+          "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+          "Failed to open netlink, ignoring: Address family not supported by protocol",
+          "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+          "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+          "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+        ]
+      }
+    ],
+    "result_sha256": "88b7614185dc450575db4079f74d94ece1b46a5f504ac9e3bec2f3d323aac547"
+  },
+  "x86_64": {
+    "boots": [
+      {
+        "cpus": 4,
+        "system": "linux",
+        "warnings": [
+          "bpf-restrict-fs: BPF LSM hook not enabled in the kernel, BPF LSM not supported.",
+          "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+          "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored"
+        ]
+      },
+      {
+        "cpus": 4,
+        "system": "keruba",
+        "warnings": [
+          "Failed to set RLIMIT_CORE: Operation not permitted",
+          "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+          "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+          "Failed to open netlink, ignoring: Address family not supported by protocol",
+          "Failed to create timezone change event source: Bad file descriptor",
+          "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+          "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+          "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+        ]
+      }
+    ],
+    "result_sha256": "24f4e56075d13283b225b4a88d514e418178f1b9020a39099364456901a89c1a"
+  }
+}

@@ -300,6 +300,9 @@ new threads. Run `python3 -B compat/shared-anon/record.py review` to
 [Three Server boots](thread-mount-rejected-20270101/README.md)
 stopped at ext4 mount before any workload started. Their serial logs
 and offline disk checks are kept separately from completed comparisons.
+[Repeating those three boots](thread-mount-rejected-20270101/README.md#separate-repeats-on-ram-backed-disks)
+using RAM-backed copies of the same inputs succeeded. The cause of the
+original timeouts remains open.
 
 At `9facf89` the [x86-64 comparison](thread-gate-9facf89/x86_64.json)
 passed 80 native and 32 offline Server boots under KVM. Version 14

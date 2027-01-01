@@ -1,0 +1,131 @@
+{
+  "checked_disk_sha256": [
+    "056bc759353bceee12d5d2807e2dbe11fcbf7eb80dbc1a6874d1a2d4ddf7fc18",
+    "056bc759353bceee12d5d2807e2dbe11fcbf7eb80dbc1a6874d1a2d4ddf7fc18"
+  ],
+  "e2fsck": "e2fsck 1.47.2 (1-Jan-2025)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\ncloudimg-rootfs: 54551/65536 files (0.1% non-contiguous), 319471/524288 blocks\n",
+  "e2fsck_status": 0,
+  "launch": {
+    "argv": [
+      "$QEMU",
+      "-machine",
+      "pc-q35-9.2",
+      "-accel",
+      "kvm",
+      "-cpu",
+      "host,-x2apic",
+      "-smp",
+      "4",
+      "-m",
+      "512M",
+      "-no-user-config",
+      "-nodefaults",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-serial",
+      "stdio",
+      "-no-reboot",
+      "-kernel",
+      "$KERNEL",
+      "-netdev",
+      "user,id=net0,restrict=on,ipv6=off",
+      "-device",
+      "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+      "-object",
+      "rng-random,filename=/dev/urandom,id=rng0",
+      "-device",
+      "virtio-rng-pci,disable-legacy=on,rng=rng0",
+      "-blockdev",
+      "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+      "-device",
+      "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+      "-append",
+      "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 systemd.log_target=console systemd.show_status=yes systemd.log_color=no systemd.unit=keruba-console.target systemd.getty_auto=no cloud-init=disabled systemd.mask=ssh.socket systemd.mask=ssh.service systemd.mask=sshd.service systemd.mask=sshd@.service systemd.mask=sshd-keygen.service systemd.mask=multipathd.service systemd.mask=multipathd.socket systemd.mask=dm-event.socket systemd.mask=lvm2-monitor.service systemd.mask=keyboard-setup.service systemd.mask=systemd-resolved.service systemd.mask=systemd-resolved-monitor.socket systemd.mask=systemd-resolved-varlink.socket systemd.mask=netplan-configure.service systemd.mask=finalrd.service systemd.mask=dracut-shutdown.service systemd.mask=update-notifier-download.timer systemd.mask=update-notifier-download.service systemd.mask=systemd-networkd-wait-online.service systemd.mask=fwupd-refresh.timer"
+    ],
+    "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560"
+  },
+  "planned_input_sha256": "7a0c400bc94ebc2a1fc3a7b0bb61824876705082b603f962f32c8d97c7507173",
+  "report": {
+    "arch": "x86_64",
+    "boots": [
+      {
+        "after": "056bc759353bceee12d5d2807e2dbe11fcbf7eb80dbc1a6874d1a2d4ddf7fc18",
+        "before": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+        "case": "keruba",
+        "cpus": 4,
+        "e2fsck": "cloudimg-rootfs: 54551/65536 files (0.1% non-contiguous), 319471/524288 blocks",
+        "masked_timer": "fwupd-refresh.timer",
+        "observations": [
+          "BEGIN",
+          "shell=interactive-tty-root",
+          "release=Ubuntu 26.04.1 LTS",
+          "pid1=systemd",
+          "uname=Linux 6.12.121-keruba x86_64",
+          "journal=active",
+          "ssh=masked-inactive",
+          "cloud-init=disabled",
+          "packages=623",
+          "package=python3 installed 3.14.3-0ubuntu2",
+          "package=systemd installed 259.9-0ubuntu0.1",
+          "job-control=ok",
+          "system=running",
+          "journal=synced",
+          "linker-cache=icu,python",
+          "python=42",
+          "runtime=3.14.4 Linux 6.12.121-keruba [255]",
+          "shared=33117904 7f454c46 True",
+          "END"
+        ],
+        "serial_sha256": "617172cc4267ea29432de87835d79f679bcc2aa4b8df57f9d5e4e9543cf7ce41",
+        "system": "keruba",
+        "wal_exit": [
+          "worker=nonleader threads=3 committed=4 pending=32 spill=ok",
+          "child=23 main-rows=0 wal=present shm=present",
+          "produce=0",
+          "system=running"
+        ],
+        "warning_changes": {
+          "new": [],
+          "only_vs_linux": [
+            "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+            "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+            "Failed to open netlink, ignoring: Address family not supported by protocol",
+            "Failed to set RLIMIT_CORE: Operation not permitted",
+            "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)"
+          ],
+          "removed": [
+            "Failed to create timezone change event source: Bad file descriptor"
+          ],
+          "repeated": {}
+        },
+        "warnings": [
+          "Failed to set RLIMIT_CORE: Operation not permitted",
+          "Failed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented",
+          "Failed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented",
+          "Failed to open netlink, ignoring: Address family not supported by protocol",
+          "/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored",
+          "/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored",
+          "systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)",
+          "ubuntu# printf '%s\\n' '' 'def integrity(db):' '    require(db.execute('\"'\"'PRAGMA integrity_check'\"'\"').fetchall() == [('\"'\"'ok'\"'\"',)], '\"'\"'integrity check failed'\"'\"')' >> /run/keruba-wal.py",
+          "ubuntu# printf '%s\\n' '    require(db.execute('\"'\"'PRAGMA wal_checkpoint(TRUNCATE)'\"'\"').fetchone() == (0, 0, 0), '\"'\"'checkpoint failed'\"'\"')' '' '' >> /run/keruba-wal.py",
+          "ubuntu# printf '%s\\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '\"'\"'reader wait timed out'\"'\"')' >> /run/keruba-wal.py",
+          "ubuntu# printf '%s\\n' '        db.execute('\"'\"'PRAGMA page_size=4096'\"'\"')' '        require(db.execute('\"'\"'PRAGMA journal_mode=WAL'\"'\"').fetchone() == ('\"'\"'wal'\"'\"',), '\"'\"'WAL setup failed'\"'\"')' '        db.execute('\"'\"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'\"'\"')' >> /run/keruba-wal.py"
+        ]
+      }
+    ],
+    "cpus": 4,
+    "disk_sha256": "69f1c352f307fd0738bd0bde4f6d0575e2735d5aa1ac53d24fdb43f363aa4560",
+    "guest_sha256": "30d130ad1328c9f1f3cc04950b72c6c4d9a9d1802c233a13ddcaa42890d29315",
+    "kernels": {
+      "keruba": "51dc8dc02cfa5c2e2262699ed42a2ac2f070fda2a890f3d3a0a21acaa1a22ab8",
+      "linux": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b"
+    },
+    "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+    "workload": "wal-exit"
+  },
+  "status": 0,
+  "stderr_bytes": 0,
+  "storage": "tmpfs"
+}

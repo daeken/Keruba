@@ -26,3 +26,32 @@ do not establish a clean unmount or successful replay.
 Error 110 means a timeout. Several runs shared a busy storage host.
 These captures do not identify the operation that timed out or establish
 the cause. Any repeat uses a separate copy of its starting disk.
+
+## Separate repeats on RAM-backed disks
+
+Each failed boot was repeated once, with the same four-CPU command,
+QEMU executable, kernel, planned input and starting disk bytes. The
+temporary writable disk copies were on the QEMU host's `/dev/shm`.
+The firmware refresh timer was masked and inactive. All three guests
+reached systemd and shut down normally. Timing and host load also
+changed between runs, so these repeats cannot assign a cause.
+
+| Starting point | Observation |
+| --- | --- |
+| [Arm Linux writer output](repeat/aarch64-5858c7a.json) | SQLite recovered four committed rows and no pending rows. It persisted a fifth and passed both integrity checks. |
+| [x86-64 fresh root](repeat/x86_64-5bdd9ab.json) | The worker exited the process with status 23, leaving the expected four committed rows in the WAL and an empty main table. |
+| [Arm fresh root](repeat/aarch64-9facf89.json) | Python joined the first worker and another 32 in eight batches. TLS, affinity, timeout and resource checks passed. |
+
+The runner rechecked each boot from its saved files. A further read-only
+`e2fsck -fn` of each retained copy returned zero without skipping recovery.
+The image hashes before and after this check matched the post-boot hash.
+No new console warning appeared against the four-CPU
+[reference warnings](repeat/warning-baselines.json).
+
+From the repository root, run
+`python3 -B -m unittest compat.threads.test_mount_repeats` to replay the
+six consoles, check the input and launch records and compare the disk
+check results. The repository holds the logs and hashes. Rerunning
+`e2fsck` requires the retained disk images. The
+[controlled delay tests](../../diagnostics/block_wait.md) use another
+fixture and a newer kernel.

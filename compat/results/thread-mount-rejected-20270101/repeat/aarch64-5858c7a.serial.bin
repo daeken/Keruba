@@ -1,0 +1,333 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba EL0 /sbin/init entry=0xc01c5c0 sp=0x3feffe70
+Keruba SMP online=4
+System time advanced to built-in epoch: Wed 2026-09-16 14:55:31 UTC
+Failed to set RLIMIT_CORE: Operation not permitted
+P+q6E616D65\[0;1;31mFailed to determine whether cgroupfs supports 'memory_recursiveprot' mount option, assuming not: Function not implemented[0m
+[0;1;31mFailed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented[0m
+[6n[32766;32766H[6n[!p]104\[0m[?7h[1G[0Jsystemd 259.9-0ubuntu0.1 running in system mode (+PAM +AUDIT +SELINUX +APPARMOR +IMA +IPE +SMACK +SECCOMP +GCRYPT -GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDO2 +IDN2 -IDN +KMOD +LIBCRYPTSETUP +LIBCRYPTSETUP_PLUGINS +LIBFDISK +PCRE2 +PWQUALITY +P11KIT +QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD +BPF_FRAMEWORK +BTF -XKBCOMMON -UTMP +SYSVINIT +LIBARCHIVE)
+Detected architecture arm64.
+
+Welcome to Ubuntu 26.04.1 LTS!
+
+Hostname set to <ubuntu>.
+Failed to open netlink, ignoring: Address family not supported by protocol
+]3008;start=857f2aa1e2b84616895097f6e51b62fd;user=root;hostname=ubuntu;machineid=9eeae111faa740e5b5876759d502be9c;bootid=4f0ce4186be84cbf8aa9e31ad4589c7c;pid=1;comm=systemd;type=boot\/usr/lib/systemd/system/system-xfs_scrub.slice:15: Support for option CPUAccounting= has been removed and it is ignored
+/usr/lib/systemd/system/xfs_scrub_all.service:26: Support for option CPUAccounting= has been removed and it is ignored
+Queued start job for default target keruba-console.target.
+[  OK  ] Created slice system-modprobe.slice - Slice /system/modprobe.
+[  OK  ] Created slice system-xfs_scrub.slic…fs_scrub background service slice.
+[  OK  ] Reached target imports.target - Image Downloads.
+[  OK  ] Reached target integritysetup.targe…Local Integrity Protected Volumes.
+[  OK  ] Reached target network-online.target - Network is Online.
+[  OK  ] Reached target slices.target - Slice Units.
+[  OK  ] Reached target swap.target - Swaps.
+[  OK  ] Reached target veritysetup.target - Local Verity Protected Volumes.
+[  OK  ] Listening on lvm2-lvmpolld.socket - LVM2 poll daemon socket.
+[  OK  ] Listening on systemd-ask-password.s…User Interactively for a Password.
+[  OK  ] Listening on systemd-creds.socket - Credential Encryption/Decryption.
+[  OK  ] Listening on systemd-factory-reset.socket - Factory Reset Management.
+[  OK  ] Listening on systemd-journald-dev-l…ocket - Journal Socket (/dev/log).
+[  OK  ] Listening on systemd-journald.socket - Journal Sockets.
+[  OK  ] Listening on systemd-mute-console.s…sole Output Muting Service Socket.
+tmp.mount: x-systemd.graceful-option=usrquota specified, but option is not available, suppressing.
+         Mounting tmp.mount - Temporary Directory /tmp...
+systemd-journald.service: unit configures an IP firewall, but the local system does not support BPF/cgroup firewalling.
+systemd-journald.service: (This warning is only shown for the first unit using IP firewalling.)
+         Starting systemd-journald.service - Journal Service...
+[  OK  ] Reached target remote-fs-pre.target…eparation for Remote File Systems.
+         Starting blk-availability.service - Availability of block devices...
+         Starting systemd-remount-fs.service…nt Root and Kernel File Systems...
+         Starting systemd-tmpfiles-setup-dev…Device Nodes in /dev gracefully...
+         Starting systemd-udev-load-credenti…oad udev Rules from Credentials...
+[  OK  ] Mounted tmp.mount - Temporary Directory /tmp.
+[  OK  ] Finished blk-availability.service - Availability of block devices.
+[  OK  ] Finished systemd-remount-fs.service…ount Root and Kernel File Systems.
+         Starting systemd-random-seed.service - Load/Save OS Random Seed...
+[  OK  ] Started systemd-journald.service - Journal Service.
+[  OK  ] Finished systemd-udev-load-credenti… Load udev Rules from Credentials.
+         Starting systemd-journal-flush.serv…h Journal to Persistent Storage...
+[  OK  ] Finished systemd-random-seed.service - Load/Save OS Random Seed.
+[*     ] (1 of 2) Job systemd-tmpfiles-setup…ice/start running (12s / no limit)
+M[K[  OK  ] Finished systemd-journal-flush.serv…ush Journal to Persistent Storage.
+[K[  OK  ] Finished systemd-tmpfiles-setup-dev…c Device Nodes in /dev gracefully.
+         Starting systemd-tmpfiles-setup-dev…ate Static Device Nodes in /dev...
+[**    ] Job systemd-tmpfiles-setup-dev.service/start running (15s / no limit)
+M[K[  OK  ] Finished systemd-tmpfiles-setup-dev…reate Static Device Nodes in /dev.
+[K[  OK  ] Reached target local-fs-pre.target …reparation for Local File Systems.
+[  OK  ] Reached target local-fs.target - Local File Systems.
+[  OK  ] Listening on systemd-sysext.socket …System Extension Image Management.
+         Starting plymouth-read-write.servic…mouth To Write Out Runtime Data...
+         Starting systemd-tmpfiles-setup.ser…te System Files and Directories...
+[  OK  ] Started systemd-ask-password-consol…quests to Console Directory Watch.
+[  OK  ] Reached target cryptsetup.target - Local Encrypted Volumes.
+[  OK  ] Finished plymouth-read-write.servic…lymouth To Write Out Runtime Data.
+[***   ] Job systemd-tmpfiles-setup.service/start running (19s / no limit)
+M[K[ ***  ] Job systemd-tmpfiles-setup.service/start running (19s / no limit)
+M[K[  *** ] Job systemd-tmpfiles-setup.service/start running (20s / no limit)
+M[K[   ***] Job systemd-tmpfiles-setup.service/start running (20s / no limit)
+M[K[    **] Job systemd-tmpfiles-setup.service/start running (21s / no limit)
+M[K[     *] Job systemd-tmpfiles-setup.service/start running (21s / no limit)
+M[K[    **] Job systemd-tmpfiles-setup.service/start running (22s / no limit)
+M[K[   ***] Job systemd-tmpfiles-setup.service/start running (22s / no limit)
+M[K[  *** ] Job systemd-tmpfiles-setup.service/start running (23s / no limit)
+M[K[ ***  ] Job systemd-tmpfiles-setup.service/start running (23s / no limit)
+M[K[***   ] Job systemd-tmpfiles-setup.service/start running (24s / no limit)
+M[K[**    ] Job systemd-tmpfiles-setup.service/start running (24s / no limit)
+M[K[  OK  ] Finished systemd-tmpfiles-setup.ser…eate System Files and Directories.
+[K[  OK  ] Reached target sysinit.target - System Initialization.
+[  OK  ] Started apt-daily.timer - Daily apt download activities.
+[  OK  ] Started apt-daily-upgrade.timer - D… apt upgrade and clean activities.
+[  OK  ] Started dpkg-db-backup.timer - Daily dpkg database backup timer.
+[  OK  ] Started e2scrub_all.timer - Periodi…etadata Check for All Filesystems.
+[  OK  ] Started fstrim.timer - Discard unused filesystem blocks once a week.
+[  OK  ] Started logrotate.timer - Daily rotation of log files.
+[  OK  ] Started man-db.timer - Daily man-db regeneration.
+[  OK  ] Started motd-news.timer - Message of the Day.
+[  OK  ] Started systemd-tmpfiles-clean.time… Cleanup of Temporary Directories.
+[  OK  ] Started update-notifier-motd.timer …a new version of Ubuntu available.
+[  OK  ] Started xfs_scrub_all.timer - Perio…etadata Check for All Filesystems.
+[  OK  ] Reached target paths.target - Path Units.
+[  OK  ] Reached target timers.target - Timer Units.
+[  OK  ] Listening on dbus.socket - D-Bus System Message Bus Socket.
+[  OK  ] Listening on iscsid.socket - Open-iSCSI iscsid Socket.
+[  OK  ] Listening on polkit-agent-helper.so…uthorization Manager Agent Helper.
+         Starting snapd.socket - Socket activation for snappy daemon...
+[  OK  ] Listening on sshd-unix-local.socket…emd-ssh-generator, AF_UNIX Local).
+[  OK  ] Listening on systemd-hostnamed.socket - Hostname Service Socket.
+[  OK  ] Listening on systemd-logind-varlink…r Login Management Varlink Socket.
+[  OK  ] Listening on uuidd.socket - UUID daemon activation socket.
+[  OK  ] Listening on snapd.socket - Socket activation for snappy daemon.
+[  OK  ] Reached target sockets.target - Socket Units.
+[  OK  ] Reached target basic.target - Basic System.
+System is tainted: unmerged-bin
+[  OK  ] Started keruba-console.service - In…untu Bash on the Local VM Console.
+[  OK  ] Reached target keruba-console.target - Local Ubuntu System Console.
+Startup finished in 17.423s (kernel) + 45.127s (userspace) = 1min 2.550s.
+[?2004hubuntu# printf '\nCLOUD-CHECK BEGIN\n'; [[ $- == *i* && $- == *m* && -t 0 && -t 1 && -t 2 && $EUID == 0 ]] && echo 'CLOUD-CHECK shell=interactive-tty-root'
+[?2004l
+CLOUD-CHECK BEGIN
+CLOUD-CHECK shell=interactive-tty-root
+[?2004hubuntu# . /etc/os-release && [[ $ID == ubuntu ]] && printf 'CLOUD-CHECK release=%s\n' "$PRETTY_NAME"
+[?2004lCLOUD-CHECK release=Ubuntu 26.04.1 LTS
+[?2004hubuntu# IFS= read -r pid1 </proc/1/comm && printf 'CLOUD-CHECK pid1=%s\n' "$pid1"
+[?2004lCLOUD-CHECK pid1=systemd
+[?2004hubuntu# uname=$(/usr/bin/uname -srm); [[ $uname = "$(</proc/sys/kernel/ostype) $(</proc/sys/kernel/osrelease) aarch64" && $(uname -v) = "$(</proc/sys/kernel/version)" && $(</proc/version) = "Linux version $(</proc/sys/kernel/osrelease) "* ]] && printf 'CLOUD-CHECK uname=%s\n' "$uname"
+[?2004lCLOUD-CHECK uname=Linux 6.12.121-keruba aarch64
+[?2004hubuntu# systemctl --quiet is-active systemd-journald.service && echo 'CLOUD-CHECK journal=active'
+[?2004lCLOUD-CHECK journal=active
+[?2004hubuntu# [[ $(systemctl show -p LoadState --value ssh.socket) == masked ]] && ! systemctl --quiet is-active ssh.socket ssh.service && echo 'CLOUD-CHECK ssh=masked-inactive'
+[?2004lCLOUD-CHECK ssh=masked-inactive
+[?2004hubuntu# IFS= read -r cmdline </proc/cmdline && [[ " $cmdline " == *" cloud-init=disabled "* ]] && echo 'CLOUD-CHECK cloud-init=disabled'
+[?2004lCLOUD-CHECK cloud-init=disabled
+[?2004hubuntu# printf 'CLOUD-CHECK packages=%s\n' "$(dpkg-query -W -f='${db:Status-Status}\n' | grep -cx installed)"
+[?2004lCLOUD-CHECK packages=614
+[?2004hubuntu# for package in python3 systemd; do dpkg-query -W -f='CLOUD-CHECK package=${binary:Package} ${db:Status-Status} ${Version}\n' "$package"; done
+[?2004lCLOUD-CHECK package=python3 installed 3.14.3-0ubuntu2
+CLOUD-CHECK package=systemd installed 259.9-0ubuntu0.1
+[?2004hubuntu# sleep 1 & fg %1 && echo 'CLOUD-CHECK job-control=ok'
+[?2004l[1] 57
+sleep 1
+CLOUD-CHECK job-control=ok
+[?2004hubuntu# systemctl is-system-running --wait | grep -qx running && echo 'CLOUD-CHECK system=running'
+[?2004lCLOUD-CHECK system=running
+[?2004hubuntu# printf '%s\n' 'Keruba Ubuntu Server journal check' | systemd-cat -t keruba-check && journalctl --sync && echo 'CLOUD-CHECK journal=synced'
+[?2004lCLOUD-CHECK journal=synced
+[?2004hubuntu# libs=$(/sbin/ldconfig -p) && [[ $libs = *'libicudata.so.78 '* && $libs = *'libpython3.14.so.1.0 '* ]] && echo 'CLOUD-CHECK linker-cache=icu,python'
+[?2004lCLOUD-CHECK linker-cache=icu,python
+[?2004hubuntu# /usr/bin/python3 -I -S -c 'print("CLOUD-CHECK python=" + str(6 * 7))'
+[?2004lCLOUD-CHECK python=42
+[?2004hubuntu# /usr/bin/python3 -I -S -c 'import os,select,sys; os.dup2(1,255); print("CLOUD-CHECK runtime=" + sys.version.split()[0], os.uname().sysname, os.uname().release, select.select([],[255],[],0)[1])'
+[?2004lCLOUD-CHECK runtime=3.14.4 Linux 6.12.121-keruba [255]
+[?2004hubuntu# /usr/bin/python3 -I -S -c 'import mmap,os; f=open("/usr/lib/aarch64-linux-gnu/libicudata.so.78","rb"); m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ); print("CLOUD-CHECK shared="+str(len(m)), m[:4].hex(), m[-4096:]==os.pread(f.fileno(),4096,len(m)-4096))'
+[?2004lCLOUD-CHECK shared=33163072 7f454c46 True
+[?2004hubuntu# printf 'THREAD-FIXTURE %s %s\n' "$(systemctl show -p LoadState --value fwupd-refresh.timer)" "$(systemctl show -p ActiveState --value fwupd-refresh.timer)"
+[?2004lTHREAD-FIXTURE masked inactive
+[?2004hubuntu# printf '%s\n' '# SPDX-License-Identifier: MIT' '"""Exercise SQLite WAL recovery after a worker exits the entire process."""' 'from contextlib import closing' > /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' 'import os' 'from pathlib import Path' 'import sqlite3' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' 'import stat' 'import subprocess' 'import sys' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' 'import tempfile' 'import threading' 'import time' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '' '' 'TIMEOUT = 30' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' 'EXIT_CODE = 23' 'PENDING = 32' 'PREFIX = '"'"'KERUBA-WAL '"'"'' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' 'WORKER = '"'"'worker=nonleader threads=3 committed=4 pending=32 spill=ok'"'"'' '' '' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' 'def require(ok, message):' '    if not ok:' '        raise RuntimeError(message)' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '' '' 'def emit(message):' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    print(PREFIX + message, flush=True)' '' '' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' 'def sidecar(path, suffix):' '    return path.with_name(path.name + suffix)' '' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '' 'def fresh(path):' '    require(not any(os.path.lexists(sidecar(path, suffix))' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '                    for suffix in ('"'"''"'"', '"'"'-wal'"'"', '"'"'-shm'"'"', '"'"'-journal'"'"')), '"'"'expected a fresh database fixture'"'"')' '' '' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' 'def crashed_files(path):' '    files = (path, sidecar(path, '"'"'-wal'"'"'), sidecar(path, '"'"'-shm'"'"'))' '    for fixture, label in zip(files, ('"'"'database'"'"', '"'"'WAL'"'"', '"'"'SHM'"'"')):' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        require(os.path.lexists(fixture), f'"'"'missing {label} file'"'"')' '        info = fixture.lstat()' '        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size > 0,' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '                f'"'"'invalid {label} file'"'"')' '    require(not os.path.lexists(sidecar(path, '"'"'-journal'"'"')), '"'"'unexpected rollback journal'"'"')' '    return files' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '' '' 'def connect(path, mode='"'"'rw'"'"'):' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    return sqlite3.connect(path.as_uri() + '"'"'?mode='"'"' + mode, uri=True, timeout=5, isolation_level=None)' '' '' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' 'def row(sequence):' '    return sequence, f'"'"'keruba committed payload {sequence}'"'"'.encode('"'"'ascii'"'"')' '' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '' 'def check_rows(db, count):' '    actual = db.execute('"'"'SELECT sequence, payload FROM requests ORDER BY sequence'"'"').fetchmany(count + 1)' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    require(actual == [row(i) for i in range(1, count + 1)],' '            f'"'"'expected exactly {count} committed rows and payloads'"'"')' '' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '' 'def integrity(db):' '    require(db.execute('"'"'PRAGMA integrity_check'"'"').fetchall() == [('"'"'ok'"'"',)], '"'"'integrity check failed'"'"')' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '' '' 'def checkpoint(db):' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    require(db.execute('"'"'PRAGMA wal_checkpoint(TRUNCATE)'"'"').fetchone() == (0, 0, 0), '"'"'checkpoint failed'"'"')' '' '' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' 'def reader(path, ready, stop):' '    with closing(connect(path)) as db:' '        db.execute('"'"'BEGIN'"'"')' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        check_rows(db, 0)' '        ready.set()' '        require(stop.wait(TIMEOUT), '"'"'reader wait timed out'"'"')' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '' '' 'def wait_for_join(main, worker):' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    # Observe the leader inside the worker'"'"'s join before the worker exits.' '    deadline = time.monotonic() + TIMEOUT' '    while time.monotonic() < deadline:' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        frame = sys._current_frames().get(main.ident)' '        while frame is not None:' '            if frame.f_code is threading.Thread.join.__code__ and frame.f_locals['"'"'self'"'"'] is worker:' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '                return' '            frame = frame.f_back' '        time.sleep(0.001)' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    raise RuntimeError('"'"'leader did not join the writer'"'"')' '' '' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' 'def writer(path, ready, observer):' '    require(ready.wait(TIMEOUT), '"'"'reader did not establish its snapshot'"'"')' '    wal = sidecar(path, '"'"'-wal'"'"')' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    with closing(connect(path)) as db:' '        require(db.execute('"'"'PRAGMA journal_mode'"'"').fetchone() == ('"'"'wal'"'"',), '"'"'lost WAL mode'"'"')' '        db.execute('"'"'PRAGMA synchronous=FULL'"'"')' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        db.execute('"'"'PRAGMA wal_autocheckpoint=0'"'"')' '        db.execute('"'"'PRAGMA cache_size=8'"'"')' '        db.execute('"'"'PRAGMA cache_spill=ON'"'"')' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        db.execute('"'"'BEGIN IMMEDIATE'"'"')' '        db.executemany('"'"'INSERT INTO requests VALUES (?, ?)'"'"', map(row, range(1, 5)))' '        db.execute('"'"'COMMIT'"'"')' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        committed_size = wal.stat().st_size' '        require(committed_size > 32, '"'"'committed rows did not reach the WAL'"'"')' '' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        # Distinct payloads exceed the cache and force uncommitted pages into the WAL.' '        db.execute('"'"'BEGIN IMMEDIATE'"'"')' '        db.executemany('"'"'INSERT INTO requests VALUES (?, ?)'"'"',' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '                       ((i, f'"'"'pending {i:02d}\n'"'"'.encode('"'"'ascii'"'"') * 256) for i in range(101, 101 + PENDING)))' '        require(db.in_transaction and wal.stat().st_size > committed_size, '"'"'uncommitted WAL did not grow'"'"')' '        require(db.execute('"'"'SELECT count(*) FROM requests'"'"').fetchone() == (4 + PENDING,), '"'"'missing pending rows'"'"')' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        main, worker = threading.main_thread(), threading.current_thread()' '        wait_for_join(main, worker)' '        require(observer.is_alive() and threading.active_count() == 3, '"'"'expected three live threads'"'"')' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        require(len({main.native_id, worker.native_id, observer.native_id}) == 3, '"'"'wrong thread identities'"'"')' '        emit(WORKER)' '        os._exit(EXIT_CODE)' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '' '' 'def child(path):' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    fresh(path)' '    path.touch(mode=0o600, exist_ok=False)' '    with closing(connect(path)) as db:' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        db.execute('"'"'PRAGMA page_size=4096'"'"')' '        require(db.execute('"'"'PRAGMA journal_mode=WAL'"'"').fetchone() == ('"'"'wal'"'"',), '"'"'WAL setup failed'"'"')' '        db.execute('"'"'CREATE TABLE requests (sequence INTEGER PRIMARY KEY, payload BLOB NOT NULL)'"'"')' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        checkpoint(db)' '' '    ready, stop = threading.Event(), threading.Event()' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    observer = threading.Thread(target=reader, args=(path, ready, stop), daemon=True)' '    worker = threading.Thread(target=writer, args=(path, ready, observer), daemon=True)' '    observer.start()' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    worker.start()' '    try:' '        worker.join(TIMEOUT)' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    finally:' '        stop.set()' '        observer.join(TIMEOUT)' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    raise RuntimeError('"'"'writer returned without abrupt process exit'"'"')' '' '' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' 'def produce(path):' '    fresh(path)' '    command = [sys.executable, '"'"'-I'"'"', '"'"'-S'"'"', __file__, '"'"'_child'"'"', str(path)]' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    result = subprocess.run(command, capture_output=True, text=True, timeout=2 * TIMEOUT + 5)' '    require(result.returncode == EXIT_CODE and result.stdout == PREFIX + WORKER + '"'"'\n'"'"' and not result.stderr,' '            f'"'"'unexpected child exit {result.returncode}\n{result.stdout}{result.stderr}'"'"')' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    _, wal, shm = crashed_files(path)' '    sidecars = (wal.read_bytes(), shm.read_bytes())' '    with tempfile.TemporaryDirectory(dir=path.parent, prefix='"'"'.wal-main-'"'"') as scratch:' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        copy = Path(scratch) / '"'"'main.db'"'"'' '        copy.write_bytes(path.read_bytes())' '        with closing(connect(copy, '"'"'ro&immutable=1'"'"')) as db:' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '            check_rows(db, 0)' '    require(sidecars == (wal.read_bytes(), shm.read_bytes()), '"'"'main-file check changed the sidecars'"'"')' '    emit(WORKER)' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '    emit('"'"'child=23 main-rows=0 wal=present shm=present'"'"')' '' '' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' 'def recover(path):' '    _, wal, _ = crashed_files(path)' '    with closing(connect(path)) as db:' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        require(db.execute('"'"'PRAGMA journal_mode'"'"').fetchone() == ('"'"'wal'"'"',), '"'"'lost WAL mode'"'"')' '        check_rows(db, 4)' '        integrity(db)' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        emit('"'"'recovered=4 pending=0 integrity=ok'"'"')' '' '        db.execute('"'"'PRAGMA synchronous=FULL'"'"')' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        db.execute('"'"'INSERT INTO requests VALUES (?, ?)'"'"', row(5))' '        checkpoint(db)' '        require(wal.stat().st_size == 0, '"'"'checkpoint did not truncate the WAL'"'"')' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '' '    with closing(connect(path, '"'"'ro&immutable=1'"'"')) as db:' '        check_rows(db, 5)' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        integrity(db)' '    emit('"'"'persisted=5 checkpoint=truncate integrity=ok'"'"')' '' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '' 'if __name__ == '"'"'__main__'"'"':' '    if len(sys.argv) != 3 or sys.argv[1] not in ('"'"'produce'"'"', '"'"'recover'"'"', '"'"'_child'"'"'):' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# printf '%s\n' '        raise SystemExit(f'"'"'usage: {Path(sys.argv[0]).name} (produce|recover) DATABASE'"'"')' '    action, database = sys.argv[1:]' '    {'"'"'produce'"'"': produce, '"'"'recover'"'"': recover, '"'"'_child'"'"': child}[action](Path(database).absolute())' >> /run/keruba-wal.py
+[?2004l[?2004hubuntu# /usr/bin/python3 -I -S /run/keruba-wal.py recover /var/tmp/keruba-wal.db; echo "KERUBA-WAL recover=$?"
+[?2004lKERUBA-WAL recovered=4 pending=0 integrity=ok
+KERUBA-WAL persisted=5 checkpoint=truncate integrity=ok
+KERUBA-WAL recover=0
+[?2004hubuntu# systemctl is-system-running --wait | grep -qx running && echo "KERUBA-WAL system=running"
+[?2004lKERUBA-WAL system=running
+[?2004hubuntu# echo 'CLOUD-CHECK END'
+[?2004lCLOUD-CHECK END
+[?2004hubuntu# exit 0
+[?2004lexit
+keruba-console.service: Deactivated successfully.
+[  OK  ] Removed slice system-modprobe.slice - Slice /system/modprobe.
+[  OK  ] Stopped target keruba-console.target - Local Ubuntu System Console.
+[  OK  ] Stopped target basic.target - Basic System.
+[  OK  ] Stopped target paths.target - Path Units.
+[  OK  ] Stopped target remote-fs-pre.target…eparation for Remote File Systems.
+[  OK  ] Stopped target slices.target - Slice Units.
+[  OK  ] Removed slice system-xfs_scrub.slic…fs_scrub background service slice.
+[  OK  ] Stopped target sockets.target - Socket Units.
+[  OK  ] Stopped target timers.target - Timer Units.
+apt-daily-upgrade.timer: Deactivated successfully.
+[  OK  ] Stopped apt-daily-upgrade.timer - D… apt upgrade and clean activities.
+apt-daily.timer: Deactivated successfully.
+[  OK  ] Stopped apt-daily.timer - Daily apt download activities.
+dpkg-db-backup.timer: Deactivated successfully.
+[  OK  ] Stopped dpkg-db-backup.timer - Daily dpkg database backup timer.
+e2scrub_all.timer: Deactivated successfully.
+[  OK  ] Stopped e2scrub_all.timer - Periodi…etadata Check for All Filesystems.
+fstrim.timer: Deactivated successfully.
+[  OK  ] Stopped fstrim.timer - Discard unused filesystem blocks once a week.
+logrotate.timer: Deactivated successfully.
+[  OK  ] Stopped logrotate.timer - Daily rotation of log files.
+man-db.timer: Deactivated successfully.
+[  OK  ] Stopped man-db.timer - Daily man-db regeneration.
+motd-news.timer: Deactivated successfully.
+[  OK  ] Stopped motd-news.timer - Message of the Day.
+systemd-tmpfiles-clean.timer: Deactivated successfully.
+[  OK  ] Stopped systemd-tmpfiles-clean.time… Cleanup of Temporary Directories.
+update-notifier-motd.timer: Deactivated successfully.
+[  OK  ] Stopped update-notifier-motd.timer …a new version of Ubuntu available.
+xfs_scrub_all.timer: Deactivated successfully.
+[  OK  ] Stopped xfs_scrub_all.timer - Perio…etadata Check for All Filesystems.
+[  OK  ] Stopped target network-online.target - Network is Online.
+iscsid.socket: Deactivated successfully.
+[  OK  ] Closed iscsid.socket - Open-iSCSI iscsid Socket.
+lvm2-lvmpolld.socket: Deactivated successfully.
+[  OK  ] Closed lvm2-lvmpolld.socket - LVM2 poll daemon socket.
+polkit-agent-helper.socket: Deactivated successfully.
+[  OK  ] Closed polkit-agent-helper.socket -…uthorization Manager Agent Helper.
+snapd.socket: Deactivated successfully.
+[  OK  ] Closed snapd.socket - Socket activation for snappy daemon.
+sshd-unix-local.socket: Deactivated successfully.
+[  OK  ] Closed sshd-unix-local.socket - Ope…emd-ssh-generator, AF_UNIX Local).
+systemd-hostnamed.socket: Deactivated successfully.
+[  OK  ] Closed systemd-hostnamed.socket - Hostname Service Socket.
+systemd-logind-varlink.socket: Deactivated successfully.
+[  OK  ] Closed systemd-logind-varlink.socke…r Login Management Varlink Socket.
+systemd-mute-console.socket: Deactivated successfully.
+[  OK  ] Closed systemd-mute-console.socket …sole Output Muting Service Socket.
+uuidd.socket: Deactivated successfully.
+[  OK  ] Closed uuidd.socket - UUID daemon activation socket.
+[  OK  ] Stopped target sysinit.target - System Initialization.
+[  OK  ] Stopped target cryptsetup.target - Local Encrypted Volumes.
+systemd-ask-password-console.path: Deactivated successfully.
+[  OK  ] Stopped systemd-ask-password-consol…quests to Console Directory Watch.
+[  OK  ] Stopped target imports.target - Image Downloads.
+[  OK  ] Stopped target integritysetup.targe…Local Integrity Protected Volumes.
+[  OK  ] Stopped target veritysetup.target - Local Verity Protected Volumes.
+         Stopping blk-availability.service - Availability of block devices...
+         Stopping systemd-random-seed.service - Load/Save OS Random Seed...
+systemd-tmpfiles-setup.service: Deactivated successfully.
+[  OK  ] Stopped systemd-tmpfiles-setup.serv…eate System Files and Directories.
+[  OK  ] Stopped target local-fs.target - Local File Systems.
+[  OK  ] Stopped target local-fs-pre.target …reparation for Local File Systems.
+         Unmounting tmp.mount - Temporary Directory /tmp...
+systemd-tmpfiles-setup-dev.service: Deactivated successfully.
+[  OK  ] Stopped systemd-tmpfiles-setup-dev.…reate Static Device Nodes in /dev.
+systemd-tmpfiles-setup-dev-early.service: Deactivated successfully.
+[  OK  ] Stopped systemd-tmpfiles-setup-dev-…c Device Nodes in /dev gracefully.
+systemd-udev-load-credentials.service: Deactivated successfully.
+[  OK  ] Stopped systemd-udev-load-credentia… Load udev Rules from Credentials.
+systemd-random-seed.service: Deactivated successfully.
+[  OK  ] Stopped systemd-random-seed.service - Load/Save OS Random Seed.
+systemd-remount-fs.service: Deactivated successfully.
+[  OK  ] Stopped systemd-remount-fs.service …ount Root and Kernel File Systems.
+tmp.mount: Deactivated successfully.
+[  OK  ] Unmounted tmp.mount - Temporary Directory /tmp.
+[  OK  ] Stopped target swap.target - Swaps.
+[  OK  ] Reached target umount.target - Unmount All Filesystems.
+[*     ] Job blk-availability.service/stop running (7s / 1min 30s)
+M[K[**    ] Job blk-availability.service/stop running (8s / 1min 30s)
+blk-availability.service: Deactivated successfully.
+M[K[  OK  ] Stopped blk-availability.service - Availability of block devices.
+[K[  OK  ] Reached target shutdown.target - System Shutdown.
+[  OK  ] Reached target final.target - Late Shutdown Services.
+systemd-poweroff.service: Deactivated successfully.
+[  OK  ] Finished systemd-poweroff.service - System Power Off.
+[  OK  ] Reached target poweroff.target - System Power Off.
+Shutting down.
+]3008;end=857f2aa1e2b84616895097f6e51b62fd\Syncing filesystems and block devices.
+Sending SIGTERM to remaining processes...
+Sending SIGKILL to remaining processes...
+Unmounting file systems.
+Unmounting '/run/credentials/systemd-journald.service'.
+Remounting '/' read-only with options ''.
+All filesystems unmounted.
+Deactivating swaps.
+All swaps deactivated.
+Detaching loop devices.
+All loop devices detached.
+Stopping MD devices.
+All MD devices stopped.
+Detaching DM devices.
+All DM devices detached.
+All filesystems, swaps, loop devices, MD devices and DM devices detached.
+Syncing filesystems and block devices.
+Powering off.
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=104170 timer=1357
+Keruba SMP cpu=1 runs=19465 timer=305
+Keruba SMP cpu=2 runs=7990 timer=111
+Keruba SMP cpu=3 runs=1546 timer=45
+Keruba SMP parked=3 migrations=14381 overlap_ns=2790256
+Keruba power down
