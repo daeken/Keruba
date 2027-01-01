@@ -115,9 +115,9 @@ file and another offline build reproduced every byte of the starting
 kernel. Both restored kernels booted with a clean checkout.
 
 We also tested a [full Git clone inside Keruba](compat/results/bootstrap-20270101/history/README.md).
-The Arm guest checked all 822 commits reachable at `e1bfe32`, rebuilt
-the same kernel and booted it offline. It ran the project’s evidence
-checker against its own checkout. Every line of output matched Linux.
+Each guest checked all 822 commits reachable at `e1bfe32`, rebuilt
+the same kernel and booted it offline. Both ran the project’s evidence
+checker on their own checkout. Every line of output matched Linux.
 
 [Replay the VMs](compat/bootstrap/README.md) or
 [check the evidence offline](compat/results/bootstrap-20270101/README.md#check-the-evidence-offline).

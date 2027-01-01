@@ -1,13 +1,14 @@
 # Keruba reads the history and checks the results
 
-We booted the [Arm kernel built inside Keruba](../cold/aarch64/cycle/record.json)
-on another copy of the empty developer disk. This time Git cloned the
+We booted the [Arm](../cold/aarch64/cycle/record.json) and
+[x86-64](../cold/x86_64/cycle/record.json) kernels built inside Keruba
+on fresh copies of their empty developer disks. This time Git cloned the
 public repository with its history. The only option to `git clone`
 was `--quiet`. No script supplied the source tree or the crate files.
 
 At [`e1bfe32`](https://github.com/daeken/Keruba/commit/e1bfe321df043c03b9ab89a53aed4be0563567ff)
 Git reported a non-shallow checkout, **822 reachable commits** and a
-clean tree. The guest ran `git fsck`, fetched all eight crates with
+clean tree. Each guest ran `git fsck`, fetched all eight crates with
 Cargo, then compiled offline. The host reread the crate archives and
 compared both copies of the release with the original guest-built
 kernel. The kernel sources were unchanged from `e98c618`.
@@ -15,9 +16,10 @@ kernel. The kernel sources were unchanged from `e98c618`.
 | Machine | Full checkout and release build | Boot on that release |
 | --- | --- | --- |
 | AArch64 HVF | [1,024,000 identical bytes](aarch64/build.serial.txt) | [All 20 lines match Linux](aarch64/again.serial.txt) |
+| x86-64 KVM | [1,253,016 identical bytes](x86_64/build.serial.txt) | [All 20 lines match Linux](x86_64/again.serial.txt) |
 
-We booted the resulting kernel on its build disk with QEMU outbound
-networking disabled. Inside that guest we ran
+We booted each new kernel on its build disk with QEMU outbound
+networking disabled. Inside each guest we ran
 
 ```sh
 cd /work/Keruba
@@ -42,5 +44,6 @@ the same process settings. The [guest ctypes issue](../../../ubuntu/service.md)
 remains open.
 
 See the [reproduction steps](../../../bootstrap/README.md#clone-the-full-history-and-check-the-results).
-The [Arm run record](aarch64/record.json) identifies the starting disk,
+The [Arm](aarch64/record.json) and [x86-64](x86_64/record.json)
+records identify the starting disk,
 release kernel, both VM launches, and the disk after each shutdown.

@@ -2,6 +2,7 @@
 """Private copies and restart behavior of the interactive developer shell."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -31,7 +32,7 @@ class ShellTests(unittest.TestCase):
                            kernel=digest(kernel), runs={'second': {'disk_after': digest(self.image)}})
         self.folder = self.cycle.parent / 'workspace'
         self.disk = self.folder / 'root.img'
-        self.args = SimpleNamespace(cycle=self.cycle, workspace=self.folder, resume=False,
+        self.args = SimpleNamespace(cycle=self.cycle, workspace=self.folder, resume=False, history=None,
                                     accel=None, outbound=False, qemu='qemu-system-aarch64')
 
     def launch(self, previous=b'input', following=b'saved', fail=False):
@@ -88,6 +89,29 @@ class ShellTests(unittest.TestCase):
             self.launch(fail=True)
         self.assertEqual(self.disk.read_bytes(), b'saved')
         self.assertFalse((self.folder / 'session.json').exists())
+
+    def test_full_history_binds_the_separate_checkout_and_report(self):
+        archive = HERE.parent / 'results/bootstrap-20270101'
+        source = json.loads((archive / 'cold/aarch64/cycle/record.json').read_text())
+        run = self.cycle.parent / 'history'
+        shutil.copytree(archive / 'history/aarch64', run / 'evidence')
+        control = self.cycle.parent / 'control'
+        shutil.copyfile(archive / 'history/linux.txt', control)
+        head = json.loads((run / 'evidence/record.json').read_text())
+        _, original, _ = shell.media(self.args, source)
+        self.args.history = (run, control)
+        directory, identity, accel = shell.media(self.args, source)
+        self.assertEqual(directory, run / 'build')
+        self.assertEqual(accel, 'hvf')
+        self.assertEqual(identity['kernel'], original['kernel'])
+        self.assertEqual(identity['commit'], head['commit'])
+        self.assertEqual(identity['tree'], head['tree'])
+        self.assertNotEqual(identity['commit'], original['commit'])
+        self.assertNotEqual(identity['base'], original['base'])
+        self.assertEqual(identity['base'], head['runs']['build']['disk_after'])
+        control.write_text('extra line\n' + control.read_text())
+        with self.assertRaisesRegex(ValueError, 'differs from the host'):
+            shell.media(self.args, source)
 
     def test_differs_from_the_accepted_build(self):
         self.image.write_bytes(b'wrong')

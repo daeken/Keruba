@@ -248,6 +248,29 @@ The session runs as root. Outbound access is disabled unless you
 request `--outbound` on **that boot**. The host does not forward any
 ports. Keep credentials off this experimental system.
 
+### Open the full-history checkout
+
+After a [full clone and replay](#clone-the-full-history-and-check-the-results),
+you can use the later build disk in a separate workspace. Pass the
+seed cycle’s commit and tree as before. Add `--history` with the
+full-history run directory and the host comparison file. For the
+x86-64 example above, use
+
+```sh
+python3 -B compat/bootstrap/shell.py cold-x86 work-full \
+  e98c618c523ce6a0142e4c22cc13b94c0eefd1c3 \
+  65c40e2589c0eeb5c89ceb254d186116703b1b11 \
+  --history full-x86 compat/results/bootstrap-20270101/history/linux.txt
+```
+
+In the VM, run `cd /work/Keruba`, `git rev-list --count HEAD` and
+`python3 -B compat/results/bootstrap-20270101/check.py --git`.
+The example has 822 commits at `e1bfe32`. Its checker reviews the
+records in that checkout. You can repeat it without outbound access.
+Type `exit`, then add `--resume` to the same host command for the
+next session. A workspace from a different checkout is rejected even
+when the kernel files are identical.
+
 ## Change the kernel and boot the change
 
 The [edit test](edit.py) starts from a private copy of the second

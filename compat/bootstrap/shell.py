@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Open a private developer shell on the kernel from the second rebuild."""
+"""Open a private developer shell on a verified Keruba build disk."""
 import argparse
 import fcntl
 import json
@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 from tempfile import NamedTemporaryFile
 
+import history
 from fixture import SIZE, digest
 from review import require, review
 from run import clean_fs, copy_disk, machine
@@ -21,11 +22,31 @@ def filesystem(disk):
             'developer disk did not pass read-only checks\n' + check.stdout)
 
 
-def launch(args, source):
+def media(args, source):
     arch = source.get('arch', 'x86_64')
-    base = args.cycle / 'second/root.img'
-    kernel = args.cycle / 'second/kernel'
-    accel = args.accel or source.get('accel', 'kvm')
+    if args.history:
+        run, control = args.history
+        folder = run / 'evidence'
+        head = json.loads((folder / 'record.json').read_text())
+        recorded = history.check(folder, source, head['commit'], head['tree'], head['count'], control.read_text())
+        # The full clone has a different HEAD and disk even though the kernel
+        # bytes match. Never resume an ordinary workspace on this checkout.
+        disk = recorded['runs']['build']['disk_after']
+        directory = run / 'build'
+    else:
+        recorded = source
+        disk = source['runs']['second']['disk_after']
+        directory = args.cycle / 'second'
+    identity = dict(arch=arch, commit=recorded['commit'], tree=recorded['tree'],
+                    kernel=source['kernel'], base=disk)
+    return directory, identity, args.accel or recorded.get('accel', 'kvm')
+
+
+def launch(args, source):
+    directory, identity, accel = media(args, source)
+    arch = identity['arch']
+    base = directory / 'root.img'
+    kernel = directory / 'kernel'
     folder = args.workspace
     disk = folder / 'root.img'
     receipt = folder / 'session.json'
@@ -33,8 +54,6 @@ def launch(args, source):
     # workspace disk, with the serial console connected to this terminal.
     argv = machine(args.qemu or f'qemu-system-{arch}', kernel.resolve(strict=True),
                    disk.absolute(), args.outbound, arch, accel)
-    identity = dict(arch=arch, commit=source['commit'], tree=source['tree'],
-                    kernel=source['kernel'], base=source['runs']['second']['disk_after'])
     require(digest(kernel) == identity['kernel'] and digest(base) == identity['base'],
             'kernel or original build disk changed')
     if args.resume:
@@ -56,7 +75,7 @@ def launch(args, source):
                 and not disk.samefile(base) and disk.stat().st_size == SIZE
                 and digest(disk) == expected, 'unexpected workspace disk')
         filesystem(disk)
-        print('Booting', arch, source['commit'][:7],
+        print('Booting', arch, identity['commit'][:7],
               'with outbound access' if args.outbound else 'offline', flush=True)
         print('The checkout is /work/Keruba. Type exit to shut down and save your changes.', flush=True)
         subprocess.run(argv, check=True)
@@ -80,13 +99,17 @@ def main():
     cli.add_argument('commit')
     cli.add_argument('tree')
     cli.add_argument('--sha256', help='expected kernel SHA-256')
+    cli.add_argument('--history', nargs=2, type=Path, metavar=('RUN', 'CONTROL'),
+                     help='use the full Git clone made by history.py and its host comparison file')
     cli.add_argument('--resume', action='store_true', help='open a previously saved workspace')
     cli.add_argument('--outbound', action='store_true', help='allow outbound connections for this boot')
     cli.add_argument('--accel', choices=('kvm', 'hvf', 'tcg'))
     cli.add_argument('--qemu')
     args = cli.parse_args()
     os.umask(0o077)
-    source = review(args.cycle / 'evidence', args.commit, args.tree, args.sha256)
+    source = review(args.cycle / 'evidence', args.commit, args.tree, args.sha256,
+                    expected_cold=True if args.history else None,
+                    expected_proofs='all' if args.history else None)
     launch(args, source)
 
 
