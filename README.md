@@ -25,6 +25,12 @@ superblocks. All five sampled SHA-256 digests matched, including
 a read 384 GiB into the SSD partition. Booting from those disks
 and writing to them on the board are still ahead.
 
+**The Xavier also has wired networking.** Keruba negotiated a
+gigabit link, acquired a DHCP lease and [downloaded its first HTTP
+response](compat/results/xavier-20270101/ethernet/README.md).
+A Mac Studio verified the 128 KiB binary that Alpine sent back over
+TCP. The same boot read both drives and shut down cleanly.
+
 We saved the [first serial output](compat/results/xavier-20270101/README.md),
 the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md),
 [three multicore boots](compat/results/xavier-20270101/smp/README.md)

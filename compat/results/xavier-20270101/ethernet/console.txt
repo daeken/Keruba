@@ -1,0 +1,121 @@
+
+Keruba / Jetson AGX Xavier / Tegra194
+Keruba EL2 -> EL1  MIDR 0x4e0f0040  counter 31250000 Hz
+Keruba MMU on / 40-bit PA / boot CPU
+Keruba GICv2 / physical timer PPI 30 acknowledged
+Keruba arm64 / FDT 0x91000000
+Keruba RAM total=34099691520 reserved=757436416 metadata=824180736 managed=32518074368 ranges=10 first=0x131200000
+Keruba initrd 0x93000000..0x938c2800, 7938983 frames
+Keruba EQOS Marvell 88E151x rev 4 RGMII-ID 1000 Mb/s full duplex
+Keruba MMU A=2336 B=2337 reissued=2336 stale=denied zero=4096
+Keruba eth0 DHCPv4 started
+Keruba EL0 /init entry=0xc069ddc sp=0x3feffea0
+Keruba CPU 0 affinity=0x0 timer=30
+Keruba CPU 1 affinity=0x1 timer=30
+Keruba CPU 2 affinity=0x100 timer=30
+Keruba CPU 3 affinity=0x101 timer=30
+Keruba SMP online=4
+Keruba eMMC USER clock=102000000 Hz
+Keruba PCIe C0 Gen3 x4
+Keruba NVMe 1d97:5216 namespace=1
+Keruba mmcblk0 sectors=61079552 partitions=42 read_only=true
+Keruba nvme0n1 sectors=1000215216 partitions=1 read_only=true
+
+MUSL-THREADS ready aarch64 01,02,03,04,05,06
+MUSL-THREADS start 01
+MUSL-THREAD 01 BEGIN create-join-tls
+MUSL-THREAD 01 STEP 01 two live workers had distinct initialized TLS and errno storage
+MUSL-THREAD 01 STEP 02 both joins returned their own token and kept the leader TLS
+MUSL-THREAD 01 PASS create-join-tls
+
+MUSL-THREADS end 01 0
+MUSL-THREADS start 02
+MUSL-THREAD 02 BEGIN condition-handoff
+MUSL-THREAD 02 STEP 01 condition waiter released its mutex before the leader published
+MUSL-THREAD 02 STEP 02 condition signal delivered the value and waiter acknowledged under the mutex
+MUSL-THREAD 02 PASS condition-handoff
+
+MUSL-THREADS end 02 0
+MUSL-THREADS start 03
+MUSL-THREAD 03 BEGIN condition-broadcast
+MUSL-THREAD 03 STEP 01 three condition waiters released the shared mutex
+MUSL-THREAD 03 STEP 02 every waiter observed all three broadcast generations
+MUSL-THREAD 03 PASS condition-broadcast
+
+MUSL-THREADS end 03 0
+MUSL-THREADS start 04
+MUSL-THREAD 04 BEGIN condition-timeout
+MUSL-THREAD 04 STEP 01 empty condition wait began with an absolute monotonic deadline
+MUSL-THREAD 04 STEP 02 wait returned ETIMEDOUT after the deadline with its mutex reacquired
+MUSL-THREAD 04 PASS condition-timeout
+
+MUSL-THREADS end 04 0
+MUSL-THREADS start 05
+MUSL-THREAD 05 BEGIN worker-fork
+MUSL-THREAD 05 STEP 01 musl worker forked with the original leader still live
+MUSL-THREAD 05 STEP 02 worker reaped its child and joined with the leader TLS intact
+MUSL-THREAD 05 PASS worker-fork
+
+MUSL-THREADS end 05 0
+MUSL-THREADS start 06
+MUSL-THREAD 06 BEGIN repeat-join
+MUSL-THREAD 06 STEP 01 start 128 create and join iterations with fresh TLS
+MUSL-THREAD 06 STEP 02 all natural returns and explicit pthread_exit values reached the joiner
+MUSL-THREAD 06 PASS repeat-join
+
+MUSL-THREADS end 06 0
+MUSL-THREADS done
+
+Alpine Linux 3.25.1 / aarch64
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 Linux
+Type exit to shut down.
+keruba-alpine$ ifconfig eth0
+ifconfig: /proc/net/dev: No such file or directory
+eth0      Link encap:Ethernet  HWaddr [board MAC]
+          UP BROADCAST RUNNING MULTICAST  MTU:1500  Metric:1
+
+keruba-alpine$ ifconfig eth0
+ifconfig: /proc/net/dev: No such file or directory
+eth0      Link encap:Ethernet  HWaddr [board MAC]
+          UP BROADCAST RUNNING MULTICAST  MTU:1500  Metric:1
+
+keruba-alpine$ ifconfig eth0
+ifconfig: /proc/net/dev: No such file or directory
+eth0      Link encap:Ethernet  HWaddr [board MAC]
+          inet addr:[lease]  Bcast:[broadcast]  Mask:255.255.255.0
+          UP BROADCAST RUNNING MULTICAST  MTU:1500  Metric:1
+
+keruba-alpine$ wget -qO- http://[Studio]:18456/keruba
+Hello, Keruba! From your Mac Studio over Xavier Ethernet.
+keruba-alpine$ wget -qO- http://[Studio]:18456/keruba | sha256sum
+262b4cab6fcf610c0fd676181950fb04cfb56c0268ebf883493c335173caa585  -
+keruba-alpine$ wget -qO/tmp/wire http://[Studio]:18456/keruba
+keruba-alpine$ sha256sum /tmp/wire
+262b4cab6fcf610c0fd676181950fb04cfb56c0268ebf883493c335173caa585  /tmp/wire
+[Two BusyBox help screens omitted]
+keruba-alpine$ wget -qO- --post-file /tmp/wire http://[Studio]:18456/keruba
+wget: error getting response
+keruba-alpine$ nc -n -w 5 [Studio] 18458 < /tmp/wire
+Mac Studio verified 131072 bytes from Keruba.
+keruba-alpine$ base64 /tmp/wire > /tmp/text && wc -c /tmp/text
+177064 /tmp/text
+keruba-alpine$ wget -qO- --post-file /tmp/text http://[Studio]:18456/keruba
+Mac Studio verified 177064 bytes from Keruba.
+keruba-alpine$ /usr/local/bin/storage-read /dev/nvme0n1 /dev/nvme0n1p1
+block read_only=1/1 sector_bytes=512
+storage ok bytes=512110190592/512108789760 ext4=4096x125026560 inodes=31260672
+crc32 lba0=2e9eb2be gpt=519e9eb9/49da26ca entries=2e35f9ac ext4=3a4d73bb window=f889ab31 eof=6b87b1ec/6b87b1ec
+keruba-alpine$ /usr/local/bin/storage-read /dev/mmcblk0 /dev/mmcblk0p1
+block read_only=1/1 sector_bytes=512
+storage ok bytes=31272730624/30064771072 ext4=4096x7340032 inodes=1835008
+crc32 lba0=dfe7f585 gpt=81513737/0112072f entries=1b20bf05 ext4=0e0b3b7e window=f889ab31 eof=6b87b1ec/6b87b1ec
+keruba-alpine$ exit
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=8278 timer=9
+Keruba SMP cpu=1 runs=647 timer=0
+Keruba SMP cpu=2 runs=4 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=538 overlap_ns=63616
+Keruba MMU drained=22483 frame=2887 old=45331 new=45346 zero=4096
+Keruba EQOS rx=333 tx=301 dropped=0 tx_errors=0 dma=0xc04 stop=Ok(())
+Keruba power down

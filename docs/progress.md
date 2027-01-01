@@ -49,11 +49,17 @@ took timer interrupts. Three workers were still active at shutdown,
 and Keruba collected and parked all three before returning to CBoot.
 Both repeat boots passed the same tests.
 
-The [Xavier build](../kernel/xavier/README.md#multicore-test) supports
-up to four of the eight CPUs and uses 512 MiB of memory, including
-a 64 MiB private frame pool. CBoot loads the kernel and archive from
-eMMC. Keruba uses a RAM filesystem. Storage drivers, networking and
-distribution boots have so far been tested in virtual machines.
+The [Xavier build](../kernel/xavier/README.md#multicore-test) boots
+Alpine 3.25.1 from a RAM filesystem. A later test touched and checked
+30 GiB twice and [held a million files in one directory](../compat/results/xavier-20270101/memory/README.md).
+On the [storage boot](../compat/results/xavier-20270101/alpine-drives/README.md)
+Alpine saw all 42 eMMC partitions and the single NVMe partition as
+read-only block devices. All five sample reads matched Ubuntu.
+
+The [first wired session](../compat/results/xavier-20270101/ethernet/README.md)
+negotiated gigabit Ethernet, acquired a DHCPv4 lease, fetched a message
+from a Mac Studio over HTTP and returned a 128 KiB binary intact.
+The driver shut down with no reported drops or transmit errors.
 
 ## Building inside Keruba
 
