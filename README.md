@@ -90,6 +90,12 @@ cache and optionally Verus and Z3. The host supplies QEMU, copies
 the disk and extracts each kernel after shutdown. The guest fetches
 the source and runs the build. The Rust compiler is a trusted input.
 
+A [guest-built x86-64 kernel](compat/results/bootstrap-20270101/verus-first/README.md)
+also ran Verus and Z3 offline. All 50 positive proof runs at
+`14ff1b1` agreed with Linux. This covers individual
+[contracts](verification/profiles.md), with the verifier and solver
+supplied on the tool disk.
+
 Build the developer kernel with `bash scripts/linux_build.sh --x86_64 --bootstrap`
 for q35 or `bash scripts/linux_build.sh --bootstrap` for AArch64 virt.
 Both use 3 GiB of RAM, a larger mmap area and an expanded file cache.

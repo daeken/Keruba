@@ -1,0 +1,40 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# bash /opt/build.sh 14ff1b1b977e5fd83cb50734d0fda1255bfba3a3
+== developer tools ==
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+git version 2.48.1
+Python 3.13.3
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+14.2.0
+== fresh checkout ==
+https://github.com/daeken/Keruba.git
+14ff1b1b977e5fd83cb50734d0fda1255bfba3a3
+163006889c1f3926940b41027daec29a5746463b
+== building Keruba ==
+   Compiling heapless v0.9.4
+   Compiling byteorder v1.5.1
+   Compiling hash32 v0.3.1
+   Compiling stable_deref_trait v1.2.1
+   Compiling smoltcp v0.14.0
+   Compiling bitflags v1.3.2
+   Compiling cfg-if v1.0.5
+   Compiling keruba-network v0.1.0 (/work/Keruba/kernel/linux-net)
+   Compiling managed v0.8.0
+    Finished `release` profile [optimized] target(s) in 1m 37s
+189f4a0ca836ef579a4dabe2b52651f7ba196f19a24312b36350d53147c94d29  /work/kernel
+== clean build complete ==
+builder# echo "build rc=$?"
+build rc=0
+builder# exit 0
+exit
+Keruba power down

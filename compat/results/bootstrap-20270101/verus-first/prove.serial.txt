@@ -1,0 +1,256 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# cd /work/Keruba && git rev-parse HEAD 'HEAD^{tree}' && git fsck --no-progress --full && python3 -B compat/bootstrap/prove.py --full
+14ff1b1b977e5fd83cb50734d0fda1255bfba3a3
+163006889c1f3926940b41027daec29a5746463b
+Verus 0.2026.12.06.d8ac11a d8ac11accc6e2977d3f2b528d81cca437b47f18f
+Z3 version 4.16.0 - 64 bit
+Verus check 1/50 frame-window
+verification results:: 89 verified, 0 errors
+Verus passed frame-window 19.04s
+Verus check 2/50 retirement
+verification results:: 97 verified, 0 errors
+Verus passed retirement 33.10s
+Verus check 3/50 retirement/two-banks
+verification results:: 74 verified, 0 errors
+Verus passed retirement/two-banks 26.25s
+Verus check 4/50 text-leaf
+verification results:: 34 verified, 0 errors
+Verus passed text-leaf 17.05s
+Verus check 5/50 shared-cache
+verification results:: 26 verified, 0 errors
+Verus passed shared-cache 16.23s
+Verus check 6/50 shared-budget
+verification results:: 6 verified, 0 errors
+Verus passed shared-budget 15.71s
+Verus check 7/50 x86-leaf
+verification results:: 35 verified, 0 errors
+Verus passed x86-leaf 18.68s
+Verus check 8/50 x86-banks
+verification results:: 70 verified, 0 errors
+Verus passed x86-banks 29.15s
+Verus check 9/50 x86-banks/server
+verification results:: 70 verified, 0 errors
+Verus passed x86-banks/server 29.04s
+Verus check 10/50 x86-banks/bootstrap
+verification results:: 70 verified, 0 errors
+Verus passed x86-banks/bootstrap 29.34s
+Verus check 11/50 elf-load
+verification results:: 19 verified, 0 errors
+Verus passed elf-load 17.53s
+Verus check 12/50 exec-stack
+verification results:: 19 verified, 0 errors
+Verus passed exec-stack 17.08s
+Verus check 13/50 heap
+verification results:: 6 verified, 0 errors
+Verus passed heap 16.11s
+Verus check 14/50 file-tail
+verification results:: 45 verified, 0 errors
+Verus passed file-tail 28.01s
+Verus check 15/50 sparse-bitmap
+verification results:: 13 verified, 0 errors
+Verus passed sparse-bitmap 24.11s
+Verus check 16/50 frame-ids
+verification results:: 47 verified, 0 errors
+Verus passed frame-ids 19.82s
+Verus check 17/50 frame-ids/bootstrap
+verification results:: 47 verified, 0 errors
+Verus passed frame-ids/bootstrap 19.98s
+Verus check 18/50 space
+verification results:: 76 verified, 0 errors
+Verus passed space 19.32s
+Verus check 19/50 space/bootstrap
+verification results:: 76 verified, 0 errors
+Verus passed space/bootstrap 19.29s
+Verus check 20/50 geometry
+verification results:: 27 verified, 0 errors
+Verus passed geometry 17.14s
+Verus check 21/50 range
+verification results:: 17 verified, 0 errors
+Verus passed range 16.52s
+Verus check 22/50 range/bootstrap
+verification results:: 17 verified, 0 errors
+Verus passed range/bootstrap 16.48s
+Verus check 23/50 virtqueue
+verification results:: 12 verified, 0 errors
+Verus passed virtqueue 16.25s
+Verus check 24/50 handoff
+verification results:: 87 verified, 0 errors
+Verus passed handoff 34.83s
+Verus check 25/50 exchange
+verification results:: 28 verified, 0 errors
+Verus passed exchange 17.10s
+Verus check 26/50 selection
+verification results:: 56 verified, 0 errors
+Verus passed selection 35.30s
+Verus check 27/50 selection/server
+verification results:: 56 verified, 0 errors
+Verus passed selection/server 34.95s
+Verus check 28/50 priority
+verification results:: 23 verified, 0 errors
+Verus passed priority 17.12s
+Verus check 29/50 priority/server
+verification results:: 23 verified, 0 errors
+Verus passed priority/server 17.63s
+Verus check 30/50 resource-lifetime
+verification results:: 34 verified, 0 errors
+Verus passed resource-lifetime 18.49s
+Verus check 31/50 resource-lifetime/server
+verification results:: 34 verified, 0 errors
+Verus passed resource-lifetime/server 18.38s
+Verus check 32/50 file-copy
+verification results:: 21 verified, 0 errors
+Verus passed file-copy 16.35s
+Verus check 33/50 file-copy/server
+verification results:: 21 verified, 0 errors
+Verus passed file-copy/server 16.47s
+Verus check 34/50 thread-members
+verification results:: 45 verified, 0 errors
+Verus passed thread-members 41.43s
+Verus check 35/50 cpu-timers
+verification results:: 6 verified, 0 errors
+Verus passed cpu-timers 15.85s
+Verus check 36/50 futex-wake
+verification results:: 136 verified, 0 errors
+Verus passed futex-wake 60.20s
+Verus check 37/50 futex-wake/server
+verification results:: 136 verified, 0 errors
+Verus passed futex-wake/server 61.31s
+Verus check 38/50 ext4-record
+verification results:: 2 verified, 0 errors
+Verus passed ext4-record 15.64s
+Verus check 39/50 block-range
+verification results:: 11 verified, 0 errors
+Verus passed block-range 16.09s
+Verus check 40/50 journal-plan
+verification results:: 17 verified, 0 errors
+Verus passed journal-plan 16.04s
+Verus check 41/50 journal-order
+verification results:: 10 verified, 0 errors
+Verus passed journal-order 16.76s
+Verus check 42/50 journal-replay
+verification results:: 15 verified, 0 errors
+Verus passed journal-replay 25.05s
+Verus check 43/50 ext4-groups
+verification results:: 36 verified, 0 errors
+Verus passed ext4-groups 19.81s
+Verus check 44/50 ext4-search
+verification results:: 7 verified, 0 errors
+Verus passed ext4-search 19.31s
+Verus check 45/50 ext4-packing
+verification results:: 6 verified, 0 errors
+Verus passed ext4-packing 16.54s
+Verus check 46/50 ext4-window
+verification results:: 7 verified, 0 errors
+Verus passed ext4-window 16.17s
+Verus check 47/50 ext4-length
+verification results:: 7 verified, 0 errors
+Verus passed ext4-length 16.49s
+Verus check 48/50 checked-byte-end
+verification results:: 1 verified, 0 errors
+Verus passed checked-byte-end 16.11s
+Verus check 49/50 authority
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:5770:7
+     |
+5770 | proof fn frame_preserves_inv(old: &Core, new: &Core)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 31 seconds
+    --> crates/authority/src/lib.rs:5770:7
+     |
+5770 | proof fn frame_preserves_inv(old: &Core, new: &Core)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:7110:17
+     |
+7110 |   broadcast proof fn finalize_preserves_inv(
+     |  _________________^
+7111 | |     old: &Core,
+7112 | |     new: &Core,
+7113 | |     ticket: Ticket,
+7114 | |     completion: Completion,
+7115 | | )
+     | |_^
+
+note: function body check finished in 10 seconds
+    --> crates/authority/src/lib.rs:7110:17
+     |
+7110 |   broadcast proof fn finalize_preserves_inv(
+     |  _________________^
+7111 | |     old: &Core,
+7112 | |     new: &Core,
+7113 | |     ticket: Ticket,
+7114 | |     completion: Completion,
+7115 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8182:1
+     |
+8182 | pub fn successful_scenario() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:8182:1
+     |
+8182 | pub fn successful_scenario() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8307:1
+     |
+8307 | pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 146 seconds
+    --> crates/authority/src/lib.rs:8307:1
+     |
+8307 | pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8593:1
+     |
+8593 | pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 3 seconds
+    --> crates/authority/src/lib.rs:8593:1
+     |
+8593 | pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8785:1
+     |
+8785 | pub fn revoke_witness_old_ticket_while_occupied() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:8785:1
+     |
+8785 | pub fn revoke_witness_old_ticket_while_occupied() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+verification results:: 217 verified, 0 errors
+Verus passed authority 241.00s
+Verus check 50/50 memory-plan
+verification results:: 60 verified, 0 errors
+Verus passed memory-plan 20.36s
+Verus complete 50 checks
+builder# echo "Verus rc=$?"
+Verus rc=0
+builder# git status --short
+builder# exit 0
+exit
+Keruba power down

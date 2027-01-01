@@ -88,6 +88,12 @@ wider indices. The [range](../verification/range/README.md) and
 area and supervisor gap. The hardware mapping, withdrawal acknowledgments
 and accuracy of the page observations are separate obligations.
 
+The [first full guest run](../compat/results/bootstrap-20270101/verus-first/README.md)
+at `14ff1b1` used the ELF produced inside Keruba. It completed all 50
+positive Verus cases offline, matching native Linux on every case and
+count. The 2,094 total includes repeated checks of shared code in
+different configurations. This run preceded the Arm descriptor proof.
+
 [The guest verifier runner](../compat/bootstrap/prove.py) invokes the
 Linux verifier and solver with one worker. It checks the shared
 memory rules and both descriptor formats by default. The
