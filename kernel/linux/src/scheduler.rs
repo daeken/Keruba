@@ -1,5 +1,5 @@
 //! CPU 0 is the sole scheduler and syscall dispatcher. Each dispatch
-//! consumes one process context and ends in an IRQ or synchronous exception.
+//! consumes one thread context and ends in an IRQ or synchronous exception.
 //! Worker completions are collected before selecting more runnable tasks.
 use crate::recipient::{Choice, Recipient};
 use crate::{
@@ -29,7 +29,7 @@ fn is_syscall(r: &memory::Registers) -> bool {
 struct Core {
     runs: u64,
     timer: u64,
-    pid: i32,
+    tid: i32,
     last: Slice,
     user_ns: u64,
     idle_ns: u64,
@@ -105,9 +105,9 @@ impl Stats {
         task.last_cpu = cpu;
     }
 
-    fn returned(&mut self, cpu: usize, pid: i32, slice: Slice) {
+    fn returned(&mut self, cpu: usize, tid: i32, slice: Slice) {
         for (other, previous) in self.cores.iter().enumerate() {
-            if cpu != other && previous.pid != pid {
+            if cpu != other && previous.tid != tid {
                 let ns = slice
                     .end
                     .min(previous.last.end)
@@ -126,7 +126,7 @@ impl Stats {
             .saturating_add(slice.end.saturating_sub(slice.start));
         core.runs += 1;
         core.timer += u64::from(slice.irq);
-        core.pid = pid;
+        core.tid = tid;
         core.last = slice;
     }
 }

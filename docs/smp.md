@@ -98,12 +98,15 @@ The archive runs six programs.
    parks the secondaries, drains the frame pool and reissues the last
    frame with a fresh lease. The runner checks all 4 KiB were zeroed.
 
-Keruba reports the number of user entries and timer returns on each CPU,
-changes of CPU between successive entries of the same process, and
-`overlap_ns`. This last counter records the largest observed intersection
-of two distinct processes' entry-to-trap intervals on different CPUs.
-It samples the physical counter around the assembly boundary and includes
-emulator scheduling delays. It measures overlap only. Every CPU must see a timer interrupt in
+Keruba reports user entries and timer returns per CPU. A migration
+is a change of CPU between successive entries of the same thread.
+`overlap_ns` records the largest observed intersection between
+entry-to-trap intervals for different thread IDs on different CPUs.
+The independent-process probe uses single-threaded processes. In a
+paired image, two siblings can contribute to this same counter. Use
+[the per-pair observations](../compat/thread-phase/README.md) to
+identify which workers ran together. Both measurements include
+emulator scheduling delays. Every CPU must see a timer interrupt in
 the probe. Ordinary shell sessions need not use every CPU.
 
 ## CPU time
@@ -114,9 +117,11 @@ rounding the aggregate row. The second value in
 [`/proc/uptime`](https://github.com/gregkh/linux/blob/v6.12.121/fs/proc/uptime.c)
 uses the same aggregate idle counter in seconds with two decimal places.
 
-User time covers the entry-to-trap intervals. CPU 0 counts its waits as
-idle and all remaining time as system time. For workers, accounting starts
-when all CPUs are online. Idle lasts from restoration of the idle root to
+User time covers the entry-to-trap intervals. When no task can run,
+CPU 0 charges its scheduler wait to idle. Other time outside user
+entry counts as system time, including a busy wait for a particular
+worker to return. For workers, accounting starts when all CPUs are
+online. Idle lasts from restoration of the idle root to
 the next dispatch. Setup and return count as system time. While a packet
 is outstanding, a read reports totals through dispatch. Completion adds
 the measured intervals without estimating the split while a worker runs.
@@ -125,7 +130,18 @@ rows of `/proc/stat` are implemented.
 
 The per-thread CPU clock reports the caller's completed user and kernel
 time. The process CPU clock includes completed time from both live and
-departed threads in that process.
+departed threads in that process. A paired return charges **both**
+user intervals before handling either trap. Overlap counts toward
+each thread's CPU time. The second syscall can also see kernel time
+spent serving the first one.
+
+[Hosted tests](../kernel/linux/src/scheduler/worker_tests.rs) model
+100 ns on CPU 0 and 150 ns on a worker with 70 ns of overlap.
+A process clock query at the first trap must report 250 ns. The tests
+reverse both CPU assignment and trap order, then check the accounting
+across exit and exec. They also check delivery of a due process alarm
+when only the second sibling accepts it, and the weighted scheduling
+path with a niced sibling.
 
 ## Ownership and ordering
 

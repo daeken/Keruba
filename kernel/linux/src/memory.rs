@@ -64,6 +64,8 @@ use file_tail::ReservedPages;
 use frame_ids::{FrameIds, Step};
 use handoff::{Outstanding, Sharing};
 use keruba_linux::{elf::INTERP_BASE, layout::PAGE};
+#[cfg(test)]
+pub(crate) use platform::with_timed_pair;
 #[cfg(not(test))]
 pub use platform::{Boot, realtime_seconds};
 use platform::{FRAMES, Mmu, REGIONS, SPACES, Withdrawal};

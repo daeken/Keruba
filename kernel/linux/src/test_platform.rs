@@ -5,6 +5,7 @@ use super::{
     handoff::{CPUS, Ticket},
 };
 use keruba_linux::layout::PAGE;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 // Exercise the same packet transport on host threads as well as in QEMU.
@@ -194,8 +195,32 @@ impl Mmu {
     }
 }
 
+const BASE_TIME: u64 = 1_000_000_000;
+thread_local! {
+    static CLOCK: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+// The ordinary host backend returns a fixed timestamp. These tests
+// advance time only on the current test thread, including syscall time.
+pub(crate) fn with_timed_pair(run: impl FnOnce()) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CLOCK.set(None);
+        }
+    }
+    assert!(CLOCK.get().is_none());
+    let _reset = Reset;
+    CLOCK.set(Some(BASE_TIME));
+    run();
+}
+
 pub fn nanos() -> u64 {
-    1_000_000_000
+    let Some(now) = CLOCK.get() else {
+        return BASE_TIME;
+    };
+    CLOCK.set(Some(now + 100));
+    now + 100
 }
 pub fn counter_hz() -> u64 {
     62_500_000
@@ -236,7 +261,7 @@ impl Tick {
 
 // Simulate only the EL0 interval. The real transport moves the packet
 // both ways, with one set of mailboxes per test thread.
-type Slot = exchange::Exchange<(Ticket, Registers)>;
+type Slot = exchange::Exchange<(Ticket, Registers, Slice)>;
 thread_local! {
     static MAIL: [Slot; CPUS] = const { [const { Slot::new() }; CPUS] };
 }
@@ -251,13 +276,23 @@ pub(super) fn post(ticket: Ticket, table: u64, regs: Registers) {
     assert_eq!(table, ticket.slot as u64);
     MAIL.with(|m| {
         let slot = &m[ticket.cpu];
-        assert!(slot.post((ticket, regs)));
+        // In timed tests CPU 0 samples at +100 and +200. The
+        // modeled worker runs 150 ns with a 70 ns intersection.
+        let slice = match CLOCK.get() {
+            Some(now) => Slice {
+                start: now + 20,
+                end: now + 170,
+                released: now + 180,
+                irq: false,
+            },
+            None => Slice::default(),
+        };
+        assert!(slot.post((ticket, regs, slice)));
         slot.begin().unwrap().finish();
     });
 }
 pub(super) fn complete(cpu: usize) -> Option<(Ticket, Registers, Slice)> {
-    let (ticket, regs) = MAIL.with(|m| m[cpu].collect())?;
-    Some((ticket, regs, Slice::default()))
+    MAIL.with(|m| m[cpu].collect())
 }
 pub(super) fn park(_: usize) {
     MAIL.with(|m| assert!(m.iter().all(Slot::empty)));

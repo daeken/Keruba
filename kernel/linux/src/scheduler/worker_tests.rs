@@ -583,12 +583,56 @@ mod paired {
     }
 
     #[test]
+    fn both_intervals_count_before_the_first_trap_and_only_finished_calls_count_as_system_time() {
+        let mut arena = [0; 4096];
+        for local in [0, 1] {
+            for first in [0, 1] {
+                let mut k = siblings(&mut arena);
+                k.tasks[local].affinity = 1;
+                k.tasks[1 - local].affinity = 8;
+                for (i, task) in k.tasks[..2].iter_mut().enumerate() {
+                    // clock_gettime(CLOCK_PROCESS_CPUTIME_ID, ...)
+                    load(task, (113, 228), 2);
+                    let out = if cfg!(keruba_x86) { 2 } else { 1 };
+                    task.ctx_mut().regs.x[out] = USER + i * 16;
+                }
+                memory::with_timed_pair(|| run(&mut k, first));
+                assert_eq!(k.tasks[local].usage.user_time_ns(), 100);
+                assert_eq!(k.tasks[1 - local].usage.user_time_ns(), 150);
+                assert_eq!(k.stats.cores[0].user_ns, 100);
+                assert_eq!(k.stats.cores[3].user_ns, 150);
+                assert_eq!(k.stats.overlap_ns, 70);
+                let read = |i: usize| {
+                    assert_eq!(k.tasks[i].ctx().regs.x[0], 0);
+                    let mut bytes = [0; 16];
+                    k.copyin(USER + i * 16, &mut bytes).unwrap();
+                    assert_eq!(bytes[..8], [0; 8]);
+                    u64::from_le_bytes(bytes[8..].try_into().unwrap())
+                };
+                assert_eq!(read(first), 250);
+                let usage = k.tasks[first].usage;
+                let system = usage.cpu_time_ns() - usage.user_time_ns();
+                assert!(system > 0);
+                assert_eq!(read(1 - first), 250 + system);
+                let total = k.process_usage(k.tasks[0].group);
+                assert_eq!(total.user_time_ns(), 250);
+                assert!(total.cpu_time_ns() > 250 + system);
+                finish(&mut k);
+            }
+        }
+    }
+
+    #[test]
     fn the_surviving_thread_gets_its_trap_after_peer_exit() {
         let mut arena = [0; 4096];
         let mut k = siblings(&mut arena);
         load(&mut k.tasks[1], (93, 60), 37);
         load(&mut k.tasks[0], (178, 186), 99);
-        run(&mut k, 1);
+        memory::with_timed_pair(|| run(&mut k, 1));
+        let retired = k.process().departed;
+        assert_eq!(retired.user_time_ns() + k.task().usage.user_time_ns(), 250);
+        assert!(retired.cpu_time_ns() > retired.user_time_ns());
+        assert_eq!(k.process_usage(k.tasks[0].group).user_time_ns(), 250);
         assert_eq!(k.tasks[1].state, State::Free);
         assert_eq!(k.tasks[0].ctx().regs.x[0], 1);
         assert_eq!(k.spaces.refs(k.tasks[0].mm), 1);
@@ -605,7 +649,12 @@ mod paired {
             load(&mut k.tasks[execer], (221, 59), USER);
             load(&mut k.tasks[1 - execer], (94, 231), 13);
             let old = k.tasks[0].choice(0).unwrap();
-            run(&mut k, execer);
+            memory::with_timed_pair(|| run(&mut k, execer));
+            let retired = k.process().departed;
+            assert_eq!(retired.cpu_time_ns(), retired.user_time_ns());
+            assert!(retired.user_time_ns() > 0);
+            assert_eq!(k.process_usage(k.tasks[0].group).user_time_ns(), 250);
+            assert!(k.task().usage.cpu_time_ns() > k.task().usage.user_time_ns());
             let fresh = k.tasks[0].choice(0).unwrap();
             assert_eq!(fresh.owner.tid, 1);
             assert_ne!(fresh.root_generation, old.root_generation);
@@ -616,13 +665,91 @@ mod paired {
     }
 
     #[test]
-    fn weighted_retry_affinity_and_signal_turns_keep_the_serial_path() {
+    fn a_masked_alarm_on_the_first_turn_reaches_the_unmasked_peer_before_entry() {
+        use crate::test_support::syscall;
+        use keruba_linux::{layout::PAGE, signal};
+
+        let mut arena = [0; PAGE];
+        let mut k = siblings(&mut arena);
+        k.tasks[0].affinity = 2;
+        k.tasks[1].affinity = 1;
+        let handler = USER + 3 * PAGE;
+        let mm = k.task().mm;
+        let space = k.spaces[mm].space.as_mut().unwrap();
+        k.memory
+            .map(space, USER + PAGE, handler, memory::Perm::Write, &[])
+            .unwrap();
+        k.memory
+            .map(space, handler, handler + PAGE, memory::Perm::Execute, &[])
+            .unwrap();
+        k.tasks[1].ctx_mut().regs.sp = handler;
+        k.tasks[1].ctx_mut().regs.pc = handler + 8;
+        k.copyout(USER, &handler.to_le_bytes()).unwrap();
+        k.copyout(USER + 8, &signal::SA_RESTORER.to_le_bytes())
+            .unwrap();
+        k.copyout(USER + 16, &(handler + 4).to_le_bytes()).unwrap();
+        assert_eq!(syscall(&mut k, (134, 13), [14, USER, 0, 8, 0, 0]), Ok(0));
+        let alarm = 1 << 13;
+        k.tasks[0]
+            .signals
+            .set_mask(signal::SIG_BLOCK, alarm)
+            .unwrap();
+        k.processes[k.tasks[0].group].alarm = Some(memory::nanos());
+        load(&mut k.tasks[0], (178, 186), 0);
+        let (mut cursor, first) = winner(&mut k, 0);
+        assert_eq!(k.process().alarm, None);
+        assert_eq!(k.process().dispositions.shared.pending(), alarm);
+        let mut blocked = [false; TASKS];
+        assert!(!k.try_pair(first, &mut cursor, &mut blocked, 0));
+        assert_eq!(cursor, 1);
+        assert!(!k.tasks[1].has_run);
+        k.dispatch_worker(first);
+        let (slot, slice) = k.collect(1).unwrap();
+        assert_eq!(slot, 0);
+        k.memory.activate(k.spaces[mm].space());
+        k.trap(slice, &mut blocked);
+        assert_eq!(k.tasks[0].ctx().regs.x[0], 1);
+        let (_, next) = winner(&mut k, cursor);
+        assert_eq!(next.owner.cpu, 0);
+        assert_eq!(k.process().dispositions.shared.pending(), 0);
+        assert_eq!(k.tasks[1].ctx().regs.pc, handler);
+        finish(&mut k);
+    }
+
+    #[test]
+    fn a_niced_sibling_keeps_the_weighted_cursor_and_credits() {
+        let mut arena = [0; 4096];
+        let mut k = siblings(&mut arena);
+        k.tasks[0].affinity = 2;
+        k.tasks[1].affinity = 1;
+        assert_eq!(k.priority_call(true, [0, 2, 10, 0, 0, 0]), Ok(0));
+        let mut cursor = 0;
+        let mut turns = [0; 2];
+        for _ in 0..12 {
+            let mut blocked = [false; TASKS];
+            let free = k.memory.free_cpus();
+            let (mask, cost) = crate::priority::candidates(&mut k.tasks, &blocked, free);
+            assert_eq!(cost, 30);
+            let (next, chosen) = selection::pick(&k.tasks, &mask, cursor, free);
+            cursor = next;
+            let first = k
+                .prepare_turn(chosen.unwrap(), cost, memory::nanos(), &mut blocked)
+                .unwrap();
+            turns[first.owner.task] += 1;
+            assert!(!k.try_pair(first, &mut cursor, &mut blocked, cost));
+            assert_eq!(cursor, next);
+        }
+        assert_eq!(turns, [8, 4]);
+        finish(&mut k);
+    }
+
+    #[test]
+    fn retry_affinity_and_signal_turns_keep_the_serial_path() {
         let mut arena = [0; 4096];
         let mut k = siblings(&mut arena);
         k.tasks[0].affinity = 2;
         let (mut cursor, first) = winner(&mut k, 0);
         let mut blocked = [false; TASKS];
-        assert!(!k.try_pair(first, &mut cursor, &mut blocked, 20));
         k.tasks[1].affinity = 4;
         assert!(!k.try_pair(first, &mut cursor, &mut blocked, 0));
         k.tasks[1].affinity = 1;
