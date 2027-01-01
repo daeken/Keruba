@@ -62,7 +62,7 @@ code linked into images, including their native tests and negative
 controls. The full command runs these first, then the standalone proofs
 and the compiler attribution tests.
 
-To save a compact [record](../verification/results/a62c714.json) for a
+To save a compact [record](../verification/results/e740d5b.json) for a
 clean checkout, capture both output streams and wait for the full run to
 succeed. Set `VERUS` to the pinned executable as above.
 
