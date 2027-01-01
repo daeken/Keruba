@@ -32,8 +32,9 @@ impl Media for MediaLog {
         self.timeout
     }
 
-    fn stop(&mut self) {
+    fn stop(&mut self) -> Result<()> {
         self.failed = true;
+        Ok(())
     }
 }
 
@@ -113,7 +114,7 @@ fn repeated_reads_hit_and_writes_and_barriers_always_reach_the_device() {
         disk.flush().unwrap();
         disk.read(0, &mut out).unwrap();
         assert!(out.iter().all(|&b| b == 4));
-        disk.stop();
+        disk.stop().unwrap();
         assert_eq!(disk.read(0, &mut out), Err(5));
     }
     assert_eq!((dev.reads, dev.writes, dev.flushes), (1, 2, 1));

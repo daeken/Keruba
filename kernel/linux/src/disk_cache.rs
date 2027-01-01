@@ -177,7 +177,7 @@ impl Media for Cached<'_> {
         self.media.timeout()
     }
 
-    fn stop(&mut self) {
+    fn stop(&mut self) -> Result<()> {
         invalidate(self.store);
         self.media.stop()
     }

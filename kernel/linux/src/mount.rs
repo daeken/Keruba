@@ -119,7 +119,7 @@ impl Kernel<'_> {
                 #[cfg(feature = "disk")]
                 b"tmpfs" => vfs::tmpfs::FLAGS,
                 b"proc" => MS_RDONLY | PROC_FLAGS,
-                #[cfg(feature = "large-root")]
+                #[cfg(any(feature = "large-root", feature = "xavier-root"))]
                 b"sysfs" => MS_RDONLY | PROC_FLAGS | MS_RELATIME,
                 #[cfg(feature = "large-root")]
                 b"cgroup2" => PROC_FLAGS | MS_RELATIME,
@@ -201,7 +201,7 @@ impl Kernel<'_> {
                 }
                 self.fs.mount_cgroup2(root, flags & PROC_FLAGS)?;
             }
-            #[cfg(feature = "large-root")]
+            #[cfg(any(feature = "large-root", feature = "xavier-root"))]
             b"sysfs" => {
                 if !options.is_empty() {
                     return Err(UNSUPPORTED);

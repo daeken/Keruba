@@ -120,7 +120,7 @@ def build_images(folder, features, archives):
     objcopy, error = llvm_tool('llvm-objcopy')
     check(objcopy, error)
     package = ['-p', 'keruba-linux']
-    if 'xavier-ethernet' in features.split(','):
+    if {'xavier-ethernet', 'xavier-root'} & set(features.split(',')):
         # Keep the builder's home out of panic locations in the boot Image.
         home = Path(os.environ.get('CARGO_HOME') or Path.home() / '.cargo').absolute()
         flags = [f'--remap-path-prefix={p}=/cargo' for p in dict.fromkeys((home, home.resolve()))]
@@ -148,8 +148,10 @@ def load(path, addr):
     return ['-device', f'loader,file={str(path).replace(",", ",,")},addr={addr:#x},force-raw=on']
 
 
-def rehearsal(qemu, folder, cpus, archive, stem, args, *, memory_mib=2048, ethernet=False):
+def rehearsal(qemu, folder, cpus, archive, stem, args, *, memory_mib=2048, ethernet=False, disk=None):
     """Prepare the device tree and return the EL2 rehearsal command."""
+    check((archive is None) != (disk is None), 'select one root source')
+    check(disk is None or ethernet, 'disk rehearsal requires VirtIO')
     check(2048 <= memory_mib <= 32768, 'QEMU Xavier RAM size')
     base = [qemu, '-accel', 'tcg', '-cpu', 'cortex-a72', '-m', f'{memory_mib}M', '-smp', str(cpus),
             '-nodefaults', '-display', 'none', '-monitor', 'none', '-nic', 'none',
@@ -166,9 +168,15 @@ def rehearsal(qemu, folder, cpus, archive, stem, args, *, memory_mib=2048, ether
                      '-device', 'virtio-rng-device,rng=rng0'])
     tree = folder / (stem + '.dtb')
     subprocess.run(base + ['-machine', f'{machine},dumpdtb={tree}'], check=True, timeout=15)
-    for name, address in [('linux,initrd-start', ARCHIVE),
-                          ('linux,initrd-end', ARCHIVE + archive.stat().st_size)]:
-        subprocess.run(['fdtput', '-t', 'x', tree, '/chosen', name, '0', hex(address)], check=True)
+    if archive is not None:
+        for name, address in [('linux,initrd-start', ARCHIVE),
+                              ('linux,initrd-end', ARCHIVE + archive.stat().st_size)]:
+            subprocess.run(['fdtput', '-t', 'x', tree, '/chosen', name, '0', hex(address)], check=True)
+        storage = load(archive, ARCHIVE)
+    else:
+        backend = {'driver': 'raw', 'node-name': 'rootfs',
+                   'file': {'driver': 'file', 'filename': str(disk.resolve())}}
+        storage = ['-blockdev', json.dumps(backend), '-device', 'virtio-blk-device,drive=rootfs']
     subprocess.run(['fdtput', '-t', 's', tree, '/chosen', 'bootargs', args], check=True)
     # QEMU starts its -kernel at the bottom of virt RAM. Leave EL2 and
     # all system registers intact. MOVZ x0, FDT / MOVZ x1, LOAD / BR x1.
@@ -176,7 +184,7 @@ def rehearsal(qemu, folder, cpus, archive, stem, args, *, memory_mib=2048, ether
     jump.write_bytes(struct.pack('<III', 0xd2a00000 | ((FDT >> 16) << 5),
                                  0xd2a00001 | ((LOAD >> 16) << 5), 0xd61f0020))
     return (base + ['-machine', machine, '-kernel', jump] + load(folder / 'Image', LOAD) +
-            load(tree, FDT) + load(archive, ARCHIVE))
+            load(tree, FDT) + storage)
 
 
 def smoke(qemu, folder, cpus, *, probes=False):

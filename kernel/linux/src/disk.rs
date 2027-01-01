@@ -1,4 +1,4 @@
-//! The single serialized owner of a VirtIO volume. Only the transport has
+//! The single serialized owner of a block volume. Only the transport has
 //! DMA access, through fixed private bounce buffers.
 use keruba_linux::{
     ext4::{BLOCK_SIZE, Block, Device},
@@ -13,7 +13,7 @@ pub(crate) trait Media: Device {
     #[cfg(keruba_shared)]
     fn ready(&mut self) -> Result<()>;
     fn readonly(&self) -> bool;
-    fn stop(&mut self);
+    fn stop(&mut self) -> Result<()>;
     fn timeout(&self) -> Option<crate::virtio::BlockTimeout>;
 }
 
@@ -56,8 +56,9 @@ impl Media for crate::virtio::Block {
     fn readonly(&self) -> bool {
         self.is_read_only()
     }
-    fn stop(&mut self) {
-        self.stop()
+    fn stop(&mut self) -> Result<()> {
+        self.stop();
+        Ok(())
     }
     fn timeout(&self) -> Option<crate::virtio::BlockTimeout> {
         self.timeout()
@@ -150,12 +151,12 @@ impl Disk<'_> {
     /// Print only after submission is disabled. A failed mount, an
     /// unmounted volume or a later cleanup error can hide the first error.
     pub(crate) fn stop(&mut self, uart: &crate::Uart) -> Result<()> {
-        self.media.stop();
+        let stopped = self.media.stop();
         if let Some(timeout) = self.media.timeout() {
             uart.write_args(format_args!("{timeout}\n"));
             return Err(110); // ETIMEDOUT
         }
-        Ok(())
+        stopped
     }
 
     pub(crate) fn shutdown(&mut self, fs: &mut Vfs<'_>, uart: &crate::Uart) -> Result<()> {

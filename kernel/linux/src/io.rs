@@ -217,7 +217,7 @@ impl Kernel<'_> {
                         }
                         size
                     }
-                    #[cfg(feature = "xavier-storage")]
+                    #[cfg(keruba_xavier_raw)]
                     None if self.blocks.get(n).is_some() => self.blocks.read(n, off, out)?,
                     None => self.fs.read_with_options(n, off, out, noatime)?,
                 };
@@ -705,7 +705,7 @@ impl Kernel<'_> {
         if self.files.getfl(self.fds(), fd)? & O_PATH != 0 {
             return Err(EBADF);
         }
-        #[cfg(feature = "xavier-storage")]
+        #[cfg(keruba_xavier_raw)]
         if let Target::File(node) = target
             && let Some(area) = self.blocks.get(node)
         {

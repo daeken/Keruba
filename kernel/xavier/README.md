@@ -313,3 +313,52 @@ To test a slow reader, restart the peer with `--pause-reads` and
 run the client again. This requests a 64 KiB receive buffer and
 pauses for 80 ms per 256 KiB. Check a packet trace to confirm
 whether that host actually advertised a zero window.
+
+### Alpine on a writable NVMe extent
+
+This opt-in [root profile](../linux/src/xavier/root.rs) runs Alpine's
+`/sbin/init` from an ext4 image. It keeps the existing disk ABI.
+`/dev/vda` denotes the root filesystem. QEMU supplies a VirtIO disk.
+On the Xavier, PCIe and NVMe supply the same 4 KiB block operations.
+The physical profile owns the controller until the last flush and
+does not register raw disk endpoints. There is no eMMC write path.
+
+Build a fresh [Alpine fixture](../../compat/xavier/alpine_ext4.py) with the
+cached minirootfs, musl toolchain and offline ext4 formatter. The smoke test
+runs the kernel twice on a temporary copy. It checks for a persistent file,
+the four CPUs in sysfs and two clean shutdowns. It leaves the source intact.
+
+```sh
+cargo fetch --locked --manifest-path kernel/xavier-net/Cargo.toml
+python3 -B compat/xavier/alpine_ext4.py alpine.ext4
+python3 -B scripts/xavier_root.py --smoke alpine.ext4
+python3 -B -m unittest discover -s compat/xavier -p test_root_file.py
+cargo test --offline --locked --manifest-path kernel/xavier-net/Cargo.toml \
+    --target "$(rustc -vV | awk '/^host: /{ print $2 }')" --features xavier-root,paired
+```
+
+The board experiment needs a dedicated, private file on a clean ext4
+`nvme0n1p1` with 512-byte sectors. On Linux, as the owner, use
+`python3 compat/xavier/root_file.py create alpine.ext4 "$DEST"`
+with a new file name. This copies the image between two 4 KiB guard
+pages, syncs it and checks for a single, fully written extent. Save
+the verification output privately. Repeat the check with
+`python3 compat/xavier/root_file.py check "$DEST"` immediately
+before an orderly reboot. A changed or fragmented extent is unusable.
+
+For a separate, non-default CBoot entry, use the new
+`target/xavier/root-alpine/Image`, omit the initrd and pass
+`root=/dev/vda rootfstype=ext4 rw init=/sbin/init keruba.cpus=4`
+plus the exact `keruba.nvme=` argument from the check. Do not inherit
+a second root configuration. Keep Linux's default entry intact.
+
+Never move, copy over, defragment, truncate or delete the backing
+file while the entry is in use. The containing filesystem must
+remain offline and unchanged during the entire Keruba boot. The
+guards check geometry, location, token and UUID. They cannot pin the
+file on a running Linux system or recover a damaged host filesystem.
+Use disposable storage. After returning to Linux, run
+`python3 compat/xavier/root_file.py check "$DEST" --extract after.ext4`
+and `e2fsck -fn after.ext4`. Compare both guards and the contents of
+`/var/lib/xavier-ext4-marker`. A second Keruba boot must report
+`xavier-ext4: marker persisted`.

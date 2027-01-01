@@ -258,6 +258,18 @@ fn command_line(data: &[u8]) -> Option<&[u8]> {
     (end <= 4096 && data[end..].iter().all(|b| *b == 0)).then_some(&data[..end])
 }
 
+fn allows_disk_root(bootargs: &[u8]) -> bool {
+    #[cfg(all(feature = "xavier-root", feature = "disk"))]
+    {
+        crate::fdt::disk_args(bootargs).is_some()
+    }
+    #[cfg(not(all(feature = "xavier-root", feature = "disk")))]
+    {
+        let _ = bootargs;
+        false
+    }
+}
+
 /// Return exactly the 512 MiB window admitted by this kernel. Extra banks
 /// are never handed to the frame allocator. SMP requires an explicit CPU count.
 pub fn parse(tree: &[u8]) -> Option<(Board, Boot<'_>, usize)> {
@@ -313,11 +325,22 @@ fn inspect_boot(tree: &[u8], fixed_ram: bool) -> Option<(Board, Boot<'_>, usize)
     }
 
     let chosen = nodes.chosen?;
+    let (initrd_start, initrd_end) = match (chosen.start, chosen.end) {
+        (Some(start), Some(end)) => {
+            let (start, end) = (wide(start)?, wide(end)?);
+            if start == 0 || start >= end {
+                return None;
+            }
+            (start, end)
+        }
+        (None, None) if allows_disk_root(bootargs) => (0, 0),
+        _ => return None,
+    };
     Some((
         id,
         Boot {
-            initrd_start: wide(chosen.start?)?,
-            initrd_end: wide(chosen.end?)?,
+            initrd_start,
+            initrd_end,
             ram_start: RAM.start,
             ram_size: RAM.len(),
             bootargs,

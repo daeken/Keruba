@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Build the opt-in Xavier ext4 Image and rehearse two boots of a private copy."""
+
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from xavier import OUT, check
+from xavier_linux import build_images, rehearsal
+
+FOLDER = OUT / 'root-alpine'
+ARGS = ('console=ttyAMA0 root=/dev/vda rootfstype=ext4 rw init=/sbin/init '
+        'keruba.audit=memory keruba.cpus=4')
+SCRIPT = (b'uname -a\ncat /sys/devices/system/cpu/online\n'
+          b'cat /var/lib/xavier-ext4-marker\nexit\n')
+
+
+def digest(path):
+    total = sha256()
+    with path.open('rb') as stream:
+        while chunk := stream.read(1 << 20):
+            total.update(chunk)
+    return total.hexdigest()
+
+
+def verify(data, second):
+    text = data.replace(b'\r', b'')
+    marker = b'marker persisted' if second else b'marker written and synced'
+    for value in (b'Keruba / QEMU virt / Xavier layout', b'Keruba root /dev/vda ext4 read_only=false',
+                  b'Keruba EL0 /sbin/init ', b'Keruba SMP online=4', b'/dev/root / ext4 rw,',
+                  b'xavier-ext4: sysfs mounted', b'xavier-ext4: ' + marker,
+                  b'xavier-ext4: ready', b'Alpine Linux 3.25.1 / aarch64 (ext4 root)',
+                  b'\n0-3\n', b'\nkeruba-xavier-ext4-persistence-v1\n',
+                  b'Keruba SMP outstanding_at_stop=0', b'Keruba power down\n'):
+        check(text.count(value) == 1, f'missing or repeated {value!r}')
+    for value in (b'Keruba initrd ', b'panic', b'failed', b'errno', b'Keruba boot refused'):
+        check(value not in text, f'unexpected {value!r}')
+
+
+def smoke(qemu, source):
+    check(source.is_file() and source.stat().st_size in (64 << 20, 96 << 20, 128 << 20),
+          'use a fresh compat/xavier/alpine_ext4.py fixture')
+    original = digest(source)
+    output = FOLDER / 'rehearsal'
+    output.mkdir(exist_ok=True)
+    logs = []
+    with tempfile.TemporaryDirectory(dir=FOLDER) as name:
+        copy = Path(name) / 'private.ext4'
+        shutil.copyfile(source, copy)
+        check(digest(copy) == original, 'root copy mismatch')
+        command = rehearsal(qemu, FOLDER, 4, None, 'virt-root', ARGS, ethernet=True, disk=copy)
+        for index in (1, 2):
+            path = output / f'boot-{index}.bin'
+            with path.open('wb') as stdout, path.with_suffix('.stderr').open('wb') as stderr:
+                subprocess.run(command, input=SCRIPT, stdout=stdout, stderr=stderr,
+                               timeout=90, check=True)
+            verify(path.read_bytes(), index == 2)
+            logs.append({'boot': index, 'serial': digest(path), 'disk_after': digest(copy)})
+    check(digest(source) == original and original != logs[0]['disk_after'],
+          'fixture changed or first boot left no changes')
+    record = {'machine': 'QEMU virt', 'cpus': 4, 'args': ARGS, 'image': digest(FOLDER / 'Image'),
+              'fixture': original, 'boots': logs}
+    (output / 'record.json').write_text(json.dumps(record, indent=2) + '\n')
+    print('QEMU virt booted Alpine from ext4 twice. Marker persisted. Original image unchanged.')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--smoke', type=Path, metavar='IMAGE', help='fresh Alpine ext4 fixture')
+    parser.add_argument('--qemu', default='qemu-system-aarch64')
+    args = parser.parse_args()
+    build_images(FOLDER, 'xavier-root,paired', {})
+    if args.smoke:
+        smoke(args.qemu, args.smoke)
+
+
+if __name__ == '__main__':
+    main()

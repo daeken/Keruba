@@ -16,11 +16,7 @@ const ENOMEM: i32 = 12;
 const EINVAL: i32 = 22;
 const EOVERFLOW: i32 = 75;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Disk {
-    Mmc,
-    Nvme,
-}
+use crate::transport::{Disk, Media};
 
 impl Disk {
     fn name(self) -> &'static str {
@@ -29,14 +25,6 @@ impl Disk {
             Self::Nvme => "nvme0n1",
         }
     }
-}
-
-/// Zero sectors means the device is absent. All transfers are 1..8
-/// logical sectors, with a caller-owned buffer and no partial DMA.
-pub trait Media {
-    fn sectors(&self, disk: Disk) -> u64;
-    fn read(&mut self, disk: Disk, lba: u64, out: &mut [u8]) -> Result<()>;
-    fn stop(&mut self) -> Result<()>;
 }
 
 #[derive(Clone, Copy)]

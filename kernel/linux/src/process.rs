@@ -542,7 +542,7 @@ impl Kernel<'_> {
             ));
             memory::poweroff()
         }
-        #[cfg(feature = "xavier-storage")]
+        #[cfg(keruba_xavier_raw)]
         if let Err(e) = self.blocks.stop() {
             self.uart
                 .write_args(format_args!("Keruba controller shutdown errno {e}\n"));

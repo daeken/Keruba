@@ -2,7 +2,7 @@
 //! keeps a real /dev directory. Only RAM inodes supply device endpoints.
 use super::*;
 
-#[cfg(feature = "large-root")]
+#[cfg(any(feature = "large-root", feature = "xavier-root"))]
 mod sysfs;
 
 impl Vfs<'_> {

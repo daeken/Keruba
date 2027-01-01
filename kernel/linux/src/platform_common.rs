@@ -49,8 +49,24 @@ pub(super) struct Mmu {
     active: Option<usize>,
 }
 
+#[cfg(feature = "xavier-root")]
+pub enum RootBlock {
+    Virt(crate::virtio::Block),
+    Nvme(crate::xavier_root::Volume<ports::Ports>),
+}
+
+#[cfg(feature = "xavier-root")]
+impl RootBlock {
+    pub fn media(&mut self) -> &mut dyn crate::disk::Media {
+        match self {
+            Self::Virt(block) => block,
+            Self::Nvme(block) => block,
+        }
+    }
+}
+
 pub struct Boot {
-    #[cfg(feature = "xavier-storage")]
+    #[cfg(keruba_xavier_raw)]
     pub storage: Option<ports::Ports>,
     pub cmdline: keruba_linux::vfs::info::CommandLine,
     pub cpus: usize,
@@ -61,8 +77,10 @@ pub struct Boot {
     pub devices: crate::net::Devices,
     #[cfg(feature = "disk")]
     pub disk_root: Option<bool>,
-    #[cfg(feature = "disk")]
+    #[cfg(all(feature = "disk", not(feature = "xavier-root")))]
     pub block: crate::virtio::Block,
+    #[cfg(feature = "xavier-root")]
+    pub block: RootBlock,
     #[cfg(feature = "disk")]
     pub staging: &'static mut [keruba_linux::ext4::Block],
     #[cfg(keruba_shared)]
@@ -180,22 +198,54 @@ unsafe fn start_personality(
     if extra_shared {
         memory.enable_extra_shared();
     }
-    // SAFETY: one bootstrap entry, transport pages mapped above. The
-    // disk profile reserves a distinct queue and DMA storage for the disk.
     #[cfg(feature = "disk")]
-    let block = match unsafe { crate::virtio::claim_block() } {
-        Ok(block) => block,
-        Err(e) => {
-            uart.write_args(format_args!("Keruba boot refused VirtIO block errno {e}\n"));
-            poweroff()
+    let claim_virt = || {
+        // SAFETY: one bootstrap entry, transport pages mapped above. The
+        // disk profile reserves a distinct queue and DMA storage for the disk.
+        let block = match unsafe { crate::virtio::claim_block() } {
+            Ok(block) => block,
+            Err(e) => {
+                uart.write_args(format_args!("Keruba boot refused VirtIO block errno {e}\n"));
+                poweroff()
+            }
+        };
+        uart.write_args(format_args!(
+            "Keruba vda sectors={} read_only={}\n",
+            block.sectors(),
+            block.is_read_only()
+        ));
+        block
+    };
+    #[cfg(all(feature = "disk", not(feature = "xavier-root")))]
+    let block = claim_virt();
+    #[cfg(feature = "xavier-root")]
+    let block = match runtime::board() {
+        Board::Virt => RootBlock::Virt(claim_virt()),
+        Board::Xavier => {
+            let Some(readonly) = root else {
+                uart.write_line("Keruba boot refused missing ext4 root");
+                poweroff()
+            };
+            // SAFETY: exclusive ownership of the checked storage mappings.
+            // The filesystem keeps this handle through the final flush.
+            let mut io = unsafe { ports::Ports::claim() };
+            io.open(&uart);
+            match crate::xavier_root::Volume::open(io, cmdline.line(), readonly) {
+                Ok(volume) => {
+                    use keruba_linux::ext4::Device;
+                    uart.write_args(format_args!(
+                        "Keruba vda NVMe guarded blocks={} read_only={readonly}\n",
+                        volume.blocks()
+                    ));
+                    RootBlock::Nvme(volume)
+                }
+                Err(e) => {
+                    uart.write_args(format_args!("Keruba boot refused NVMe root errno {e}\n"));
+                    poweroff()
+                }
+            }
         }
     };
-    #[cfg(feature = "disk")]
-    uart.write_args(format_args!(
-        "Keruba vda sectors={} read_only={}\n",
-        block.sectors(),
-        block.is_read_only()
-    ));
     #[cfg(feature = "xavier-ethernet")]
     let devices = match runtime::board() {
         Board::Xavier => {
@@ -247,12 +297,12 @@ unsafe fn start_personality(
             core::slice::from_raw_parts_mut(base, blocks)
         }
     };
-    #[cfg(feature = "xavier-storage")]
+    #[cfg(keruba_xavier_raw)]
     // SAFETY: only the boot CPU comes here. Its EL1 root includes the
     // checked storage pages only for the physical Xavier handoff.
     let storage = (runtime::board() == Board::Xavier).then(|| unsafe { ports::Ports::claim() });
     crate::start(Boot {
-        #[cfg(feature = "xavier-storage")]
+        #[cfg(keruba_xavier_raw)]
         storage,
         cmdline,
         cpus,

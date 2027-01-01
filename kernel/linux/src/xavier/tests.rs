@@ -258,6 +258,15 @@ const LIMIT: u64 = 1 << 40;
 
 impl Fixture {
     fn map(virt: bool, initrd: [u64; 2]) -> Self {
+        Self::with_inputs(
+            virt,
+            Some(&initrd[0].to_be_bytes()),
+            Some(&initrd[1].to_be_bytes()),
+            b"rdinit=/init\0",
+        )
+    }
+
+    fn with_inputs(virt: bool, start: Option<&[u8]>, end: Option<&[u8]>, bootargs: &[u8]) -> Self {
         let mut f = Fixture::default();
         f.node("");
         f.widths();
@@ -269,9 +278,13 @@ impl Fixture {
         f.prop("compatible", compatible);
         f.platform(virt);
         f.node("chosen");
-        f.wide_prop("linux,initrd-start", &initrd[..1]);
-        f.wide_prop("linux,initrd-end", &initrd[1..]);
-        f.prop("bootargs", b"rdinit=/init\0");
+        if let Some(start) = start {
+            f.prop("linux,initrd-start", start);
+        }
+        if let Some(end) = end {
+            f.prop("linux,initrd-end", end);
+        }
+        f.prop("bootargs", bootargs);
         f.token(2);
         f
     }
@@ -292,6 +305,82 @@ impl Fixture {
 
 fn discover(data: &[u8]) -> Option<MemoryMap> {
     memory_map(data, MAP_IMAGE_END, MAP_DTB)
+}
+
+const DISK_ARGS: &[u8] = b"root=/dev/vda rootfstype=ext4 ro init=/sbin/init\0";
+
+#[test]
+fn only_opted_in_disk_root_can_omit_the_archive() {
+    for (board, virt, ram) in [
+        (Board::Xavier, false, [0x80000000, 0x20000000]),
+        (Board::Virt, true, [0x40000000, 0x80000000]),
+    ] {
+        let mut initrd = Fixture::map(virt, MAP_INITRD);
+        initrd.ram("memory", &ram);
+        let baseline = discover(&initrd.finish(&[])).unwrap();
+
+        let mut root = Fixture::with_inputs(virt, None, None, DISK_ARGS);
+        root.ram("memory", &ram);
+        let tree = root.finish(&[]);
+        let parsed = parse_memory(&tree, MAP_IMAGE_END, MAP_DTB);
+        if !cfg!(all(feature = "xavier-root", feature = "disk")) {
+            assert!(parsed.is_none());
+            continue;
+        }
+
+        let (observed, boot, cpus, map) = parsed.unwrap();
+        assert_eq!(observed, board);
+        assert_eq!(cpus, 1);
+        assert_eq!((boot.initrd_start, boot.initrd_end), (0, 0));
+        #[cfg(feature = "disk")]
+        assert_eq!(boot.disk_root(), Some(true));
+        let plan = layout::admit(&boot, MAP_IMAGE_END, MAP_DTB, tree.len()).unwrap();
+        assert_eq!(plan.archive, 0..0);
+        assert_eq!(map.total_bytes(), baseline.total_bytes());
+        let start = MAP_INITRD[0] as usize / layout::PAGE * layout::PAGE;
+        let end = (MAP_INITRD[1] as usize).next_multiple_of(layout::PAGE);
+        assert_eq!(map.usable_bytes() - baseline.usable_bytes(), end - start);
+        let frames = FrameMap::new(&map).unwrap();
+        assert!(frames.frame(start as u64).is_some());
+        assert!(frames.frame((end - layout::PAGE) as u64).is_some());
+        assert!(frames.frame(MAP_DTB as u64).is_none());
+    }
+}
+
+#[test]
+fn disk_arguments_do_not_rescue_invalid_archive_properties() {
+    let start = MAP_INITRD[0].to_be_bytes();
+    let end = MAP_INITRD[1].to_be_bytes();
+    let zero = 0u64.to_be_bytes();
+    for (start, end) in [
+        (None, Some(&end[..])),
+        (Some(&start[..]), None),
+        (Some(&[][..]), Some(&end[..])),
+        (Some(&start[..]), Some(&end[..4])),
+        (Some(&zero[..]), Some(&zero[..])),
+        (Some(&zero[..]), Some(&end[..])),
+        (Some(&end[..]), Some(&start[..])),
+    ] {
+        let mut f = Fixture::with_inputs(false, start, end, DISK_ARGS);
+        f.ram("memory", &[0x80000000, 0x20000000]);
+        let tree = f.finish(&[]);
+        assert!(parse(&tree).is_none(), "{start:?} {end:?}");
+        assert!(discover(&tree).is_none(), "{start:?} {end:?}");
+    }
+}
+
+#[test]
+fn absent_archive_still_requires_unambiguous_disk_arguments() {
+    for args in [
+        b"rdinit=/init\0".as_slice(),
+        b"root=/dev/vda rootfstype=ext4 init=/sbin/init\0",
+        b"root=/dev/vda rootfstype=ext4 ro rw init=/sbin/init\0",
+        b"root=/dev/vdb rootfstype=ext4 ro init=/sbin/init\0",
+    ] {
+        let mut f = Fixture::with_inputs(false, None, None, args);
+        f.ram("memory", &[0x80000000, 0x20000000]);
+        assert!(discover(&f.finish(&[])).is_none(), "{args:?}");
+    }
 }
 
 #[test]

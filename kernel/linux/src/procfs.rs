@@ -420,6 +420,8 @@ impl Kernel<'_> {
             Info::Filesystems => {
                 let supported: &[u8] = if cfg!(feature = "large-root") {
                     b"nodev\tproc\nnodev\tdevpts\nnodev\ttmpfs\nnodev\tdevtmpfs\nnodev\tsysfs\nnodev\tcgroup2\n\text4\n"
+                } else if cfg!(feature = "xavier-root") {
+                    b"nodev\tproc\nnodev\tdevpts\nnodev\ttmpfs\nnodev\tsysfs\n\text4\n"
                 } else {
                     b"nodev\tproc\nnodev\tdevpts\nnodev\ttmpfs\n\text4\n"
                 };

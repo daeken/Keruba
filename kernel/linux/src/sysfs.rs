@@ -842,13 +842,13 @@ impl Kernel<'_> {
             } else {
                 self.fs.seek(node, old_pos, offset, whence)?
             };
-            #[cfg(feature = "xavier-storage")]
+            #[cfg(keruba_xavier_raw)]
             let pos = if let Some(device) = self.blocks.get(node) {
                 device.seek(old_pos, offset, whence)?
             } else {
                 self.fs.seek(node, old_pos, offset, whence)?
             };
-            #[cfg(not(any(feature = "disk", feature = "xavier-storage")))]
+            #[cfg(not(any(feature = "disk", keruba_xavier_raw)))]
             let pos = self.fs.seek(node, old_pos, offset, whence)?;
             pos
         };

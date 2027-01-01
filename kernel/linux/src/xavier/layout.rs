@@ -29,9 +29,18 @@ pub fn dtb_range(addr: usize, len: usize) -> Result<Range<usize>, Error> {
 }
 
 pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Result<Plan, Error> {
+    let no_initrd = (boot.initrd_start, boot.initrd_end) == (0, 0);
+    let (initrd_start, initrd_end) = match (boot.initrd_start, boot.initrd_end) {
+        (0, 0) if super::allows_disk_root(boot.bootargs) => (0, 0),
+        (start, end) if start < end => (
+            start.checked_sub(BIAS).ok_or(Error::Initrd)?,
+            end.checked_sub(BIAS).ok_or(Error::Initrd)?,
+        ),
+        _ => return Err(Error::Initrd),
+    };
     let normalized = Boot {
-        initrd_start: boot.initrd_start.checked_sub(BIAS).ok_or(Error::Initrd)?,
-        initrd_end: boot.initrd_end.checked_sub(BIAS).ok_or(Error::Initrd)?,
+        initrd_start,
+        initrd_end,
         ram_start: boot.ram_start.checked_sub(BIAS).ok_or(Error::Ram)?,
         ..*boot
     };
@@ -43,6 +52,10 @@ pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Resul
     )?;
     Ok(Plan {
         pool: physical(plan.pool),
-        archive: physical(plan.archive),
+        archive: if no_initrd {
+            0..0
+        } else {
+            physical(plan.archive)
+        },
     })
 }

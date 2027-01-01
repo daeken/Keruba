@@ -24,18 +24,29 @@ fn main() {
     // The standalone storage probe shares drivers with this image.
     println!("cargo:rustc-check-cfg=cfg(disk_read)");
     println!(
-        "cargo:rustc-check-cfg=cfg(feature, values(\"xavier-storage\", \"xavier-storage-write\", \"xavier-ethernet\"))"
+        "cargo:rustc-check-cfg=cfg(feature, values(\"xavier-storage\", \"xavier-storage-write\", \"xavier-ethernet\", \"xavier-root\"))"
     );
+    // The NVMe root owns the controller from mount to shutdown. Only
+    // initrd profiles register the read-only raw block endpoints.
+    println!("cargo:rustc-check-cfg=cfg(keruba_xavier_raw)");
+    if std::env::var_os("CARGO_FEATURE_XAVIER_STORAGE").is_some()
+        && std::env::var_os("CARGO_FEATURE_XAVIER_ROOT").is_none()
+    {
+        println!("cargo:rustc-cfg=keruba_xavier_raw");
+    }
     let xavier = std::env::var_os("CARGO_FEATURE_XAVIER").is_some();
     if xavier {
         assert!(
             !network || std::env::var_os("CARGO_FEATURE_XAVIER_ETHERNET").is_some(),
             "Xavier networking requires the xavier-ethernet feature"
         );
+        let root = std::env::var_os("CARGO_FEATURE_XAVIER_ROOT").is_some();
         assert!(
             !x86 && (!guest || std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64"))
-                && std::env::var_os("CARGO_FEATURE_DISK").is_none(),
-            "Xavier requires the AArch64 initrd profile"
+                && std::env::var_os("CARGO_FEATURE_DISK").is_some() == root
+                && std::env::var_os("CARGO_FEATURE_LARGE_ROOT").is_none()
+                && std::env::var_os("CARGO_FEATURE_XAVIER_STORAGE_WRITE").is_some() == root,
+            "Xavier requires the AArch64 initrd profile or xavier-root"
         );
         println!("cargo:rustc-cfg=keruba_xavier");
     }

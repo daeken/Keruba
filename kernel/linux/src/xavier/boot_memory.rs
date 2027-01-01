@@ -1,4 +1,4 @@
-//! The initial image and both loader inputs are reachable without a
+//! The initial image and loader inputs are reachable without a
 //! general-purpose allocator. Install CPU 0's permanent work area from
 //! firmware-approved blocks, then hand every other page to the frame bank.
 #[cfg(keruba_xavier)]
@@ -59,14 +59,21 @@ pub(in crate::memory::platform) fn supports_ram() -> bool {
     (2..=7).contains(&(value & 15))
 }
 
-/// Called before enabling translation, after both extents were checked.
+/// Called before enabling translation, after the loader extents were checked.
 /// Only their occupied pages retain a read-only identity alias. In
 /// particular, pages between the two inputs can become user frames.
 #[cfg(keruba_xavier)]
 pub(in crate::memory::platform) fn map_inputs(tables: &mut Tables, extents: [Range<usize>; 2]) {
     let mut count = 0;
     for extent in extents {
-        assert!(layout::INPUTS.start <= extent.start && extent.end <= layout::INPUTS.end);
+        if extent.start == extent.end {
+            continue;
+        }
+        assert!(
+            layout::INPUTS.start <= extent.start
+                && extent.start < extent.end
+                && extent.end <= layout::INPUTS.end
+        );
         for address in (extent.start / PAGE * PAGE..extent.end).step_by(PAGE) {
             let index = address / BLOCK % 512;
             let existing = tables.ram.get(index);

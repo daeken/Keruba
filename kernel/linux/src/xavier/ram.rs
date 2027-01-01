@@ -142,22 +142,25 @@ pub fn parse_memory(
     }
     let image = occupied_pages(IMAGE.start..image_end);
     let dtb = occupied_pages(extent(dtb_addr, tree.len())?);
-    if boot.initrd_start >= boot.initrd_end || boot.initrd_end > PA_END {
+    if boot.initrd_end > PA_END {
         return None;
     }
-    let initrd = occupied_pages(boot.initrd_start..boot.initrd_end);
+    let initrd =
+        (boot.initrd_start != 0).then(|| occupied_pages(boot.initrd_start..boot.initrd_end));
     let prefix = RAM.start..IMAGE.start;
-    let used = [prefix, image, LOW_SHARED, dtb, initrd];
+    let required = [prefix, image, LOW_SHARED, dtb];
+    let used = required.iter().chain(initrd.iter());
 
     let mut banks = Banks::default();
     board::inspect(tree, &mut banks)?;
     let mut free = banks.into_pages();
     let total_bytes = free.bytes();
-    for (index, range) in used.iter().enumerate() {
+    for (index, range) in used.clone().enumerate() {
         if !free.contains(range)
-            || used[..index]
-                .iter()
-                .any(|previous| intersects(previous, range))
+            || used
+                .clone()
+                .take(index)
+                .any(|prior| intersects(prior, range))
         {
             return None;
         }
@@ -167,12 +170,12 @@ pub fn parse_memory(
     // before the Image belongs to the loader and is never mapped.
     let mut reservations = Reservations::new(&mut free);
     board::inspect(tree, &mut reservations)?;
-    for range in &used[1..] {
+    for range in used.clone().skip(1) {
         if !reservations.free.contains(range) {
             return None;
         }
     }
-    for range in &used {
+    for range in used {
         reservations.free.subtract(range)?;
     }
     // Retain the firmware stub and jump at 0x4008_0000 on virt, but make

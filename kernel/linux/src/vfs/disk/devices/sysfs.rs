@@ -1,4 +1,4 @@
-//! A small read-only view of the online virtual CPUs. CPU hotplug is
+//! A small read-only view of the online CPUs. CPU hotplug is
 //! unsupported, so the set is stable for the lifetime of a mount.
 use super::*;
 
@@ -23,6 +23,7 @@ impl Vfs<'_> {
 
     fn populate_sysfs(&mut self, root: Node, cpus: usize) -> Result<()> {
         self.set_tmpfs_kind(root, tmpfs::Kind::Sysfs)?;
+        #[cfg(feature = "large-root")]
         for path in [
             b"bus".as_slice(),
             b"class",
@@ -36,6 +37,11 @@ impl Vfs<'_> {
             b"module",
         ] {
             self.mkdir(root, path, 0o555, 0)?;
+        }
+        #[cfg(not(feature = "large-root"))]
+        {
+            self.mkdir(root, b"devices", 0o555, 0)?;
+            self.mkdir(root, b"devices/system", 0o555, 0)?;
         }
         let cpu = self.mkdir(root, b"devices/system/cpu", 0o555, 0)?;
         let range = [b'0', b'-', b'0' + (cpus as u8 - 1), b'\n'];
@@ -62,6 +68,7 @@ impl Vfs<'_> {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "large-root")]
     #[test]
     fn topology_is_read_only_until_unmounted_and_failure_removes_the_cover() {
         for count in [1, 2, 3, 4] {
@@ -94,5 +101,42 @@ mod tests {
         assert_eq!(fs.mount_sysfs(covered, 0, 4), Err(ENOSPC));
         assert_eq!(fs.lookup(ROOT, b"/sys", true), Ok(covered));
         assert_eq!(fs.tmpfs_mounts().count(), 0);
+    }
+
+    #[cfg(feature = "xavier-root")]
+    #[test]
+    fn xavier_sysfs_covers_ext4_and_reports_only_online_cpu_topology() {
+        let mut disk = crate::ext4::tests::image(256);
+        let mut fs = Vfs::new_disk_heap(|| (64 << 20, 64 << 20));
+        fs.mount_ext4(ROOT, &mut disk, false).unwrap();
+        let covered = fs.mkdir(ROOT, b"sys", 0o755, 0).unwrap();
+        let shadowed = fs.mkdir(covered, b"keep", 0o755, 0).unwrap();
+
+        let flags = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+        fs.mount_sysfs(covered, flags, 3).unwrap();
+        let root = fs.chdir(ROOT, b"sys").unwrap();
+        let stats = fs.statfs(root).unwrap();
+        assert_eq!(stats.magic, 0x62656572);
+        assert!(stats.readonly);
+        assert_eq!(stats.flags & flags as u64, flags as u64);
+        let devices = fs.next_dirent(root, 2).unwrap().unwrap();
+        assert_eq!(devices.name, b"devices");
+        assert!(fs.next_dirent(root, devices.next).unwrap().is_none());
+
+        let cpu = fs.chdir(root, b"devices/system/cpu").unwrap();
+        for name in [b"online".as_slice(), b"present", b"possible"] {
+            let node = fs.lookup(cpu, name, true).unwrap();
+            let mut text = [0; 8];
+            assert_eq!(fs.read(node, 0, &mut text), Ok(4));
+            assert_eq!(&text[..4], b"0-2\n");
+            assert_eq!(fs.write(node, 0, b"1", false), Err(30));
+        }
+        for name in [b"cpu0", b"cpu1", b"cpu2"] {
+            assert!(fs.chdir(cpu, name).is_ok());
+        }
+        assert_eq!(fs.chdir(cpu, b"cpu3"), Err(ENOENT));
+        fs.umount_tmpfs(root).unwrap();
+        assert_eq!(fs.chdir(ROOT, b"sys"), Ok(covered));
+        assert_eq!(fs.chdir(covered, b"keep"), Ok(shadowed));
     }
 }

@@ -5,7 +5,7 @@
 #![cfg_attr(test, allow(dead_code, unused_imports))]
 #![deny(unsafe_code)]
 
-#[cfg(feature = "xavier-storage")]
+#[cfg(keruba_xavier_raw)]
 mod block;
 mod blocking;
 #[cfg(feature = "large-root")]
@@ -25,6 +25,9 @@ mod mount;
 mod net;
 mod priority;
 mod process;
+#[cfg(feature = "xavier-storage")]
+#[path = "xavier/transport.rs"]
+mod transport;
 use process::{GroupId, Process, Processes};
 mod procfs;
 mod recipient;
@@ -44,6 +47,9 @@ mod virtio;
 mod vm;
 #[cfg(keruba_x86)]
 mod x86_abi;
+#[cfg(feature = "xavier-root")]
+#[path = "xavier/root.rs"]
+mod xavier_root;
 
 #[cfg(not(keruba_network))]
 mod net {
@@ -157,7 +163,7 @@ struct Kernel<'a> {
     stats: scheduler::Stats,
     audit: bool,
     net: net::Network<'a>,
-    #[cfg(feature = "xavier-storage")]
+    #[cfg(keruba_xavier_raw)]
     blocks: block::Blocks<'a>,
     #[cfg(feature = "disk")]
     disk: disk::Disk<'a>,
@@ -201,7 +207,10 @@ fn start(boot: memory::Boot) -> ! {
     let mut block = disk::cache::Cached::new(&mut block, boot.read_cache);
     #[cfg(feature = "disk")]
     let mut disk = disk::Disk {
+        #[cfg(not(feature = "xavier-root"))]
         media: &mut block,
+        #[cfg(feature = "xavier-root")]
+        media: block.media(),
         staging: boot.staging,
     };
     enum RootError {
@@ -369,12 +378,12 @@ fn start(boot: memory::Boot) -> ! {
         boot.uart
             .write_args(format_args!("Keruba SMP online={}\n", boot.cpus));
     }
-    #[cfg(feature = "xavier-storage")]
+    #[cfg(keruba_xavier_raw)]
     #[allow(unused_mut)]
     let mut blocks = block::Blocks::empty();
-    #[cfg(all(feature = "xavier-storage", not(test)))]
+    #[cfg(all(keruba_xavier_raw, not(test)))]
     let mut ports = boot.storage;
-    #[cfg(all(feature = "xavier-storage", not(test)))]
+    #[cfg(all(keruba_xavier_raw, not(test)))]
     if let Some(media) = ports.as_mut() {
         media.open(&boot.uart);
         if let Err(e) = blocks.attach(media, &mut fs, |name, sectors, count| {
@@ -389,7 +398,7 @@ fn start(boot: memory::Boot) -> ! {
         }
     }
     let mut kernel = Kernel {
-        #[cfg(feature = "xavier-storage")]
+        #[cfg(keruba_xavier_raw)]
         blocks,
         cpus: boot.cpus,
         stats: scheduler::Stats::new(memory::nanos()),

@@ -1,7 +1,7 @@
 //! Trusted Tegra storage boundary. Only CPU 0 owns these mappings and
 //! accesses the fixed, privileged DMA area. No user pointers reach MMIO.
 use super::{Uart, counter_hz};
-use crate::block::{Disk, Media};
+use crate::transport::{Disk, Media};
 use bpmp::Io;
 use host::{Bus, Drive, Mmc};
 use keruba_linux::{
@@ -205,5 +205,22 @@ impl Media for Ports {
             result.map_err(|_| EIO)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(feature = "xavier-root")]
+impl crate::xavier_root::Controller for Ports {
+    fn write_nvme(&mut self, lba: u64, page: &keruba_linux::ext4::Block) -> Result<()> {
+        let (_, drive, _) = self.ssd.as_mut().ok_or(ENXIO)?;
+        drive.write_sectors(lba, page).map_err(|_| EIO)
+    }
+    fn flush_nvme(&mut self) -> Result<()> {
+        let (_, drive, _) = self.ssd.as_mut().ok_or(ENXIO)?;
+        drive.flush().map_err(|_| EIO)
+    }
+    fn report(&self, reads: u64, writes: u64, flushes: u64, result: Result<()>) {
+        super::runtime::driver_log(format_args!(
+            "Keruba NVMe root reads={reads} writes={writes} flushes={flushes} stop={result:?}\n"
+        ));
     }
 }
