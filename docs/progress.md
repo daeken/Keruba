@@ -419,6 +419,28 @@ The [six cases](../compat/thread-arguments/README.md) matched Linux on
 both architectures at one and four CPUs. Version 14 of the thread gate
 adds the argument checks.
 
+## Scheduling policy and process timers
+
+At `10aebf8` the [policy checks](../compat/thread-policy/README.md)
+passed on both architectures at one and four CPUs. glibc can create
+a thread with explicit `SCHED_OTHER` policy and query a sibling after
+a nice change. Other scheduling classes remain unsupported.
+
+At `3f5626e` the [CPU timer cases](../compat/thread-itimer/README.md)
+also passed on all eight Linux and Keruba boots. A thread armed
+`ITIMER_VIRTUAL` or `ITIMER_PROF`, waited through an idle interval and
+let another thread consume the budget. The process received one-shot
+and periodic signals. Each thread could disarm the other's timer.
+Fork left both timers off in the child. The first four Keruba boots
+at `10aebf8` failed at the initial timer calls and remain in the record.
+
+The twelve hosted configurations at `3f5626e` passed 5,343 tests.
+In the paired scheduler test, a 100 ns slice and a 150 ns slice
+together used the remaining 200 ns of the budget. Both threads saw the expired timer and one
+shared signal. These are hosted samples. A guest timer can run late
+until the dispatcher accounts for an interval. The tests leave
+hardware clock accuracy and time accounting outside the proof claims.
+
 ## Selecting a thread for user entry
 
 A turn now records the winning thread, group, logical VM, execution

@@ -407,6 +407,8 @@ impl Kernel<'_> {
         let task = &mut self.tasks[i];
         task.usage.charge_user(slice.start, slice.end);
         task.sample_command(&self.memory, self.spaces[task.mm].space());
+        let group = task.group;
+        self.expire_cpu_timers(group, true);
     }
 
     fn finish_trap(&mut self, slice: Slice, blocked: &mut [bool; TASKS]) {
@@ -513,8 +515,10 @@ impl Kernel<'_> {
         let result = self.dispatch(call.num, call.args);
         if self.task().active() {
             self.task_mut().usage.charge_kernel(start);
+            self.expire_cpu_timers(self.task().group, false);
         } else if self.processes.contains(group) {
             self.processes[group].departed.charge_kernel(start);
+            self.expire_cpu_timers(group, false);
         }
         if result == Err(RETRY) {
             blocked[i] = true;

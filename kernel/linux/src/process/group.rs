@@ -45,6 +45,7 @@ pub(crate) struct Process {
     pub dispositions: keruba_linux::signal::Dispositions,
     pub stop_event: Option<u32>,
     pub killed: bool,
+    pub cpu_timers: crate::system::CpuTimers,
     pub alarm: Option<u64>,
     pub alarm_interval: u64,
 }
@@ -72,6 +73,7 @@ impl Process {
             dispositions: keruba_linux::signal::Dispositions::new(),
             stop_event: None,
             killed: false,
+            cpu_timers: crate::system::CpuTimers::EMPTY,
             alarm: None,
             alarm_interval: 0,
         }

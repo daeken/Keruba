@@ -131,10 +131,14 @@ class ArchivedReportTests(unittest.TestCase):
          'f7192a6d987baa4c5eb1d611cc9eb05007b96c2da54f5a4fd37b602ce3317d9f'),
         ('5bdd9ab', 13, 'x86_64',
          '51dc8dc02cfa5c2e2262699ed42a2ac2f070fda2a890f3d3a0a21acaa1a22ab8'),
+        ('9facf89', 14, 'aarch64',
+         'e9ba3b879a8be6f9eab2bc8fb6eb03528f99eae96372d0c5cf2cd19beedbc654'),
         ('9facf89', 14, 'x86_64',
          '93ef9803c148a85dcba587f8362a95439407601fb30ee18ab235f1ff17ebc65a'),
         ('4b8342e', 17, 'x86_64',
          '6a4232c674eaf73f8cf772f1f6b502aff032ef5d80bd47edab20ce96acb36187'),
+        ('e849168', 18, 'aarch64',
+         '234cb2ab979f99b5e973787040ac107134f2c819df329822482e2f1cb3dacb88'),
     )
 
     def test_archived_reports(self):
@@ -171,7 +175,7 @@ class SummaryTests(unittest.TestCase):
 
     def test_newer_reports_require_each_added_suite_and_the_offline_timer_mask(self):
         probes = ('cpu', 'affinity', 'limits', 'release', 'files', 'tid', 'vm', 'robust', 'wake', 'failed', 'interrupt', 'arguments',
-                  'fdshare', 'locks', 'clone3', 'atfork', 'capacity', 'nice', 'policy')
+                  'fdshare', 'locks', 'clone3', 'atfork', 'capacity', 'nice', 'policy', 'itimer')
         for arch in ('aarch64', 'x86_64'):
             for version, last, boots, glibc in ((7, 'release', 48, 69),
                                                  (8, 'files', 52, 75),
@@ -186,7 +190,8 @@ class SummaryTests(unittest.TestCase):
                                                  (17, 'atfork', 96, 141),
                                                  (18, 'capacity', 100, 145),
                                                  (19, 'nice', 104, 146),
-                                                 (20, 'policy', 108, 148)):
+                                                 (20, 'policy', 108, 148),
+                                                 (21, 'itimer', 112, 151)):
                 with self.subTest(arch=arch, version=version):
                     report = make_report(arch)
                     report['schema'] = f'keruba-thread-gate/{version}'

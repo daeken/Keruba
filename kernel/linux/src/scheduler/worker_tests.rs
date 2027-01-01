@@ -585,6 +585,47 @@ mod paired {
     }
 
     #[test]
+    fn itimer_expires_on_combined_user_time_before_either_syscall() {
+        let mut arena = [0; 4096];
+        for local in [0, 1] {
+            for first in [0, 1] {
+                let mut k = siblings(&mut arena);
+                k.tasks[local].affinity = 1;
+                k.tasks[1 - local].affinity = 8;
+                // Start ITIMER_VIRTUAL with one microsecond plus Linux's
+                // initial tick. Leave 200 ns. Each user slice alone falls
+                // short, together the 100 ns and 150 ns reach the budget.
+                let mut timer = [0; 32];
+                timer[24] = 1;
+                k.copyout(USER, &timer).unwrap();
+                assert_eq!(k.system_call(103, [1, USER, 0, 0, 0, 0]), Ok(0));
+                k.tasks[0].usage.charge_user(0, 4_000_800);
+                let mask = 1 << (26 - 1);
+                for (i, task) in k.tasks[..2].iter_mut().enumerate() {
+                    task.signals
+                        .set_mask(keruba_linux::signal::SIG_BLOCK, mask)
+                        .unwrap();
+                    load(task, (102, 36), 1);
+                    let out = if cfg!(keruba_x86) { 2 } else { 1 };
+                    task.ctx_mut().regs.x[out] = USER + i * 32;
+                }
+                k.copyout(USER, &[0xaa; 64]).unwrap();
+                memory::with_timed_pair(|| run(&mut k, first));
+                for task in &k.tasks[..2] {
+                    assert_eq!(task.ctx().regs.x[0], 0);
+                }
+                let mut out = [0xaa; 64];
+                k.copyin(USER, &mut out).unwrap();
+                assert_eq!(out, [0; 64]);
+                assert_eq!(k.process().dispositions.shared.pending(), mask);
+                assert_eq!(k.take_matching_signal(mask).unwrap().signal, 26);
+                assert!(k.take_matching_signal(mask).is_none());
+                finish(&mut k);
+            }
+        }
+    }
+
+    #[test]
     fn both_intervals_count_before_the_first_trap_and_only_finished_calls_count_as_system_time() {
         let mut arena = [0; 4096];
         for local in [0, 1] {

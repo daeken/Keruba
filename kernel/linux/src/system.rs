@@ -28,6 +28,8 @@ pub(crate) mod caps;
 #[cfg(all(test, not(any(feature = "disk", keruba_network))))]
 mod clock_tests;
 mod cpu_clock;
+mod itimer;
+pub(crate) use itimer::CpuTimers;
 mod limits;
 mod policy;
 pub(crate) use limits::StackLimit;
@@ -436,7 +438,11 @@ impl Kernel<'_> {
     }
 
     fn getitimer(&mut self, which: i32, out: usize) -> Result<usize, i32> {
-        timer_kind(which)?;
+        if which != ITIMER_REAL {
+            let value = self.cpu_itimer(which, None)?;
+            self.copyout(out, &value)?;
+            return Ok(0);
+        }
         let now = memory::nanos();
         let alarm = self.process().alarm;
         let interval = self.process().alarm_interval;
@@ -445,7 +451,7 @@ impl Kernel<'_> {
     }
 
     fn setitimer(&mut self, which: i32, value: usize, old: usize) -> Result<usize, i32> {
-        timer_kind(which)?;
+        // Linux reads the input before checking the selector.
         let (duration, interval) = if value == 0 {
             (0, 0)
         } else {
@@ -455,11 +461,17 @@ impl Kernel<'_> {
             let duration = decode_time(&bytes[16..], NS_PER_USEC)?;
             (duration, interval)
         };
-        let now = memory::nanos();
-        let task = self.process_mut();
-        let previous = timer_bytes(task.alarm, task.alarm_interval, now);
-        task.alarm = (duration != 0).then(|| now.saturating_add(duration));
-        task.alarm_interval = if duration == 0 { 0 } else { interval };
+        let previous = if which == ITIMER_REAL {
+            let now = memory::nanos();
+            let task = self.process_mut();
+            let old = timer_bytes(task.alarm, task.alarm_interval, now);
+            task.alarm = (duration != 0).then(|| now.saturating_add(duration));
+            task.alarm_interval = if duration == 0 { 0 } else { interval };
+            old
+        } else {
+            self.cpu_itimer(which, Some((duration, interval)))?
+        };
+        // An inaccessible old value does not roll back the update.
         if old != 0 {
             self.copyout(old, &previous)?;
         }
@@ -614,14 +626,6 @@ fn select_timeval(bytes: &[u8; 16]) -> Result<u64, i32> {
 
 fn read_u64(bytes: &[u8]) -> u64 {
     u64::from_le_bytes(bytes.try_into().expect("64-bit ABI field"))
-}
-
-fn timer_kind(which: i32) -> Result<(), i32> {
-    match which {
-        ITIMER_REAL => Ok(()),
-        1 | 2 => Err(EOPNOTSUPP),
-        _ => Err(EINVAL),
-    }
 }
 
 fn timer_bytes(alarm: Option<u64>, interval: u64, now: u64) -> [u8; 32] {
