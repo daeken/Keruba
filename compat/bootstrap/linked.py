@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Run linked proof suites, including rejection checks and native tests, in Keruba."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+
+from fixture import PIN, digest
+from prove import FOCUS, LINKED
+from review import GUEST_RELEASE, normalize, require, review
+from run import boot, check_exit, clean_fs, dialogue, machine, outputs, transcript
+from verification.summary import REJECTIONS, counts
+
+
+def commands(name, arch):
+    require(name in LINKED, 'unknown linked proof suite')
+    # The fixture uses the pinned compiler directly, without a rustup proxy.
+    # Limit the larger stack to the test program, not the compiler or linker.
+    return [
+        'uname -a',
+        "cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'",
+        f'export VERUS=/opt/verus/keruba-verus CARGO_TARGET_{arch.upper()}_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester',
+        'export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0',
+        'export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1',
+        "printf '%s\\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >\"$VERUS\"",
+        "printf '%s\\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 \"$@\"' >>\"$VERUS\"",
+        "printf '%s\\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec \"$@\"' >/opt/tester",
+        'chmod 755 "$VERUS" /opt/tester && "$VERUS" --version',
+        f'python3 -B verification/{name}/verify.py',
+        'git status --porcelain',
+    ]
+
+
+def results(serial, name, source):
+    arch = source.get('arch', 'x86_64')
+    steps = commands(name, arch)
+    check_exit(serial, steps, False, arch)
+    blocks = outputs(serial, steps)
+    require(blocks[0] == GUEST_RELEASE.format(arch), 'wrong machine')
+    require(blocks[1].splitlines() == [source['commit'], source['tree']], 'wrong Git revision')
+    require(not blocks[-1], 'checkout changed during proof')
+    pin = json.loads(PIN.read_text())
+    require('  Version: ' + pin['verus']['release'] in blocks[8].splitlines() and
+            f"Toolchain: {pin['rust']}-{arch}-unknown-linux-gnu" in blocks[8], 'wrong verifier')
+    log = blocks[-2]
+    require(not re.search(r'^(error(?:\[.*?\])?:|FAILED\b|test result: FAILED)', log, re.M),
+            'failed proof or test')
+    data = counts(log)
+    wanted = [v for key, v in source['runs']['boot']['verified'].items() if key.split('/')[0] == name]
+    require(data['verified_per_run'] == wanted, 'proofs differ from the offline boot')
+    return data
+
+
+def launch(name, arch, accel):
+    return dict(argv=machine(f'qemu-system-{arch}', '/boot/kernel', Path('/root.img'),
+                             False, arch, accel), lines=dialogue(commands(name, arch)))
+
+
+def capture(folder, runs, source, accel):
+    arch = source.get('arch', 'x86_64')
+    folder.mkdir()
+    record = dict(schema=1, commit=source['commit'], tree=source['tree'], arch=arch, accel=accel,
+                  kernel=source['kernel'], disk=source['runs']['second']['disk_after'], runs={})
+    for name, run in runs.items():
+        actual = json.loads((run / 'launch.json').read_text())
+        argv = actual['argv']
+        require(digest(Path(argv[argv.index('-kernel') + 1])) == record['kernel'], 'wrong kernel')
+        row = record['runs'][name] = dict(launch=normalize(actual, arch))
+        for kind in ('serial', 'e2fsck'):
+            destination = folder / f'{name}.{kind}.txt'
+            destination.write_text(transcript(run / (kind + '.log')))
+            row[kind] = digest(destination)
+        row['counts'] = results((folder / f'{name}.serial.txt').read_text(), name, source)
+    (folder / 'record.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+    return check(folder, source, list(runs))
+
+
+def check(folder, source, names, summary=None):
+    record = json.loads((folder / 'record.json').read_text())
+    arch = source.get('arch', 'x86_64')
+    require(record['schema'] == 1 and record['arch'] == arch and
+            all(record[k] == source[k] for k in ('commit', 'tree', 'kernel')) and
+            record['disk'] == source['runs']['second']['disk_after'], 'wrong proof inputs')
+    require(set(record['runs']) == set(names) and len(names) == len(set(names)), 'wrong suite list')
+    if summary is not None:
+        require(summary['source_revision'] == source['commit'], 'wrong Linux source revision')
+    totals = {}
+    for name in names:
+        row = record['runs'][name]
+        require(row['launch'] == launch(name, arch, record['accel']), 'changed launch record')
+        for kind in ('serial', 'e2fsck'):
+            require(digest(folder / f'{name}.{kind}.txt') == row[kind], f'{name} {kind} changed')
+        require(clean_fs((folder / f'{name}.e2fsck.txt').read_text()), f'{name} ext4 errors')
+        serial = (folder / f'{name}.serial.txt').read_text()
+        measured = results(serial, name, source)
+        require(measured == row['counts'], f'{name} counts changed')
+        if summary is not None:
+            require(measured == summary['linked'][name], f'{name} differs from Linux')
+            if 'tests' in summary or 'rejections' in summary:
+                tests = sorted(re.findall(r'^test (.*) \.\.\. ok$', serial, re.M))
+                changes = [s for s in serial.splitlines() if s.startswith(REJECTIONS)]
+                require(tests == summary['tests'][name] and changes == summary['rejections'][name],
+                        f'{name} exercised different cases')
+        totals[name] = measured
+    return totals
+
+
+def main(args):
+    directory = args.cycle if args.review else args.cycle / 'evidence'
+    source = review(directory, args.commit, args.tree, args.sha256, expected_proofs='all')
+    arch = source.get('arch', 'x86_64')
+    names = args.suite or FOCUS
+    require(len(names) == len(set(names)), 'duplicate suite')
+    folder = args.output
+    if not args.review:
+        accel = args.accel or source.get('accel', 'kvm')
+        folder.mkdir()
+        runs = {}
+        kernel = args.cycle / 'second/kernel'
+        image = args.cycle / 'second/root.img'
+        require(digest(kernel) == source['kernel'] and
+                digest(image) == source['runs']['second']['disk_after'], 'wrong source media')
+        for name in names:
+            run = folder / name
+            boot(args.qemu or f'qemu-system-{arch}', kernel, image, run, commands(name, arch),
+                 network=False, linux=False, timeout=args.timeout, arch=arch, accel=accel)
+            runs[name] = run
+        folder = folder / 'evidence'
+        capture(folder, runs, source, accel)
+    summary = json.loads(args.summary.read_text()) if args.summary else None
+    for name, row in check(folder, source, names, summary).items():
+        print(name, sum(row['verified_per_run']), 'verified,', row['mutations_rejected'],
+              'mutations rejected,', row['host_tests_passed'], 'native tests passed')
+
+
+if __name__ == '__main__':
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('cycle', type=Path)
+    cli.add_argument('output', type=Path)
+    cli.add_argument('commit')
+    cli.add_argument('tree')
+    cli.add_argument('--sha256')
+    cli.add_argument('--suite', choices=LINKED, action='append', help='repeatable, defaults to developer memory suites')
+    cli.add_argument('--summary', type=Path, help='compare each suite with a verification/summary.py record')
+    cli.add_argument('--review', action='store_true', help='use the two compact evidence directories')
+    cli.add_argument('--accel', choices=('kvm', 'hvf', 'tcg'))
+    cli.add_argument('--qemu')
+    cli.add_argument('--timeout', type=int, default=3600, help='maximum seconds per VM')
+    os.umask(0o077)
+    main(cli.parse_args())

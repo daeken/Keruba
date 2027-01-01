@@ -162,3 +162,24 @@ Run `python3 -B -m unittest compat.bootstrap.test_bootstrap` for
 the offline regression checks. These also exercise rejection of a
 wrong Git tree, missing command, mismatched binary, dirty filesystem
 report, skipped proof configuration or failed verifier.
+
+## Run the memory suites
+
+After `--proofs all`, use the saved second-generation kernel and checkout
+to run the developer memory suites offline. Each starts a separate VM and
+runs its normal `verify.py`. This includes negative checks on temporary
+copies and native tests with the guest's compiler. Allow space for a
+copy of the checkout disk per suite. The VM gets one CPU.
+
+```sh
+python3 -B compat/bootstrap/linked.py run-x86 memory-x86 "$commit" "$tree"
+python3 -B compat/bootstrap/linked.py run-x86/evidence memory-x86/evidence \
+  "$commit" "$tree" --review
+```
+
+Supply `--summary` with a [host summary](../../docs/verification.md)
+for the same revision to require matching counts for each run. Use
+`--suite` to select a different linked suite on both commands. Repeat
+it for several suites. For large suites raise the per-VM time budget
+with `--timeout`. [Recorded results](../results/bootstrap-20270101/x86_64/memory/README.md)
+include the transcripts, command lines and filesystem reports.

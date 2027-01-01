@@ -32,6 +32,11 @@ tests again on copies of the two checkout disks. The Linux and Keruba
 executables matched byte for byte. Each ran 568 tests successfully
 and ignored 15.
 
+The [five memory suites](x86_64/memory/README.md) then exercised the
+same test cases as Linux on separate copies of the checkout. They
+rejected 35 incorrect variants and passed 147 native tests. These
+overlap with the runs above.
+
 ## Check the evidence offline
 
 From the repository root, with Python 3.11 or newer, run

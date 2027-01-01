@@ -1,0 +1,129 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+4f701da821f7d87465d166659cbff473e9bace20
+c5709236c2a141b0e87711b3042dc5df50fd7cee
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# python3 -B verification/space/verify.py
+verification results:: 76 verified, 0 errors
+verification results:: 76 verified, 0 errors
+rejected copy mutation: empty request refused
+rejected copy mutation: invalid range accepted
+rejected copy mutation: inactive root accepted
+rejected copy mutation: unmapped page accepted
+rejected copy mutation: wrong page selected
+rejected copy mutation: write tested as read
+rejected copy mutation: wrong alias address accepted
+rejected copy mutation: wrong alias slot accepted
+rejected copy mutation: stale alias generation accepted
+rejected copy mutation: immutable text written
+rejected copy mutation: executable shared data read
+rejected copy mutation: alias write tested as read
+rejected copy mutation: first page only
+rejected copy mutation: valid request refused
+rejected copy mutation: supervisor gap admitted
+rejected copy mutation: last low byte refused
+rejected copy mutation: first high byte refused
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 57.20s
+     Running unittests src/main.rs (/tmp/keruba-space-host-_d5ah_5s/x86_64-unknown-linux-gnu/debug/build/keruba-linux/cad30ef30b2f4359/out/keruba_linux-cad30ef30b2f4359)
+
+running 32 tests
+test memory::tests::access_checks_alias_kind_direction_and_exact_address_space ... ok
+test memory::tests::access_rejects_inactive_wrong_space_and_out_of_range_records ... ok
+test memory::tests::access_walk_uses_real_authority_and_only_the_pages_in_range ... ok
+test memory::tests::control_and_frame_grants_are_independently_required ... ok
+test memory::tests::disjoint_frame_replacement_and_exclusive_scrub ... ok
+test memory::tests::duplicate_exhaustion_leaves_the_active_root_and_all_ledgers_intact ... ok
+test memory::tests::exact_receipt_must_match_before_any_reuse ... ok
+test memory::tests::failed_maps_do_not_consume_a_frame_or_publish_a_prefix ... ok
+test memory::tests::failed_scrub_cannot_publish_reuse ... ok
+test memory::tests::file_tail_survives_fork_and_can_be_protected_replaced_and_unmapped ... ok
+test memory::tests::fixed_replacement_retires_executable_effects_only_after_preflight ... ok
+test memory::tests::fork_preserves_hidden_data_without_usable_aliases ... ok
+test memory::tests::hidden_text_retains_its_class_through_fork_and_remapping ... ok
+test memory::tests::interpreter_relro_is_read_only_and_does_not_cross_the_device_hole ... ok
+test memory::tests::map_exhaustion_does_not_attach_a_region_or_publish_a_prefix ... ok
+test memory::tests::migration_retires_the_local_root_and_blocks_edits_until_collection ... ok
+test memory::tests::mixed_protection_change_preflights_every_class_and_id ... ok
+test memory::tests::multi_region_exhaustion_and_recovery ... ok
+test memory::tests::no_access_anonymous_reservation_survives_fork_and_replacement ... ok
+test memory::tests::partial_range_error_has_no_copy_and_no_permission_change ... ok
+test memory::tests::protect_reserves_new_and_existing_page_identities_together ... ok
+test memory::tests::protect_reserves_only_changed_revisions_before_any_withdrawal ... ok
+test memory::tests::replacement_at_identity_exhaustion_keeps_the_original_principal ... ok
+test memory::tests::sibling_registers_follow_a_shared_root_between_cpus ... ok
+test memory::tests::space_reserves_both_identities_without_leaving_a_slot_on_exhaustion ... ok
+test memory::tests::sparse_activation_preflights_region_capacity_before_changing_the_first_page ... ok
+test memory::tests::sparse_partial_replacement_preserves_holes_and_fork_snapshots ... ok
+test memory::tests::sparse_whole_window_and_fragmented_reservations_do_not_need_leaf_tables ... ok
+test memory::tests::string_prefix_stops_at_the_count_or_nul_before_an_unmapped_page ... ok
+test memory::tests::unaligned_range_checks_every_page_and_excludes_the_end_page ... ok
+test memory::tests::user_pool_bytes_track_private_pages_across_fork_and_exit ... ok
+test memory::tests::zero_length_uses_no_active_root_and_top_byte_is_the_last_accessible_one ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 294 filtered out; finished in 2.36s
+
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 48.12s
+     Running unittests src/main.rs (/tmp/keruba-space-host-_d5ah_5s/x86_64-unknown-linux-gnu/debug/build/keruba-linux/b5ca81495fe5b168/out/keruba_linux-b5ca81495fe5b168)
+
+running 2 tests
+test memory::shared::tests::mixed_copy_observes_per_fork_permissions_and_last_file_alias_removal ... ok
+test memory::shared::tests::mixed_copy_visits_all_four_page_kinds_before_touching_bytes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 230 filtered out; finished in 0.25s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

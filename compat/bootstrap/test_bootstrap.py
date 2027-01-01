@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import cycle
 import fixture
+import linked
 import native
 import prove
 import review
@@ -220,6 +221,34 @@ class CycleTests(unittest.TestCase):
         self.original['manifest'] = fixture.digest(path)
         with self.assertRaisesRegex(ValueError, 'verifier pin'):
             self.check(self.original)
+
+
+class LinkedTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = SAVED / 'x86_64/memory'
+        self.source = json.loads((self.folder.parent / 'cycle/record.json').read_text())
+        self.linux = json.loads((self.folder / 'linux.json').read_text())
+
+    def test_real_guest_matches_each_linux_case(self):
+        data = linked.check(self.folder, self.source, linked.FOCUS, self.linux)
+        self.assertEqual(sum(d['mutations_rejected'] for d in data.values()), 35)
+        self.assertEqual(sum(d['host_tests_passed'] for d in data.values()), 147)
+
+    def test_rejects_a_skipped_or_substituted_case(self):
+        with self.assertRaisesRegex(ValueError, 'suite list'):
+            linked.check(self.folder, self.source, linked.FOCUS[1:], self.linux)
+        for key in ('tests', 'rejections'):
+            control = deepcopy(self.linux)
+            control[key]['arm-bootstrap'][0] = 'different case'
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'different cases'):
+                linked.check(self.folder, self.source, linked.FOCUS, control)
+
+    def test_requires_a_clean_checkout(self):
+        text = (self.folder / 'range.serial.txt').read_text()
+        dirty = text.replace('builder# git status --porcelain\n',
+                             'builder# git status --porcelain\n M verification/range/proof.rs\n')
+        with self.assertRaisesRegex(ValueError, 'checkout changed'):
+            linked.results(dirty, 'range', self.source)
 
 
 class NativeTests(unittest.TestCase):

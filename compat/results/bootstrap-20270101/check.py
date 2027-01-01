@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Check the 1 January 2027 bootstrap results using only the saved records."""
+import json
 from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / 'bootstrap'))
 from fixture import digest
+import linked
 import native
 from review import proof_results, require, review
 
 COMMIT = '4f701da821f7d87465d166659cbff473e9bace20'
 TREE = 'c5709236c2a141b0e87711b3042dc5df50fd7cee'
 CONTROL = 'c5b9d1de31a4c299f0ede9ebe74a1c613b4b7c638168839f504ea2953996d326'
+MEMORY = 'bf1092925733e6f1c5266ab77b7634e64074c46129d61f4c14c6494030478d0e'
 MACHINES = {
     'x86_64': ('e94813cc8ddc491a13f65176fd3fa3804b08f83d42021dcd7e6d3ebb25a22b53', 568),
 }
@@ -34,6 +37,16 @@ def check(here=HERE):
                 sum(row['ignored'] for row in tests.values()) == 15, 'unexpected native test counts')
         print(arch, source['bytes'], 'bytes, two matching generations, proofs match,',
               passed, 'tests passed, 15 ignored, both executables match')
+
+        if arch == 'x86_64':
+            folder = machine / 'memory'
+            control_path = folder / 'linux.json'
+            require(digest(control_path) == MEMORY, 'Linux memory suite control changed')
+            summary = json.loads(control_path.read_text())
+            rows = linked.check(folder, source, linked.FOCUS, summary)
+            print(len(rows), 'memory suites,', sum(r['mutations_rejected'] for r in rows.values()),
+                  'mutations rejected,', sum(r['host_tests_passed'] for r in rows.values()),
+                  'native tests passed, all case names match')
 
 
 if __name__ == '__main__':
