@@ -20,8 +20,10 @@ guest build from a copy of its own checkout, with QEMU outbound access
 disabled. Inside that VM, rustc compiled a new program that printed its
 architecture. Verus and Z3 ran against the same checkout.
 
-A [later run with an empty Cargo home](cold/README.md) also uses
-guest DNS, downloads every locked crate and checks each test by name.
+The [first complete empty-cache run](cold-first/README.md) also used
+guest DNS and downloaded every locked crate. The
+[next revision](cold/README.md) added a UDP proof and a comparison of
+each Rust test by name.
 
 ## What the second build could do
 

@@ -121,6 +121,16 @@ def check(here=HERE):
             }, cold=False,
             edits={'x86_64': '282b01256dfe553faa4abac201be1230493987d848c708023fa25644be08ab8c'})
 
+    compare(here / 'cold-first',
+            'd2cdfb4666c9959d694da84851c71a313d7e9980',
+            '535785a486bc36f633431b8fc3fd34b0db33eb22',
+            'eee5c98a3d6d4f429d9f13a81b59cd8e93988e90f86db6fce4c5a8fb0991d862', {
+                'x86_64': (
+                    '4132eeb581440f8b0c8316228156bd6d811826ca05fb2198a6908fbf63215ad0',
+                    '78848563b921b9651d04492c547da37be63fe15e256e4deaa3f94b11b12390d5',
+                ),
+            }, cold=True)
+
     compare(here / 'cold',
             'e98c618c523ce6a0142e4c22cc13b94c0eefd1c3',
             '65c40e2589c0eeb5c89ceb254d186116703b1b11',

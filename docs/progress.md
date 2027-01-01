@@ -34,6 +34,12 @@ caught an incorrect test expectation before we changed Keruba.
 
 ## Building inside Keruba
 
+The [first empty-cache cycle](../compat/results/bootstrap-20270101/cold-first/README.md)
+on x86-64 at `d2cdfb4` downloaded and checked all eight crates in
+each build. All 1,253,016 release bytes matched across Linux and two
+successive Keruba builds. The second boot ran the 51 positive proof
+configurations in that checkout.
+
 The [empty-cache run](../compat/results/bootstrap-20270101/cold/README.md)
 at `e98c618` passed on AArch64. The guests used their own resolver and
 verified each of the eight downloaded crates. Both Keruba builds
