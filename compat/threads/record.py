@@ -827,6 +827,30 @@ FUTEX2 = Suite(
     linux_x86=SYNC.linux_x86, init_may_run=True,
 )
 
+PLAIN = Suite(
+    name='interrupt-plain', result=INTERRUPT.result,
+    revision='b216ca653d723b669ceb95b967569652843e1aa5',
+    cases=case_map('relative-plain', 'monotonic-plain', 'realtime-plain'),
+    inputs=input_map({
+        'aarch64': {
+            **INPUTS['aarch64'],
+            'disk_sha256': '7d47cca0b8baf950da7f8d371daaffe6cb8ecbe3ad514f698ead57418b6409fd',
+            'pthread_sha256': '81037fdbc0be99e449e69ae5948f20f05e47ee700acd46ad82bd7757baccc124',
+            'keruba_sha256': '24f6f45b958cd912eb0a003d1a780b1e4e419de245ebca2a18c41ba341bac89b',
+        },
+        'x86_64': {
+            **INTERRUPT.inputs['x86_64'],
+            'disk_sha256': 'bb658537fc5e79f27c12b9df0e8dbc69d970b1fe02995793dc29922978b1f89c',
+            'pthread_sha256': '685c3a26cd54803d5fe6a125daf1b26396c12b7cd0d465ee5f4645a0e1940c88',
+            'keruba_sha256': '4d45f9226e6cebf7313470a3e91be6a9778262d67054e6c5f028eb1d259d8039',
+        },
+    }),
+    payload_sha='e600d9ad4acb613b5f5ed36c12a41d2e13a1fc22d7ef57fde3e3ef699ff22f21',
+    capture_prefix='plain', capture_candidate='keruba', disk='plain-deadlines/{deb}/root.img',
+    binary='plain-deadlines/pthread-{deb}', kernel='rwFinal-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -1094,7 +1118,7 @@ def main(argv=None):
     make.add_argument('out', type=Path)
     make.add_argument('--x86-linux', type=Path, help='path to the pinned x86 Linux bzImage')
     archives = {**SUITES, PLACED_WAKE.name: PLACED_WAKE, RUST.name: RUST, FENV.name: FENV,
-                WAKE_OP.name: WAKE_OP, FUTEX2.name: FUTEX2}
+                WAKE_OP.name: WAKE_OP, FUTEX2.name: FUTEX2, PLAIN.name: PLAIN}
     for parser in (check, make):
         parser.add_argument('--suite', choices=archives, default=NATIVE.name, help='baseline suite (default: native)')
     args = cli.parse_args(argv)
