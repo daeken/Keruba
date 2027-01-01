@@ -52,6 +52,49 @@ fn a_shared_wait_matches_the_inherited_page_and_byte_only() {
 }
 
 #[test]
+fn exiting_waiter_is_removed_before_anonymous_backing_and_task_slots_are_reused() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    let addr = map(&mut k).unwrap();
+    let old_key = k.memory.shared_word(k.space(), addr).unwrap();
+    let wait = [addr, 0, 0, 0, 0, 0];
+    let wake = [addr, 1, 1, 0, 0, 0];
+
+    assert_eq!(fork(&mut k), Ok(2));
+    switch_to(&mut k, 1);
+    assert_eq!(syscall(&mut k, (98, 202), wait), Err(RETRY));
+    assert_eq!(syscall(&mut k, (93, 60), [0; 6]), Err(RESUME));
+    switch_to(&mut k, 0);
+    assert_eq!(syscall(&mut k, (98, 202), wake), Ok(0));
+    assert_eq!(wait4(&mut k, 2, USER, 0), Ok(2));
+    assert_eq!(syscall(&mut k, (215, 11), [addr, PAGE, 0, 0, 0, 0]), Ok(0));
+
+    // Filling the pool requires reclaiming the exited child's backing page.
+    let len = keruba_linux::layout::SHARED.len();
+    assert_eq!(
+        syscall(&mut k, (222, 9), [addr, len, 3, 0x31, usize::MAX, 0]),
+        Ok(addr)
+    );
+    assert!(k.memory.shared_word(k.space(), addr).unwrap() != old_key);
+    assert_eq!(syscall(&mut k, (98, 202), wake), Ok(0));
+
+    assert_eq!(fork(&mut k), Ok(3));
+    switch_to(&mut k, 1);
+    assert_eq!(syscall(&mut k, (98, 202), wait), Err(RETRY));
+    switch_to(&mut k, 0);
+    assert_eq!(syscall(&mut k, (98, 202), wake), Ok(1));
+    assert_eq!(syscall(&mut k, (98, 202), wake), Ok(0));
+    switch_to(&mut k, 1);
+    assert_eq!(syscall(&mut k, (98, 202), wait), Ok(0));
+    assert_eq!(syscall(&mut k, (93, 60), [0; 6]), Err(RESUME));
+    switch_to(&mut k, 0);
+    assert_eq!(wait4(&mut k, 3, USER, 0), Ok(3));
+    k.drain_tasks();
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
 fn small_root_accepts_anonymous_sharing_and_keeps_file_sharing_unsupported() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);
