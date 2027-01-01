@@ -4,6 +4,8 @@
 mod board;
 #[path = "xavier/cpus.rs"]
 mod cpus;
+#[path = "xavier/frames.rs"]
+mod frames;
 #[path = "xavier/layout.rs"]
 pub mod layout;
 #[path = "xavier/ram.rs"]
@@ -12,6 +14,7 @@ mod ram;
 use crate::fdt::Boot;
 pub use board::{Board, identify};
 use board::{Visitor, includes, word};
+pub use frames::FrameMap;
 use layout::{IMAGE, RAM};
 pub use ram::{MemoryMap, memory_map};
 
