@@ -85,6 +85,7 @@ mod checked {
     recipient_source!(checked_data, checked_recipient);
     choice_source!(checked_choice);
     handoff_source!(checked_data, checked_methods, checked_scan, facts);
+    paired_source!(checked_methods, checked_scan);
 
     verus! {
 
@@ -100,7 +101,45 @@ mod checked {
         !(x.owners == 1 && x.snapshots == x.aliases)
     }
 
+    spec fn empty<C>(s: &Outstanding<C>, end: int) -> bool {
+        forall |i:int| 0 <= i < end ==> #[trigger] s.active@[i] == None::<Run<C>>
+    }
+
+    spec fn pairable<C>(s: &Outstanding<C>, worker: Choice, local: Choice, count: usize,
+                        sharing: Sharing) -> bool {
+        let a = worker.owner;
+        let b = local.owner;
+        &&& admissible(s, requested(worker, a.cpu), count)
+        &&& observed(sharing) && sharing.owners > 1
+        &&& empty(s, CPUS as int)
+        &&& b.cpu == 0 && a.task != b.task && a.tid != b.tid
+        &&& a.tid > 0 && b.tid > 0 && a.pid > 0 && a.generation > 0
+        &&& a.leader == b.leader && a.pid == b.pid
+        &&& a.vm == b.vm && a.generation == b.generation
+        &&& local.principal > 0 && worker.principal != local.principal
+        &&& worker.root == local.root && worker.root_generation == local.root_generation
+    }
+
+    spec fn companions(here: Ticket, remote: Ticket) -> bool {
+        &&& here.cpu == 0 && remote.cpu != 0
+        &&& here.task != remote.task && here.principal > 0 && here.principal != remote.principal
+        &&& here.slot == remote.slot && here.generation == remote.generation
+        &&& here.epoch == remote.epoch
+    }
+
     spec fn valid<C>(s: &Outstanding<C>) -> bool {
+        &&& match s.local {
+            None => true,
+            Some(here) => {
+                &&& 0 < s.waiting < CPUS
+                &&& match s.active@[s.waiting as int] {
+                    None => false,
+                    Some(run) => companions(here, run.ticket),
+                }
+                &&& forall |i:int| 0 <= i < CPUS && i != s.waiting ==>
+                    #[trigger] s.active@[i] == None::<Run<C>>
+            }
+        }
         &&& s.waiting == 0 || (s.waiting < CPUS && match s.active@[s.waiting as int] {
             Some(last) => last.ticket.epoch == s.epoch,
             None => false,
@@ -228,6 +267,53 @@ mod checked {
         }
     }
 
+    // The worker can trap first. Even its exact receipt cannot open
+    // access. An arbitrary failed local withdrawal must not change this.
+    // After CPU 0 returns, the same space and all aliases stay excluded
+    // until the exact worker response is acquired.
+    fn pair_cycle<C>(
+        s: &mut Outstanding<C>, worker: Choice, local: Choice, count: usize, sharing: Sharing,
+        sent: u64, context: C, attempt: Ticket, reply: Ticket, slot: usize,
+    ) -> (out: Option<C>)
+        requires valid(old(s)), pairable(old(s), worker, local, count, sharing),
+        ensures
+            out == Some(context), valid(final(s)), final(s).local.is_none(),
+            final(s).active@ == old(s).active@, final(s).waiting == 0,
+            final(s).epoch as int == old(s).epoch as int + 1,
+    {
+        let Ok((remote, here)) = s.issue_pair(worker, local, count, sent, sharing, context)
+            else { return None; };
+        if s.accept(remote.cpu, remote).is_some() || s.may_access(slot) || s.available(attempt) {
+            return None;
+        }
+        if !s.withdraw_local(attempt) {
+            if s.accept(remote.cpu, reply).is_some() || !s.withdraw_local(here) {
+                return None;
+            }
+        }
+        if s.withdraw_local(here) || s.may_access(slot) || s.available(attempt) {
+            return None;
+        }
+        let c = match s.accept(remote.cpu, reply) {
+            Some(c) => c,
+            None => s.accept(remote.cpu, remote)?,
+        };
+        assert(s.active@ =~= old(s).active@);
+        if s.accept(remote.cpu, remote).is_some() || !s.may_access(slot) { return None; }
+        Some(c)
+    }
+
+    // A retired CPU 0 acknowledgement cannot become current again.
+    proof fn local_stays_stale<C>(s: &Outstanding<C>, next: &Outstanding<C>, here: Ticket,
+                                  removed: Option<Ticket>)
+        requires
+            valid(s), valid(next), step(s, next, removed),
+            here.epoch <= s.epoch, s.local != Some(here),
+        ensures
+            here.epoch <= next.epoch, next.local != Some(here),
+    {
+    }
+
     /// Execute two complete reservations of the same CPU and space.
     /// The first receipt stays unusable while the second is outstanding.
     fn round_trip<C>(s: &mut Outstanding<C>, t: Ticket, count: usize, sharing: Sharing, x: C, y: C)
@@ -328,6 +414,8 @@ mod checked {
 
     spec fn step<C>(before: &Outstanding<C>, after: &Outstanding<C>, removed: Option<Ticket>) -> bool {
         &&& before.epoch <= after.epoch
+        &&& before.local.is_some() ==> removed.is_none()
+        &&& after.local.is_some() && before.epoch == after.epoch ==> before.local == after.local
         &&& match removed {
             Some(t) => exact(before, t.cpu, t),
             None => true,
@@ -413,7 +501,7 @@ mod checked {
     }
 
     spec fn returned<C>(s: &Outstanding<C>, replies: &[Option<Ticket>; CPUS], i: int) -> bool {
-        match s.active@[i] {
+        s.local.is_none() && match s.active@[i] {
             Some(run) => replies@[i] == Some(run.ticket),
             None => false,
         }
@@ -424,7 +512,7 @@ mod checked {
     spec fn collected<C>(before: &Outstanding<C>, after: &Outstanding<C>,
                          replies: &[Option<Ticket>; CPUS], contexts: &[Option<C>; CPUS],
                          end: int) -> bool {
-        &&& before.epoch == after.epoch
+        &&& before.epoch == after.epoch && before.local == after.local
         &&& forall |i: int| #![trigger before.active@[i]] #![trigger after.active@[i]]
             #![trigger contexts@[i]]
             0 <= i < CPUS ==> {
@@ -446,7 +534,7 @@ mod checked {
             valid(final(s)),
             collected(old(s), final(s), &replies, &out.0, count as int),
             out.1 == (forall |i: int| 0 <= i < CPUS ==> match #[trigger] old(s).active@[i] {
-                Some(run) => 0 < i < count && replies@[i] == Some(run.ticket),
+                Some(run) => old(s).local.is_none() && 0 < i < count && replies@[i] == Some(run.ticket),
                 None => true,
             }),
             out.1 == (forall |slot: usize| #[trigger] unreserved(final(s), slot)),

@@ -13,11 +13,11 @@ Use the [pinned Verus setup](../../docs/verification.md) and run
 VERUS=/absolute/path/to/verus python3 -B verification/handoff/verify.py
 ```
 
-The proof and the image expand the same executable bodies. All three array
+The proof and the image expand the same executable bodies. All four array
 scans share their initialization, loop condition, body, increment and
 result. The proof expansion adds contracts and loop invariants. The runner
 uses `--no-cheating`, checks the Verus and Rust versions, challenges the
-contracts with 75 changes in private copies and runs the hosted memory,
+contracts with 105 changes in private copies and runs the hosted memory,
 recipient and worker scheduling tests.
 
 ## What the contracts establish
@@ -45,7 +45,8 @@ recipient and worker scheduling tests.
   in the same record. Issue stores the supplied context or returns it
   unchanged on failure. A successful completion returns exactly the
   stored context and clears just that reservation. It requires the
-  matching ticket on the reporting CPU. Rejection preserves the entire
+  matching ticket on the reporting CPU after any local attachment
+  has been withdrawn. Rejection preserves the entire
   table. The task and timestamp queries observe that same record.
 - These properties hold for arbitrary context values. The image instantiates
   the table with a recipient and the memory service's noncopyable
@@ -82,6 +83,31 @@ supplies the root's alias and immutable snapshot counts and uses the table
 decision to request collection. The reservation proof still assumes it
 receives accurate inputs. Key publication, alias accounting, routing
 all accesses through the guard and hardware progress remain separate.
+
+## Withdrawing two attachments
+
+The paired reservation is an opt-in addition to the state machine.
+It starts only with an empty worker table and at least two VM owners.
+Two choices must agree on the leader, PID, VM key and translation
+generation and slot. They must differ in CPU, task slot, positive TID
+and nonzero principal. Ordinary admission still checks the worker CPU,
+sharing counts and epoch. The single worker run owns the context and
+root. CPU 0 receives a local ticket at the same epoch.
+
+The [pair cycle](proof.rs) tries the exact worker receipt early. The
+table refuses it and denies ordinary entry and mapping access. A local
+withdrawal requires all six fields of the CPU 0 ticket. Even a successful
+one leaves the worker, the wait and the epoch intact. An arbitrary worker
+receipt then either returns the original context or leaves it available
+for the exact receipt. Neither ticket can be consumed twice. Across
+steps a stale local receipt stays stale, including after CPU and root
+reuse.
+
+This verifies the software gate given the supplied choices and counts.
+Issuing the local acknowledgement only after switching to idle and
+acquiring a worker reply only after its invalidation are platform
+obligations. The proof does not model instruction execution, timestamps,
+TLB behavior or the worker transport.
 
 ## Returning to a live thread
 
@@ -131,13 +157,15 @@ the principal and logical VM key stay unchanged.
 The [drain pass](proof.rs) is a finite client of the linked `sent`,
 `accept` and `task` methods. It starts from any valid table and takes an
 optional receipt per CPU. It allows missing, duplicated, misplaced and
-stale receipts. It issues no work. For each worker with a matching receipt,
+stale receipts. It issues no work. While a local attachment exists,
+even exact receipts leave the table untouched. Otherwise for each
+worker with a matching receipt,
 the output at that CPU is the original context. Every other reservation
 survives unchanged, including any outside the reported online set.
 
 The final scan of **all four** task entries reports empty exactly when
-every initially occupied worker was online and supplied its matching
-receipt. This is equivalent to every address-space slot being unreserved.
+each initially occupied worker was online, had no local attachment
+and supplied its matching receipt. This is equivalent to every address-space slot being unreserved.
 The check would fail if it inspected only the reported online set.
 
 The [dispatcher](../../kernel/linux/src/scheduler.rs) waits for each

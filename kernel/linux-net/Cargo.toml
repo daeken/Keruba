@@ -24,6 +24,7 @@ bench = false
 
 [features]
 diagnostics = []
+paired = []
 trace = []
 disk = []
 large-root = ["disk"]

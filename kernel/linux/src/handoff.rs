@@ -39,6 +39,10 @@ macro_rules! handoff_source {
                 // Zero allows independent entries. Otherwise this worker
                 // must return before any new entry or mapping access.
                 waiting: usize,
+                // CPU 0 can share the waiting worker's immutable translation
+                // tree for one quantum. No receipt releases the space until
+                // CPU 0 has withdrawn that exact local attachment.
+                local: Option<Ticket>,
                 epoch: u64,
                 active: [Option<Run<C>>; CPUS],
             }
@@ -119,11 +123,11 @@ macro_rules! handoff_source {
             impl<C> Outstanding<C> {
                 pub fn new() -> (out: Self)
                 [
-                    ensures valid(&out), out.epoch == 0, out.waiting == 0,
+                    ensures valid(&out), out.epoch == 0, out.waiting == 0, out.local.is_none(),
                         forall |i:int| 0 <= i < CPUS ==> #[trigger] out.active@[i] == None::<Run<C>>,
                 ]
                 {
-                    Self { waiting: 0, epoch: 0, active: [None, None, None, None] }
+                    Self { waiting: 0, local: None, epoch: 0, active: [None, None, None, None] }
                 }
 
                 pub fn must_wait(&self) -> (out: bool)
@@ -220,7 +224,7 @@ macro_rules! handoff_source {
                     requires valid(old(self)),
                     ensures
                         valid(final(self)),
-                        step(old(self), final(self), None),
+                        step(old(self), final(self), None), final(self).local == old(self).local,
                         out.is_ok() == (admissible(old(self), ticket, count) && observed(sharing)),
                         match out {
                             Err(c) => *final(self) == *old(self) && c == context,
@@ -255,7 +259,8 @@ macro_rules! handoff_source {
                     ensures
                         valid(final(self)),
                         step(old(self), final(self), if out.is_some() { Some(receipt) } else { None }),
-                        out.is_some() == exact(old(self), source, receipt),
+                        out.is_some() == (old(self).local.is_none() && exact(old(self), source, receipt)),
+                        final(self).local == old(self).local,
                         final(self).epoch == old(self).epoch,
                         match out {
                             None => *final(self) == *old(self),
@@ -268,7 +273,7 @@ macro_rules! handoff_source {
                         },
                 ]
                 {
-                    if source == 0 || source >= CPUS {
+                    if self.local.is_some() || source == 0 || source >= CPUS {
                         return None;
                     }
                     let Some(run) = &self.active[source] else { return None; };
@@ -284,6 +289,108 @@ macro_rules! handoff_source {
                     }
                     let run = self.active[source].take()?;
                     Some(run.context)
+                }
+            }
+        }
+    };
+}
+
+// This is a single synchronous reservation. The worker carries the
+// only edit entitlement, just as in a serial handoff. The local ticket
+// identifies a second register file, never a second copy of the Space.
+#[allow(unused_macros)]
+macro_rules! paired_source {
+    ($methods:ident, $scan:ident) => {
+        $scan! {
+            fn vacant(&self) -> (out: bool)
+            [ensures out == empty(self, CPUS as int),]
+            { let mut i = 0usize; }
+            while [i < CPUS]
+            [invariant i <= CPUS, empty(self, i as int), decreases CPUS - i,]
+            {
+                if self.active[i].is_some() {
+                    return false;
+                }
+                i += 1;
+            }
+            { true }
+        }
+
+        $methods! {
+            impl<C> Outstanding<C> {
+                pub fn can_pair(
+                    &self, worker: Choice, local: Choice, count: usize, sharing: Sharing,
+                ) -> (out: bool)
+                [ensures out == pairable(self, worker, local, count, sharing),]
+                {
+                    let a = worker.owner;
+                    let b = local.owner;
+                    b.cpu == 0 && a.task != b.task && a.tid != b.tid
+                        && a.tid > 0 && b.tid > 0 && a.pid > 0 && a.generation != 0
+                        && a.pid == b.pid && a.leader == b.leader
+                        && a.vm == b.vm && a.generation == b.generation
+                        && local.principal != 0 && worker.principal != local.principal
+                        && worker.root == local.root && worker.root_generation == local.root_generation
+                        && sharing.owners >= 2 && self.vacant()
+                        && self.issue_epoch(Self::request(worker), count, sharing).is_some()
+                }
+
+                pub fn issue_pair(
+                    &mut self, worker: Choice, local: Choice, count: usize,
+                    sent: u64, sharing: Sharing, context: C,
+                ) -> (out: Result<(Ticket, Ticket), C>)
+                [
+                    requires valid(old(self)),
+                    ensures
+                        valid(final(self)), step(old(self), final(self), None),
+                        out.is_ok() == pairable(old(self), worker, local, count, sharing),
+                        match out {
+                            Err(c) => *final(self) == *old(self) && c == context,
+                            Ok((remote, here)) => {
+                                &&& final(self).epoch as int == old(self).epoch as int + 1
+                                &&& remote == stamped(requested(worker, worker.owner.cpu), final(self).epoch)
+                                &&& here == stamped(requested(local, 0), final(self).epoch)
+                                &&& final(self).local == Some(here)
+                                &&& final(self).waiting == remote.cpu
+                                &&& final(self).active@ == old(self).active@.update(remote.cpu as int,
+                                    Some(Run { ticket: remote, sent, context }))
+                                &&& exact(final(self), remote.cpu, remote)
+                            },
+                        },
+                ]
+                {
+                    if !self.can_pair(worker, local, count, sharing) {
+                        return Err(context);
+                    }
+                    let remote = self.issue(Self::request(worker), count, sent, sharing, context)?;
+                    let here = Ticket { epoch: remote.epoch, ..Self::request(local) };
+                    self.local = Some(here);
+                    Ok((remote, here))
+                }
+
+                // Call only after CPU 0 is back on its idle translation
+                // root. The worker reservation is still fully occupied.
+                pub fn withdraw_local(&mut self, here: Ticket) -> (out: bool)
+                [
+                    requires valid(old(self)),
+                    ensures
+                        valid(final(self)), step(old(self), final(self), None),
+                        out == (old(self).local == Some(here)),
+                        !out ==> *final(self) == *old(self),
+                        out ==> final(self).local.is_none() && final(self).waiting > 0,
+                        final(self).active@ == old(self).active@,
+                        final(self).epoch == old(self).epoch, final(self).waiting == old(self).waiting,
+                ]
+                {
+                    let Some(saved) = self.local else { return false; };
+                    if saved.cpu != here.cpu || saved.task != here.task
+                        || saved.principal != here.principal || saved.slot != here.slot
+                        || saved.generation != here.generation || saved.epoch != here.epoch
+                    {
+                        return false;
+                    }
+                    self.local = None;
+                    true
                 }
             }
         }
@@ -324,6 +431,8 @@ macro_rules! erase {
 }
 
 handoff_source!(data, methods, scan, erase);
+#[cfg(any(test, feature = "paired"))]
+paired_source!(methods, scan);
 
 #[cfg(test)]
 impl<C> Outstanding<C> {
@@ -356,6 +465,147 @@ mod tests {
         generation: 7,
         epoch: 0,
     };
+
+    fn partners() -> (Choice, Choice, Sharing) {
+        use crate::recipient::Recipient;
+        let worker = Choice {
+            owner: Recipient {
+                cpu: 1,
+                task: 2,
+                tid: 15,
+                leader: 7,
+                pid: 9,
+                vm: 3,
+                generation: 17,
+            },
+            principal: 3,
+            root: 4,
+            root_generation: 5,
+        };
+        let local = Choice {
+            owner: Recipient {
+                cpu: 0,
+                task: 1,
+                tid: 16,
+                ..worker.owner
+            },
+            principal: 10,
+            ..worker
+        };
+        (
+            worker,
+            local,
+            Sharing {
+                owners: 2,
+                aliases: 6,
+                snapshots: 2,
+            },
+        )
+    }
+
+    #[test]
+    fn a_pair_shares_one_live_root_and_requires_a_quiet_dispatcher() {
+        use crate::recipient::Recipient;
+        let (worker, local, sharing) = partners();
+        let mut runs = Outstanding::new();
+        let owner = local.owner;
+        for bad in [
+            Recipient { cpu: 2, ..owner },
+            Recipient {
+                task: worker.owner.task,
+                ..owner
+            },
+            Recipient {
+                tid: worker.owner.tid,
+                ..owner
+            },
+            Recipient {
+                leader: 11,
+                ..owner
+            },
+            Recipient { pid: 1, ..owner },
+            Recipient { vm: 7, ..owner },
+            Recipient {
+                generation: 18,
+                ..owner
+            },
+        ] {
+            let other = Choice {
+                owner: bad,
+                ..local
+            };
+            assert_eq!(runs.issue_pair(worker, other, 4, 10, sharing, 21), Err(21));
+        }
+        for other in [
+            Choice {
+                principal: worker.principal,
+                ..local
+            },
+            Choice {
+                principal: 0,
+                ..local
+            },
+            Choice { root: 8, ..local },
+            Choice {
+                root_generation: 3,
+                ..local
+            },
+        ] {
+            assert_eq!(runs.issue_pair(worker, other, 4, 10, sharing, 21), Err(21));
+        }
+        assert_eq!(runs.issue_pair(worker, local, 4, 10, PRIVATE, 21), Err(21));
+        assert_eq!(runs.issue_pair(worker, local, 1, 10, sharing, 21), Err(21));
+        assert_eq!(runs.epoch, 0);
+        let other = runs.issue(U, 4, 8, PRIVATE, 19).unwrap();
+        assert_eq!(runs.issue_pair(worker, local, 4, 10, sharing, 21), Err(21));
+        assert_eq!(runs.epoch, 1);
+        assert_eq!(runs.accept(2, other), Some(19));
+        assert!(runs.can_pair(worker, local, 4, sharing));
+    }
+
+    #[test]
+    fn both_exact_withdrawals_precede_access_even_if_the_worker_finished_first() {
+        let (worker, local, sharing) = partners();
+        let mut runs = Outstanding::new();
+        let (old, stale) = runs.issue_pair(worker, local, 2, 10, sharing, 21).unwrap();
+        assert!(runs.withdraw_local(stale));
+        assert_eq!(runs.accept(1, old), Some(21));
+        let (remote, here) = runs.issue_pair(worker, local, 2, 11, sharing, 22).unwrap();
+        assert_eq!(remote.epoch, here.epoch);
+        assert_ne!(old.epoch, here.epoch);
+        for bad in [
+            stale,
+            remote,
+            Ticket { cpu: 1, ..here },
+            Ticket { task: 3, ..here },
+            Ticket {
+                principal: 3,
+                ..here
+            },
+            Ticket { slot: 8, ..here },
+            Ticket {
+                generation: 2,
+                ..here
+            },
+        ] {
+            assert!(!runs.withdraw_local(bad));
+            assert_eq!(runs.accept(1, remote), None);
+            assert_eq!(runs.accept(1, old), None);
+            assert!(!runs.may_access(worker.root));
+            assert!(!runs.may_access(U.slot));
+            assert!(!runs.available(U));
+        }
+        assert!(runs.withdraw_local(here));
+        assert!(!runs.withdraw_local(here));
+        assert_eq!(runs.accept(1, old), None);
+        assert!(!runs.may_access(worker.root));
+        assert!(!runs.may_access(U.slot));
+        assert!(!runs.available(U));
+        assert_eq!(runs.accept(1, remote), Some(22));
+        assert_eq!(runs.accept(1, remote), None);
+        assert!(runs.may_access(worker.root));
+        assert!(runs.available(U));
+    }
 
     #[test]
     fn exclusivity_and_completion_are_bound_to_the_exact_dispatch() {

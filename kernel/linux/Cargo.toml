@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [features]
 diagnostics = []
+paired = []
 image = ["dep:arch-aarch64"]
 disk = []
 large-root = ["disk"]
