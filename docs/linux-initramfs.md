@@ -4,7 +4,8 @@ This is the contract for [keruba-linux](../kernel/linux/src/main.rs) and its
 opt-in [network build](../kernel/linux-net/Cargo.toml). Both run one trusted
 root workload at a time on one to four QEMU CPUs. Independent processes
 can run in parallel under [one dispatcher](smp.md). Threads sharing an
-address space run one at a time. The original M1, M2b and M3 probes
+address space take turns unless [paired entry](smp.md#paired-user-entry)
+is enabled by the Server build or `--paired`. The original M1, M2b and M3 probes
 retain their own profiles and acceptance criteria.
 
 The [disk build](linux-storage.md) adds a VirtIO block device and
@@ -441,9 +442,10 @@ unsupported. See the [paired musl cases](../compat/alpine/threads/README.md).
 
 Each CPU saves general registers, TLS, FP and SIMD on a trap. The dispatcher
 rotates eligible tasks and respects their affinity masks. Siblings can run
-on any allowed CPU, one at a time. When a secondary runs a thread in a
-shared address space or with mutable shared mappings, CPU 0 waits for that
-slice to return before continuing dispatch or touching the shared state.
+on allowed CPUs. With paired entry CPU 0 can run a second sibling on
+the same immutable translations. When a secondary runs a thread in a
+shared address space or with mutable shared mappings, CPU 0 waits for
+both CPUs to return before continuing dispatch or accessing user data.
 Independent address spaces can still overlap.
 
 The physical timer uses about 20 ms on a single CPU. With multiple CPUs

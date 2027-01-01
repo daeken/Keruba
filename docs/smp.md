@@ -160,7 +160,7 @@ value. A mismatch stops the kernel. This is an internal invariant
 failure, with no recovery or retry path. Shutdown also checks for
 outstanding reservations before releasing the first task.
 
-In the standard build, threads sharing an address space take turns.
+In builds without paired entry, threads sharing an address space take turns.
 For a shared address space or one with mutable shared mappings,
 CPU 0 waits for a secondary's slice to return before further dispatch
 or access to shared state. Independent address spaces can still overlap.
@@ -195,9 +195,11 @@ services remain outside the [ownership and retirement contracts](contracts.md).
 
 ## Paired user entry
 
-Use `scripts/linux_build.sh --network --server-root --paired` for Arm
-or add `--x86_64`. The experimental image has a separate output path.
-The standard build and its provenance records exclude this flag.
+Server builds enable paired entry on both architectures. To collect
+timings use `scripts/linux_build.sh --network --server-root --paired`
+for Arm or add `--x86_64`. This also enables paired entry in smaller
+profiles. The instrumented image has its own output path. The standard
+build with provenance omits the timing table and serial records.
 
 [The scheduler](../kernel/linux/src/scheduler/paired.rs) considers
 the next two round-robin choices in order. Both need the same process
@@ -235,7 +237,7 @@ the mapping. After the first trap, a second trap is serviced only if
 the exact same thread, group, VM, principal and translation root are
 still present. In particular an exec may have reused the leader slot.
 
-At shutdown `Keruba pairs` counts all paired entries. For the first
+With `--paired`, the shutdown line `Keruba pairs` counts all paired entries. For the first
 32 distinct TID pairs, `Keruba pair` gives the sample with the greatest
 overlap between the two entry-to-trap intervals. The line names the
 TIDs, worker CPU, group PID, epoch and both generations. The timestamps
