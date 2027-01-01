@@ -348,6 +348,24 @@ fn only_opted_in_disk_root_can_omit_the_archive() {
 }
 
 #[test]
+fn cboot_empty_ramdisk_pair_needs_a_physical_disk_root() {
+    let z = [0u8; 8];
+    for virt in [false, true] {
+        for args in [DISK_ARGS, b"rdinit=/init\0", b"root=/dev/vda rw\0"] {
+            let mut f = Fixture::with_inputs(virt, Some(&z), Some(&z), args);
+            let ram = if virt {
+                [0x40000000, 0x80000000]
+            } else {
+                [0x80000000, 0x20000000]
+            };
+            f.ram("memory", &ram);
+            let accepted = !virt && args == DISK_ARGS && cfg!(feature = "xavier-root");
+            assert_eq!(discover(&f.finish(&[])).is_some(), accepted);
+        }
+    }
+}
+
+#[test]
 fn disk_arguments_do_not_rescue_invalid_archive_properties() {
     let start = MAP_INITRD[0].to_be_bytes();
     let end = MAP_INITRD[1].to_be_bytes();
@@ -357,7 +375,7 @@ fn disk_arguments_do_not_rescue_invalid_archive_properties() {
         (Some(&start[..]), None),
         (Some(&[][..]), Some(&end[..])),
         (Some(&start[..]), Some(&end[..4])),
-        (Some(&zero[..]), Some(&zero[..])),
+        (Some(&start[..]), Some(&start[..])),
         (Some(&zero[..]), Some(&end[..])),
         (Some(&end[..]), Some(&start[..])),
     ] {

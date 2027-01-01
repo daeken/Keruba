@@ -328,10 +328,13 @@ fn inspect_boot(tree: &[u8], fixed_ram: bool) -> Option<(Board, Boot<'_>, usize)
     let (initrd_start, initrd_end) = match (chosen.start, chosen.end) {
         (Some(start), Some(end)) => {
             let (start, end) = (wide(start)?, wide(end)?);
-            if start == 0 || start >= end {
-                return None;
+            // CBoot R32 updates both DT properties even with no INITRD
+            // line. Only its exact zero pair denotes an absent archive.
+            match (start, end) {
+                (0, 0) if id == Board::Xavier && allows_disk_root(bootargs) => (0, 0),
+                (s, e) if s != 0 && s < e => (s, e),
+                _ => return None,
             }
-            (start, end)
         }
         (None, None) if allows_disk_root(bootargs) => (0, 0),
         _ => return None,
