@@ -1,0 +1,152 @@
+{
+  "commit": "fc16804ad4443fefeda4f36ebea12d0a3af28c0f",
+  "tree": "3fd8dafb536af129734f93977534eeb32f28f351",
+  "selected_utc": "2027-01-01T22:29:25Z",
+  "board": "Jetson AGX Xavier (Tegra194)",
+  "image": {
+    "bytes": 622592,
+    "sha256": "05c58cff65f25fce51d1510fc1cb7db8c9dc423ad11c9f0857d8e428d7578b3e"
+  },
+  "elf": {
+    "bytes": 763856,
+    "sha256": "e0c0d3cc5036d2d09c7399cec0c608947be3c70757c08912601c6724dd3cd1b3"
+  },
+  "initrd": {
+    "bytes": 9182720,
+    "sha256": "3d7d0c1c25bdfff7cc64e399a3d0751f7e3aad91e238a8f4714fc395b63e434a"
+  },
+  "raw": {
+    "bytes": 89829,
+    "sha256": "56f8acd5b9f2a4a2ee3740905b31c520b7236c15ba9d4050d9cba5098e384b10"
+  },
+  "output": {
+    "start": 44561,
+    "end": 51898,
+    "bytes": 7337,
+    "sha256": "843316cd336535ae2c876078e370f259218b87694ec11a2c9ab2819a00c9299e"
+  },
+  "prompt": {
+    "bytes": 2649,
+    "sha256": "50ea5c447eb503c8ffcd8b1f8f499a92df50087f72a9f6c2e6a25ce7ad285953"
+  },
+  "excerpt": {
+    "bytes": 7108,
+    "sha256": "6b4a14e46acc08f0be2688070b8f78f946a287275c83b42a38bb5a99c4c871b7"
+  },
+  "result": {
+    "ram": {
+      "total": 34099691520,
+      "reserved": 756932608,
+      "metadata": 874512384,
+      "managed": 32468246528,
+      "ranges": 10,
+      "first": 5169479680
+    },
+    "pthread_cases": [
+      "01",
+      "02",
+      "03",
+      "04",
+      "05",
+      "06"
+    ],
+    "capacity": {
+      "mapping_mib": 24576,
+      "pages_per_pass": 6291456,
+      "total_bytes": 32468246528,
+      "free_bytes": [
+        32451055616,
+        6530256896,
+        32451055616,
+        6530256896,
+        32451055616
+      ],
+      "files": 150000
+    },
+    "shared": {
+      "baseline": {
+        "total": 32468246528,
+        "free": 32450818048
+      },
+      "mapped": {
+        "total": 32468246528,
+        "free": 32180809728
+      },
+      "forked": {
+        "total": 32468246528,
+        "free": 32177954816
+      },
+      "unmapped": {
+        "total": 32468246528,
+        "free": 32450818048
+      },
+      "reused": {
+        "total": 32468246528,
+        "free": 32450818048
+      }
+    },
+    "repeats": [
+      {
+        "capacity": {
+          "mapping_mib": 30720,
+          "pages_per_pass": 7864320,
+          "total_bytes": 32468246528,
+          "free_bytes": [
+            32450822144,
+            49823744,
+            32450822144,
+            49823744,
+            32450822144
+          ],
+          "files": 1000000
+        },
+        "shared": {
+          "baseline": {
+            "total": 32468246528,
+            "free": 32450228224
+          },
+          "mapped": {
+            "total": 32468246528,
+            "free": 30290161664
+          },
+          "forked": {
+            "total": 32468246528,
+            "free": 30276296704
+          },
+          "unmapped": {
+            "total": 32468246528,
+            "free": 32450228224
+          },
+          "reused": {
+            "total": 32468246528,
+            "free": 32450228224
+          }
+        }
+      }
+    ],
+    "console_commands": 17,
+    "per_cpu": [
+      {
+        "runs": 18499660,
+        "timer": 38042
+      },
+      {
+        "runs": 866,
+        "timer": 206
+      },
+      {
+        "runs": 232,
+        "timer": 204
+      },
+      {
+        "runs": 218,
+        "timer": 200
+      }
+    ],
+    "parked": 3,
+    "outstanding_at_stop": 0,
+    "migrations": 559,
+    "overlap_ns": 2002080,
+    "retired": 28350139
+  }
+}

@@ -10,8 +10,11 @@ Both distributions boot from writable ext4 disks.
 
 **Alpine 3.25.1 boots on a physical Jetson AGX Xavier.** Four CPUs
 ran all six musl thread tests. We installed four local packages with
-`apk`, ran `jq` and `tree`, and allocated and verified **24 GiB twice**
-in a single process. Both unmaps restored the exact free-memory count.
+`apk`, ran `jq` and `tree`, and verified **30 GiB twice**
+in one process. Each unmap restored the exact free-memory count.
+On that boot, [one directory held a million live files](compat/results/xavier-20270101/memory/README.md).
+We replaced half of them and checked all million again. Parent and
+child also shared a 2 GiB mapping in both directions.
 The board uses a [RAM root](compat/alpine/ram/README.md). Its firmware
 loads the files from eMMC. Keruba has no Xavier storage or Ethernet
 driver yet.
@@ -20,8 +23,8 @@ We saved the [first serial output](compat/results/xavier-20270101/README.md),
 the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md),
 [three multicore boots](compat/results/xavier-20270101/smp/README.md)
 and the [first Alpine shell](compat/results/xavier-20270101/alpine/README.md).
-We interrupted the first 150,000-file run after an hour. Its recording
-includes the original Ctrl-C and shutdown.
+The first 150,000-file run was still working after an hour. With
+indexed directory lookups, the next run finished in under a minute.
 The [three-page PDF](output/pdf/keruba-xavier-first-boot-2027-01-01.pdf)
 includes the original serial text as attachments.
 
@@ -34,13 +37,14 @@ in one directory, replaced half of them and verified the whole
 directory again. Both architectures have also booted with **136 GiB**
 configured in QEMU and reported about 132.7 GiB available after
 reservations. Those boots checked discovery and accounting. The Xavier
-test above touched every page of its 24 GiB allocation.
+test above touched every page of its 30 GiB allocation.
 
 Use [`--dynamic-ram` or `--dynamic-disk`](compat/alpine/ram/README.md#distribution-builds)
 to select this allocator. The network and Server builds can use it too.
 In a [4 GiB x86-64 Ubuntu guest](compat/x86_64/ubuntu/README.md#use-the-firmware-ram-map),
 both disk handoffs passed. Sharing [identical executable pages](compat/ubuntu/runtime-text/README.md)
-also let the four-CPU Server guest complete both handoffs with 512 MiB.
+also let Ubuntu complete the fresh boots and both handoffs with
+512 MiB on one and four CPUs on **both architectures**.
 The original distribution commands still select the fixed builds.
 The self-hosting profile uses its own reserved memory banks.
 

@@ -30,7 +30,9 @@ Sixteen minutes later the [full kernel reached a BusyBox shell](kernel/README.md
 on its first attempt. That boot has its own recording and checker mode.
 
 We also saved the [first four-CPU runs](smp/README.md) and
-[Alpine on the same board](alpine/README.md).
+[Alpine on the same board](alpine/README.md). The
+[capacity run](memory/README.md) reached 30 GiB in one process
+and one million live files in one directory.
 
 ## How to check the capture
 

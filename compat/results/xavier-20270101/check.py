@@ -10,6 +10,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 RECORD = 'ba561f527bac144bc27e297c1d17d32f4b31d97eeed2beb5c6f88a6585d18884'
 KERNEL_RECORD = 'a6f9a281a2b6df39d285e6813c5062f53e786dbd081f4319f9107ec6c60e1c8d'
+MEMORY_RECORD = 'f3cc63c5a85624c04a54f60f699f274a6a2804c9900b3a96d858f0c250f1b5e9'
 ALPINE_RECORD = 'd481b4cbb02fd45eee9ab8818b3d6b5f5ff5fce7d14c64742570a31a91edd89a'
 SMP_RECORD = '0cacfa03e15c633aadb1e90c79e6c9823faffabbbc3aa686722fcb9bab01ebbf'
 
@@ -43,12 +44,13 @@ def check_repeats(folder, record, output, repeat_raw):
         print(f"Boot {number} passed with {result['online']} CPUs and {result['migrations']} migrations")
 
 
-def check(raw=None, image=None, *, kernel=False, smp=False, alpine=False, initrd=None,
+def check(raw=None, image=None, *, kernel=False, smp=False, alpine=False, memory=False, initrd=None,
           elf=None, repeat_raw=None):
-    if alpine:
+    if alpine or memory:
         sys.path.insert(0, str(HERE))
         import alpine_check
-        return alpine_check.check('alpine', ALPINE_RECORD, checked, require, raw=raw,
+        mode, pin = ('alpine', ALPINE_RECORD) if alpine else ('memory', MEMORY_RECORD)
+        return alpine_check.check(mode, pin, checked, require, raw=raw,
                                   image=image, initrd=initrd, elf=elf)
     folder, pinned = HERE, RECORD
     if kernel:
@@ -106,12 +108,13 @@ if __name__ == '__main__':
     mode.add_argument('--kernel', action='store_true', help='check the first BusyBox boot')
     mode.add_argument('--smp', action='store_true', help='check three physical SMP boots')
     mode.add_argument('--alpine', action='store_true', help='check the first physical Alpine boot')
+    mode.add_argument('--memory', action='store_true', help='check the million-file Xavier boot')
     parser.add_argument('--repeat-raw', type=Path, help='private repeat-boots.rx for the SMP runs')
     parser.add_argument('--initrd', type=Path, help='initrd archive for the selected boot')
     parser.add_argument('--elf', type=Path, help='kernel ELF with symbols')
     args = parser.parse_args()
-    if (args.initrd or args.elf) and not (args.kernel or args.smp or args.alpine):
-        parser.error('--initrd and --elf require --kernel, --smp or --alpine')
+    if (args.initrd or args.elf) and not (args.kernel or args.smp or args.alpine or args.memory):
+        parser.error('--initrd and --elf require --kernel, --smp, --alpine or --memory')
     if args.repeat_raw and not args.smp:
         parser.error('--repeat-raw requires --smp')
     check(**vars(args))
