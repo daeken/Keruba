@@ -51,7 +51,8 @@ class Record(unittest.TestCase):
 class History(unittest.TestCase):
     def test_thread_regressions_replay_the_original_profile_independently(self):
         revisions = {'threads': '09fd0646430d6cd5c80319e08faba055bdd44765',
-                     'membership': '43a679c9db6ae870fc474aa3a1721d82cb7ab752'}
+                     'membership': '43a679c9db6ae870fc474aa3a1721d82cb7ab752',
+                     'heap': 'cba3a93f975fdd7baa93929e38b53fe5f0c29d40'}
         runs = {'first': H['inputs'](FIRST)}
         for phase, revision in revisions.items():
             runs[phase] = H['inputs'](FIRST.parent / phase)
@@ -65,10 +66,12 @@ class History(unittest.TestCase):
                     self.assertFalse(observation['different'])
                     self.assertFalse(observation['skips_differ'])
         # These are fresh runs of the same profile on different Keruba builds.
-        for pair in H['SLOTS']:
-            prior, current = (runs[phase][2][pair] for phase in revisions)
-            for name in H['TESTS']:
-                self.assertGreater(current[name], prior[name], (pair, name))
+        for before, after in zip(runs, tuple(runs)[1:]):
+            for pair in H['SLOTS']:
+                prior = runs[before][2][pair]
+                current = runs[after][2][pair]
+                for name in H['TESTS']:
+                    self.assertGreater(current[name], prior[name], (before, after, pair, name))
 
     def test_replay_frozen_history(self):
         report = H['publish'](FIRST.parent)

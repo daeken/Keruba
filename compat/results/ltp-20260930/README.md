@@ -183,6 +183,25 @@ python3 -B compat/ltp/record.py "$run" --review
 python3 -B compat/ltp/history.py --check "$run"
 ```
 
+## Heap mapping regression
+
+[Per-command results](heap/cases.csv) · [Inputs and counts](heap/manifest.json)
+
+At [`cba3a93`](https://github.com/daeken/Keruba/commit/cba3a93f975fdd7baa93929e38b53fe5f0c29d40)
+a program can replace pages inside its allocated heap with a private
+anonymous mapping. This lets musl install a thread stack guard.
+We repeated the original one-CPU profile in 328 new VMs, including
+both Linux controls. The two kernels passed the same 81 commands
+on Arm and all 82 on x86-64. Both skipped `futimesat01` on Arm.
+[Resource measurements](../README.md#thread-resource-use) cover
+the musl workload separately.
+
+```sh
+run=compat/results/ltp-20260930/heap
+python3 -B compat/ltp/record.py "$run" --review
+python3 -B compat/ltp/history.py --check "$run"
+```
+
 ## Replay the original boots
 
 From the repository root, use Python 3.11 or later. The first command
