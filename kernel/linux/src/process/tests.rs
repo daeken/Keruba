@@ -3,6 +3,7 @@ use crate::test_support::{USER, install_next_image, kernel, syscall};
 use keruba_linux::fd::FileLimit;
 
 mod anonymous;
+mod clone3;
 mod files;
 mod heap;
 mod limits;

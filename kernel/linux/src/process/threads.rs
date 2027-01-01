@@ -5,10 +5,10 @@ use super::*;
 use crate::{GroupId, procfs::Usage};
 
 const FS: usize = 0x200;
-const SIGHAND: usize = 0x800;
+pub(super) const SIGHAND: usize = 0x800;
 pub(super) const THREAD: usize = 0x10000;
 const SYSVSEM: usize = 0x40000;
-const DETACHED: usize = 0x400000;
+pub(super) const DETACHED: usize = 0x400000;
 const REQUIRED: usize = VM | FS | SIGHAND | THREAD;
 const OPTIONAL: usize =
     CLONE_FILES | SYSVSEM | DETACHED | SETTLS | PARENT_SETTID | CHILD_SETTID | CHILD_CLEARTID;
@@ -21,49 +21,6 @@ pub(super) enum ParentChange {
 }
 
 impl Kernel<'_> {
-    /// The first eight u64s are the original clone_args ABI. Only the
-    /// thread shape is implemented here. Process launchers still get
-    /// ENOSYS so they can use the supported legacy fork/vfork shapes.
-    pub(super) fn clone3_thread(&mut self, address: usize, size: usize) -> Result<usize> {
-        if size < 64 {
-            return Err(22);
-        }
-        if size > 4096 {
-            return Err(7);
-        }
-        let mut raw = [0; 88];
-        let n = raw.len().min(size);
-        self.copyin(address, &mut raw[..n])?;
-        let field = |n: usize| usize::from_le_bytes(raw[n * 8..n * 8 + 8].try_into().unwrap());
-        let flags = field(0);
-        if flags & THREAD == 0 {
-            return Err(38);
-        }
-        if size > raw.len() {
-            let mut rest = [0; 64];
-            let mut cursor = raw.len();
-            while cursor < size {
-                let chunk = (size - cursor).min(rest.len());
-                self.copyin(address.checked_add(cursor).ok_or(14)?, &mut rest[..chunk])?;
-                if rest[..chunk].iter().any(|b| *b != 0) {
-                    return Err(7);
-                }
-                cursor += chunk;
-            }
-        }
-        if field(4) != 0
-            || field(5) == 0
-            || field(6) == 0
-            || field(8) != 0
-            || field(9) != 0
-            || field(10) != 0
-        {
-            return Err(22);
-        }
-        let sp = field(5).checked_add(field(6)).ok_or(22)?;
-        self.clone_thread([flags, sp, field(3), field(7), field(2), 0])
-    }
-
     pub(super) fn clone_thread(&mut self, args: [usize; 6]) -> Result<usize> {
         let [flags, sp, ptid, tls, ctid, _] = args;
         if flags & REQUIRED != REQUIRED

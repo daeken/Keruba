@@ -11,6 +11,7 @@ use keruba_linux::{
     vfs::Result,
 };
 
+mod clone;
 mod group;
 mod members;
 pub(crate) use members::Members;
@@ -30,6 +31,7 @@ const SETTLS: usize = 0x80000;
 const PARENT_SETTID: usize = 0x100000;
 const CHILD_CLEARTID: usize = 0x200000;
 const CHILD_SETTID: usize = 0x1000000;
+const CLEAR_SIGHAND: usize = 1 << 32;
 
 impl Kernel<'_> {
     // The high two bits of a robust mutex word are flags. Never issue an
@@ -38,26 +40,15 @@ impl Kernel<'_> {
         crate::futex::reserve_tid(self.next_pid)
     }
 
-    fn clone_process(&mut self, args: [usize; 6]) -> Result<usize> {
-        let [flags, sp, ptid, tls, ctid, _] = args;
-        if flags & threads::THREAD != 0 {
-            return self.clone_thread(args);
-        }
-        if flags & 0xff != SIGCHLD as usize
-            || flags
-                & !(0xff
-                    | VM
-                    | CLONE_FILES
-                    | VFORK
-                    | PIDFD
-                    | SETTLS
-                    | PARENT_SETTID
-                    | CHILD_SETTID
-                    | CHILD_CLEARTID)
-                != 0
-        {
-            return Err(22);
-        }
+    fn clone_waitable(&mut self, request: clone::Waitable) -> Result<usize> {
+        let clone::Waitable {
+            flags,
+            sp,
+            ptid,
+            pidfd,
+            tls,
+            ctid,
+        } = request;
         // VM ownership is independent of both parent suspension and PID.
         let share_vm = flags & VM != 0;
         let vfork = flags & VFORK != 0;
@@ -68,12 +59,11 @@ impl Kernel<'_> {
         if flags & SETTLS != 0 {
             crate::x86_abi::validate_tls_base(tls)?;
         }
-        // Legacy clone shares the output slot for PIDFD and PARENT_SETTID.
-        if flags & (PIDFD | PARENT_SETTID) == PIDFD | PARENT_SETTID {
-            return Err(22);
+        if flags & PIDFD != 0 {
+            self.check_write(pidfd, 4)?;
         }
-        if flags & (PARENT_SETTID | PIDFD) != 0 {
-            self.check_write(ptid, 4)?
+        if flags & PARENT_SETTID != 0 {
+            self.check_write(ptid, 4)?;
         }
         if flags & CHILD_SETTID != 0 {
             self.check_write(ctid, 4)?
@@ -120,11 +110,12 @@ impl Kernel<'_> {
             if flags & PIDFD != 0 {
                 self.files
                     .pidfd_open(&mut self.tables[parent.fd_table], process.nofile, pid, 0)
+                    .map(Some)
             } else {
-                Ok(pid)
+                Ok(None)
             }
         })();
-        let parent_result = match prepared {
+        let handle = match prepared {
             Ok(output) => output,
             Err(error) => {
                 if let Some(space) = duplicate {
@@ -162,16 +153,35 @@ impl Kernel<'_> {
         if flags & SETTLS != 0 {
             ctx.regs.tls = tls
         }
-        if flags & (PARENT_SETTID | PIDFD) != 0 {
-            let space = self.spaces[parent.mm].space();
+        // Both output words belong to the original process. A private
+        // fork snapshot predates both writes. Only clone3 can request
+        // both outputs because legacy clone supplies just one pointer.
+        let parent_space = self.spaces[parent.mm].space();
+        if let Some(fd) = handle {
             self.memory
-                .write(space, ptid, &parent_result.to_le_bytes())
-                .unwrap()
+                .write(parent_space, pidfd, &fd.to_le_bytes())
+                .unwrap();
+        }
+        if flags & PARENT_SETTID != 0 {
+            self.memory
+                .write(parent_space, ptid, &pid.to_le_bytes())
+                .unwrap();
         }
         if flags & CHILD_SETTID != 0 {
             let space = self.spaces[mm].space();
-            self.memory.activate(space);
-            self.memory.write(space, ctid, &pid.to_le_bytes()).unwrap()
+            if !share_vm {
+                self.memory.activate(space);
+            }
+            self.memory.write(space, ctid, &pid.to_le_bytes()).unwrap();
+            if !share_vm {
+                // Resume the caller's address space before any further
+                // copies on its behalf, even without a scheduler pass.
+                self.memory.activate(parent_space);
+            }
+        }
+        let mut dispositions = process.dispositions.fork();
+        if flags & CLEAR_SIGHAND != 0 {
+            dispositions.exec();
         }
         let child = Process {
             parent_tid: parent.tid,
@@ -185,7 +195,7 @@ impl Kernel<'_> {
             umask: process.umask,
             stack_limit: process.stack_limit,
             nofile: process.nofile,
-            dispositions: process.dispositions.fork(),
+            dispositions,
             ..Process::new(pid, process.pid)
         };
         self.tasks[i] = Task {
@@ -699,7 +709,7 @@ impl Kernel<'_> {
             178 => Ok(self.task().tid as usize),
             173 => Ok(self.process().ppid as usize),
             220 => self.clone_process(a),
-            435 => self.clone3_thread(a[0], a[1]),
+            435 => self.clone3(a[0], a[1]),
             221 => self.execve(-100, a[0], a[1], a[2], 0),
             281 => self.execve(a[0] as i32, a[1], a[2], a[3], a[4] as u32),
             95 | 260 => self.wait(num == 95, a),

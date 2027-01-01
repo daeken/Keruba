@@ -319,8 +319,20 @@ Classic [record locks](../kernel/linux/src/fd/record_lock.rs) now use
 the table slot and generation for ownership. The holder PID reported
 by `F_GETLK` is a separate field. The [paired results](../compat/results/README.md#threads-on-ubuntu)
 retain all 48 earlier failures and 48 successful Keruba observations.
-The current `clone3` subset still creates only threads. A `vfork` child
-cannot start a new thread before replacing its image.
+A `vfork` child cannot start a new thread before replacing its image.
+
+## Waitable clone3 children
+
+The [ABI decoder](../kernel/linux/src/process/clone.rs) accepts the
+original 64-byte request and zero-extended layouts, then routes
+`SIGCHLD` children through the same process code as legacy `clone`.
+A private VM snapshot precedes parent PID and pidfd writes. The
+kernel switches back to the parent's root immediately after writing
+a private child TID. The [hosted tests](../kernel/linux/src/process/tests/clone3.rs)
+check both address spaces before another scheduler pass. They also
+cover descriptor exhaustion, argument rejection, signal inheritance
+and the six combinations of VM sharing, parent suspension and file
+table sharing.
 
 ## A waitable child in a shared address space
 

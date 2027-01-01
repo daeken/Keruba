@@ -87,8 +87,14 @@ turns in the same memory. The parent can keep working and use
 `waitpid` to collect the child. A child that calls `exec` switches
 to a new address space. [Six glibc tests](compat/thread-vm/README.md)
 matched Linux on both architectures, including a child waking its
-parent on a private futex. This uses the legacy `clone` interface.
-`clone3` still supports thread creation only.
+parent on a private futex.
+
+The newer `clone3` interface can also create a child the parent can wait
+for. It can return both a PID and a file descriptor that refers to the
+child. The child can share memory or open descriptors independently,
+and can reset caught signal handlers while keeping ignored signals.
+[Supported flags and limits](docs/linux-initramfs.md#threads-and-scheduling)
+cover both interfaces.
 
 When one process calls `exec`, a [Verus proof](verification/resource-lifetime/README.md#replacing-one-shared-vm-owner-at-exec)
 checks the step that gives it new registers and a new address space.

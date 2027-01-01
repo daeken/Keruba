@@ -344,11 +344,23 @@ They have no writeback step.
 There are 16 task slots by default and 32 in the Server build. Each
 thread has its own TID, register context, user stack, TLS, affinity and
 signal mask. `gettid` returns the caller's TID and `getpid` returns the
-common process PID. Threads share the address space, descriptor table,
-working directory, umask, signal dispositions and interval timer. The
-supported thread forms of `clone` and `clone3` use a caller-supplied stack
-and can install TLS and set or clear TID words for glibc. `clone3` process
-requests return `ENOSYS` so libc can fall back to legacy process creation.
+common process PID. Threads share the address space, working directory,
+umask, signal dispositions and interval timer. They can share a
+descriptor table or start with a copy. The supported thread forms of
+`clone` and `clone3` use a caller-supplied stack and can install TLS
+and set or clear TID words for glibc.
+
+Both interfaces also accept waitable process requests with `SIGCHLD`.
+`CLONE_VM` and `CLONE_FILES` select memory and file sharing independently.
+`CLONE_VFORK` requires `CLONE_VM` and holds the caller until exec or exit.
+For a process, `clone3` accepts a zero stack and size to keep the current
+stack pointer, or a base and length for a new stack. The kernel reads
+the 64-, 80- and 88-byte layouts, allowing zero extensions up to one page.
+It supports `CLONE_CLEAR_SIGHAND` for processes and can store both a pidfd
+and a parent TID through distinct pointers. Legacy `clone` has only one
+pointer for these outputs. Unsupported process forms such as cgroup
+placement or caller-selected PIDs retain the `ENOSYS` fallback. A
+`vfork` child cannot create threads before replacing its image.
 
 The proc root lists process IDs. A direct lookup of a worker by
 `/proc/TID` also works. The `/proc/self` link selects the process and
