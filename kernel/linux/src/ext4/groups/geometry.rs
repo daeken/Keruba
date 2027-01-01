@@ -1,11 +1,11 @@
-//! Common geometry and flat bitmap placement for up to sixteen ext4 block groups.
+//! Common geometry and flat bitmap placement for up to sixty-four ext4 block groups.
 
 use core::ops::Range;
 
 macro_rules! group_geometry_source {
     ($item:ident, $methods:ident, $facts:ident) => {
         $item! { const MIN_BLOCKS: u32 = 2048; }
-        $item! { const MAX_GROUPS: usize = 16; }
+        $item! { const MAX_GROUPS: usize = 64; }
         $item! { const MAX_BITS_PER_GROUP: u32 = 32768; }
         $item! { const MAX_BLOCKS: u32 = MAX_GROUPS as u32 * MAX_BITS_PER_GROUP; }
         $item! { const MIN_INODES: u32 = 256; }
@@ -25,8 +25,8 @@ macro_rules! group_geometry_source {
 
         $item! {
             fn group_at(bit: u32, width: u32) -> (group: usize)
-            [requires 1 <= width <= 32768, (bit as int) < 16 * width as int,
-             ensures group < 16, contains_bit(group as int, width as int, bit as int),
+            [requires 1 <= width <= 32768, (bit as int) < 64 * width as int,
+             ensures group < 64, contains_bit(group as int, width as int, bit as int),
                      group as int + 1 == covering_groups(bit as int + 1, width as int),]
             {
                 let group = (bit / width) as usize;
@@ -37,8 +37,8 @@ macro_rules! group_geometry_source {
 
         $item! {
             fn group_offset(width: u32, n: usize) -> (offset: u32)
-            [requires width <= 32768, n <= 16,
-             ensures offset as int == n as int * width as int, offset <= 524288,]
+            [requires width <= 32768, n <= 64,
+             ensures offset as int == n as int * width as int, offset <= 2097152,]
             {
                 $facts! { small_product_bound(n as int, width as int); }
                 (n as u32) * width
@@ -47,7 +47,7 @@ macro_rules! group_geometry_source {
 
         $item! {
             fn bitmap_range(n: usize, width: u32) -> (range: Range<usize>)
-            [requires n < 16, 8 <= width <= 32768, width % 8 == 0,
+            [requires n < 64, 8 <= width <= 32768, width % 8 == 0,
              ensures bitmap_span(n, width, range),]
             {
                 let bytes = width / 8;
@@ -246,9 +246,9 @@ mod tests {
     }
 
     #[test]
-    fn all_inode_slots_in_sixteen_full_groups_are_addressable() {
-        let geometry = Geometry::new(524288, 32768, 524288, 32768).unwrap();
-        for group in 0..16 {
+    fn all_inode_slots_in_sixty_four_full_groups_are_addressable() {
+        let geometry = Geometry::new(2097152, 32768, 2097152, 32768).unwrap();
+        for group in 0..64 {
             let first = group as u32 * 32768 + 1;
             assert_eq!(geometry.inode_location(first), Some((group, 0)));
             assert_eq!(geometry.inode_location(first + 32767), Some((group, 32767)));
@@ -258,9 +258,9 @@ mod tests {
             );
         }
         assert_eq!(geometry.inode_location(0), None);
-        assert_eq!(geometry.inode_location(524289), None);
+        assert_eq!(geometry.inode_location(2097153), None);
         assert_eq!(geometry.inode_location(u32::MAX), None);
-        assert_eq!(geometry.inode_slot(16), None);
+        assert_eq!(geometry.inode_slot(64), None);
     }
 
     #[test]
@@ -285,7 +285,7 @@ mod tests {
             );
         }
         assert_eq!(
-            Geometry::new(32769, 2048, 4352, 256).err(),
+            Geometry::new(131073, 2048, 16640, 256).err(),
             Some(EOPNOTSUPP)
         );
     }

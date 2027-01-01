@@ -370,7 +370,7 @@ mod tests {
         let home = MAX_BLOCKS - 1;
         let low_word = home & u32::from(u16::MAX);
         assert_ne!(home, low_word);
-        let ordered: AllocationMap = [0; MAX_BLOCKS as usize / 8];
+        let ordered: AllocationMap = crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap();
         let mut payload = [0x5a; BLOCK_SIZE];
         set(&mut payload, 0, MAGIC);
         log.publish(&mut device, &[home], &[payload], &ordered, 1)
@@ -378,7 +378,14 @@ mod tests {
 
         // The synchronous writer leaves its completed records in the ring.
         // Scan them from slot 1 to exercise the same home indexing as replay.
+        #[cfg(keruba_dynamic_disk)]
+        let mut committed = crate::ext4::heap_filled(MAX_BLOCKS as usize, 0).unwrap();
+        #[cfg(not(keruba_dynamic_disk))]
         let mut committed = [0; MAX_BLOCKS as usize];
+        #[cfg(keruba_dynamic_disk)]
+        let mut pending = crate::ext4::heap_filled(MAX_BLOCKS as usize, 0).unwrap();
+        #[cfg(not(keruba_dynamic_disk))]
+        let mut pending = [0; MAX_BLOCKS as usize];
         {
             let mut reader = Reader {
                 device: &mut device,
@@ -388,7 +395,7 @@ mod tests {
                 left: log.len - 1,
                 sequence,
                 seed: log.seed(),
-                pending: &mut [0; MAX_BLOCKS as usize],
+                pending: &mut pending,
             };
             assert_eq!(reader.scan(&mut committed), Ok(sequence.wrapping_add(1)));
         }
@@ -462,7 +469,14 @@ mod tests {
         append(2, COMMIT, 0);
         append(3, DESCRIPTOR, rewritten); // No commit for the suffix.
 
+        #[cfg(keruba_dynamic_disk)]
+        let mut committed = crate::ext4::heap_filled(MAX_BLOCKS as usize, 0).unwrap();
+        #[cfg(not(keruba_dynamic_disk))]
         let mut committed = [0; MAX_BLOCKS as usize];
+        #[cfg(keruba_dynamic_disk)]
+        let mut pending = crate::ext4::heap_filled(MAX_BLOCKS as usize, 0).unwrap();
+        #[cfg(not(keruba_dynamic_disk))]
+        let mut pending = [0; MAX_BLOCKS as usize];
         let mut reader = Reader {
             device: &mut device,
             journal: &log,
@@ -471,7 +485,7 @@ mod tests {
             left: log.len - 1,
             sequence,
             seed,
-            pending: &mut [0; MAX_BLOCKS as usize],
+            pending: &mut pending,
         };
         assert_eq!(reader.scan(&mut committed), Ok(sequence.wrapping_add(4)));
         assert_eq!(committed[rewritten as usize], later);

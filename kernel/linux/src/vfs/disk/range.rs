@@ -259,7 +259,7 @@ impl Vfs<'_> {
         }
         let mut stat = inode.metadata;
         let ino = stat.ino as u32;
-        let (mut volume, ordered) = mount.volume.stage();
+        let (mut volume, ordered) = mount.volume.stage()?;
         let mut batch = Batch::new(dev, staging, ordered);
         volume.unpack_held(&mut batch)?;
         if !edit(&mut volume, &mut batch, ino, &mut stat)? {

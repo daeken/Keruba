@@ -104,7 +104,7 @@ fn publication_stops_at_each_failed_device_operation() {
             &mut trace,
             &[home],
             &[payload],
-            &[0; MAX_BLOCKS as usize / 8],
+            &crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
             0,
         );
         if fail_at < expected.len() {
@@ -127,7 +127,7 @@ fn ordered_data_precedes_the_log_barriers_and_redo_home_write() {
     let (home, ordered_keys) = keys.split_last().unwrap();
     let payload = [0x57; BLOCK_SIZE];
     let data = vec![payload; keys.len()];
-    let mut ordered: AllocationMap = [0; MAX_BLOCKS as usize / 8];
+    let mut ordered: AllocationMap = crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap();
     for &key in ordered_keys {
         set_bit(&mut ordered, key, true);
     }
@@ -173,7 +173,13 @@ fn journal_runs_split_at_escapes_and_home_gaps_and_stop_on_error() {
             attempts: Vec::new(),
             runs: Vec::new(),
         };
-        let result = log.publish(&mut trace, &keys, &data, &[0; MAX_BLOCKS as usize / 8], 0);
+        let result = log.publish(
+            &mut trace,
+            &keys,
+            &data,
+            &crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
+            0,
+        );
         if fail_at != usize::MAX {
             assert_eq!(result, Err(PublishError::Failed(EIO)));
             assert_eq!(trace.attempts, expected[..=fail_at]);

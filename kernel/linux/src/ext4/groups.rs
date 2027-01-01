@@ -6,7 +6,7 @@ mod geometry;
 use super::*;
 use geometry::Geometry;
 
-const DESC_BYTES: usize = 64;
+pub(super) const DESC_BYTES: usize = 64;
 const INODE_UNINIT: u16 = 1;
 const BLOCK_UNINIT: u16 = 2;
 const INODE_ZEROED: u16 = 4;
@@ -21,15 +21,20 @@ struct Group {
 }
 
 // sparse_super places copies in group 1 and powers of 3, 5 and 7.
-// A 16-group filesystem ends at group 15, before the next copy in 25.
+#[cfg(keruba_dynamic_disk)]
+const BACKUP_GROUPS: [u32; 8] = [1, 3, 5, 7, 9, 25, 27, 49];
+#[cfg(not(keruba_dynamic_disk))]
 const BACKUP_GROUPS: [u32; 5] = [1, 3, 5, 7, 9];
 pub(super) const MAX_BACKUPS: usize = BACKUP_GROUPS.len();
-const _: () = assert!(MAX_GROUPS <= 16);
+const _: () = assert!(MAX_GROUPS <= BLOCK_SIZE / DESC_BYTES);
 
-#[derive(Clone)]
+#[cfg_attr(any(test, not(keruba_dynamic_disk)), derive(Clone))]
 pub(super) struct Groups {
     shape: Geometry,
+    #[cfg(not(keruba_dynamic_disk))]
     entries: [Group; MAX_GROUPS],
+    #[cfg(keruba_dynamic_disk)]
+    entries: Vec<Group>,
     backups: [u32; MAX_BACKUPS],
 }
 
@@ -57,7 +62,10 @@ impl Groups {
         }
         let mut groups = Self {
             shape,
+            #[cfg(not(keruba_dynamic_disk))]
             entries: [Group::default(); MAX_GROUPS],
+            #[cfg(keruba_dynamic_disk)]
+            entries: heap_filled(count, Group::default())?,
             backups: BACKUP_GROUPS.map(|group| group * per_group),
         };
         for n in 0..count {
@@ -81,6 +89,19 @@ impl Groups {
             };
         }
         Ok(groups)
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn try_copy(&self) -> Result<Self, i32> {
+        Ok(Self {
+            shape: self.shape,
+            entries: heap_copy(&self.entries)?,
+            backups: self.backups,
+        })
+    }
+
+    pub(super) fn block_map_bytes(&self) -> usize {
+        self.shape.count() * (self.shape.per_group() as usize / 8)
     }
 
     fn block_count(&self, n: usize) -> Result<u32, i32> {
@@ -144,10 +165,7 @@ impl Groups {
     /// Reserve each static metadata block exactly once. Inode 7 owns the
     /// growth reservations, so the separate resize pass claims those.
     fn claims(&self, blocks: u32, reserved: u16) -> Result<ClaimedBlocks, i32> {
-        #[cfg(keruba_dynamic_disk)]
-        let mut claimed = heap_filled(self.shape.count() * self.shape.per_group() as usize / 8, 0)?;
-        #[cfg(not(keruba_dynamic_disk))]
-        let mut claimed = [0; MAP_BYTES];
+        let mut claimed = new_bitmap(self.block_map_bytes(), 0)?;
         let mut claim = |block: u32| {
             if block >= blocks || bit_set(&claimed, block) {
                 return Err(EIO);

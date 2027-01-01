@@ -138,7 +138,11 @@ impl Journal {
         let mut count = 0;
         let blocks = dev.blocks();
         for (i, &block) in keys.iter().enumerate() {
-            if block >= MAX_BLOCKS || u64::from(block) >= blocks || self.contains(block) {
+            if block >= MAX_BLOCKS
+                || u64::from(block) >= blocks
+                || block as usize / 8 >= ordered.len()
+                || self.contains(block)
+            {
                 return Err(EIO.into());
             }
             if full || !bit_set(ordered, block) {

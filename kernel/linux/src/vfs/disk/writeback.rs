@@ -139,7 +139,7 @@ impl Vfs<'_> {
     #[cfg_attr(feature = "large-root", inline(never))]
     fn writeback(&mut self, dev: &mut dyn Device, staging: &mut [Block]) -> Result<()> {
         let mount = self.disk.as_ref().ok_or(EIO)?;
-        let (mut volume, ordered) = mount.volume.stage();
+        let (mut volume, ordered) = mount.volume.stage()?;
         let mut batch = Batch::new(dev, staging, ordered);
         volume.unpack_held(&mut batch)?;
         for &(ino, _) in mount.deletes.iter().flatten() {

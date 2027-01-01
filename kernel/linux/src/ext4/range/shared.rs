@@ -24,7 +24,7 @@ impl Volume {
             return Ok(false);
         }
 
-        let mut bitmap = self.block_bitmap;
+        let mut bitmap = self.copy_block_bitmap()?;
         let mut map = Map::new();
         self.assign_pages(
             &mut bitmap,

@@ -292,12 +292,12 @@ impl<const N: usize, const P: usize> Placements<N, P> {
         Ok(map.has_unwritten())
     }
 
-    pub(crate) fn preview<'a>(&'a self, volume: &'a Volume) -> Preview<'a, N, P> {
-        Preview {
+    pub(crate) fn preview<'a>(&'a self, volume: &'a Volume) -> Result<Preview<'a, N, P>, i32> {
+        Ok(Preview {
             volume,
             placements: self,
-            bitmap: volume.block_bitmap,
-        }
+            bitmap: volume.copy_block_bitmap()?,
+        })
     }
 }
 

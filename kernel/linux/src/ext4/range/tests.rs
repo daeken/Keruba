@@ -54,7 +54,7 @@ fn fixture(data: &[u8]) -> (Volume, Tracked, u32, Metadata) {
     };
     let ino = volume.create(&mut dev, meta, data).unwrap();
     dev.disk.writes.clear();
-    let (staged, _) = volume.stage();
+    let (staged, _) = volume.stage().unwrap();
     (staged, dev, ino, meta)
 }
 
@@ -314,7 +314,7 @@ fn range_edits_allocate_and_reclaim_an_extent_leaf() {
 #[test]
 fn malformed_range_fails_before_staged_state_or_media_changes() {
     let (mut volume, mut dev, ino, meta) = fixture(b"data");
-    let bitmap = volume.block_bitmap;
+    let bitmap = volume.copy_block_bitmap().unwrap();
     let too_large = Metadata {
         size: MAX_SIZE + 1,
         ..meta
@@ -355,7 +355,7 @@ fn insufficient_space_fails_before_any_blocks_are_written() {
     let (mut volume, mut dev, ino, mut meta) = fixture(b"data");
     let old = meta;
     let free = volume.free_blocks();
-    let bitmap = volume.block_bitmap;
+    let bitmap = volume.copy_block_bitmap().unwrap();
     let data = vec![0x5a; (free as usize + 1) * BLOCK_SIZE];
     meta.size += data.len() as u64;
     assert_eq!(

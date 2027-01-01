@@ -48,7 +48,7 @@ fn fixture(data: &[u8]) -> (Volume, Tracked, u32, Metadata) {
     };
     let ino = volume.create(&mut dev, meta, data).unwrap();
     dev.disk.writes.clear();
-    let (staged, _) = volume.stage();
+    let (staged, _) = volume.stage().unwrap();
     (staged, dev, ino, meta)
 }
 
@@ -232,7 +232,7 @@ fn reserve_enospc_leaves_extent_metadata_and_the_old_eof_tail_intact() {
     let (mut volume, mut dev, ino, meta) = fixture(b"data");
     let first = map(&volume, &mut dev, ino).physical(0).unwrap().0;
     dev.disk.block(first)[4..].fill(0x5a);
-    let bitmap = volume.block_bitmap;
+    let bitmap = volume.copy_block_bitmap().unwrap();
     let free = volume.free_blocks();
     let request = Reserve::new(0, 0, i64::from(free + 2) * BLOCK_BYTES as i64).unwrap();
     let larger = Metadata {

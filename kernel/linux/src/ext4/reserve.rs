@@ -116,7 +116,7 @@ impl Volume {
             let before = old_map.physical(logical).map(|(_, unwritten)| unwritten);
             desired(logical, before) != before
         });
-        let mut bitmap = self.block_bitmap;
+        let mut bitmap = self.copy_block_bitmap()?;
         let mut updated_map = Map::new();
         let map = if remap {
             let end = old_map.end_block().max(u64::from(touched.end));

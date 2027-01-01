@@ -4,8 +4,8 @@
 //! an interrupted truncate requires a different recovery operation.
 use super::{Overlay, State, Volume};
 use crate::ext4::{
-    BLOCK_SIZE, Block, Checksums, Device, EIO, ENOSPC, EOPNOTSUPP, FIRST_INO, MAP_BYTES,
-    MAX_GROUPS, PublishError, SUPER, put32,
+    BLOCK_SIZE, Block, Checksums, Device, EIO, ENOSPC, EOPNOTSUPP, FIRST_INO, MAX_GROUPS,
+    PublishError, SUPER, new_bitmap, put32,
 };
 
 #[cfg(test)]
@@ -115,13 +115,14 @@ pub(super) fn recover(
     // Finish the original replay first, leaving its orphan list recoverable.
     // Journal all the deletions and the cleared head together. A second
     // interruption can replay that commit or repeat the original cleanup.
+    let ordered = new_bitmap(volume.groups.block_map_bytes(), 0)?;
     cleanup.view.checkpoint()?;
     volume
         .publish(
             cleanup.view.device,
             &cleanup.keys[..cleanup.used],
             &cleanup.data[..cleanup.used],
-            &[0; MAP_BYTES],
+            &ordered,
         )
         .map_err(|error| match error {
             PublishError::LogFull => ENOSPC,

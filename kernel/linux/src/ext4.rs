@@ -41,7 +41,9 @@ pub(crate) use reserve::Reserve;
 pub const BLOCK_SIZE: usize = 4096;
 pub const ROOT_INO: u32 = 2;
 pub const FIRST_INO: u32 = 11;
-const MAX_GROUPS: usize = if cfg!(any(feature = "server-root", keruba_dynamic_disk)) {
+const MAX_GROUPS: usize = if cfg!(keruba_dynamic_disk) {
+    BLOCK_SIZE / groups::DESC_BYTES
+} else if cfg!(feature = "server-root") {
     16
 } else {
     4
@@ -129,11 +131,12 @@ const INODES_PER_BLOCK: u32 = (BLOCK_SIZE / INODE_SIZE) as u32;
 const MIN_BLOCKS: u32 = 8 * 1024 * 1024 / BLOCK_SIZE as u32;
 pub(crate) const MAX_BLOCKS: u32 = BITMAP_BITS * MAX_GROUPS as u32;
 pub const MAX_FILE_BYTES: u64 = MAX_BLOCKS as u64 * BLOCK_SIZE as u64;
+#[cfg(not(keruba_dynamic_disk))]
 const MAP_BYTES: usize = MAX_BLOCKS as usize / 8;
+#[cfg(not(keruba_dynamic_disk))]
 pub(crate) type AllocationMap = [u8; MAP_BYTES];
 #[cfg(keruba_dynamic_disk)]
-type ClaimedBlocks = Vec<u8>;
-#[cfg(not(keruba_dynamic_disk))]
+pub(crate) type AllocationMap = Vec<u8>;
 type ClaimedBlocks = AllocationMap;
 
 #[cfg(keruba_dynamic_disk)]
@@ -143,6 +146,24 @@ fn heap_filled<T: Copy>(count: usize, value: T) -> Result<Vec<T>, i32> {
     items.resize(count, value);
     Ok(items)
 }
+#[cfg(keruba_dynamic_disk)]
+fn heap_copy<T: Copy>(source: &[T]) -> Result<Vec<T>, i32> {
+    let mut items = Vec::new();
+    items.try_reserve_exact(source.len()).map_err(|_| ENOSPC)?;
+    items.extend_from_slice(source);
+    Ok(items)
+}
+
+pub(crate) fn new_bitmap(bytes: usize, fill: u8) -> Result<AllocationMap, i32> {
+    #[cfg(keruba_dynamic_disk)]
+    return heap_filled(bytes, fill);
+    #[cfg(not(keruba_dynamic_disk))]
+    {
+        debug_assert!(bytes <= MAP_BYTES);
+        Ok([fill; MAP_BYTES])
+    }
+}
+
 const S_IFMT: u16 = 0xf000;
 const S_IFDIR: u16 = 0x4000;
 const S_IFREG: u16 = 0x8000;
@@ -213,7 +234,7 @@ impl From<i32> for PublishError {
     }
 }
 
-#[derive(Clone)]
+#[cfg_attr(any(test, not(keruba_dynamic_disk)), derive(Clone))]
 pub struct Volume {
     format: Format,
     journal: Option<Journal>,
@@ -312,6 +333,8 @@ impl Volume {
         let mut descriptors = [0; BLOCK_SIZE];
         dev.read(1, &mut descriptors)?;
         let groups = Groups::read(format, sb, &descriptors)?;
+        let block_bitmap = new_bitmap(groups.block_map_bytes(), 0xff)?;
+        let inode_bitmap = new_bitmap(inodes as usize / 8, 0xff)?;
         let mut volume = Self {
             format,
             journal,
@@ -322,8 +345,8 @@ impl Volume {
             reserved_blocks,
             inodes,
             groups,
-            block_bitmap: [0xff; MAP_BYTES],
-            inode_bitmap: [0xff; MAP_BYTES],
+            block_bitmap,
+            inode_bitmap,
             free_blocks,
             free_inodes,
             extra_isize,
@@ -746,12 +769,44 @@ impl Volume {
         Ok(())
     }
 
-    pub(crate) fn stage(&self) -> (Self, AllocationMap) {
-        let mut next = self.clone();
-        next.staged = true;
+    fn copy_block_bitmap(&self) -> Result<AllocationMap, i32> {
+        #[cfg(keruba_dynamic_disk)]
+        return heap_copy(&self.block_bitmap);
+        #[cfg(not(keruba_dynamic_disk))]
+        Ok(self.block_bitmap)
+    }
+
+    pub(crate) fn stage(&self) -> Result<(Self, AllocationMap), i32> {
         // Previously free blocks can be submitted ahead of the commit.
         // Keep this scratch bitmap in the batch, outside the mounted VFS.
-        (next, self.block_bitmap.map(|byte| !byte))
+        let mut ordered = self.copy_block_bitmap()?;
+        for byte in &mut ordered {
+            *byte = !*byte;
+        }
+        #[cfg(not(keruba_dynamic_disk))]
+        let mut next = self.clone();
+        #[cfg(keruba_dynamic_disk)]
+        let mut next = Self {
+            format: self.format,
+            journal: self.journal,
+            staged: self.staged,
+            held: self.held,
+            fsid: self.fsid,
+            blocks: self.blocks,
+            reserved_blocks: self.reserved_blocks,
+            inodes: self.inodes,
+            groups: self.groups.try_copy()?,
+            block_bitmap: self.copy_block_bitmap()?,
+            inode_bitmap: heap_copy(&self.inode_bitmap)?,
+            free_blocks: self.free_blocks,
+            free_inodes: self.free_inodes,
+            extra_isize: self.extra_isize,
+            write_time: self.write_time,
+            updated: self.updated,
+            state: self.state,
+        };
+        next.staged = true;
+        Ok((next, ordered))
     }
 
     pub(crate) fn publish(
@@ -967,7 +1022,7 @@ impl Volume {
         is_initialized: impl Fn(u32, bool) -> bool,
     ) -> Result<(), i32> {
         inode.set_metadata(payload.meta)?;
-        let mut bitmap = self.block_bitmap;
+        let mut bitmap = self.copy_block_bitmap()?;
         let mut map = Map::new();
         let kind = payload.meta.mode & S_IFMT;
         let blocks = block_count(payload.meta.size);

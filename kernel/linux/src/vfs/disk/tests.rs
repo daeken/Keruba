@@ -972,7 +972,7 @@ fn staged_directory_stream_rejects_an_early_or_late_end_without_publishing() {
         ..Metadata::default()
     };
     for (claimed, supplied) in [(2, 1), (1, 2), (3, 2)] {
-        let (mut staged, ordered) = live.stage();
+        let (mut staged, ordered) = live.stage().unwrap();
         let mut batch = batch::Batch::new(&mut disk, &mut scratch, ordered);
         let mut count = 0;
         let result = staged.store_directory(&mut batch, FIRST_INO, false, meta(claimed), |out| {

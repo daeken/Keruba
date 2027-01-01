@@ -880,26 +880,29 @@ pub(crate) mod wide_namespace {
     }
     /// The sparse host backing stores only the metadata blocks and the
     /// inode table pages that are actually occupied. The device addresses
-    /// the complete 2 GiB volume and all sixteen full bitmaps.
-    fn full_groups() -> WideDisk {
-        const COUNT: u32 = 16;
-        const BLOCKS: u32 = COUNT * BITMAP_BITS;
-        const INODES: u32 = COUNT * BITMAP_BITS;
+    /// the advertised volume without reserving unused media.
+    fn groups_image(count: u32, final_blocks: u32) -> WideDisk {
+        let blocks = (count - 1) * BITMAP_BITS + final_blocks;
+        let inodes = count * BITMAP_BITS;
         const TABLE_BLOCKS: u32 = BITMAP_BITS / INODES_PER_BLOCK;
-        const ROOT_DATA: u32 = 4 + TABLE_BLOCKS;
-        const BACKUPS: [u32; 5] = [1, 3, 5, 7, 9];
+        const ROOT_DATA: u32 = 5 + TABLE_BLOCKS;
+        const RESIZE_DIND: u32 = ROOT_DATA + 1;
+        let backups: Vec<_> = [1, 3, 5, 7, 9, 25, 27, 49]
+            .into_iter()
+            .filter(|&group| group < count)
+            .collect();
         let mut disk = WideDisk {
             contents: BTreeMap::new(),
-            blocks: BLOCKS,
+            blocks,
             writes: 0,
         };
         let mut superblock = [0; SUPER];
-        let used_blocks = COUNT * (2 + TABLE_BLOCKS) + 2 * (1 + BACKUPS.len() as u32) + 1;
+        let used_blocks = count * (2 + TABLE_BLOCKS) + 3 * (1 + backups.len() as u32) + 2;
         for (offset, value) in [
-            (0, INODES),
-            (4, BLOCKS),
-            (0xc, BLOCKS - used_blocks),
-            (0x10, INODES - 11),
+            (0, inodes),
+            (4, blocks),
+            (0xc, blocks - used_blocks),
+            (0x10, inodes - 11),
             (0x18, 2),
             (0x1c, 2),
             (0x20, BITMAP_BITS),
@@ -908,7 +911,7 @@ pub(crate) mod wide_namespace {
             (0x30, 1_700_000_000),
             (0x4c, 1),
             (0x54, FIRST_INO),
-            (0x5c, 0x28),
+            (0x5c, 0x38),
             (0x60, 0x2c2),
             (0x64, 0x46b),
         ] {
@@ -918,6 +921,7 @@ pub(crate) mod wide_namespace {
             (0x38, 0xef53),
             (0x3a, 1),
             (0x58, INODE_SIZE as u16),
+            (0xce, 1),
             (0xfe, 64),
             (0x15c, 32),
             (0x15e, 32),
@@ -930,16 +934,21 @@ pub(crate) mod wide_namespace {
         disk.block_mut(0)[SUPER..2 * SUPER].copy_from_slice(&superblock);
 
         let mut descriptors = [0; BLOCK_SIZE];
-        for group in 0..COUNT {
+        for group in 0..count {
             let base = group * BITMAP_BITS;
             let mut blocks = [0; BLOCK_SIZE];
-            let first = if group == 0 || BACKUPS.contains(&group) {
+            let first = if group == 0 || backups.contains(&group) {
                 0
             } else {
-                2
+                3
             };
-            let end = ROOT_DATA + u32::from(group == 0);
-            for bit in first..end {
+            let end = ROOT_DATA + 2 * u32::from(group == 0);
+            let width = if group == count - 1 {
+                final_blocks
+            } else {
+                BITMAP_BITS
+            };
+            for bit in (first..end).chain(width..BITMAP_BITS) {
                 set_bit(&mut blocks, bit, true);
             }
             let mut inodes = [0; BLOCK_SIZE];
@@ -948,28 +957,37 @@ pub(crate) mod wide_namespace {
                     set_bit(&mut inodes, bit, true);
                 }
                 FIRST_INO - 1
-            } else if group == COUNT - 1 {
+            } else if group == count - 1 {
                 set_bit(&mut inodes, BITMAP_BITS - 1, true);
                 1
             } else {
                 0
             };
-            disk.block_mut(base + 2).copy_from_slice(&blocks);
-            disk.block_mut(base + 3).copy_from_slice(&inodes);
+            // Linux can leave both on-disk maps uninitialized in an empty
+            // sparse-super group, including its reserved descriptor block.
+            let lazy = group == 49 && group != count - 1;
+            if !lazy {
+                disk.block_mut(base + 3).copy_from_slice(&blocks);
+                disk.block_mut(base + 4).copy_from_slice(&inodes);
+            }
             let desc = &mut descriptors.as_chunks_mut::<64>().0[group as usize];
-            put32(desc, 0, base + 2);
-            put32(desc, 4, base + 3);
-            put32(desc, 8, base + 4);
-            put16(desc, 12, (BITMAP_BITS - (end - first)) as u16);
+            put32(desc, 0, base + 3);
+            put32(desc, 4, base + 4);
+            put32(desc, 8, base + 5);
+            put16(desc, 12, (width - (end - first)) as u16);
             put16(desc, 14, (BITMAP_BITS - used) as u16);
             put16(desc, 16, u16::from(group == 0));
-            put16(desc, 18, 4);
-            assert!(checksums.seal_block_bitmap(desc, &blocks));
-            assert!(checksums.seal_inode_bitmap(desc, &inodes));
+            put16(desc, 18, if lazy { 7 } else { 4 });
+            if !lazy {
+                assert!(checksums.seal_block_bitmap(desc, &blocks));
+                assert!(checksums.seal_inode_bitmap(desc, &inodes));
+            }
             assert!(checksums.seal_group(group, desc));
         }
         disk.block_mut(1).copy_from_slice(&descriptors);
-        for group in BACKUPS {
+        put32(disk.block_mut(RESIZE_DIND), 4, 2);
+        for (slot, group) in backups.iter().copied().enumerate() {
+            put32(disk.block_mut(2), slot * 4, group * BITMAP_BITS + 2);
             let mut backup = superblock;
             put16(&mut backup, 0x5a, group as u16);
             assert!(Checksums::seal_super(&mut backup));
@@ -986,33 +1004,42 @@ pub(crate) mod wide_namespace {
         root.set_extent_payload(&map);
         for ino in 1..FIRST_INO {
             let start = (ino - 1) as usize * INODE_SIZE;
-            let slot = &mut disk.block_mut(4)[start..start + INODE_SIZE];
+            let slot = &mut disk.block_mut(5)[start..start + INODE_SIZE];
             if ino == ROOT_INO {
                 slot.copy_from_slice(root.bytes());
+            } else if ino == resize::INO {
+                let size = (1024_u64 * 1024 + 1024 + 12) * BLOCK_SIZE as u64;
+                put16(slot, 0, S_IFREG | 0o600);
+                put16(slot, 0x1a, 1);
+                put16(slot, 0x80, 32);
+                put32(slot, 0x4, size as u32);
+                put32(slot, 0x1c, 8 * (2 + backups.len() as u32));
+                put32(slot, 0x6c, (size >> 32) as u32);
+                put32(slot, 0x28 + 13 * 4, RESIZE_DIND);
             }
             assert!(checksums.seal_inode(ino, slot));
         }
         let mut last = Inode::new(meta(S_IFREG, 0, 1).ctime, 32, 2).unwrap();
         last.set_metadata(meta(S_IFREG | 0o600, 0, 1)).unwrap();
         last.set_extent_payload(&Map::new());
-        let slot = &mut disk.block_mut((COUNT - 1) * BITMAP_BITS + ROOT_DATA - 1)
+        let slot = &mut disk.block_mut((count - 1) * BITMAP_BITS + ROOT_DATA - 1)
             [BLOCK_SIZE - INODE_SIZE..];
         slot.copy_from_slice(last.bytes());
-        assert!(checksums.seal_inode(INODES, slot));
+        assert!(checksums.seal_inode(inodes, slot));
 
         let dir = disk.block_mut(ROOT_DATA);
         dir_entry(&mut dir[..12], ROOT_INO, b".", 2);
         dir_entry(&mut dir[12..24], ROOT_INO, b"..", 2);
-        dir_entry(&mut dir[24..DIR_DATA_LEN], INODES, b"last", 1);
+        dir_entry(&mut dir[24..DIR_DATA_LEN], inodes, b"last", 1);
         assert!(checksums.inode_seed(ROOT_INO, 1).seal_dir(dir));
         disk
     }
 
     #[test]
-    fn opens_and_writes_the_last_inode_of_sixteen_full_groups() {
-        let mut disk = full_groups();
+    fn opens_and_writes_the_last_inode_of_sixty_four_full_groups() {
+        let mut disk = groups_image(64, BITMAP_BITS);
         let mut volume = Volume::open(&mut disk).unwrap();
-        let last = 16 * BITMAP_BITS;
+        let last = 64 * BITMAP_BITS;
         assert_eq!(volume.inodes(), last);
         assert_eq!(volume.free_inodes(), last - 11);
         assert!(volume.inode_allocated(ROOT_INO));
@@ -1022,11 +1049,23 @@ pub(crate) mod wide_namespace {
             assert_eq!(volume.inode_address(ino), Err(ENOENT));
             assert!(!volume.inode_allocated(ino));
         }
-        assert_eq!(volume.inode_address(131_073), Ok((4 * BITMAP_BITS + 4, 0)));
+        assert_eq!(volume.inode_address(131_073), Ok((4 * BITMAP_BITS + 5, 0)));
+        assert_eq!(
+            volume.inode_address(16 * BITMAP_BITS + 1),
+            Ok((16 * BITMAP_BITS + 5, 0))
+        );
+        for group in [1, 3, 5, 7, 9, 25, 27, 49] {
+            assert!(!volume.is_data_block(group * BITMAP_BITS));
+            assert!(!volume.is_data_block(group * BITMAP_BITS + 1));
+            assert!(bit_set(&volume.block_bitmap, group * BITMAP_BITS + 2));
+        }
+        for group in [2, 16, 24, 26, 28, 48, 50, 63] {
+            assert!(volume.is_data_block(group * BITMAP_BITS));
+        }
         assert_eq!(
             volume.inode_address(last),
             Ok((
-                15 * BITMAP_BITS + 3 + BITMAP_BITS / INODES_PER_BLOCK,
+                63 * BITMAP_BITS + 4 + BITMAP_BITS / INODES_PER_BLOCK,
                 BLOCK_SIZE - INODE_SIZE
             ))
         );
@@ -1040,16 +1079,48 @@ pub(crate) mod wide_namespace {
         let mut bytes = [0; 4];
         assert_eq!(reopened.read(&mut disk, last, 0, &mut bytes), Ok(4));
         assert_eq!(&bytes, b"last");
+        assert_eq!(&disk.contents[&(63 * BITMAP_BITS)][..4], b"last");
     }
 
     #[test]
     fn rejects_a_checksummed_inode_total_inconsistent_with_full_groups() {
-        let mut disk = full_groups();
+        let mut disk = groups_image(64, BITMAP_BITS);
         let sb = &mut disk.block_mut(0)[SUPER..2 * SUPER];
-        let inodes = 16 * BITMAP_BITS - INODES_PER_BLOCK;
+        let inodes = 64 * BITMAP_BITS - INODES_PER_BLOCK;
         put32(sb, 0, inodes);
         put32(sb, 0x10, inodes - 11);
         assert!(Checksums::seal_super(sb));
+        assert_eq!(Volume::open(&mut disk).err(), Some(EIO));
+    }
+
+    #[test]
+    fn refuses_a_resize_pointer_into_the_wrong_sparse_super_group() {
+        let mut disk = groups_image(64, BITMAP_BITS);
+        put32(disk.block_mut(2), 7 * 4, 48 * BITMAP_BITS + 2);
+        assert_eq!(Volume::open(&mut disk).err(), Some(EIO));
+    }
+
+    #[test]
+    fn admits_a_partial_sixty_fourth_group_and_rejects_unallocated_padding() {
+        let mut disk = groups_image(64, 4097);
+        let volume = Volume::open(&mut disk).unwrap();
+        let end = 63 * BITMAP_BITS + 4097;
+        assert_eq!(volume.blocks, end);
+        assert_eq!(volume.inodes(), 64 * BITMAP_BITS);
+        assert!(!volume.is_data_block(end));
+        assert!(volume.is_data_block(end - 1));
+        assert!(bit_set(&volume.block_bitmap, end));
+        assert_eq!(volume.free_blocks(), end - 64 * 2050 - 27 - 2);
+
+        let primary = disk.contents[&0].clone();
+        let checksums = Checksums::from_super(&primary[SUPER..2 * SUPER]).unwrap();
+        let mut bitmap = [0; BLOCK_SIZE];
+        disk.read(63 * BITMAP_BITS + 3, &mut bitmap).unwrap();
+        set_bit(&mut bitmap, 4097, false);
+        disk.write(63 * BITMAP_BITS + 3, &bitmap).unwrap();
+        let desc = &mut disk.block_mut(1).as_chunks_mut::<64>().0[63];
+        assert!(checksums.seal_block_bitmap(desc, &bitmap));
+        assert!(checksums.seal_group(63, desc));
         assert_eq!(Volume::open(&mut disk).err(), Some(EIO));
     }
 }

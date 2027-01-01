@@ -79,7 +79,7 @@ impl Volume {
             || touched
                 .clone()
                 .any(|logical| !matches!(old_map.physical(logical), Some((_, false))));
-        let mut bitmap = self.block_bitmap;
+        let mut bitmap = self.copy_block_bitmap()?;
         let mut new_map = Map::new();
         let map = if remap {
             let plan = |bitmap: &mut AllocationMap, map: &mut Map, pages: &Range<u32>| {
@@ -109,7 +109,7 @@ impl Volume {
                 if expanded == touched {
                     return Err(ENOSPC);
                 }
-                bitmap = self.block_bitmap;
+                bitmap = self.copy_block_bitmap()?;
                 new_map = Map::new();
                 plan(&mut bitmap, &mut new_map, &expanded)?;
                 touched = expanded;

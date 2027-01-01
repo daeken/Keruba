@@ -48,7 +48,7 @@ mod checked {
     }
 
     spec fn geometry_fields(blocks: u32, per_group: u32, ipg: u32) -> bool {
-        &&& 2048 <= blocks <= 524288
+        &&& 2048 <= blocks <= 2097152
         &&& 256 <= per_group <= 32768
         &&& per_group % 8 == 0
         &&& 16 <= ipg <= 32768
@@ -57,14 +57,14 @@ mod checked {
 
     spec fn admissible(blocks: u32, per_group: u32, inodes: u32, ipg: u32) -> bool {
         &&& geometry_fields(blocks, per_group, ipg)
-        &&& blocks as int <= 16 * per_group as int
+        &&& blocks as int <= 64 * per_group as int
         &&& 256 <= inodes
         &&& inodes as int == covering_groups(blocks as int, per_group as int) * ipg as int
     }
 
     spec fn valid(g: Geometry) -> bool {
         &&& admissible(g.blocks, g.per_group, g.inodes, g.ipg)
-        &&& 1 <= g.count <= 16
+        &&& 1 <= g.count <= 64
         &&& g.count as int == covering_groups(g.blocks as int, g.per_group as int)
         &&& contains_bit(g.count as int - 1, g.per_group as int, g.blocks as int - 1)
         &&& g.inodes as int == g.count as int * g.ipg as int
@@ -80,7 +80,7 @@ mod checked {
             Err(error) => {
                 &&& !admissible(blocks, per_group, inodes, ipg)
                 &&& error == if geometry_fields(blocks, per_group, ipg)
-                    && blocks as int > 16 * per_group as int { 95i32 } else { 5i32 }
+                    && blocks as int > 64 * per_group as int { 95i32 } else { 5i32 }
             },
         }
     }
@@ -107,7 +107,7 @@ mod checked {
         &&& range.start as int == n as int * bytes
         &&& range.end as int == (n as int + 1) * bytes
         &&& 0 < range.end as int - range.start as int <= 4096
-        &&& range.end <= 65536
+        &&& range.end <= 262144
     }
 
     spec fn slot_result(g: Geometry, n: usize, width: u32, result: Option<Range<usize>>) -> bool {
@@ -119,7 +119,7 @@ mod checked {
 
     spec fn inode_slot_result(g: Geometry, n: usize, result: Option<Range<usize>>) -> bool {
         slot_result(g, n, g.ipg, result) && match result {
-            Some(range) => range.end <= 65536,
+            Some(range) => range.end <= 262144,
             None => true,
         }
     }
@@ -137,11 +137,11 @@ mod checked {
     }
 
     proof fn small_product_bound(n: int, width: int)
-        requires 0 <= n <= 16, 0 <= width <= 32768,
-        ensures 0 <= n * width <= 524288,
+        requires 0 <= n <= 64, 0 <= width <= 32768,
+        ensures 0 <= n * width <= 2097152,
     {
-        assert(0 <= n * width <= 524288) by (nonlinear_arith)
-            requires 0 <= n <= 16, 0 <= width <= 32768;
+        assert(0 <= n * width <= 2097152) by (nonlinear_arith)
+            requires 0 <= n <= 64, 0 <= width <= 32768;
     }
 
     proof fn ordered_offsets(left: int, right: int, width: int)
@@ -153,18 +153,18 @@ mod checked {
     }
 
     proof fn bitmap_bounds(n: int, bytes: int)
-        requires 0 <= n < 16, 1 <= bytes <= 4096,
-        ensures 0 <= n * bytes, (n + 1) * bytes <= 65536, (n + 1) * bytes == n * bytes + bytes,
+        requires 0 <= n < 64, 1 <= bytes <= 4096,
+        ensures 0 <= n * bytes, (n + 1) * bytes <= 262144, (n + 1) * bytes == n * bytes + bytes,
     {
-        assert(0 <= n * bytes && (n + 1) * bytes <= 65536) by (nonlinear_arith)
-            requires 0 <= n < 16, 1 <= bytes <= 4096;
+        assert(0 <= n * bytes && (n + 1) * bytes <= 262144) by (nonlinear_arith)
+            requires 0 <= n < 64, 1 <= bytes <= 4096;
         adjacent_product(n, bytes);
     }
 
     proof fn inode_bitmap_bound(g: Geometry, n: usize, end: usize)
         requires valid(g), n < g.count,
                  end as int == (n as int + 1) * (g.ipg as int / 8),
-        ensures end <= 65536,
+        ensures end <= 262144,
     {
         bitmap_bounds(n as int, g.ipg as int / 8);
     }
@@ -178,10 +178,10 @@ mod checked {
     proof fn group_cut(bit: u32, width: u32, group: usize)
         requires
             1 <= width <= 32768,
-            (bit as int) < 16 * width as int,
+            (bit as int) < 64 * width as int,
             group as int == bit as int / width as int,
         ensures
-            group < 16,
+            group < 64,
             contains_bit(group as int, width as int, bit as int),
             group as int + 1 == covering_groups(bit as int + 1, width as int),
     {
@@ -189,8 +189,8 @@ mod checked {
         let width = width as int;
         lemma_fundamental_div_mod(bit, width);
         assert(0 <= bit % width < width);
-        if group >= 16 {
-            ordered_offsets(16, group as int, width);
+        if group >= 64 {
+            ordered_offsets(64, group as int, width);
         }
     }
 
@@ -212,9 +212,9 @@ mod checked {
 
     proof fn inode_in_flat_map(g: Geometry, bit: u32)
         requires valid(g), bit < g.inodes,
-        ensures (bit as int) < 16 * g.ipg as int,
+        ensures (bit as int) < 64 * g.ipg as int,
     {
-        ordered_offsets(g.count as int, 16, g.ipg as int);
+        ordered_offsets(g.count as int, 64, g.ipg as int);
     }
 
     proof fn inode_group_bound(g: Geometry, bit: u32, group: usize)

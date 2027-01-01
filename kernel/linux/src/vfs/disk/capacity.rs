@@ -169,7 +169,7 @@ impl Vfs<'_> {
         observe: Option<usize>,
         write: core::ops::Range<usize>,
     ) -> Result<(u32, u32)> {
-        let mut preview = mount.placements.preview(&mount.volume);
+        let mut preview = mount.placements.preview(&mount.volume)?;
         for &(ino, _) in mount.deletes.iter().flatten() {
             preview.remove(ino)?;
         }

@@ -136,8 +136,12 @@ impl Device for Batch<'_> {
     }
 
     fn overwrite_data(&mut self, block: u32, src: &Block) -> Result<()> {
+        let byte = block as usize / 8;
+        if byte >= self.ordered.len() {
+            return Err(EINVAL);
+        }
         self.write(block, src)?;
-        self.ordered[block as usize / 8] |= 1 << (block % 8);
+        self.ordered[byte] |= 1 << (block % 8);
         Ok(())
     }
 
@@ -189,14 +193,22 @@ mod tests {
         };
         let mut tmp = [[0; 4096]; 2];
         {
-            let mut batch = Batch::new(&mut fake, &mut tmp, [0; MAX_BLOCKS as usize / 8]);
+            let mut batch = Batch::new(
+                &mut fake,
+                &mut tmp,
+                crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
+            );
             batch.write(1, &[4; 4096]).unwrap();
             batch.write(3, &[5; 4096]).unwrap();
             assert_eq!(batch.write(4, &[0; 4096]), Err(EINVAL));
             assert_eq!(batch.write(2, &[0; 4096]), Err(ENOSPC));
         }
         assert!(fake.writes.is_empty());
-        let mut batch = Batch::new(&mut fake, &mut tmp, [0; MAX_BLOCKS as usize / 8]);
+        let mut batch = Batch::new(
+            &mut fake,
+            &mut tmp,
+            crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
+        );
         let mut data = [0; 4096];
         batch.read(1, &mut data).unwrap();
         assert_eq!(&data, &[1; 4096]);
@@ -207,7 +219,8 @@ mod tests {
         assert_eq!(&data, &[8; 4096]);
         let (mut volume, _) = Volume::open(&mut crate::ext4::tests::image(256))
             .unwrap()
-            .stage();
+            .stage()
+            .unwrap();
         batch.publish(&mut volume).unwrap();
         assert_eq!(fake.writes, &[(1, 8), (3, 9)]);
         assert_eq!(fake.flushes, 1);
@@ -221,7 +234,11 @@ mod tests {
             flushes: 0,
         };
         let mut tmp = [[0; 4096]; 4];
-        let mut batch = Batch::new(&mut fake, &mut tmp, [0; MAX_BLOCKS as usize / 8]);
+        let mut batch = Batch::new(
+            &mut fake,
+            &mut tmp,
+            crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
+        );
         // 8,222 and 65,536 collide at the initial hash bucket.
         let homes = [65_535, 8_222, 65_536, MAX_BLOCKS - 1];
         for (home, byte) in homes.into_iter().zip([1, 2, 3, 4]) {
@@ -291,7 +308,11 @@ mod tests {
         let mut staging = [[0; BLOCK_SIZE]; 1];
         let mut out = [[0xff; BLOCK_SIZE]; 5];
         {
-            let mut batch = Batch::new(&mut dev, &mut staging, [0; MAX_BLOCKS as usize / 8]);
+            let mut batch = Batch::new(
+                &mut dev,
+                &mut staging,
+                crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
+            );
             batch.write(3, &[3; BLOCK_SIZE]).unwrap();
             batch.read_blocks(1, &mut out).unwrap();
             for (i, bytes) in out.iter().enumerate() {
@@ -302,7 +323,11 @@ mod tests {
 
         dev.failed_read = Some(4);
         dev.reads.clear();
-        let mut batch = Batch::new(&mut dev, &mut staging, [0; MAX_BLOCKS as usize / 8]);
+        let mut batch = Batch::new(
+            &mut dev,
+            &mut staging,
+            crate::ext4::new_bitmap(MAX_BLOCKS as usize / 8, 0).unwrap(),
+        );
         batch.write(3, &[5; BLOCK_SIZE]).unwrap();
         assert_eq!(batch.read_blocks(1, &mut out), Err(5));
         assert_eq!(dev.reads, [(1, 2), (4, 2)]);
@@ -340,7 +365,7 @@ mod tests {
         dev.disk.writes.clear();
         let flushes = dev.disk.flushes;
         let mut staging = [[0; BLOCK_SIZE]; 8];
-        let (mut staged, ordered) = volume.stage();
+        let (mut staged, ordered) = volume.stage().unwrap();
         let pages = (0..PAGES)
             .map(|i| (i * BLOCK_SIZE, i))
             .chain([(0, PAGES), (5 * BLOCK_SIZE, PAGES + 1)]);
