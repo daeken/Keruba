@@ -26,6 +26,10 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 
 [![Ubuntu Server on Keruba showing four CPUs, systemd, the journal and Python](docs/images/ubuntu-server-aarch64.png)](docs/images/ubuntu-server-aarch64.png)
 
+[Read the 1 January 2027 progress report (11-page PDF)](output/pdf/keruba-status-2027-01-01.pdf)
+for the original LTP results, timing traces, proof status and remaining
+tests at 09:02 UTC. It compares the main branch with the Server candidate.
+
 ## What works today
 
 | In QEMU | AArch64 (64-bit Arm) | x86-64 |
