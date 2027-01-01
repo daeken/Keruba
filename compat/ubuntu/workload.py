@@ -69,7 +69,7 @@ def active_output(lines, prefix):
     return output
 
 
-def handoffs(vm, drive):
+def handoffs(vm, drive, *, recorder=None):
     """Start each kernel from pristine, then boot each result under its peer."""
     primary = {}
     for label, system, source in [('linux', 'linux', None), ('keruba', 'keruba', None),
@@ -77,6 +77,8 @@ def handoffs(vm, drive):
                                   ('keruba-to-linux', 'linux', 'keruba')]:
         prior = primary[source] if source else None
         options = dict(source=vm.out / source / 'root.img', before=prior['after']) if prior else {}
+        if recorder is not None:
+            options['recorder'] = recorder
         record, lines = vm.boot(label, system, drive(source is not None), **options)
         if source is None:
             primary[system] = record
