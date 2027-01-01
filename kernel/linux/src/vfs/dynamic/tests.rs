@@ -385,6 +385,18 @@ fn removing_large_trees_frees_empty_slabs_without_revalidating_old_nodes() {
     assert_eq!(fs.stat(old), Err(ENOENT));
     assert_eq!(fs.stat(new).unwrap().ino, new.generation.get());
     assert_eq!(fs.regular(survivor), Ok(&b"keep"[..]));
+    fs.unlink(ROOT, b"new", false).unwrap();
+    fs.unlink(ROOT, b"survivor", false).unwrap();
+    assert_eq!(fs.inodes.allocated_slots(), 0);
+    assert_eq!(fs.inodes.allocated_slabs(), 0);
+    assert_eq!(fs.entries.allocated_slots(), 0);
+    assert_eq!(fs.entries.allocated_slabs(), 0);
+
+    import(&mut fs, b"again", b"").unwrap();
+    let again = fs.lookup(ROOT, b"again", false).unwrap();
+    assert_eq!(again.index, tree.index);
+    assert!(again.generation > tree.generation);
+    assert_eq!(fs.stat(tree), Err(ENOENT));
     fs.assert_drained();
 }
 

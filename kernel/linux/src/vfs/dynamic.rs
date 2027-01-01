@@ -110,6 +110,11 @@ impl Inodes {
     }
 
     #[cfg(test)]
+    pub(super) fn allocated_slabs(&self) -> usize {
+        self.regular.allocated_slabs()
+    }
+
+    #[cfg(test)]
     pub(super) fn allocated_slots(&self) -> usize {
         self.regular.allocated_slots()
     }

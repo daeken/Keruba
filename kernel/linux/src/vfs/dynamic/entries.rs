@@ -35,6 +35,11 @@ impl Entries {
     }
 
     #[cfg(test)]
+    pub(in crate::vfs) fn allocated_slabs(&self) -> usize {
+        self.slots.allocated_slabs()
+    }
+
+    #[cfg(test)]
     pub(in crate::vfs) fn allocated_slots(&self) -> usize {
         self.slots.allocated_slots()
     }

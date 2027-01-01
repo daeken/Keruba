@@ -1,7 +1,9 @@
 //! Volatile mounts with separate roots and quotas. Their inodes share the
 //! VFS namespace tables and RAM arena with the other filesystems.
 use super::*;
-use crate::layout::{PAGE, RAM};
+use crate::layout::PAGE;
+#[cfg(not(keruba_dynamic_disk))]
+use crate::layout::RAM;
 
 mod allocate;
 #[cfg(keruba_dynamic_disk)]
@@ -57,10 +59,21 @@ fn slot_index(slot: Slot) -> usize {
 }
 const EOPNOTSUPP: i32 = 95;
 
+#[cfg(keruba_dynamic_disk)]
+#[derive(Clone, Copy)]
+enum Size {
+    Bytes(usize),
+    Blocks(usize),
+    Percent(u8),
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Options {
     mode: Option<u32>,
+    #[cfg(not(keruba_dynamic_disk))]
     bytes: Option<usize>,
+    #[cfg(keruba_dynamic_disk)]
+    size: Option<Size>,
     inodes: Option<usize>,
 }
 
@@ -87,17 +100,33 @@ impl Options {
                 self.mode = Some(mode as u32);
             }
             b"size" => {
-                let size = if let Some(percent) = value.strip_suffix(b"%") {
+                if let Some(percent) = value.strip_suffix(b"%") {
                     let percent = number(percent, 10)?;
                     if percent > 100 {
                         return Err(EINVAL);
                     }
-                    RAM.len() * percent / 100
+                    #[cfg(keruba_dynamic_disk)]
+                    {
+                        self.size = Some(Size::Percent(percent as u8));
+                    }
+                    #[cfg(not(keruba_dynamic_disk))]
+                    {
+                        self.bytes = Some(RAM.len() * percent / 100);
+                    }
                 } else {
-                    scaled(value)?
-                };
-                self.bytes = Some(size);
+                    let bytes = scaled(value)?;
+                    #[cfg(keruba_dynamic_disk)]
+                    {
+                        self.size = Some(Size::Bytes(bytes));
+                    }
+                    #[cfg(not(keruba_dynamic_disk))]
+                    {
+                        self.bytes = Some(bytes);
+                    }
+                }
             }
+            #[cfg(keruba_dynamic_disk)]
+            b"nr_blocks" => self.size = Some(Size::Blocks(scaled(value)?)),
             b"nr_inodes" => self.inodes = Some(scaled(value)?),
             _ => return Err(EOPNOTSUPP),
         }
@@ -144,6 +173,7 @@ pub struct Mount {
     pub root: Node,
     pub kind: Kind,
     pub flags: usize,
+    /// A zero limit on the dynamic profile leaves the data size unlimited.
     pub pages: usize,
     /// The dynamic profile uses zero for an unlimited mount.
     pub inodes: usize,
@@ -178,6 +208,14 @@ impl Mount {
 
     pub fn readonly(&self) -> bool {
         self.readonly || self.flags & MS_RDONLY != 0
+    }
+
+    fn remaining_pages(&self, used: usize) -> usize {
+        #[cfg(keruba_dynamic_disk)]
+        if self.pages == 0 {
+            return usize::MAX;
+        }
+        self.pages - used
     }
 
     pub(super) fn relatime(&self) -> bool {
@@ -317,17 +355,28 @@ impl Vfs<'_> {
         let label = Name::new(if label.is_empty() { b"tmpfs" } else { label })?;
         let mode = options.mode.unwrap_or(0o1777);
         #[cfg(keruba_dynamic_disk)]
-        let bytes = self.heap_memory.map_or(self.ram.len(), |memory| {
-            usize::try_from(memory().0).unwrap_or(usize::MAX)
-        });
+        let pages = {
+            let managed = || {
+                self.heap_memory
+                    .map_or(self.ram.len() as u64, |memory| memory().0)
+            };
+            match options.size {
+                Some(Size::Bytes(bytes)) => bytes.div_ceil(PAGE),
+                Some(Size::Blocks(blocks)) => blocks,
+                Some(Size::Percent(percent)) => {
+                    let bytes = u128::from(managed()) * u128::from(percent) / 100;
+                    bytes.div_ceil(PAGE as u128) as usize
+                }
+                None => (managed() / PAGE as u64 / 2) as usize,
+            }
+        };
         #[cfg(not(keruba_dynamic_disk))]
-        let bytes = self.ram.len();
         let pages = options
             .bytes
             .filter(|&n| n != 0)
-            .unwrap_or(bytes)
+            .unwrap_or(self.ram.len())
             .div_ceil(PAGE)
-            .min(bytes / PAGE);
+            .min(self.ram.len() / PAGE);
         #[cfg(not(keruba_dynamic_disk))]
         let inodes = options
             .inodes
@@ -642,7 +691,10 @@ impl Vfs<'_> {
             .count();
         #[cfg(not(keruba_dynamic_disk))]
         let free_inodes = (m.inodes - used_inodes).min(inode_free);
-        (free_inodes, (m.pages - used_pages).min(ram_free))
+        let free_pages = m.remaining_pages(used_pages).min(ram_free);
+        #[cfg(keruba_dynamic_disk)]
+        let free_pages = if m.pages == 0 { 0 } else { free_pages };
+        (free_inodes, free_pages)
     }
 
     #[cfg(keruba_dynamic_disk)]
@@ -664,7 +716,7 @@ impl Vfs<'_> {
         }
         let (used_inodes, used_pages) = self.tmpfs_used(m.slot, None);
         let quota_full = m.inodes != 0 && used_inodes >= m.inodes;
-        if quota_full || len.div_ceil(PAGE) > m.pages - used_pages {
+        if quota_full || len.div_ceil(PAGE) > m.remaining_pages(used_pages) {
             return Err(ENOSPC);
         }
         Ok(())
@@ -673,7 +725,7 @@ impl Vfs<'_> {
     pub(super) fn tmpfs_data_limit(&self, slot: Slot, index: usize) -> usize {
         let m = self.tmpfs_at_slot(slot).expect("live mount");
         let (_, used_pages) = self.tmpfs_used(slot, Some(index));
-        (m.pages - used_pages) * PAGE
+        m.remaining_pages(used_pages).saturating_mul(PAGE)
     }
 }
 
@@ -771,7 +823,10 @@ mod tests {
         assert_eq!(fs.statfs(shm).unwrap().id, u64::from(shm_id));
         assert_eq!(fs.statfs(shm).unwrap().flags, 1 << 10);
         assert_eq!(fs.statfs(tmp).unwrap().flags, 1 << 12);
+        #[cfg(not(keruba_dynamic_disk))]
         assert_eq!(fs.statfs(tmp).unwrap().blocks, 16);
+        #[cfg(keruba_dynamic_disk)]
+        assert_eq!(fs.statfs(tmp).unwrap().blocks, 4);
 
         let a = new_file(&mut fs, run, b"a");
         let b = new_file(&mut fs, shm, b"b");
@@ -900,7 +955,11 @@ mod dynamic_tests {
     use super::*;
 
     fn mounted(options: &[u8]) -> (Vfs<'static>, Node) {
-        let mut fs = Vfs::new_disk_heap(|| (1 << 45, 1 << 44));
+        mounted_with_memory(options, || (1 << 45, 1 << 44))
+    }
+
+    fn mounted_with_memory(options: &[u8], memory: fn() -> (u64, u64)) -> (Vfs<'static>, Node) {
+        let mut fs = Vfs::new_disk_heap(memory);
         let mut disk = crate::ext4::tests::image(256);
         let root = fs.mkdir(ROOT, b"disk", 0o755, 0).unwrap();
         fs.mount_ext4(root, &mut disk, false).unwrap();
@@ -1067,12 +1126,59 @@ mod dynamic_tests {
     }
 
     #[test]
+    fn size_options_resolve_against_total_managed_memory_at_mount() {
+        let memory = || ((33 * PAGE) as u64, (7 * PAGE) as u64);
+        for (options, pages) in [
+            (b"".as_slice(), 16),
+            (b"size=25%", 9),
+            (b"size=100%", 33),
+            (b"size=4m", 1024),
+            (b"size=25%,nr_blocks=2", 2),
+            (b"nr_blocks=2,size=25%", 9),
+        ] {
+            let (fs, tmp) = mounted_with_memory(options, memory);
+            let stats = fs.statfs(tmp).unwrap();
+            assert_eq!((stats.blocks, stats.free), (pages, pages.min(7)));
+            assert_eq!((stats.files, stats.free_files), (0, 0));
+            let root = fs.statfs(ROOT).unwrap();
+            assert_eq!((root.blocks, root.free), (33, 7));
+        }
+        assert_eq!(Options::parse(b"size=101%").err(), Some(EINVAL));
+        let wide = std::format!("nr_blocks={}", usize::MAX);
+        let (mut fs, tmp) = mounted_with_memory(wide.as_bytes(), memory);
+        assert_eq!(fs.statfs(tmp).unwrap().blocks, u64::MAX);
+        let file = create(&mut fs, tmp, b"file").unwrap();
+        assert_eq!(fs.write(file, 0, b"one page", false), Ok((8, 8)));
+    }
+
+    #[test]
+    fn zero_blocks_are_unlimited_but_a_finite_quota_still_applies() {
+        let memory = || ((33 * PAGE) as u64, (7 * PAGE) as u64);
+        for options in [b"size=0".as_slice(), b"size=0%", b"nr_blocks=0"] {
+            let (mut fs, tmp) = mounted_with_memory(options, memory);
+            let stats = fs.statfs(tmp).unwrap();
+            assert_eq!((stats.blocks, stats.free, stats.available), (0, 0, 0));
+            let file = create(&mut fs, tmp, b"unlimited").unwrap();
+            let offset = 8u64 << 30;
+            assert_eq!(fs.write(file, offset, b"x", false), Ok((1, offset + 1)));
+            assert_eq!(fs.blocks(file), Ok(8));
+        }
+
+        let (mut fs, tmp) = mounted_with_memory(b"nr_blocks=1", memory);
+        let file = create(&mut fs, tmp, b"limited").unwrap();
+        assert_eq!(fs.write(file, 0, b"x", false), Ok((1, 1)));
+        assert_eq!(fs.write(file, PAGE as u64, b"y", false), Err(ENOSPC));
+        let stats = fs.statfs(tmp).unwrap();
+        assert_eq!((stats.blocks, stats.free), (1, 0));
+    }
+
+    #[test]
     fn inode_and_block_counts_use_the_full_statfs_abi_width() {
         for data in [b"".as_slice(), b"nr_inodes=0"] {
             let (mut fs, tmp) = mounted(data);
             let stats = fs.statfs(tmp).unwrap();
             assert_eq!((stats.files, stats.free_files), (0, 0));
-            assert_eq!(stats.blocks, 1 << 33);
+            assert_eq!(stats.blocks, 1 << 32);
             assert_eq!(stats.free, 1 << 32);
             assert_eq!(fs.statfs(ROOT).unwrap().blocks, 1 << 33);
             let file = create(&mut fs, tmp, b"unlimited").unwrap();

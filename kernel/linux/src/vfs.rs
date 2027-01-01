@@ -470,7 +470,8 @@ impl Vfs<'static> {
 #[cfg(keruba_dynamic_disk)]
 impl Vfs<'static> {
     /// Allocate file contents from the runtime heap. The callback reports
-    /// total and free bytes in the shared runtime memory pool.
+    /// total managed and currently free bytes in the shared runtime memory
+    /// pool. Tmpfs uses the total to resolve defaults and percentages at mount.
     pub fn new_disk_heap(memory: fn() -> (u64, u64)) -> Self {
         let mut fs = Self::new(&mut []);
         fs.heap_memory = Some(memory);

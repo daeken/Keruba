@@ -132,9 +132,15 @@ impl Window<'_> {
             self.put(access);
         }
         if let Some(m) = row.quota {
-            self.put(b",size=");
-            self.number(m.pages * (PAGE / 1024), 10);
-            self.put(b"k,nr_inodes=");
+            if let Some(kib) = m.pages.checked_mul(PAGE / 1024) {
+                self.put(b",size=");
+                self.number(kib, 10);
+                self.put(b"k");
+            } else {
+                self.put(b",nr_blocks=");
+                self.number(m.pages, 10);
+            }
+            self.put(b",nr_inodes=");
             self.number(m.inodes, 10);
             self.put(b",mode=");
             self.number(m.mode as usize, 8);
@@ -319,6 +325,42 @@ mod tests {
                 .split(|&byte| byte == b'\n')
                 .any(|line| line == b"proc /run/inner\\040proc proc rw,noexec 0 0")
         );
+    }
+
+    #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
+    #[test]
+    fn mount_options_report_resolved_percentages_and_wide_block_limits() {
+        let mut fs = Vfs::new_disk_heap(|| ((33 * PAGE) as u64, (7 * PAGE) as u64));
+        let percent = fs.mkdir(ROOT, b"percent", 0o755, 0).unwrap();
+        let wide = fs.mkdir(ROOT, b"wide", 0o755, 0).unwrap();
+        fs.mount_tmpfs(
+            percent,
+            b"tmpfs",
+            0,
+            tmpfs::Options::parse(b"size=25%").unwrap(),
+        )
+        .unwrap();
+        let option = format!("nr_blocks={}", usize::MAX);
+        fs.mount_tmpfs(
+            wide,
+            b"tmpfs",
+            0,
+            tmpfs::Options::parse(option.as_bytes()).unwrap(),
+        )
+        .unwrap();
+        let mut bytes = [0; 1024];
+        for info in [false, true] {
+            let n = read(&fs, &Mounts::default(), 0, &mut bytes, info).unwrap();
+            let contents = core::str::from_utf8(&bytes[..n]).unwrap();
+            assert!(contents.lines().any(|line| line.contains("/percent ")
+                && line.contains("size=36k,nr_inodes=0")));
+            let blocks = format!("{option},nr_inodes=0");
+            assert!(
+                contents
+                    .lines()
+                    .any(|line| line.contains("/wide ") && line.contains(&blocks))
+            );
+        }
     }
 
     #[test]

@@ -207,7 +207,10 @@ fn tmpfs_covers_nonempty_ext4_without_changing_its_writeback() {
     assert_ne!(run, covered);
     assert_eq!(fs.stat(run).unwrap().mode, S_IFDIR | 0o755);
     assert_eq!(fs.next_dirent(run, 2).unwrap().map(|e| e.node), None);
+    #[cfg(not(keruba_dynamic_disk))]
     assert_eq!(fs.statfs(run).unwrap().blocks, 16);
+    #[cfg(keruba_dynamic_disk)]
+    assert_eq!(fs.statfs(run).unwrap().blocks, 4);
     assert_eq!(fs.statfs(run).unwrap().flags, (MS_NOSUID | MS_NODEV) as u64);
     assert_eq!(fs.chdir(run, b".."), Ok(state));
     assert_eq!(fs.unlink(state, b"run", true), Err(EBUSY));

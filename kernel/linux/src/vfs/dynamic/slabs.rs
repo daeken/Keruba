@@ -27,6 +27,8 @@ impl<T> Slab<T> {
 
 pub(super) struct Slabs<T> {
     slabs: Vec<Slab<T>>,
+    // One past the highest slab with an occupied slot.
+    live_end: usize,
     // Each slab with room appears once. Full slabs are added when
     // removing a value first opens a slot.
     open: Link,
@@ -35,6 +37,7 @@ pub(super) struct Slabs<T> {
 impl<T> Slabs<T> {
     pub(super) const EMPTY: Self = Self {
         slabs: Vec::new(),
+        live_end: 0,
         open: None,
     };
 
@@ -79,6 +82,7 @@ impl<T> Slabs<T> {
             page.slots.push(Slot::Occupied(value));
         }
         page.occupied += 1;
+        self.live_end = self.live_end.max(slab + 1);
         if page.occupied == SLOTS {
             self.open = page.next_open.take();
         }
@@ -98,13 +102,51 @@ impl<T> Slabs<T> {
             self.open = link(slab);
         }
         page.occupied -= 1;
-        // Keep the first slab warm for small namespaces. Other empty
-        // slabs retain only their descriptor and can be allocated again.
-        if page.occupied == 0 && slab != 0 {
+        if page.occupied == 0 {
             page.slots = Vec::new();
             page.free = None;
+            if slab + 1 == self.live_end {
+                self.live_end = self.slabs[..slab]
+                    .iter()
+                    .rposition(|page| page.occupied != 0)
+                    .map_or(0, |last| last + 1);
+                if self.live_end == 0 {
+                    *self = Self::EMPTY;
+                } else if self.live_end <= self.slabs.len() / 2 {
+                    self.trim_tail();
+                }
+            }
         }
         value
+    }
+
+    fn trim_tail(&mut self) {
+        // Keep the existing vacancy order and unlink descriptors that
+        // will disappear. No live slot changes its number.
+        let mut next = self.open.take();
+        let mut last: Option<usize> = None;
+        while let Some(slab) = slot(next) {
+            next = self.slabs[slab].next_open.take();
+            if slab >= self.live_end {
+                continue;
+            }
+            if let Some(previous) = last {
+                self.slabs[previous].next_open = link(slab);
+            } else {
+                self.open = link(slab);
+            }
+            last = Some(slab);
+        }
+        self.slabs.truncate(self.live_end);
+        // Compact on a best-effort basis. Unlink must succeed under
+        // pressure even when the smaller descriptor allocation cannot fit.
+        if self.live_end <= self.slabs.capacity() / 2 {
+            let mut smaller = Vec::new();
+            if smaller.try_reserve_exact(self.live_end).is_ok() {
+                smaller.append(&mut self.slabs);
+                self.slabs = smaller;
+            }
+        }
     }
 
     pub(super) fn get(&self, index: usize) -> Option<&T> {
@@ -151,6 +193,11 @@ impl<T> Slabs<T> {
     }
 
     #[cfg(test)]
+    pub(super) fn allocated_slabs(&self) -> usize {
+        self.slabs.capacity()
+    }
+
+    #[cfg(test)]
     pub(super) fn allocated_slots(&self) -> usize {
         self.slabs.iter().map(|slab| slab.slots.capacity()).sum()
     }
@@ -167,5 +214,36 @@ impl<T> Index<usize> for Slabs<T> {
 impl<T> IndexMut<usize> for Slabs<T> {
     fn index_mut(&mut self, index: usize) -> &mut T {
         self.get_mut(index).expect("occupied slot")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discarding_the_tail_preserves_live_indices_and_the_open_list() {
+        const COUNT: usize = 1_000_000;
+        let mut slots = Slabs::EMPTY;
+        for index in 0..COUNT {
+            assert_eq!(slots.reserve_slot(), Ok(index));
+            slots.insert(index, index);
+        }
+        assert!(slots.allocated_slabs() >= COUNT.div_ceil(SLOTS));
+        for index in 1..COUNT {
+            assert_eq!(slots.remove(index), index);
+        }
+        assert_eq!(slots.get(0), Some(&0));
+        assert!(slots.allocated_slabs() <= 2);
+        assert!(slots.allocated_slots() <= SLOTS);
+
+        let reused = slots.reserve_slot().unwrap();
+        assert!((1..SLOTS).contains(&reused));
+        slots.insert(reused, COUNT);
+        assert_eq!(slots.remove(reused), COUNT);
+        assert_eq!(slots.remove(0), 0);
+        assert_eq!(slots.allocated_slots(), 0);
+        assert_eq!(slots.allocated_slabs(), 0);
+        assert_eq!(slots.reserve_slot(), Ok(0));
     }
 }
