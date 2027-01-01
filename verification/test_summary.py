@@ -41,7 +41,7 @@ test result: ok. 4 passed; 0 failed; 0 ignored;
 
     def test_published_totals_include_leaf_and_copy_checks(self):
         root = Path(__file__).resolve().parent / 'results'
-        for name in ('71023b0', '6b25df4', 'a62c714', 'e740d5b', '9e1ddfb', 'e025172', '51754dc', '6760b70', 'd05b126', '2ed9379', '1007908', 'e106a85', '4b8342e', 'e849168', 'dd8b091', 'c5cb096', '48ce6e6', 'e7c85ad', '845e1d8'):
+        for name in ('71023b0', '6b25df4', 'a62c714', 'e740d5b', '9e1ddfb', 'e025172', '51754dc', '6760b70', 'd05b126', '2ed9379', '1007908', 'e106a85', '4b8342e', 'e849168', 'dd8b091', 'c5cb096', '48ce6e6', 'e7c85ad', '845e1d8', '4860947'):
             data = json.loads((root / f'{name}.json').read_bytes())
             self.assertTrue(data['source_revision'].startswith(name))
             self.assertRegex(data['log_sha256'], '^[0-9a-f]{64}$')
