@@ -186,6 +186,36 @@ pub struct Card {
 }
 
 impl Card {
+    /// Take over an already selected, non-removable eMMC from CBoot.
+    /// A successful EXT_CSD data transfer verifies the existing width and
+    /// sampling clock. Do not change either side's timing or guess an RCA.
+    /// Only cards above 2 GiB are unambiguously sector addressed without
+    /// the earlier OCR exchange (JESD84-B51, SEC_COUNT).
+    pub fn from_firmware(io: &mut impl Io, input_clock_hz: u32) -> Result<Self, Error> {
+        let host = powered_host(io)?;
+        let needed = CLOCK_INT_ENABLE | CLOCK_INT_STABLE | CLOCK_CARD_ENABLE;
+        if input_clock_hz == 0 || host.clock & (needed | 0x20) != needed {
+            return Err(Error::ClockRate);
+        }
+        let divider = ((host.clock >> 8) | ((host.clock & 0xc0) << 2)) as u32;
+        let clock_hz = input_clock_hz / (2 * divider).max(1);
+        wait_lines(io, INHIBIT_CMD | INHIBIT_DAT | BUFFER_READ)?;
+        io.write32(INT_SIGNAL, 0);
+        io.write8(TIMEOUT, 0x0e);
+        io.write32(INT_ENABLE, INT_EVENTS | INT_CMD_DAT_ERRORS);
+        let mut ext = [0; SECTOR_BYTES];
+        if let Err(e) = read_block(io, 8, 0, &mut ext) {
+            let _ = reset_lines(io);
+            return Err(e);
+        }
+        let sectors = user_sectors(&ext)?;
+        if sectors <= (2u32 << 30) / SECTOR_BYTES as u32 || ext[192] < 2 {
+            return Err(Error::InvalidCapacity);
+        }
+        io.trace(Event::Ready(sectors));
+        Ok(Self { sectors, clock_hz })
+    }
+
     /// Identify at up to 400 kHz and transfer at up to 20 MHz in legacy
     /// one-bit mode. This takes over clock division and interrupt masks.
     pub fn initialize(io: &mut impl Io, input_clock_hz: u32) -> Result<Self, Error> {
@@ -237,12 +267,7 @@ impl Card {
     }
 }
 
-fn identify(io: &mut impl Io, input_clock_hz: u32, max_transfer_hz: u32) -> Result<Card, Error> {
-    if !(1..=DEFAULT_TRANSFER_HZ).contains(&max_transfer_hz) {
-        return Err(Error::ClockRate);
-    }
-    let identify_clock = CardClock::new(input_clock_hz, IDENT_HZ)?;
-    let transfer_clock = CardClock::new(input_clock_hz, max_transfer_hz)?;
+fn powered_host(io: &mut impl Io) -> Result<Probe, Error> {
     let host = probe(io)?;
     if host.power & POWER_ON == 0 {
         return Err(Error::HostPowerOff);
@@ -255,6 +280,16 @@ fn identify(io: &mut impl Io, input_clock_hz: u32, max_transfer_hz: u32) -> Resu
         return Err(Error::HostQueueActive);
     }
 
+    Ok(host)
+}
+
+fn identify(io: &mut impl Io, input_clock_hz: u32, max_transfer_hz: u32) -> Result<Card, Error> {
+    if !(1..=DEFAULT_TRANSFER_HZ).contains(&max_transfer_hz) {
+        return Err(Error::ClockRate);
+    }
+    let identify_clock = CardClock::new(input_clock_hz, IDENT_HZ)?;
+    let transfer_clock = CardClock::new(input_clock_hz, max_transfer_hz)?;
+    let host = powered_host(io)?;
     io.write32(INT_SIGNAL, 0);
     reset_lines(io)?;
     io.write16(CLOCK, host.clock & !CLOCK_CARD_ENABLE);
@@ -272,6 +307,26 @@ fn identify(io: &mut impl Io, input_clock_hz: u32, max_transfer_hz: u32) -> Resu
         let _ = reset_lines(io);
     }
     result
+}
+
+fn user_sectors(ext: &[u8; SECTOR_BYTES]) -> Result<u32, Error> {
+    let partition = ext[EXT_PART_CONFIG] & 7;
+    if partition != 0 {
+        return Err(Error::NonUserPartition(partition));
+    }
+    if ext[EXT_DATA_SECTOR] != 0 {
+        return Err(Error::UnsupportedSectorSize(ext[EXT_DATA_SECTOR]));
+    }
+    let sectors = u32::from_le_bytes([
+        ext[EXT_SECTORS],
+        ext[EXT_SECTORS + 1],
+        ext[EXT_SECTORS + 2],
+        ext[EXT_SECTORS + 3],
+    ]);
+    if sectors == 0 {
+        return Err(Error::InvalidCapacity);
+    }
+    Ok(sectors)
 }
 
 fn identify_card(io: &mut impl Io, transfer_clock: CardClock) -> Result<Card, Error> {
@@ -315,13 +370,7 @@ fn identify_card(io: &mut impl Io, transfer_clock: CardClock) -> Result<Card, Er
 
     let mut ext = [0; SECTOR_BYTES];
     read_block(io, 8, 0, &mut ext)?;
-    let partition = ext[EXT_PART_CONFIG] & 7;
-    if partition != 0 {
-        return Err(Error::NonUserPartition(partition));
-    }
-    if ext[EXT_DATA_SECTOR] != 0 {
-        return Err(Error::UnsupportedSectorSize(ext[EXT_DATA_SECTOR]));
-    }
+    let sectors = user_sectors(&ext)?;
     let bus_width = ext[EXT_BUS_WIDTH];
     let hs_timing = ext[EXT_HS_TIMING] & 0xf;
     if bus_width != 0 || hs_timing != 0 {
@@ -329,15 +378,6 @@ fn identify_card(io: &mut impl Io, transfer_clock: CardClock) -> Result<Card, Er
             bus_width,
             hs_timing,
         });
-    }
-    let sectors = u32::from_le_bytes([
-        ext[EXT_SECTORS],
-        ext[EXT_SECTORS + 1],
-        ext[EXT_SECTORS + 2],
-        ext[EXT_SECTORS + 3],
-    ]);
-    if sectors == 0 {
-        return Err(Error::InvalidCapacity);
     }
     transfer_clock.apply(io)?;
     io.trace(Event::Ready(sectors));

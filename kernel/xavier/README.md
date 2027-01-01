@@ -185,7 +185,7 @@ must have coherent identity DMA. The Image includes a reservation
 for the queue pages after the stack. QEMU virt skips all hardware
 access. The probe has no commands that write user data.
 
-It reidentifies the eMMC in legacy mode, asks BPMP to enable C0,
+It checks the selected eMMC card, asks BPMP to enable C0,
 configures the four lane adapters and trains the M.2 link. It maps
 only the direct endpoint on bus 1 and uses a 1 MiB window in the
 device tree's nonprefetchable range. The register definitions
@@ -203,7 +203,9 @@ target/storage-tests
 python3 -B kernel/xavier/nvme_qtest.py
 ```
 
-The [SDMMC4 reader](emmc.rs) uses PIO and legacy one-bit transfers.
+The [SDMMC4 reader](emmc.rs) uses PIO. It reads EXT_CSD at the
+firmware timing before considering legacy one-bit identification.
+The firmware path requires an idle host and capacity above 2 GiB.
 It only accepts a sector-addressed eMMC card in its user area.
 The [NVMe reader](nvme.rs) polls one queue pair and reserves five
 4 KiB pages for queues and data. It requires a 512-byte LBA format

@@ -111,8 +111,13 @@ impl Host {
         let arg = self.argument;
         self.commands.push((cmd, arg, word));
         assert_eq!(self.clock & CLOCK_CARD_ENABLE, CLOCK_CARD_ENABLE);
-        assert_eq!(self.control & WIDTH_SPEED_DMA, 0);
-        assert_eq!(self.control2 & MODE_TUNING_PRESET_V4, 0);
+        if self.control == 0x20 {
+            assert!(matches!(cmd, 8 | 17));
+            assert_eq!(self.control2, 3);
+        } else {
+            assert_eq!(self.control & WIDTH_SPEED_DMA, 0);
+            assert_eq!(self.control2 & MODE_TUNING_PRESET_V4, 0);
+        }
         let low_flags = (word >> 16) & 0xff;
         assert_eq!(word & 0xffff, if matches!(cmd, 8 | 17) { 0x10 } else { 0 });
         assert_eq!(
@@ -188,6 +193,10 @@ impl Host {
                     self.pending.fill(0);
                     self.pending[61] = self.sector_size;
                     self.pending[179] = self.partition;
+                    self.pending[192] = 8;
+                    if self.control == 0x20 {
+                        self.pending[185] = 2;
+                    }
                     self.pending[212..216].copy_from_slice(&self.sectors.to_le_bytes());
                 } else {
                     assert!(arg < self.sectors);
@@ -550,4 +559,57 @@ fn failures_do_not_publish_partial_or_unverified_data() {
         card.read_sector(&mut io, 0, &mut out).unwrap();
         assert_eq!(out, sector(0));
     }
+}
+
+fn selected() -> Host {
+    let mut io = Host::firmware();
+    io.state = State::Transfer;
+    io.control = 0x20;
+    io.control2 = 3;
+    io.partition = BOOT_CONFIG;
+    io.present = DAT0_HIGH;
+    io
+}
+
+#[test]
+fn keeps_selected_card_timing_and_proves_user_area_before_read() {
+    let mut io = selected();
+    let c = Card::from_firmware(&mut io, 102_000_000).unwrap();
+    assert_eq!(c.sectors(), SECTORS);
+    assert_eq!(c.clock_hz(), 102_000_000);
+    let mut block = [0; 512];
+    c.read_sector(&mut io, 40, &mut block).unwrap();
+    assert_eq!(block, sector(40));
+    assert_eq!((io.control, io.control2, io.clock), (0x20, 3, 7));
+    assert_eq!(io.commands.iter().map(|t| t.0).collect::<Vec<_>>(), [8, 17]);
+}
+
+#[test]
+fn firmware_path_requires_ready_high_capacity_user_card() {
+    let mut io = selected();
+    io.sectors = 4_194_304;
+    assert_eq!(
+        Card::from_firmware(&mut io, INPUT_HZ),
+        Err(Error::InvalidCapacity)
+    );
+    let mut io = selected();
+    io.partition |= 2;
+    assert_eq!(
+        Card::from_firmware(&mut io, INPUT_HZ),
+        Err(Error::NonUserPartition(2))
+    );
+    let mut io = selected();
+    io.clock = 3;
+    assert_eq!(
+        Card::from_firmware(&mut io, INPUT_HZ),
+        Err(Error::ClockRate)
+    );
+    assert!(io.commands.is_empty());
+    let mut io = selected();
+    io.present |= INHIBIT_DAT;
+    assert_eq!(
+        Card::from_firmware(&mut io, INPUT_HZ),
+        Err(Error::Timeout(Wait::Inhibit))
+    );
+    assert!(io.commands.is_empty());
 }

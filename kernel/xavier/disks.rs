@@ -84,12 +84,34 @@ fn mmc_error(c: &Console, e: emmc::Error) -> Option<()> {
 }
 
 pub fn mmc(c: &Console, hw: &mut Bus, rate: u64) -> Option<()> {
+    c.fields(
+        b"SDMMC4 host2 vendor clock strobe",
+        &[
+            hw.read(MMC + 0x3c) as u64,
+            hw.read(MMC + 0x100) as u64,
+            hw.read(MMC + 0x104) as u64,
+        ],
+    )?;
     let mut host = Mmc {
         bus: hw,
         last_command: None,
     };
     c.text(b"eMMC identification\n")?;
-    let r = emmc::Card::initialize(&mut host, u32::try_from(rate).ok()?).and_then(|card| {
+    let rate = u32::try_from(rate).ok()?;
+    let card = match emmc::Card::from_firmware(&mut host, rate) {
+        Ok(card) => {
+            c.text(b"eMMC firmware timing retained\n")?;
+            Ok(card)
+        }
+        Err(e @ (emmc::Error::Interrupt(_) | emmc::Error::Timeout(emmc::Wait::Command))) => {
+            c.text(b"eMMC handoff unavailable\n")?;
+            mmc_error(c, e)?;
+            c.text(b"eMMC legacy identification\n")?;
+            emmc::Card::initialize(&mut host, rate)
+        }
+        Err(e) => Err(e),
+    };
+    let r = card.and_then(|card| {
         let _ = c.fields(
             b"eMMC USER sectors Hz",
             &[u64::from(card.sectors()), u64::from(card.clock_hz())],
