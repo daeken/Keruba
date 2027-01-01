@@ -7,10 +7,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from linked_checks import verify
 
 SOURCE = Path("kernel/linux/src/resources/lifetime.rs")
+EXEC = Path("kernel/linux/src/resources/exec.rs")
 DETACH = Path("kernel/linux/src/resources/detach.rs")
 OWNERS = Path("kernel/linux/src/resources/owners.rs")
 MEMBERS = Path("kernel/linux/src/process/members.rs")
 PROOF = Path("verification/resource-lifetime/proof.rs")
+EXEC_MUTATIONS = (
+    (EXEC, "accept a task beyond the table", "i >= TASKS || ", ""),
+    (EXEC, "accept an out-of-range destination", "fresh.slot >= TASKS || ", ""),
+    (EXEC, "replace a remote context", "tasks[i].context.is_none() || ", ""),
+    (EXEC, "accept a missing prepared image", " || image.is_none()", ""),
+    (EXEC, "consume an image on refusal", "None => return false,", "None => { image.take(); return false; },"),
+    (EXEC, "ignore the old owner scan", "None => return false,", "None => 2,"),
+    (EXEC, "transfer even the last owner", "refs <= 1", "refs < 1"),
+    (EXEC, "skip the next generation check", "target.next_generation() != Some(fresh.generation)", "false"),
+    (EXEC, "reuse a vacant slot still named by a task", "!target.accounts_for(fresh.slot, tasks)", "false"),
+    (EXEC, "take the source slot from task zero", "let slot = tasks[i].mm.slot;", "let slot = tasks[0].mm.slot;"),
+    (EXEC, "use the generation of task zero", "let generation = tasks[i].mm.generation;",
+     "let generation = tasks[0].mm.generation;"),
+    (EXEC, "publish into the old slot", "spaces.entries[fresh.slot].put", "spaces.entries[slot].put"),
+    (EXEC, "update a peer instead", "let task = &mut tasks[i];", "let task = &mut tasks[0];"),
+    (EXEC, "leave the task on its old VM", "task.mm = fresh;", ""),
+    (EXEC, "keep the old registers", "task.context = Some(context);", ""),
+    (EXEC, "drop a descriptor table key", "task.mm = fresh;", "task.mm = fresh; task.fd_table = Key::NONE;"),
+    (EXEC, "leak the old VM reference", "let released = spaces.entries[slot].release(generation);",
+     "let released: Option<Vm> = None;"),
+)
 OWNER_MUTATIONS = (
     (OWNERS, "select a file slot for a VM", "self.mm.slot", "self.fd_table.slot"),
     (OWNERS, "use a file generation for a VM", "self.mm.generation", "self.fd_table.generation"),
@@ -73,10 +95,12 @@ MUTATIONS = (
 
 if __name__ == "__main__":
     check = "resources::tests::"
-    extras = (OWNERS, DETACH, MEMBERS)
-    table_mutations = OWNER_MUTATIONS + DETACH_MUTATIONS
+    extras = (OWNERS, DETACH, MEMBERS, EXEC)
+    table_mutations = EXEC_MUTATIONS + OWNER_MUTATIONS + DETACH_MUTATIONS
     verify(SOURCE, PROOF, table_mutations + MUTATIONS, check, 10, extra_sources=extras,
-           extra_filters=("process::tests::limits::", "scheduler::worker_tests::",
+           extra_filters=("resources::tests::shared_exec_", "process::tests::shared_vm::",
+                          "process::tests::limits::", "scheduler::worker_tests::",
+                          "scheduler::worker_tests::shared_exec_",
                           "process::tests::anonymous::clear_tid_", "system::local::tests::"))
     # The entry theorems are generic over the slot count. The composition
     # indexes the actual fixed-size pools, so exercise both table widths.

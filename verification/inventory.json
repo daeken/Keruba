@@ -815,6 +815,21 @@
       "depends_on": ["TOOL-VERUS"]
     },
     {
+      "id": "M4-SHARED-EXEC",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/process.rs", "anchor": "crate::resources::commit_shared_exec("},
+        {"path": "kernel/linux/src/resources/exec.rs", "anchor": "target.accounts_for(fresh.slot, tasks)"},
+        {"path": "kernel/linux/src/resources/exec.rs", "anchor": "spaces.entries[slot].release(generation)"}
+      ],
+      "use": "When another task keeps the old VM after sibling retirement, exec moves only the caller to the new image and leaves the other owners on the old root.",
+      "scope": "kernel/linux/src/resources/exec.rs, the two VM slots, prepared image and projected task array at 16 and 32 entries",
+      "status": "verified",
+      "claim": "With a valid pool, the operation succeeds exactly for a supplied image, an in-range task with local registers and an accurately counted shared key, and an unowned vacant destination with its next generation. Failure leaves the inputs unchanged. Success transfers the prepared registers and VM to just that owner, preserves its file key, leaves the old slot live with one fewer owner and preserves all previously consistent owner counts and generations. All unrelated entries and projected peer tasks are unchanged. Image construction, payload bindings, sibling retirement and scheduling remain separate.",
+      "check": "python3 -B verification/resource-lifetime/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-RESOURCE-LIFETIME"]
+    },
+    {
       "id": "M4-THREAD-DETACH",
       "profiles": ["linux"],
       "call_sites": [
@@ -945,6 +960,7 @@
         "M4-RESOURCE-LIFETIME",
         "M4-THREAD-MEMBERS",
         "M4-THREAD-DETACH",
+        "M4-SHARED-EXEC",
         "M4-ELF-LOAD",
         "M4-EXEC-STACK",
         "M4-HEAP-RANGE",

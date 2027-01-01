@@ -65,6 +65,32 @@ The proof assumes a stable array during a scan. It does not establish that
 every transition published the right key, that the caller selected the
 right task or that another CPU returned its registers correctly.
 
+## Replacing one shared VM owner at exec
+
+After sibling retirement, a different process may still use the
+caller's old VM. The [commit step](../../kernel/linux/src/resources/exec.rs)
+takes the actual task array and VM pool. It checks the old owner count,
+the destination generation and every task key naming either slot. A
+vacant entry with a stray owner key is rejected. A prepared image and
+local registers are required. Refusal preserves the image, both slots
+and all task fields in the projection.
+
+On success, the selected task has the new context and is the only
+owner of the prepared VM. It keeps its descriptor table. The old VM
+has the same payload and generation and exactly one fewer owner.
+At least one other task still has the old key. Every previously
+consistent task still has a live key with an accurate owner count.
+No other task or unrelated pool entry changes.
+
+The proof uses arbitrary labels for VM and register payloads. It
+checks their transfer without interpreting their contents. The task
+projection includes the context, VM key and file-table key. The
+caller owns the choice of task and the binding of the new registers
+to the new page tables. Loading the image, retiring siblings, MMU
+effects, sole-owner replacement and worker dispatch are outside
+this transition. [Hosted tests](../../kernel/linux/src/scheduler/worker_tests.rs)
+exercise the scheduler when either of two owners replaces its image.
+
 ## Detaching a thread
 
 The [exit path](../../kernel/linux/src/process.rs) checks that the thread
@@ -101,7 +127,8 @@ establish every earlier transient state.
 
 The [pinned runner](../../docs/verification.md) uses `--no-cheating`.
 It checks 14 changes to the generic entry operations. At each table width
-it also checks 11 changes to owner selection and 18 changes to detach. [Hosted tests](../../kernel/linux/src/resources.rs)
+it also checks 11 changes to owner selection, 17 to shared exec and
+18 to detach. [Hosted tests](../../kernel/linux/src/resources.rs)
 exercise stale keys, an absent context, all eight combinations of final
 owners, payload identity and slot reuse. The RAM profile also runs
 process-limit, join, descriptor split and worker tests. They inject an

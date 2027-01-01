@@ -916,7 +916,7 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **44 verified claims,
+The [inventory](../verification/inventory.json) has **45 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
@@ -943,8 +943,15 @@ to match the checked model.
   per sibling, in that order. The walk keeps the caller alive at every
   step and checks the exact remaining word after each retirement. The
   task projection and the effects of the callbacks remain open.
-- The [resource lifetime suite](../verification/resource-lifetime/README.md)
-  now checks 29 items at each table size. The two runs rejected 72
+- [Shared exec](../verification/resource-lifetime/README.md#replacing-one-shared-vm-owner-at-exec)
+  moves one task to a fresh VM and replaces its registers. The old VM
+  remains live. Every previously consistent owner still has an accurate
+  reference count. The proof checks the two-slot update after sibling
+  retirement. It assumes the supplied context and VM belong together.
+  The resource suite verified 31 items at each table size and rejected
+  all 106 altered implementations across the two runs.
+- At `4da7c1d`, the [resource lifetime suite](../verification/resource-lifetime/README.md)
+  checked 29 items at each table size. The two runs rejected 72
   altered implementations and passed 34 RAM and ten Server tests.
   The proof covers both key types in the task table. The selected count is above one exactly when another slot
   has the same key. CPU 0 checks that count before worker assignment,
@@ -1408,9 +1415,9 @@ The next steps depend on the [open obligations](../verification/inventory.json).
 - The [selection](../verification/selection/README.md) and
   [handoff](../verification/handoff/README.md) checks now agree on the
   identity of the winning thread and its root. The selected count is
-  checked against actual VM keys. Proving how the task table, VM pool
-  and context preserve those identities across signal delivery, exec
-  and retirement remains open.
+  checked against actual VM keys. Shared exec preserves all peer keys.
+  Linking the new context to its root and proving how those identities
+  survive signal delivery, the full exec path and retirement remain open.
 - The platform owner can connect `workers::switch` to the return receipt.
   This needs the platform ordering and local invalidation contracts for
   AArch64 and x86-64. The mailbox proof alone cannot establish that an

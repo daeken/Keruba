@@ -90,6 +90,11 @@ matched Linux on both architectures, including a child waking its
 parent on a private futex. This uses the legacy `clone` interface.
 `clone3` still supports thread creation only.
 
+When one process calls `exec`, a [Verus proof](verification/resource-lifetime/README.md#replacing-one-shared-vm-owner-at-exec)
+checks the step that gives it new registers and a new address space.
+Every other user keeps the old memory. Preparing the image and switching
+the hardware page tables are separate steps.
+
 [Four pipe tests](compat/thread-release/README.md) show when the last
 writer closes on exit and `exec`. A thread can start with a private
 [descriptor table](compat/thread-files/README.md) or split off later
@@ -427,7 +432,7 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **44 verified
+The [proof inventory](docs/progress.md#proof-status) records **45 verified
 claims, 3 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory

@@ -365,15 +365,20 @@ impl Kernel<'_> {
         self.fs.release_executable(&old).unwrap();
         self.become_leader();
         self.task_mut().command = image.command;
-        let old_mm_shared = self.spaces.users(&self.tasks, self.current) > 1;
-        let task = &mut self.tasks[self.current];
-        if old_mm_shared {
+        assert!(self.task().mm == mm);
+        if self.spaces.users(&self.tasks, self.current) > 1 {
             let key = new_mm.expect("preflighted shared exec");
             let (context, space) = self.memory.bind(image.space, image.regs).split();
-            task.mm = self.spaces.put(key, crate::vm::Vm::new(space, image.brk));
-            task.context = Some(context);
-            assert!(self.spaces.release(mm).is_none());
+            let mut prepared = Some((crate::vm::Vm::new(space, image.brk), context));
+            assert!(crate::resources::commit_shared_exec(
+                &mut self.spaces,
+                &mut self.tasks,
+                self.current,
+                key,
+                &mut prepared,
+            ));
         } else {
+            let task = &mut self.tasks[self.current];
             let old_root = self.spaces[mm].space.take().unwrap();
             let mut context = task.context.take().unwrap().pair(old_root);
             self.memory.replace(&mut context, image.space, image.regs);
@@ -381,6 +386,7 @@ impl Kernel<'_> {
             self.spaces[mm] = crate::vm::Vm::new(space, image.brk);
             task.context = Some(context);
         }
+        let task = &mut self.tasks[self.current];
         task.signals.exec();
         self.processes[task.group].dispositions.exec();
         self.processes[task.group].execed = true;

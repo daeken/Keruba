@@ -18,6 +18,10 @@ mod retirement;
 #[path = "../../kernel/linux/src/resources/owners.rs"]
 mod owners;
 
+#[macro_use]
+#[path = "../../kernel/linux/src/resources/exec.rs"]
+mod execution;
+
 mod checked {
     use vstd::prelude::*;
     use core::marker::PhantomData;
@@ -113,6 +117,14 @@ mod checked {
         };
     }
 
+    macro_rules! exec_commit {
+        ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+            [$($contract:tt)*] $body:block) => {
+            verus! { fn $name($($args)*) -> ($out: $ret) $($contract)* $body }
+        };
+    }
+
+    shared_exec_source!(exec_commit, facts);
     owners_source!(project, query, facts);
     members_source!(items, member_step, member_step, member_step);
     detach_source!(items, checked_detach, []);
@@ -128,12 +140,15 @@ mod checked {
     // Only PhantomData<T> is needed to separate payload types here.
     type Marker<T> = T;
 
-    // Only the two real task fields used by the projections are needed.
-    struct Vm {}
+    // Keep the two typed keys and the optional local context. Opaque
+    // labels distinguish old and new payloads without modeling the MMU.
+    struct Vm { label: u64 }
     struct Fds {}
+    struct ThreadContext { label: u64 }
     struct Task {
         mm: Key<Vm>,
         fd_table: Key<Fds>,
+        context: Option<ThreadContext>,
     }
 
     trait Owner<T> {
@@ -188,6 +203,103 @@ mod checked {
                 released == before.value && next.value.is_none()
             } else {
                 next.value == before.value
+            }
+        }
+    }
+
+    impl Pool<Vm> {
+        spec fn may_split(&self, tasks: Seq<Task>, i: usize, fresh: Key<Vm>) -> bool {
+            let keys = owner_keys::<Vm, Task>(tasks);
+            let src = tasks[i as int].mm.slot as int;
+            let dst = self.entries@[fresh.slot as int];
+            &&& i < TASKS && fresh.slot < TASKS
+            &&& tasks[i as int].context.is_some()
+            &&& self.consistent(keys, i as int)
+            &&& self.entries@[src].refs > 1
+            &&& dst.refs == 0
+            &&& dst.generation as int + 1 == fresh.generation
+            &&& dst.accounts(fresh.slot, keys)
+        }
+
+        spec fn split_into(
+            &self, tasks: Seq<Task>, i: usize, fresh: Key<Vm>, image: (Vm, ThreadContext),
+            after: Pool<Vm>, next: Seq<Task>,
+        ) -> bool {
+            let j = i as int;
+            let src = tasks[j].mm.slot as int;
+            let dst = fresh.slot as int;
+            let prior = self.entries@[src];
+            let left = after.entries@[src];
+            let installed = after.entries@[dst];
+            &&& src != dst
+            &&& next == tasks.update(j, next[j])
+            &&& next[j].fd_table == tasks[j].fd_table
+            &&& next[j].mm == fresh
+            &&& next[j].context == Some(image.1)
+            &&& after.valid()
+            &&& after.entries@ == self.entries@.update(dst, installed).update(src, left)
+            &&& left.generation == prior.generation && left.value == prior.value
+            &&& left.refs as int == prior.refs as int - 1 && left.refs > 0
+            &&& installed.generation == fresh.generation && installed.refs == 1
+            &&& installed.value == Some(image.0)
+        }
+
+        spec fn owners_after_exec(
+            &self, tasks: Seq<Task>, i: usize, fresh: Key<Vm>, after: Pool<Vm>, next: Seq<Task>,
+        ) -> bool {
+            let before = owner_keys::<Vm, Task>(tasks);
+            let keys = owner_keys::<Vm, Task>(next);
+            let selected = i as int;
+            let src = before[selected].0;
+            &&& keys == before.update(selected, (fresh.slot, fresh.generation))
+            &&& after.consistent(keys, selected)
+            &&& after.entries@[src as int].accounts(src, keys)
+            &&& after.entries@[fresh.slot as int].accounts(fresh.slot, keys)
+            &&& exists |j: int| 0 <= j < TASKS && j != selected && keys[j] == before[selected]
+            &&& forall |j: int| 0 <= j < TASKS ==> (keys[j].0 == fresh.slot) == (j == selected)
+            &&& forall |j: int| 0 <= j < TASKS && self.consistent(before, j)
+                ==> after.consistent(keys, j)
+        }
+
+        proof fn show_exec_owners(
+            &self, tasks: Seq<Task>, i: usize, fresh: Key<Vm>, image: (Vm, ThreadContext),
+            after: Pool<Vm>, next: Seq<Task>,
+        )
+            requires
+                tasks.len() == TASKS,
+                self.may_split(tasks, i, fresh),
+                self.split_into(tasks, i, fresh, image, after, next),
+            ensures self.owners_after_exec(tasks, i, fresh, after, next),
+        {
+            let before = owner_keys::<Vm, Task>(tasks);
+            let keys = owner_keys::<Vm, Task>(next);
+            let selected = i as int;
+            let src = before[selected].0;
+            let dst = fresh.slot;
+            let new = (dst, fresh.generation);
+            assert(keys =~= before.update(selected, new));
+            self.entries@[src as int].shared_iff_another(before, src, selected);
+            count_zero(before, dst, TASKS as int);
+            count_change(before, src, TASKS as int, selected, new);
+            count_change(before, dst, TASKS as int, selected, new);
+            assert(after.entries@[src as int].accounts(src, keys));
+            assert(after.entries@[dst as int].accounts(dst, keys));
+            assert(after.consistent(keys, selected));
+            let peer = choose |j: int| 0 <= j < TASKS && j != selected && before[j] == before[selected];
+            assert(keys[peer] == before[selected]);
+            assert forall |j: int| 0 <= j < TASKS implies (keys[j].0 == dst) == (j == selected) by {
+                if j != selected {
+                    assert(before[j].0 != dst);
+                }
+            }
+            assert forall |j: int| 0 <= j < TASKS && self.consistent(before, j)
+                implies after.consistent(keys, j) by {
+                let slot = before[j].0;
+                if slot != src && slot != dst {
+                    count_change(before, slot, TASKS as int, selected, new);
+                    assert(after.entries@[slot as int] == self.entries@[slot as int]);
+                    assert(after.entries@[slot as int].accounts(slot, keys));
+                }
             }
         }
     }

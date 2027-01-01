@@ -129,6 +129,7 @@ the same Rust bodies as the corresponding images.
 | [SMP mailboxes](../verification/exchange/README.md) | Exclusive transfer of one cell permission, correct initialization and exact values at publication and claim, conditional on the raw atomic and cell adapters |
 | [Scheduler decisions](../verification/selection/README.md) | First eligible slot, selection within 16 decisions by default or 32 on Server for every continuously eligible slot, local peer preference and permitted free CPU selection |
 | [Resource lifetimes](../verification/resource-lifetime/README.md) | Typed VM and file-table keys, the selected owner count across all task slots, publication, sharing, last-owner release, reuse and exclusion of stale keys |
+| [Shared VM exec](../verification/resource-lifetime/README.md#replacing-one-shared-vm-owner-at-exec) | Transfer the prepared image to one owner and preserve every peer and its old VM |
 | [Thread membership](../verification/thread-members/README.md) | Exact live slots, last-thread exit, group wait cancellation before sibling retirement and promotion at exec |
 | [Futex wait](../verification/futex-wake/README.md) | Compare a copied word, allocate a fresh sequence, set the deadline, preserve an existing result and consume or cancel the wait |
 | [Futex wake](../verification/futex-wake/README.md) | At both task limits, expire waits against one clock sample, complete the oldest matching waits and count distinct successes up to the requested limit |

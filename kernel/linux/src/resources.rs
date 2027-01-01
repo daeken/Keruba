@@ -6,11 +6,13 @@ use core::{
     ops::{Index, IndexMut},
 };
 
-use crate::{TASKS, Task, process::Members, vm::Vm};
+use crate::{TASKS, Task, ThreadContext, process::Members, vm::Vm};
 use keruba_linux::fd::{Fds, Files};
 
 #[macro_use]
 mod detach;
+#[macro_use]
+mod exec;
 #[macro_use]
 mod owners;
 
@@ -51,6 +53,14 @@ macro_rules! runtime_facts {
     ($($body:tt)*) => {};
 }
 owners_source!(project, query, runtime_facts);
+
+macro_rules! exec_commit {
+    ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contract:tt)*] $body:block) => {
+        $vis fn $name($($args)*) -> $ret $body
+    };
+}
+shared_exec_source!(exec_commit, runtime_facts);
 
 impl<T> Key<T> {
     /// The scheduler records this pair across selection and worker handoff.
@@ -200,6 +210,104 @@ impl<T> IndexMut<Key<T>> for Pool<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(any(feature = "disk", keruba_network)))]
+    #[test]
+    fn shared_exec_refuses_an_incomplete_transfer_before_consuming_the_image() {
+        use crate::test_support::{USER, kernel};
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        let current = k.task().mm;
+        let stale = k.spaces.put(
+            k.spaces.vacant().unwrap(),
+            Vm::new(k.memory.space().unwrap(), 0),
+        );
+        let old = k.spaces.release(stale).unwrap();
+        k.memory.destroy(old.space.unwrap());
+        let fresh = k.spaces.vacant().unwrap();
+        assert_eq!(fresh.slot, stale.slot);
+        assert_eq!(fresh.generation, stale.generation + 1);
+
+        let space = k.memory.space().unwrap();
+        let (mut context, space) = k.memory.bind(space, crate::Registers::default()).split();
+        context.regs.tls = 731;
+        let mut image = Some((Vm::new(space, 0), context));
+        let mut reject = |k: &mut crate::Kernel<'_>, i, key| {
+            let before = k.spaces.refs(current);
+            assert!(!commit_shared_exec(
+                &mut k.spaces,
+                &mut k.tasks,
+                i,
+                key,
+                &mut image
+            ));
+            assert_eq!(k.spaces.refs(current), before);
+            assert!(k.spaces.vacant().unwrap() == fresh);
+            assert_eq!(image.as_ref().unwrap().1.regs.tls, 731);
+        };
+        let parent = k.tasks[0].choice(0).unwrap();
+        // A sole owner should retain its VM key and replace its root in place.
+        reject(&mut k, 0, fresh);
+        for pid in [2, 3] {
+            assert_eq!(
+                k.process_call(220, [0x100 | 17, USER + 4096, 0, 0, 0, 0]),
+                Ok(pid)
+            );
+        }
+        let child = k.tasks[1].choice(1).unwrap();
+        let sibling = k.tasks[2].choice(2).unwrap();
+        let files = k.tasks[1].fd_table;
+        for (i, key) in [
+            (TASKS, fresh),
+            (1, Key::NONE),
+            (1, stale),
+            (1, current),
+            (3, fresh),
+        ] {
+            reject(&mut k, i, key);
+        }
+        let away = k.tasks[1].context.take();
+        reject(&mut k, 1, fresh);
+        k.tasks[1].context = away;
+        let extra = k.spaces.share(current);
+        reject(&mut k, 1, fresh);
+        assert!(k.spaces.release(extra).is_none());
+        // A stray key can point at a vacant slot without changing its entry.
+        k.tasks[3].mm = stale;
+        reject(&mut k, 1, fresh);
+        k.tasks[3].mm = Key::NONE;
+        assert!(!commit_shared_exec(
+            &mut k.spaces,
+            &mut k.tasks,
+            1,
+            fresh,
+            &mut None
+        ));
+        assert_eq!(k.tasks[1].choice(1), Some(child));
+        assert_eq!(k.spaces.users(&k.tasks, 1), 3);
+        assert!(k.spaces.vacant().unwrap() == fresh);
+        assert_eq!(image.as_ref().unwrap().1.regs.tls, 731);
+        k.assert_task_ownership();
+
+        assert!(commit_shared_exec(
+            &mut k.spaces,
+            &mut k.tasks,
+            1,
+            fresh,
+            &mut image
+        ));
+        assert!(image.is_none());
+        assert_eq!(k.tasks[0].choice(0), Some(parent));
+        assert_eq!(k.tasks[2].choice(2), Some(sibling));
+        assert!(k.tasks[1].mm == fresh && k.tasks[1].fd_table == files);
+        assert_eq!(k.tasks[1].ctx().regs.tls, 731);
+        assert_eq!(k.spaces.users(&k.tasks, 0), 2);
+        assert_eq!(k.spaces.users(&k.tasks, 1), 1);
+        k.assert_task_ownership();
+        k.drain_tasks();
+        k.memory.assert_drained();
+        k.fs.assert_drained();
+    }
 
     #[test]
     fn retirement_keeps_the_three_last_owner_decisions_independent() {
