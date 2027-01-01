@@ -1,5 +1,24 @@
 # Ubuntu Server boots that stopped at mount
 
+## Where the disk images lived
+
+We checked the four original QEMU launch files against their recorded
+SHA-256 digests and matched all four saved consoles. Each launch used a
+writable local file on the same Linux host. Resolving each image path
+on that host with `findmnt -T` identified its local ext4 volume on
+RAID10, including for both Arm guests.
+
+Three earlier Arm runs used an external volume on a different host.
+All three were interrupted. In the Linux control, QEMU reported
+`Device not configured` while flushing the image during close. We
+excluded those incomplete runs. They are separate from the four guest
+mount timeouts here.
+
+The RAID device had I/O in progress for at least 97% of each ten-minute
+host reporting interval around the four timeouts. That observation
+describes all traffic on a shared device. It cannot identify the time
+spent on an individual VM request or establish the cause of a timeout.
+
 ## Three four-CPU timeouts
 
 Each four-CPU guest reported `Keruba boot refused ext4 errno 110`

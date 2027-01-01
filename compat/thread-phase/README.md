@@ -59,6 +59,11 @@ intersections from the measured build, in guest nanoseconds.
 | 3 | 0 and 2 | 2,033,968 | 2,002,616 |
 | 4 | 0 and 3 | 2,047,840 | 2,006,187 |
 
+All three Arm boots with one CPU used `tcg,thread=single`. The nine
+Arm boots with two to four CPUs used `tcg,thread=multi`. All twelve
+x86-64 boots used KVM. These settings come from the launch arguments
+in the record above.
+
 The recorded intervals show that the two workers ran together in the
 instrumented guest. The ordinary build checks the result and lifecycle.
 
