@@ -40,6 +40,31 @@ what a late reply can do. They do not establish what caused the earlier
 delays, measure the reliability of the array or simulate a lost USB
 connection.
 
+## Three four-CPU kernels without the operation name
+
+We repeated all four settings on the earlier kernels. The first two
+columns of results are **expected mount refusals**. The last two
+are **full application passes** followed by successful disk checks.
+
+| Guest and planned work | 3 s after write | 32 s after flush | 4 s after flush | No added delay |
+| --- | --- | --- | --- | --- |
+| Arm `5858c7a`, read Linux's SQLite log | [Timeout](1-write.json.gz) | [Timeout](1-flush.json.gz) | [Passed](1-short.json.gz) | [Passed](1-control.json.gz) |
+| x86-64 `5bdd9ab`, leave a SQLite log | [Timeout](2-write.json.gz) | [Timeout](2-flush.json.gz) | [Passed](2-short.json.gz) | [Passed](2-control.json.gz) |
+| Arm `9facf89`, run Python threads | [Timeout](3-write.json.gz) | [Timeout](3-flush.json.gz) | [Passed](3-short.json.gz) | [Passed](3-control.json.gz) |
+
+For each kernel, **both the complete console and the entire disk
+matched the original failure with either long delay**. The console
+ended at `Keruba boot refused ext4 errno 110`. We can identify the
+delayed request in these new tests because the disk service recorded
+it. The [three earlier runs](../README.md#three-four-cpu-timeouts)
+lack that information.
+
+The 16 runs included eight expected refusals and eight complete
+workload passes. We [hashed all four original disks](original-disks.json)
+again afterward. Each matched its recorded digest.
+Each simulated timeout happened before userspace. These experiments
+say nothing about writes during a later interruption.
+
 ## Reproduce a comparison
 
 Use the original [starting points](../README.md#four-repeats-on-the-same-array).
@@ -64,11 +89,18 @@ do
 done
 ```
 
-The long delays require the original refusal before any console input,
-the expected shutdown error and the original disk contents. A host
-timeout or a normal boot fails that check. The other two modes must
-pass the original workload, warning, shutdown and disk checks. Only
-these latter two count as successful boots.
+For the four-CPU cases set `case_name` to `x86_64-5bdd9ab`,
+`aarch64-9facf89` or `aarch64-5858c7a`. Only `aarch64-5858c7a`
+needs the extra pair `--writer-disk "$linux_writer"` on both commands.
+Use its retained Linux writer output. Each run makes its own copy.
+
+The long delays require a root refusal before any console input,
+the original stopped disk contents and the expected console. On
+`203fcd0` the console must also name the operation and report the
+shutdown error. A host timeout or normal boot fails that check.
+The other two modes must pass the original workload, warning,
+shutdown and disk checks. Only these two modes count as successful
+boots.
 
 We excluded earlier trials using QEMU's monitor to suspend a request.
 Two setup attempts stopped before boot. In two others the monitor

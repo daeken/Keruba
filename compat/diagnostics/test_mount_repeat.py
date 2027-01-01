@@ -48,6 +48,18 @@ FIRST_FLUSH = {
     '1-direct': '08b28f91f76adf614984eb04911499f38a87df800bad1462baf60dfb90d1ad7f',
 }
 DELAYED = {
+    '1-control': 'fe8ced636c64fe2002764999ef25e484b553c8dc3fecddcf2971791272009cc9',
+    '1-flush': '46a1d7b2b1f327b9ca7fcc182d21adac901ee7bad11e5e627ba2a6b8405061b3',
+    '1-short': 'fb59d89871c35b2ccc2cfee067f9f2692224050c701c591c906b0bc706dd53a6',
+    '1-write': 'c3333aabecf96915ec720d2f6a9480fa351cf4a10f3e3de3f1dd39083aeca434',
+    '2-control': 'aba6937129b5b1c41789473d12bef0179cfddb29e7936bf3364ff3fd723269d8',
+    '2-flush': '91b778d715e74ecb208e2eba95dd45f23c52684c7cbebfbcd243d98f3ab93d94',
+    '2-short': '1a43e4af43d2f40e942f231f6f3d5aa6d2f8f1b0b2cc19e05cd7cbae9ee3e002',
+    '2-write': '56803b1a25d37d2c1db6bd60f2ba9eee92e7239302c590d2420795c4c930997d',
+    '3-control': 'e1202fd7850d7242121211757dc8a0588cf77f79aca8b5db8ebc307bf526d5bf',
+    '3-flush': '2c14845d88dc99b4fcc2c2c07dbf7125e59127a20e1ea5337b8fe9f95da43e91',
+    '3-short': 'ea228cc1f63bd70b9372e8891d2d1ea825a2c165b6039c79032ebb4c4a350867',
+    '3-write': '19a748c0ec601960ae6dea15e7de73dbdee81279c7a8d904e07233bed43f743f',
     '4-control': 'b49d6cd838c0ce39177433e5f5866b7351338a8c3c5f8f651370be433d30cfa9',
     '4-flush': '52b9fc304ce06e1ec1ace1c1c75bc090b7cdd96dfb652efaf36bcad776facbfe',
     '4-short': 'c412b445b1ba67a4330ff5434cbf5373a433db912a92578e289d971722b43749',
@@ -369,7 +381,14 @@ class MountRepeat(unittest.TestCase):
         harness = runpy.run_path(str(Path(__file__).with_name('mount_delay.py')))
         cases = M['cases']()
         records = ROOT / 'delay'
-        self.assertEqual(set(DELAYED), {'4-' + mode for mode in harness['DELAYS']})
+        self.assertEqual(set(DELAYED), {n + '-' + mode for n in WORKLOADS for mode in harness['DELAYS']})
+        recheck = ROOT / 'delay/original-disks.json'
+        self.assertEqual(M['sha'](recheck), 'aaba82a25c1ce6b6b699a973d09b1696279dce25ec9d0de99b0877a8d9dbfbed')
+        kept = M['read'](recheck)
+        self.assertEqual(set(kept), set(cases))
+        for name, row in cases.items():
+            self.assertEqual(kept[name]['original_disk_sha256'], row['disk_after_sha256'])
+            self.assertIsNotNone(datetime.fromisoformat(kept[name]['rehash_utc']).tzinfo)
         self.assertEqual({path.name for path in records.glob('*.json.gz')},
                          {key + '.json.gz' for key in DELAYED})
         changes = M['read'](ROOT / 'changed-bytes.json')['runs']
