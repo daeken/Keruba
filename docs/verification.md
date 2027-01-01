@@ -131,6 +131,7 @@ the same Rust bodies as the corresponding images.
 | [Resource lifetimes](../verification/resource-lifetime/README.md) | Typed VM and file-table keys, the selected owner count across all task slots, publication, sharing, last-owner release, reuse and exclusion of stale keys |
 | [Shared VM exec](../verification/resource-lifetime/README.md#replacing-one-shared-vm-owner-at-exec) | Transfer the prepared image to one owner and preserve every peer and its old VM |
 | [Thread membership](../verification/thread-members/README.md) | Exact live slots, last-thread exit, group wait cancellation before sibling retirement and promotion at exec |
+| [Futex arguments](../verification/futex-wake/README.md#preparing-and-applying-a-request) | Check read order and errors for six commands and apply the prepared result to the task table under the VM and clock contracts |
 | [Futex wait](../verification/futex-wake/README.md) | Compare a copied word, allocate a fresh sequence, set the deadline, preserve an existing result and consume or cancel the wait |
 | [Futex wake](../verification/futex-wake/README.md) | At both task limits, expire waits against one clock sample, complete the oldest matching waits and count distinct successes up to the requested limit |
 | [Futex requeue](../verification/futex-wake/README.md#moving-waiters-between-queues) | Complete and move ordered prefixes, count same-key moves, preserve wait metadata and reject sequence exhaustion before waking |

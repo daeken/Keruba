@@ -4,8 +4,10 @@
 use crate::{Kernel, RETRY, memory, resources, vm::Vm};
 use keruba_linux::vfs::Result;
 
+mod arguments;
 mod enrollment;
 mod owner;
+#[cfg(test)]
 mod requeue;
 mod robust;
 #[macro_use]
@@ -13,17 +15,12 @@ mod transfer;
 mod selection;
 
 pub(crate) use enrollment::Wait;
-use enrollment::{Clock, Request, expire};
+use enrollment::{Clock, Request, enroll, expire};
 pub(crate) use owner::reserve_tid;
+use selection::{transfer, wake};
 
-const PRIVATE: u32 = 128;
-const REALTIME: u32 = 256;
-const WAIT: u32 = 0;
-const WAKE: u32 = 1;
-const REQUEUE: u32 = 3;
-const CMP_REQUEUE: u32 = 4;
-const WAIT_BITSET: u32 = 9;
-const WAKE_BITSET: u32 = 10;
+#[cfg(test)]
+use arguments::*;
 const AGAIN: i32 = 11;
 const TIMEOUT: i32 = 110;
 
@@ -42,19 +39,20 @@ impl Clock {
     }
 }
 
-fn operation(address: usize, flags: u32, bits: u32) -> Result<u32> {
-    let op = flags & !(PRIVATE | REALTIME);
-    if !matches!(
-        op,
-        WAIT | WAKE | REQUEUE | CMP_REQUEUE | WAIT_BITSET | WAKE_BITSET
-    ) || flags & REALTIME != 0 && op != WAIT_BITSET
-    {
-        return Err(38);
+impl arguments::Inputs for Kernel<'_> {
+    fn word(&mut self, address: usize) -> Result<u32> {
+        let mut bytes = [0; 4];
+        self.copyin(address, &mut bytes)?;
+        Ok(u32::from_le_bytes(bytes))
     }
-    if address & 3 != 0 || matches!(op, WAIT_BITSET | WAKE_BITSET) && bits == 0 {
-        return Err(22);
+
+    fn timespec(&mut self, address: usize) -> Result<u64> {
+        self.read_timespec(address)
     }
-    Ok(op)
+
+    fn key(&self, address: usize, private: bool) -> Identity {
+        self.identity(self.task().mm, address, private)
+    }
 }
 
 impl owner::TidOps for Kernel<'_> {
@@ -117,57 +115,12 @@ impl Kernel<'_> {
         if slot.is_some() {
             return enrollment::resume(slot, Clock::sample(self.realtime_offset));
         }
-        let [address, flags, value, timeout, _, mask] = a;
-        let flags = flags as u32;
-        // Linux copies the optional timespec before validating the wait
-        // key or bitset. The same register is a count on requeue and is
-        // unused on wake. Retries above never touch the pointer again.
-        let timeout = if timeout != 0 && matches!(flags & !(PRIVATE | REALTIME), WAIT | WAIT_BITSET)
-        {
-            Some(self.read_timespec(timeout)?)
-        } else {
-            None
-        };
-        let op = operation(address, flags, mask as u32)?;
-        if matches!(op, REQUEUE | CMP_REQUEUE) {
-            return self.requeue(op, a);
-        }
-        let bits = if matches!(op, WAIT_BITSET | WAKE_BITSET) {
-            mask as u32
-        } else {
-            u32::MAX
-        };
-        let private = flags & PRIVATE != 0;
-        let waking = matches!(op, WAKE | WAKE_BITSET);
-        let mut word = [0; 4];
-        if private && waking {
-            // The private key is the VM generation and virtual address.
-            // Page permissions can change after enrollment or requeue.
-            // Alignment was checked above and USER_LIMIT is page aligned.
-            if address >= memory::USER_LIMIT {
-                return Err(14);
-            }
-        } else {
-            self.copyin(address, &mut word)?;
-        }
-        let identity = self.identity(self.task().mm, address, private);
-        if waking {
-            // Linux tests the limit after removing the first matching waiter.
-            return Ok(self.wake(identity, bits, (value as i32).max(1) as usize));
-        }
-        let request = Request {
-            identity,
-            bits,
-            expected: value as u32,
-            timeout,
-            absolute: op == WAIT_BITSET,
-            realtime: flags & REALTIME != 0,
-        };
-        enrollment::enroll(
-            &mut self.tasks[self.current].pending.futex,
+        let prepared = arguments::prepare(self, a, memory::USER_LIMIT);
+        arguments::apply(
+            &mut self.tasks,
             &mut self.futex_seq,
-            request,
-            u32::from_le_bytes(word),
+            self.current,
+            prepared,
             Clock::sample(self.realtime_offset),
         )
     }

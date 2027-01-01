@@ -5,6 +5,10 @@ use vstd::prelude::*;
 use vstd::set_lib::set_int_range;
 
 #[macro_use]
+#[path = "../../kernel/linux/src/futex/arguments.rs"]
+mod syscall;
+
+#[macro_use]
 #[path = "../../kernel/linux/src/futex/owner.rs"]
 mod owner;
 
@@ -61,6 +65,7 @@ macro_rules! checked_items {
     ($($tokens:tt)*) => { verus! { $($tokens)* } };
 }
 
+argument_source!(checked_items, checked_step, facts);
 owner_source!(checked_items, checked_step, facts);
 list_source!(checked_items, checked_step, checked_scan, facts);
 wait_source!(checked_data, checked_step);
@@ -80,6 +85,152 @@ type Identity = u64;
 const AGAIN: i32 = 11;
 const RETRY: i32 = -1;
 const TIMEOUT: i32 = 110;
+
+// A fixed input snapshot for this CPU 0 turn. Projection of user pages,
+// timespec decoding and key construction are supplied by the VM adapter.
+// Reads are observable even when they fail or their value is discarded.
+enum Fetch {
+    Word(usize),
+    Time(usize),
+}
+
+struct UserInput {
+    words: spec_fn(usize) -> Result<u32, i32>,
+    times: spec_fn(usize) -> Result<u64, i32>,
+    keys: spec_fn(usize, bool) -> Identity,
+}
+
+trait Inputs {
+    spec fn input(&self) -> UserInput;
+    spec fn reads(&self) -> Seq<Fetch>;
+
+    fn word(&mut self, address: usize) -> (v: Result<u32, i32>)
+        ensures
+            v == (old(self).input().words)(address),
+            final(self).input() == old(self).input(),
+            final(self).reads() == old(self).reads().push(Fetch::Word(address));
+
+    fn timespec(&mut self, address: usize) -> (v: Result<u64, i32>)
+        ensures
+            v == (old(self).input().times)(address),
+            final(self).input() == old(self).input(),
+            final(self).reads() == old(self).reads().push(Fetch::Time(address));
+
+    fn key(&self, address: usize, private: bool) -> (id: Identity)
+        ensures id == (self.input().keys)(address, private);
+}
+
+spec fn opcode(flags: u32) -> u32 {
+    // Remove exactly bits 7 and 8. Preserve any unknown upper bits.
+    ((flags / 512u32) * 512 + (flags % 128u32)) as u32
+}
+
+spec fn private_flag(flags: u32) -> bool {
+    (flags / 128u32) % 2u32 == 1
+}
+
+spec fn realtime_flag(flags: u32) -> bool {
+    (flags / 256u32) % 2u32 == 1
+}
+
+proof fn flag_parts(flags: u32)
+    ensures
+        flags & !(PRIVATE | REALTIME) == opcode(flags),
+        (flags & PRIVATE != 0) == private_flag(flags),
+        (flags & REALTIME != 0) == realtime_flag(flags),
+{
+    assert(flags & !(128u32 | 256u32)
+        == (flags / 512u32) * 512u32 + (flags % 128u32)) by (bit_vector);
+    assert((flags & 128u32 != 0) == ((flags / 128u32) % 2u32 == 1)) by (bit_vector);
+    assert((flags & 256u32 != 0) == ((flags / 256u32) % 2u32 == 1)) by (bit_vector);
+}
+
+proof fn count_sign(raw: usize)
+    ensures
+        ((raw as i32) < 0) == (raw as u32 >= 0x8000_0000u32),
+        raw as i32 >= 0 ==> raw as i32 as int == raw as u32 as int,
+{
+    assert(((raw as i32) < 0i32) == (raw as u32 >= 0x8000_0000u32)) by (bit_vector);
+    assert(raw as i32 >= 0i32 ==> raw as i32 as u32 == raw as u32) by (bit_vector);
+}
+
+spec fn operation_spec(address: usize, flags: u32, mask: u32) -> Result<u32, i32> {
+    let cmd = opcode(flags);
+    if !(cmd == 0 || cmd == 1 || cmd == 3 || cmd == 4 || cmd == 9 || cmd == 10)
+        || (realtime_flag(flags) && cmd != 9) {
+        Err(38)
+    } else if address % 4 != 0 || (cmd >= 9 && mask == 0) {
+        Err(22)
+    } else {
+        Ok(cmd)
+    }
+}
+
+type Preparation = (Result<Prepared, i32>, Seq<Fetch>);
+
+spec fn requeue_spec(data: UserInput, log: Seq<Fetch>, a: [usize; 6], limit: usize,
+                     private: bool, compare: bool) -> Preparation {
+    let from = a[0];
+    let to = a[4];
+    let wake = a[2] as u32;
+    let moves = a[3] as u32;
+    let dst = (data.words)(to);
+    let src = (data.words)(from);
+    let checked_to = if private { log } else { log.push(Fetch::Word(to)) };
+    let checked = if private && !compare { checked_to } else { checked_to.push(Fetch::Word(from)) };
+    if wake >= 0x8000_0000 || moves >= 0x8000_0000 || to % 4 != 0 {
+        (Err(22), log)
+    } else if from >= limit || to >= limit {
+        (Err(14), log)
+    } else if !private && dst.is_err() {
+        (Err(dst.unwrap_err()), checked_to)
+    } else if (!private || compare) && src.is_err() {
+        (Err(src.unwrap_err()), checked)
+    } else if compare && src.unwrap() != a[5] as u32 {
+        (Err(11), checked)
+    } else {
+        (Ok(Prepared::Requeue((data.keys)(from, private), (data.keys)(to, private),
+                              wake as usize, moves as usize)), checked)
+    }
+}
+
+spec fn prepare_spec(data: UserInput, log: Seq<Fetch>, a: [usize; 6], limit: usize) -> Preparation {
+    let addr = a[0];
+    let flags = a[1] as u32;
+    let value = a[2] as u32;
+    let mask = a[5] as u32;
+    let cmd = opcode(flags);
+    let private = private_flag(flags);
+    let checked = operation_spec(addr, flags, mask);
+    let timed = (cmd == 0 || cmd == 9) && a[3] != 0;
+    let duration = (data.times)(a[3]);
+    let after_time = if timed { log.push(Fetch::Time(a[3])) } else { log };
+    let bits = if cmd == 9 || cmd == 10 { mask } else { 0xffff_ffffu32 };
+    let key = (data.keys)(addr, private);
+    let word = (data.words)(addr);
+    let wake = cmd == 1 || cmd == 10;
+    let fetch = !private || !wake;
+    let reads = if fetch { after_time.push(Fetch::Word(addr)) } else { after_time };
+    if timed && duration.is_err() {
+        (Err(duration.unwrap_err()), after_time)
+    } else if checked.is_err() {
+        (Err(checked.unwrap_err()), after_time)
+    } else if cmd == 3 || cmd == 4 {
+        requeue_spec(data, log, a, limit, private, cmd == 4)
+    } else if private && wake && addr >= limit {
+        (Err(14), log)
+    } else if fetch && word.is_err() {
+        (Err(word.unwrap_err()), reads)
+    } else if wake {
+        let count = if 1 <= value < 0x8000_0000 { value as usize } else { 1usize };
+        (Ok(Prepared::Wake(key, bits, count)), reads)
+    } else {
+        let request = Request { identity: key, bits, expected: value,
+            timeout: if timed { Some(duration.unwrap()) } else { None },
+            absolute: cmd == 9, realtime: realtime_flag(flags) };
+        (Ok(Prepared::Wait(request, word.unwrap())), reads)
+    }
+}
 
 // The VM adapter keeps one root resident. Its two access decisions are
 // inputs to the proof. Record attempted stores, including failed writes.
@@ -394,6 +545,29 @@ struct Pending {
 struct Task {
     pending: Pending,
     other: int,
+}
+
+spec fn applied(before: Seq<Task>, after: Seq<Task>, base: u64, last: u64, slot: usize,
+                prepared: Result<Prepared, i32>, now: Clock, result: Result<usize, i32>) -> bool {
+    match prepared {
+        Err(error) => result == Err(error) && before == after && base == last,
+        Ok(Prepared::Wait(request, observed)) => {
+            let (wait, next, status) = enrollment(base, request, observed, now);
+            let task = before[slot as int];
+            let saved = Pending { futex: wait, ..task.pending };
+            result == status && last == next &&
+                after == before.update(slot as int, Task { pending: saved, ..task })
+        },
+        Ok(Prepared::Wake(key, mask, count)) => {
+            let fresh = sampled(before, now);
+            result.is_ok() && last == base &&
+                result.unwrap() as int == exact_count(fresh, key, mask, count) &&
+                batch(fresh, after, key, mask, result.unwrap() as int)
+        },
+        Ok(Prepared::Requeue(source, destination, count, moves)) =>
+            transferred(sampled(before, now), after, source, destination,
+                        base, last, count, moves, result),
+    }
 }
 
 proof fn symmetric_overlap(enrolled: u32, wake: u32)

@@ -1,7 +1,46 @@
 # Futex wait, wake, requeue and robust ownership
 
-The [syscall handler](../../kernel/linux/src/futex.rs) copies in the word
-and optional timeout. The kernel and Verus use the same [wait types and
+## Preparing and applying a request
+
+The [syscall handler](../../kernel/linux/src/futex.rs) first checks for a
+saved wait. A new request goes through [two functions](../../kernel/linux/src/futex/arguments.rs)
+that the kernel and Verus compile from the same source. The first has a
+VM reader and no table operations. The second has the table, counter and
+a clock sample, and has no user pointers to follow.
+
+For arbitrary values of all six registers, `prepare` checks which
+timespec and word reads are attempted, in order, including reads that
+fail. Its contract compares both the return value and the read log.
+The VM adapter supplies a stable result for each input address and
+maps an address and private flag to a queue identity.
+
+- Decode the low 32 bits of flags, values and masks. Keep unknown command
+  bits. A wait with a timeout reads it before validating the futex
+  address or mask. A relative wait and an absolute wait keep their
+  respective clock rules. Wakes ignore the timeout register.
+- A private wake checks alignment and range without reading the word.
+  A non-private wake checks readability. A nonpositive signed wake
+  count still permits one match. Waits keep the expected value and
+  the observed word separate.
+- Requeue rejects negative signed counts. Both keys must be in range.
+  A shared request checks the destination before the source. A private
+  request reads only the source and only when a comparison is requested.
+  A comparison failure leaves both queues alone.
+
+Given an empty wait slot, `apply` preserves the entire table and sequence
+on a preparation error and returns the same error. Otherwise it invokes
+the verified wait, wake or transfer operation. The postcondition checks
+the resulting table, counter and return value against the corresponding
+contract. The wait case includes the rest of the calling task as well
+as every other slot. The two checks assume that the caller passes the
+exact prepared value on the same turn.
+
+[Six native argument cases](../../compat/thread-arguments/README.md)
+exercise this order through the real VM and both syscall ABIs.
+
+## Enrolling and retrying
+
+The kernel and Verus use the same [wait types and
 transitions](../../kernel/linux/src/futex/enrollment.rs). With an empty
 wait slot, a changed word or a full sequence counter returns `EAGAIN`.
 A deadline that has arrived returns `ETIMEDOUT`. These paths leave the
@@ -51,7 +90,7 @@ changes by comparing the final table with the table after expiry.
 ## Moving waiters between queues
 
 After a successful source comparison for `FUTEX_CMP_REQUEUE`, or
-immediately for `FUTEX_REQUEUE`, the [caller](../../kernel/linux/src/futex/requeue.rs)
+immediately for `FUTEX_REQUEUE`, the [caller](../../kernel/linux/src/futex/arguments.rs)
 runs the [shared transfer loop](../../kernel/linux/src/futex/transfer.rs).
 The proof checks the following properties for arbitrary table contents,
 decoded limits and one clock sample.
@@ -72,8 +111,9 @@ decoded limits and one clock sample.
 
 The [native comparisons](../../compat/thread-requeue/README.md) also
 exercise source-word comparison, address aliases and file lifetime.
-Those inputs and the relationship between the counter and historical
-enrollments are outside the table proof.
+The preparation proof checks comparison and argument handling given
+accurate reads. Alias resolution and the relationship between the
+counter and historical enrollments remain separate obligations.
 
 ## Clearing the thread ID
 
@@ -176,8 +216,9 @@ obligation. A client in the proof composes wake with a retry after
 an arbitrary clock change and checks that it consumes success once.
 The proof assumes that CPU 0 owns the slot and counter, the supplied
 word and clock observations are correct, and no intervening write or
-wake occurs during enrollment. It does not establish these assumptions,
-the syscall's decoding of its arguments, or signal, exit and robust-list ordering.
+wake occurs during enrollment. The raw ABI entry, VM and timespec
+adapters, and ordering between syscall dispatch, signal delivery,
+exit and the robust-list walk remain outside the proof.
 
 Run from the repository root with the [pinned Verus and Rust tools](../../docs/verification.md).
 
@@ -185,7 +226,7 @@ Run from the repository root with the [pinned Verus and Rust tools](../../docs/v
 VERUS=/absolute/path/to/verus CARGO_BUILD_JOBS=2 python3 -B verification/futex-wake/verify.py
 ```
 
-The runner checks both task limits, requires 123 executable mutations to
+The runner checks both task limits, requires 156 executable mutations to
 violate the contracts in each limit, and runs the native futex tests for both
 profiles. The default native suite exercises enrollment and wake through the
 kernel, including timeout, masked FIFO, retry and thread-exit wake. Both

@@ -974,12 +974,17 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **46 verified claims,
+The [inventory](../verification/inventory.json) has **47 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- [Futex arguments](../verification/futex-wake/README.md#preparing-and-applying-a-request)
+  covers the order of timespec and word reads and the table update that
+  consumes the result. Verus checked 96 items in each profile. The VM
+  and clock adapters, stable observations and the connection between
+  preparation and the update remain assumptions.
 - [Robust list cleanup](../verification/futex-wake/README.md#walking-a-robust-list)
   checks the exact requests for header reads, link fetches, lock accesses
   and wakes on exit and exec. The bounded loop handles a pending lock
@@ -1033,9 +1038,9 @@ to match the checked model.
   the one-word decision on robust mutex owner death. Each profile
   reported 53 verified items and rejected 61 changed implementations.
   Native tests passed in both configurations. This assumes accurate
-  key, word and clock
-  observations on the CPU 0 snapshot. It leaves the syscall input
-  checks and the link to prior sequence numbers to the caller.
+  key, word and clock observations on the CPU 0 snapshot. Those
+  earlier checks started after syscall decoding and assumed the link
+  to prior sequence numbers.
 - The full verifier passed at `df7defa`, the kernel used for the
   [final LTP comparison](../compat/results/ltp-20260930/after/), and
   again at `a28054c` with the stronger [shared mapping proof](../verification/shared-budget/README.md).

@@ -6,6 +6,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from linked_checks import verify
 
+ARGS = Path('kernel/linux/src/futex/arguments.rs')
 SOURCE = Path('kernel/linux/src/futex/selection.rs')
 ENROLL = Path('kernel/linux/src/futex/enrollment.rs')
 TRANSFER = Path('kernel/linux/src/futex/transfer.rs')
@@ -27,6 +28,45 @@ CURRENT = '''if node != list.pending & !PI {
                 }'''
 PENDING = 'release_owner(ops, list.slot, list.tid, list.pending, list.offset, true)?;'
 MUTATIONS = (
+    (ARGS, 'treat a private request as shared', 'let private = flags & PRIVATE != 0;', 'let private = false;'),
+    (ARGS, 'allow unknown command bits', 'let op = flags & !(PRIVATE | REALTIME);', 'let op = flags & 127;'),
+    (ARGS, 'accept realtime on a relative wait', 'op != WAIT_BITSET', 'op != WAIT_BITSET && op != WAIT'),
+    (ARGS, 'allow an unaligned first word', 'address & 3 != 0', 'address & 1 != 0'),
+    (ARGS, 'allow an empty bitset', '&& bits == 0', '&& false'),
+    (ARGS, 'accept a negative requeue count', 'wake < 0 || moves < 0', 'wake < 0'),
+    (ARGS, 'truncate the requeue target alignment', 'to & 3 != 0', 'to & 1 != 0'),
+    (ARGS, 'accept a destination at the limit', 'to >= limit', 'to > limit'),
+    (ARGS, 'skip the shared destination read', 'ops.word(to)?;', ''),
+    (ARGS, 'check a different source address', 'let observed = ops.word(from)?;', 'let observed = ops.word(to)?;'),
+    (ARGS, 'accept the wrong comparison', 'observed != a[5] as u32', 'observed == a[5] as u32'),
+    (ARGS, 'force a shared destination key', 'ops.key(to, private)', 'ops.key(to, false)'),
+    (ARGS, 'use wake count for both requeue limits', 'moves as usize))', 'wake as usize))'),
+    (ARGS, 'read the timeout on wake', 'command == WAIT || command == WAIT_BITSET', 'command != REQUEUE'),
+    (ARGS, 'take the timeout from the fifth register', 'ops.timespec(a[3])?', 'ops.timespec(a[4])?'),
+    (ARGS, 'check alignment before copying the timeout', 'let command = flags',
+     'if address & 3 != 0 { return Err(22); } let command = flags'),
+    (ARGS, 'ignore compare on requeue', 'a, limit, private, op == CMP_REQUEUE', 'a, limit, private, false'),
+    (ARGS, 'select only the low bit for ordinary operations', '{ mask } else { u32::MAX }', '{ mask } else { 1 }'),
+    (ARGS, 'reject the last valid private wake', 'if address >= limit', 'if address >= limit || address == 4'),
+    (ARGS, 'copy in the private wake word', 'if address >= limit', 'ops.word(address)?; if address >= limit'),
+    (ARGS, 'skip shared wake validation', 'ops.word(address)?;\n                    }', '\n                    }'),
+    (ARGS, 'leave a zero wake limit', 'if count < 1', 'if count < 0'),
+    (ARGS, 'treat a signed wake limit as unsigned', 'let count = value as i32;', 'let count = value as u32;'),
+    (ARGS, 'read the wait word at the wrong address', 'let observed = ops.word(address)?;',
+     'let observed = ops.word(a[4])?;'),
+    (ARGS, 'choose the wrong wait key', 'identity: ops.key(address, private)', 'identity: ops.key(address, !private)'),
+    (ARGS, 'ignore the expected value', 'expected: value as u32', 'expected: 0'),
+    (ARGS, 'convert a relative wait to absolute', 'absolute: op == WAIT_BITSET', 'absolute: true'),
+    (ARGS, 'forget the clock selection', 'realtime: flags & REALTIME != 0', 'realtime: false'),
+    (ARGS, 'change the counter on a preparation error', 'match prepared? {',
+     'if prepared.is_err() { *last = 0; } match prepared? {'),
+    (ARGS, 'enroll the wrong task', 'tasks[slot].pending.futex, last', 'tasks[0].pending.futex, last'),
+    (ARGS, 'use the expected value for the observed word', 'last, request, observed, now)',
+     'last, request, request.expected, now)'),
+    (ARGS, 'dispatch a wake with a different mask', 'wake(tasks, key, mask, count, now)',
+     'wake(tasks, key, 0, count, now)'),
+    (ARGS, 'swap the requeue directions on dispatch', 'transfer(tasks, last, source, destination, count, moves, now)',
+     'transfer(tasks, last, destination, source, count, moves, now)'),
     (LIST, 'follow a disabled registration', 'if head == 0 {', 'if head == 1 {'),
     (LIST, 'read a different list owner', 'ops.read_link(slot, head)?;', 'ops.read_link(0, head)?;'),
     (LIST, 'skip a failed header read', 'ops.read_link(slot, head)?;',
@@ -173,7 +213,7 @@ MUTATIONS = (
 
 
 if __name__ == '__main__':
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 36, extra_sources=(ENROLL, TRANSFER, OWNER, LIST),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 40, extra_sources=(ARGS, ENROLL, TRANSFER, OWNER, LIST),
            extra_filters=('process::tests::anonymous::clear_tid_', 'process::tests::robust_'))
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 20, cfg='server_root', extra_sources=(ENROLL, TRANSFER, OWNER, LIST),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 23, cfg='server_root', extra_sources=(ARGS, ENROLL, TRANSFER, OWNER, LIST),
            profile=('--features', 'image,server-root', '--bin', 'keruba-linux'))

@@ -868,7 +868,7 @@
       "id": "M4-FUTEX-WAIT",
       "profiles": ["linux"],
       "call_sites": [
-        {"path": "kernel/linux/src/futex.rs", "anchor": "enrollment::enroll("},
+        {"path": "kernel/linux/src/futex/arguments.rs", "anchor": "enroll(&mut tasks[slot]"},
         {"path": "kernel/linux/src/futex.rs", "anchor": "enrollment::resume("},
         {"path": "kernel/linux/src/futex.rs", "anchor": "enrollment::cancel("}
       ],
@@ -883,7 +883,8 @@
       "id": "M4-FUTEX-WAKE",
       "profiles": ["linux"],
       "call_sites": [
-        {"path": "kernel/linux/src/futex.rs", "anchor": "selection::wake("}
+        {"path": "kernel/linux/src/futex.rs", "anchor": "selection::wake("},
+        {"path": "kernel/linux/src/futex/arguments.rs", "anchor": "Ok(wake(tasks, key, mask, count, now))"}
       ],
       "use": "CPU 0 selects matching waiters in queue order. The proof uses the observed table and resolved key.",
       "scope": "kernel/linux/src/futex/selection.rs, expiry sweep and wake loop on the 16 or 32 slot task table",
@@ -896,7 +897,7 @@
       "id": "M4-FUTEX-REQUEUE",
       "profiles": ["linux"],
       "call_sites": [
-        {"path": "kernel/linux/src/futex/requeue.rs", "anchor": "transfer("}
+        {"path": "kernel/linux/src/futex/arguments.rs", "anchor": "transfer(tasks, last, source, destination"}
       ],
       "use": "After checking the comparison and resolving both addresses, CPU 0 wakes a prefix and requeues the next waiters.",
       "scope": "kernel/linux/src/futex/transfer.rs and selection.rs, after key resolution and any source comparison on the CPU 0 task snapshot",
@@ -904,6 +905,20 @@
       "claim": "At either task limit, count eligible waiters after expiry, wake the oldest prefix and move the requested part of the remainder in order. Change only identity and sequence on moved waits. Count same-key moves without reordering. An exhausted sequence range leaves the sampled table and counter unchanged. Correct keys, clock, comparison, limits and exclusive ownership are assumed.",
       "check": "python3 -B verification/futex-wake/verify.py",
       "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAKE"]
+    },
+    {
+      "id": "M4-FUTEX-ARGUMENTS",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/futex.rs", "anchor": "arguments::prepare("},
+        {"path": "kernel/linux/src/futex.rs", "anchor": "arguments::apply("}
+      ],
+      "use": "CPU 0 prepares a fresh request after the retry check. The table update uses only the prepared request and one clock sample.",
+      "scope": "kernel/linux/src/futex/arguments.rs for both task limits with a fixed VM input snapshot and an empty wait slot",
+      "status": "verified",
+      "claim": "For arbitrary argument registers, verify the exact sequence of word and timespec reads, the decoding and error order for the supported commands, masks, clocks, signed counts, queue identities and comparison. Applying a preparation error leaves the table and sequence unchanged. Applying a successful request follows the enrollment, wake or transfer contract on the indicated slot and keys. The caller supplies the same prepared value, stable inputs and exclusive access.",
+      "check": "python3 -B verification/futex-wake/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAIT", "M4-FUTEX-WAKE", "M4-FUTEX-REQUEUE"]
     },
     {
       "id": "M4-CLEAR-TID",
@@ -985,6 +1000,7 @@
         "M4-FUTEX-WAIT",
         "M4-FUTEX-WAKE",
         "M4-FUTEX-REQUEUE",
+        "M4-FUTEX-ARGUMENTS",
         "M4-ROBUST-OWNER",
         "M4-ROBUST-LIST",
         "M4-SPARSE-BITMAP",
@@ -1413,7 +1429,7 @@
       "id": "PO-M4-FUTEX",
       "state": "open",
       "scope": "kernel/linux/src/{futex,blocking,process/threads}.rs and compat/threads",
-      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Show the global sequence and live table agree. Connect the verified wait and wake loops to syscall decoding, signal dispatch, timeout sampling, exit, clear_child_tid and slot reuse. Relate the checked robust list operations to the registration, retiring TID and old address space across exit and exec. Show successful cursor publication, word stability, shared key selection and agreement of actual access and wake effects with the checked ordering."
+      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Show the global sequence and live table agree. Prove that the VM adapter supplies accurate timespec and word results, that raw registers reach preparation unchanged, and that the caller passes its exact result to the checked table update. Connect this pair to retry, signal delivery, timeout sampling, exit, clear_child_tid and slot reuse. Relate the checked robust list operations to the registration, retiring TID and old address space across exit and exec. Show successful cursor publication, word stability, shared key selection and agreement of actual access and wake effects with the checked ordering."
     },
     {
       "id": "PO-M4-SPARSE",
