@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: MIT
 """Check the external volume observations without requiring the retained disks."""
 
+from collections import Counter
 from datetime import datetime
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -107,3 +109,33 @@ class InterruptedDisks(unittest.TestCase):
         before = datetime.fromisoformat(linux['evidence']['launch.json']['mtime_utc'])
         self.assertAlmostEqual((start - before).total_seconds(), 211.093, places=3)
         self.assertTrue(linux['serial_io_lines'][0].startswith('[  210.391101] I/O error, dev vda'))
+
+    def test_external_launch_records_and_power_down_markers(self):
+        raw = gzip.decompress((ROOT / 'external-launches.json.gz').read_bytes())
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         'fb660e19fb384b32ebbecad0e98702bec892c30cacb17d5a636b03aec344be3b')
+        archive = json.loads(raw)
+        self.assertEqual(archive['schema'], 'keruba-external-launches/1')
+        first, last = (datetime.fromisoformat(archive[k]) for k in ('start_utc', 'end_utc'))
+        self.assertEqual((last - first).total_seconds(), 86400)
+        event = json.loads((ROOT / 'host-removal.json').read_bytes())['path_event']
+        lost = datetime.fromisoformat(event['time_utc'])
+        counts, errors = Counter(), set()
+        for rec in archive['runs']:
+            start = datetime.fromisoformat(rec['launch_mtime_utc'])
+            end = datetime.fromisoformat(rec['last_mtime_utc'])
+            self.assertTrue(first <= start < end <= last)
+            self.assertEqual(rec['qemu_status'], 0)
+            counts[rec['access'], rec['end']] += 1
+            self.assertEqual(rec['disk_error'], start < lost < end)
+            if rec['disk_error']:
+                errors.add((rec['launch_sha256'], rec['serial_sha256'], rec['stderr_sha256']))
+            else:
+                self.assertEqual(rec['stderr_sha256'], hashlib.sha256(b'').hexdigest())
+        self.assertEqual(counts, {('rw', 'linux-power-down'): 281, ('rw', 'keruba-power-down'): 309,
+                                  ('rw', 'interrupted'): 3, ('ro', 'linux-power-down'): 22,
+                                  ('ro', 'keruba-power-down'): 23, ('ro', 'network-device-missing'): 2})
+        self.assertEqual(errors, {
+            tuple(boot['evidence'][f]['sha256'] for f in ('launch.json', 'serial.bin', 'qemu-stderr.bin'))
+            for boot in self.runs.values()
+        })

@@ -55,6 +55,34 @@ sender PID. The [offline test](../../diagnostics/test_mount_repeat.py)
 checks that these messages still disqualify an otherwise successful
 QEMU exit.
 
+### How many tests saw disk errors?
+
+We screened [640 saved launch records](external-launches.json.gz)
+from 11:28 UTC on 31 December to 11:28 UTC on 1 January. Each had a
+QEMU raw block device pointing to the external volume. The window uses
+the launch file's modification time. The last timestamp is the latest
+recorded time for the console, QEMU diagnostics or status.
+
+| External image | Keruba power-down | Linux power-down | Disk errors | Missing network device |
+| --- | ---: | ---: | ---: | ---: |
+| Writable | 309 | 281 | 3 | 0 |
+| Read-only | 23 | 22 | 0 | 2 |
+
+All three launches with I/O errors span the recorded disappearance.
+The other two incomplete boots were early musl trials without the
+VirtIO network device that Keruba expected. Each printed
+`VirtIO net device missing` after identifying its read-only root.
+All 640 QEMU exit codes were zero.
+
+The archive records the launch, console and stderr digests and the
+patterns used to flag I/O errors. We checked the last console line for
+a power-down marker. This counts saved records, including repeat
+commands. It does not establish that each workload passed, cover
+lost logs or check the contents of all 640 images. The
+[offline test](../../diagnostics/test_interrupted_disks.py) checks
+the totals, timestamps and the three matches to the interrupted runs.
+Reclassifying the original consoles needs the local run directories.
+
 ### What survived on the external drive
 
 We read a retained 2 GiB Ubuntu Server image and all three interrupted
