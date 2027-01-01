@@ -242,6 +242,19 @@ passed, including requeue and a process-shared condition wait. The
 cover removing a waiter at exit, refilling the whole bank and using a
 recycled task slot with a fresh backing identity.
 
+## Selecting a thread for user entry
+
+A turn now records the winning thread, group, logical VM, execution
+principal and translation root. After signal delivery the scheduler
+rechecks that choice, handles any retry and reads the current free mask
+before user entry. The reservation check runs before either value leaves
+its slot. [Hosted tests](../kernel/linux/src/scheduler/worker_tests.rs)
+exercise these decisions on both ABIs. A caught signal interrupted a pipe
+read while the only permitted CPU was busy. The handler entered the
+software worker mailbox only after that CPU returned. Stop and group exit
+both cancelled the turn. A separate exec test kept the principal and VM
+key while invalidating the old translation binding.
+
 ## Returning a thread from a worker CPU
 
 At `d6b2b82` the two hosted ABI configurations across six profiles passed
@@ -1299,9 +1312,11 @@ One to four QEMU CPUs, trusted root programs, RAM or one supported ext4
 volume and coherent DMA only.
 The next steps depend on the [open obligations](../verification/inventory.json).
 
-- The scheduler owner can connect the chosen slot to the context taken by
-  `Kernel::run` and restored by `Kernel::collect`. This needs the actual
-  task and space identities across signal delivery and retries.
+- The [selection](../verification/selection/README.md) and
+  [handoff](../verification/handoff/README.md) checks now agree on the
+  identity of the winning thread and its root. Proving how the real task
+  table, VM pool and context supply those projections across signal
+  delivery, exec and retirement remains open.
 - The platform owner can connect `workers::switch` to the return receipt.
   This needs the platform ordering and local invalidation contracts for
   AArch64 and x86-64. The mailbox proof alone cannot establish that an

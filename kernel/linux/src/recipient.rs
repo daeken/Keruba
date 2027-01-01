@@ -15,6 +15,17 @@ macro_rules! recipient_source {
                 pub vm: usize,
                 pub generation: u64,
             }
+
+            // Keep the identity of both the logical VM and its current
+            // translation root. A sole-owner exec can replace the latter
+            // without changing the former, the TID or the principal.
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            pub(crate) struct Choice {
+                pub owner: Recipient,
+                pub principal: u64,
+                pub root: usize,
+                pub root_generation: u64,
+            }
         }
 
         $methods! {
@@ -89,6 +100,56 @@ macro_rules! recipient_source {
     };
 }
 
+// Recheck the captured winner after servicing signals. Only the target
+// CPU can change at placement. Registers (e.g. a signal frame) may differ.
+macro_rules! choice_source {
+    ($methods:ident) => {
+        $methods! {
+            impl Choice {
+                pub fn admit(self, current: Option<Self>, cpu: usize) -> (out: Option<Self>)
+                [
+                    ensures
+                        out.is_some() == (current == Some(self)),
+                        match out {
+                            None => true,
+                            Some(placed) => placed == Choice {
+                                owner: Recipient { cpu, ..self.owner }, ..self
+                            },
+                        },
+                ]
+                {
+                    let now = current?;
+                    if self.owner.cpu != now.owner.cpu
+                        || self.owner.task != now.owner.task
+                        || self.owner.tid != now.owner.tid
+                        || self.owner.leader != now.owner.leader
+                        || self.owner.pid != now.owner.pid
+                        || self.owner.vm != now.owner.vm
+                        || self.owner.generation != now.owner.generation
+                        || self.principal != now.principal
+                        || self.root != now.root
+                        || self.root_generation != now.root_generation
+                    {
+                        return None;
+                    }
+                    Some(Choice { owner: Recipient { cpu, ..self.owner }, ..self })
+                }
+            }
+        }
+    };
+}
+
+macro_rules! runtime_choice {
+    (impl $ty:ident {
+        $vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contract:tt)*] $body:block
+    }) => {
+        impl $ty {
+            $vis fn $name($($args)*) -> $ret $body
+        }
+    };
+}
+
 macro_rules! runtime_data {
     ($($items:item)*) => { $($items)* };
 }
@@ -105,6 +166,7 @@ macro_rules! runtime_methods {
 }
 
 recipient_source!(runtime_data, runtime_methods);
+choice_source!(runtime_choice);
 
 #[cfg(test)]
 mod tests {

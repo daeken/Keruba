@@ -124,9 +124,10 @@ shows that after assigning a shared root the table denies further admission
 and mapping access until its matching receipt. It assumes the caller
 supplies accurate counts and uses the guards at the right times.
 The [worker return check](../verification/handoff/README.md#returning-to-a-live-thread)
-follows the recipient and context through one such reservation. Deriving
-the actual recipient, ticket, root and returned registers is still the
-responsibility of the scheduler and platform code.
+follows the [chosen thread](../verification/selection/README.md)
+through identity revalidation, ticket creation, reservation and return.
+The scheduler supplies the actual task and root projections. The platform
+supplies the returned registers and the ordering of the root switch.
 
 [Futex dispatch](../kernel/linux/src/futex.rs) reads the user word and
 optional timespec. The [verified transitions](../verification/futex-wake/README.md)

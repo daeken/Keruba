@@ -76,7 +76,7 @@ macro_rules! selection_source {
             ]
             {
                 // Keep a lone task local. Prefer the first available worker
-                // when a different runnable process can use CPU 0.
+                // when another runnable thread can use CPU 0.
                 let mask = tasks[selected].affinity;
                 let local = mask & 1 != 0 && free & 1 != 0;
                 $proof! { assert(1usize << 0usize == 1usize) by (bit_vector); }
@@ -107,6 +107,73 @@ macro_rules! selection_source {
     };
 }
 
+// Bind the raw scan to the context read through the very same immutable
+// task array. After signal delivery, re-read the identity and use the
+// current affinity, pending state and free CPUs for the user turn.
+macro_rules! placement_source {
+    ($step:ident) => {
+        $step! {
+            pub(super) fn pick(
+                tasks: &[Task; TASKS], blocked: &[bool; TASKS], start: usize, free: usize,
+            ) -> (result: (usize, Option<Choice>))
+            [
+                requires start < TASKS,
+                ensures
+                    result.0 < TASKS,
+                    first(tasks, blocked, free, start, result.0, chosen_slot(result.1)),
+                    advances(tasks, blocked, free, start, result.0, chosen_slot(result.1)),
+                    match result.1 {
+                        None => true,
+                        Some(winner) => present(tasks, winner),
+                    },
+            ]
+            {
+                let (next, selected) = select(tasks, blocked, start, free);
+                let winner = match selected {
+                    Some(i) => tasks[i].choice(i),
+                    None => None,
+                };
+                (next, winner)
+            }
+        }
+
+        $step! {
+            pub(super) fn place(
+                tasks: &[Task; TASKS], winner: Choice, free: usize,
+            ) -> (placed: Option<Choice>)
+            [
+                ensures
+                    match placed {
+                        None => !ready(tasks, winner)
+                            || placement(tasks, winner.owner.task, free, None),
+                        Some(entry) => {
+                            &&& ready(tasks, winner)
+                            &&& entry == Choice {
+                                owner: Recipient { cpu: entry.owner.cpu, ..winner.owner }, ..winner
+                            }
+                            &&& placement(tasks, winner.owner.task, free, Some(entry.owner.cpu))
+                        },
+                    },
+            ]
+            {
+                let i = winner.owner.task;
+                if i >= TASKS || tasks[i].pending.is_some() {
+                    return None;
+                }
+                let cpu = choose_cpu(tasks, i, free)?;
+                winner.admit(tasks[i].choice(i), cpu)
+            }
+        }
+    };
+}
+
+macro_rules! native_step {
+    ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+        [$($contract:tt)*] $body:block) => {
+        $vis fn $name($($args)*) -> $ret $body
+    };
+}
+
 macro_rules! native_scan {
     ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
         [$($contract:tt)*] { $($start:tt)* }
@@ -123,9 +190,10 @@ macro_rules! native_proof {
     ($($proof:tt)*) => {};
 }
 
-use super::{MAX_CPUS, State, TASKS, Task};
+use super::{Choice, MAX_CPUS, State, TASKS, Task};
 const _: () = assert!(matches!(TASKS, 16 | 32) && MAX_CPUS == 4);
 selection_source!(native_scan, native_proof);
+placement_source!(native_step);
 
 #[cfg(test)]
 #[path = "selection_tests.rs"]

@@ -1,5 +1,5 @@
-//! Abstract the payloads of Task. The scheduler observes only the state,
-//! option discriminants and affinity. It never opens a context here.
+//! Abstract the task payloads. Model a read of the current recipient,
+//! principal and translation binding. Registers stay opaque throughout.
 #![no_std]
 #![allow(dead_code)]
 use vstd::prelude::*;
@@ -7,6 +7,38 @@ use vstd::prelude::*;
 #[macro_use]
 #[path = "../../kernel/linux/src/selection.rs"]
 mod production;
+
+#[macro_use]
+#[path = "../../kernel/linux/src/recipient.rs"]
+mod recipient;
+
+macro_rules! checked_data {
+    ($($item:tt)*) => { verus! { $($item)* } };
+}
+macro_rules! omit_pair_moves {
+    ($($methods:tt)*) => {};
+}
+macro_rules! checked_choice {
+    (impl $ty:ident {
+        $vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contracts:tt)*] $body:block
+    }) => {
+        verus! {
+            impl $ty {
+                fn $name($($args)*) -> ($out: $ret) $($contracts)* $body
+            }
+        }
+    };
+}
+macro_rules! checked_step {
+    ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+        [$($contract:tt)*] $body:block) => {
+        verus! { fn $name($($args)*) -> ($result: $ret) $($contract)* $body }
+    };
+}
+
+recipient_source!(checked_data, omit_pair_moves);
+choice_source!(checked_choice);
 
 macro_rules! checked_scan {
     ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
@@ -28,6 +60,7 @@ macro_rules! facts {
 }
 
 selection_source!(checked_scan, facts);
+placement_source!(checked_step);
 
 verus! {
 
@@ -47,9 +80,48 @@ enum State {
 }
 struct Task {
     state: State,
-    context: Option<()>,
+    context: Option<Choice>,
     pending: Option<()>,
     affinity: usize,
+}
+
+// The real Task::choice reads these fields from Task, its two keys and
+// ThreadContext. Model the projection, including the supplied array index.
+spec fn snapshot(t: &Task, i: usize) -> Option<Choice> {
+    if t.state == State::Live && t.context.is_some() {
+        let c = t.context.unwrap();
+        Some(Choice { owner: Recipient { task: i, ..c.owner }, ..c })
+    } else {
+        None
+    }
+}
+
+impl Task {
+    fn choice(&self, i: usize) -> (c: Option<Choice>)
+        ensures c == snapshot(self, i),
+    {
+        if !matches!(self.state, State::Live) { return None; }
+        let c = self.context?;
+        Some(Choice { owner: Recipient { task: i, ..c.owner }, ..c })
+    }
+}
+
+spec fn chosen_slot(choice: Option<Choice>) -> Option<usize> {
+    match choice {
+        Some(winner) => Some(winner.owner.task),
+        None => None,
+    }
+}
+
+spec fn present(tasks: &[Task; TASKS], winner: Choice) -> bool {
+    let i = winner.owner.task;
+    &&& i < TASKS
+    &&& snapshot(&tasks@[i as int], i) == Some(winner)
+}
+
+spec fn ready(tasks: &[Task; TASKS], winner: Choice) -> bool {
+    &&& present(tasks, winner)
+    &&& tasks@[winner.owner.task as int].pending.is_none()
 }
 
 spec fn at(start: int, n: int) -> int {

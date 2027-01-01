@@ -638,6 +638,29 @@ fn install_next_image(k: &mut Kernel<'_>) {
 }
 
 #[test]
+fn sole_owner_exec_invalidates_the_saved_translation_binding() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    install_next_image(&mut k);
+    k.copyout(USER, b"/next\0").unwrap();
+    let before = k.task().choice(0).unwrap();
+    assert_eq!(
+        syscall(&mut k, (221, 59), [USER, 0, 0, 0, 0, 0]),
+        Err(RESUME)
+    );
+    let after = k.task().choice(0).unwrap();
+    assert_eq!(before.owner, after.owner);
+    assert_eq!(before.principal, after.principal);
+    assert_ne!(before.root_generation, after.root_generation);
+    assert!(before.admit(Some(after), 0).is_none());
+    assert!(!k.memory.resident(before, k.space()));
+    assert!(k.memory.can_enter(after, k.space(), 1));
+    k.release_task(0);
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
 fn exec_after_leader_exit_moves_only_the_survivor_and_frees_its_old_slot() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);

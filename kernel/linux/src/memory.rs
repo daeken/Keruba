@@ -51,13 +51,13 @@ mod text_leaf;
 #[cfg_attr(not(keruba_x86), path = "user_leaf.rs")]
 mod user_leaf;
 
-use crate::recipient::Recipient;
+use crate::recipient::{Choice, Recipient};
 use authority::Authority;
 use core::ops::Range;
 pub(crate) use file_tail::FileFault;
 use file_tail::ReservedPages;
 use frame_ids::{FrameIds, Step};
-use handoff::{Outstanding, Sharing, Ticket};
+use handoff::{Outstanding, Sharing};
 use keruba_linux::{elf::INTERP_BASE, layout::PAGE};
 #[cfg(not(test))]
 pub use platform::{Boot, realtime_seconds};
@@ -179,6 +179,10 @@ pub struct ThreadContext {
 }
 
 impl ThreadContext {
+    pub fn choice(&self, owner: Recipient) -> Choice {
+        choice(owner, self.principal, self.binding)
+    }
+
     #[cfg(feature = "diagnostics")]
     pub(crate) fn diagnostic_principal(&self) -> u64 {
         self.principal
@@ -218,23 +222,21 @@ impl Context {
         )
     }
 
-    fn request(&self, cpu: usize, task: usize) -> Ticket {
-        request(self.principal, self.binding, &self.space, cpu, task)
+    fn choice(&self, owner: Recipient) -> Choice {
+        choice(owner, self.principal, self.binding)
     }
 }
 
-fn request(principal: u64, binding: SpaceKey, space: &Space, cpu: usize, task: usize) -> Ticket {
-    assert_ne!(principal, 0);
-    assert_eq!(binding, space.key);
-    Ticket {
-        cpu,
-        task,
+fn choice(owner: Recipient, principal: u64, binding: SpaceKey) -> Choice {
+    Choice {
+        owner,
         principal,
-        slot: binding.slot,
-        generation: binding.generation,
-        epoch: 0,
+        root: binding.slot,
+        root_generation: binding.generation,
     }
 }
+
+type WorkerRuns = Outstanding<(Recipient, Context)>;
 
 #[derive(Clone, Copy, Default)]
 pub struct Slice {
@@ -255,7 +257,7 @@ pub struct Memory {
     retired: u64,
     last: Option<Effect>,
     cpus: usize,
-    runs: Outstanding<(Recipient, Context)>,
+    runs: WorkerRuns,
 }
 
 struct CopyPages<'a> {
@@ -389,13 +391,41 @@ impl Memory {
         ctx.regs = regs;
         self.destroy(old);
     }
-    pub fn enter(&mut self, task: usize, ctx: &mut ThreadContext, space: &Space) -> bool {
-        // No other dispatch is possible until CPU 0 returns from EL0.
-        // Compare against all reservations already held by the workers.
-        assert!(
+    /// Signal delivery and syscall service also need the winner's live root.
+    /// A context can still be here while its sibling has borrowed that root.
+    pub fn resident(&self, selected: Choice, space: &Space) -> bool {
+        selected.principal != 0
+            && selected.root == space.key.slot
+            && selected.root_generation == space.key.generation
+            && self.runs.may_access(selected.root)
+            && self
+                .live
+                .get(selected.root)
+                .is_some_and(|&current| authority::live(current, space.key))
+    }
+
+    /// CPU 0 is the only writer to the reservation table. Check admission
+    /// while the thread and root are both still in their original slots.
+    pub fn can_enter(&self, placed: Choice, space: &Space, owners: usize) -> bool {
+        if !self.resident(placed, space) || owners == 0 {
+            return false;
+        }
+        let ticket = WorkerRuns::request(placed);
+        if ticket.cpu == 0 {
+            self.runs.available(ticket)
+        } else {
             self.runs
-                .available(request(ctx.principal, ctx.binding, space, 0, task))
-        );
+                .issue_epoch(ticket, self.cpus, space.sharing(owners))
+                .is_some()
+        }
+    }
+
+    pub fn enter(&mut self, placed: Choice, ctx: &mut ThreadContext, space: &Space) -> bool {
+        // No other dispatch is possible until CPU 0 returns from EL0.
+        assert_eq!(placed.owner.cpu, 0);
+        assert_eq!(placed, ctx.choice(placed.owner));
+        assert_eq!(ctx.binding, space.key);
+        assert!(self.runs.available(WorkerRuns::request(placed)));
         self.activate(space);
         self.mmu.enter(&mut ctx.regs)
     }
@@ -419,11 +449,12 @@ impl Memory {
         assert_eq!(self.runs.task(cpu), Some(task));
         platform::await_trap(cpu);
     }
-    pub fn assign(&mut self, owner: Recipient, context: Context, owners: usize) -> (u64, bool) {
+    pub fn assign(&mut self, placed: Choice, context: Context, owners: usize) -> (u64, bool) {
         self.authorize(&context.space);
-        let cpu = owner.cpu;
-        let task = owner.task;
-        let request = context.request(cpu, task);
+        let owner = placed.owner;
+        assert_eq!(placed, context.choice(owner));
+        assert_eq!(context.binding, context.space.key);
+        let request = WorkerRuns::request(placed);
         let slot = request.slot;
         // CPU 0 must give up its own translations before another CPU can
         // acquire this root. Distinct roots can alias file or anonymous
@@ -443,8 +474,8 @@ impl Memory {
         };
         #[cfg(feature = "diagnostics")]
         crate::diagnostics::issued(
-            cpu,
-            task,
+            ticket.cpu,
+            ticket.task,
             ticket.epoch,
             ticket.principal,
             ticket.generation,

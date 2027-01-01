@@ -7,13 +7,14 @@ VERUS=/absolute/path/to/verus python3 -B verification/selection/verify.py
 ```
 
 The [image](../../kernel/linux/src/scheduler.rs) and [verifier](proof.rs)
-expand the three read-only [scans](../../kernel/linux/src/selection.rs)
-from the same bodies. The image passes its actual task table. The proof
-represents just the observable fields of each slot. These are its state,
-the presence of a context and a pending call, and the affinity mask.
-Option payloads are opaque to all three scans. The kernel build checks
-the table size and the four-CPU limit. The verifier runs separately for
-16 slots and for the 32-slot Arm Server build.
+expand the same [scans and placement code](../../kernel/linux/src/selection.rs)
+and [identity comparison](../../kernel/linux/src/recipient.rs).
+The image passes its actual task table. The proof represents the fields
+observed by the scans and the identity projected by `Task::choice`.
+The scans inspect the state, the presence of a context and a pending
+call, and the affinity mask. Registers stay opaque. The kernel build
+checks the table size and the four-CPU limit. The verifier runs separately
+for 16 and 32 slots.
 
 ## What is verified
 
@@ -26,6 +27,15 @@ regardless of user affinity.
   It returns the first eligible index and advances the cursor to the
   following slot. It returns no index exactly when none is eligible and
   in that case restores the original cursor.
+- `pick` captures the winning slot's identity from the same read-only
+  table. `place` requires that identity to match a live context with no
+  pending retry in a second observation. The last CPU, task slot, TID,
+  leader slot, PID, VM pool key, execution principal and translation key
+  must all agree. The new placement changes only the target CPU and
+  uses the current affinity and free mask. The new view can include a
+  signal frame after a pending retry was interrupted, or a different set
+  of runnable peers. Serving a retry ends the turn. Even a successful
+  retry requires a fresh selection before user entry.
 - Every eligible slot other than the winner gets strictly closer to
   the next cursor, counting forward around the ring. The proof composes
   this result across a table length of arbitrary decisions with connected
@@ -34,9 +44,9 @@ regardless of user affinity.
   pending calls and blocked sets may change between decisions.
   The bound needs only the decrease in distance proved for each scan.
   The exact first-winner rule is proved separately.
-- The peer scan finds exactly whether a different live process with a
+- The peer scan finds exactly whether a different live thread with a
   local context, no pending service and affinity for CPU 0 exists.
-  Placement prefers CPU 0 for a lone process. With a peer it takes the
+  Siblings count. A lone thread prefers CPU 0. With a peer it takes the
   lowest numbered permitted free worker and falls back to CPU 0 if
   allowed. It returns no CPU precisely when the free and affinity masks
   have no common CPU in the profile.
@@ -46,7 +56,7 @@ regardless of user affinity.
   separate proof relates each worker bit to the issue decision on the
   same snapshot, given the other requirements for issuing a ticket.
 
-For each table size the runner requires 15 changes to the executable
+For each table size the runner requires 23 changes to the executable
 code to produce contract failures. [Host tests](../../kernel/linux/src/selection_tests.rs)
 use the full task and context types. They compare the winner at every
 cursor against a rotated bit mask. The 16-slot tests cover all 65,536
@@ -68,7 +78,8 @@ does not assert that a PID survives slot reuse or that the dispatcher
 reaches the next decision by a deadline. A worker may remain busy,
 a task can be blocked or its state may change during signal delivery.
 The [dispatcher](../../kernel/linux/src/scheduler.rs) rechecks placement
-after delivery. Deriving the inputs from the hardware and service state,
+after delivery. The proof assumes that `Task::choice` reads the actual
+task, pool keys and context faithfully. Deriving the other inputs,
 carrying the cursor through the running image and establishing timer,
 syscall and shutdown progress remain open under
 [`PO-M4-SMP` and `PO-M4-CONTEXT`](../inventory.json).

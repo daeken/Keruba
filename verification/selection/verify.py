@@ -7,8 +7,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from linked_checks import verify
 
 SOURCE = Path("kernel/linux/src/selection.rs")
+RECIPIENT = Path("kernel/linux/src/recipient.rs")
 PROOF = Path("verification/selection/proof.rs")
 MUTATIONS = (
+    (SOURCE, "capture another slot", "Some(i) => tasks[i].choice(i)", "Some(i) => tasks[0].choice(i)"),
+    (SOURCE, "save the wrong slot number", "Some(i) => tasks[i].choice(i)", "Some(i) => tasks[i].choice(0)"),
+    (SOURCE, "lose a selected context", "Some(i) => tasks[i].choice(i)", "Some(i) => None"),
+    (SOURCE, "execute before syscall retry", " || tasks[i].pending.is_some()", ""),
+    (SOURCE, "use an old placement", "let cpu = choose_cpu(tasks, i, free)?;", "let cpu = winner.owner.cpu;"),
+    (SOURCE, "substitute the previous observation", "winner.admit(tasks[i].choice(i), cpu)",
+     "winner.admit(Some(winner), cpu)"),
+    (SOURCE, "revalidate another thread", "winner.admit(tasks[i].choice(i), cpu)",
+     "winner.admit(tasks[0].choice(i), cpu)"),
+    (SOURCE, "enter on CPU zero after placement", "winner.admit(tasks[i].choice(i), cpu)",
+     "winner.admit(tasks[i].choice(i), 0)"),
     (SOURCE, "restart at zero", "let mut i = start;", "let mut i = 0usize;"),
     (SOURCE, "skip the last position", "while [visited < TASKS]", "while [visited + 1 < TASKS]"),
     (SOURCE, "admit a stopped slot", "State::Live) && t.context.is_some() && !blocked",
@@ -30,6 +42,6 @@ MUTATIONS = (
 
 if __name__ == "__main__":
     tests = "scheduler::selection::tests::"
-    verify(SOURCE, PROOF, MUTATIONS, tests, 4)
-    verify(SOURCE, PROOF, MUTATIONS, tests, 4, cfg="server_root",
+    verify(SOURCE, PROOF, MUTATIONS, tests, 5, extra_sources=(RECIPIENT,))
+    verify(SOURCE, PROOF, MUTATIONS, tests, 5, cfg="server_root", extra_sources=(RECIPIENT,),
            profile=("--features", "image,server-root", "--bin", "keruba-linux"))

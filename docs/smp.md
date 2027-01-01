@@ -197,7 +197,12 @@ aliases, or parallel kernel services would require changes to the
 ## Verification boundary
 
 The [scheduling proof](../verification/selection/README.md) checks the
-first eligible task and the choice of CPU. If a slot stays eligible and
+first eligible task and the choice of CPU. It binds that choice to the
+identity read from the winning slot. Signal delivery can stop or retire a
+thread, or install a handler in place of a pending retry. CPU 0 checks the
+current thread, group, VM, execution principal and translation key again.
+It uses a fresh free mask for handler placement. A pending syscall takes
+only a service turn. If a slot stays eligible and
 the dispatcher carries the cursor forward, it wins within 16 decisions
 on the default build or 32 on the Server build.
 These decisions may see different task tables and CPU masks. The proof
@@ -227,9 +232,11 @@ See `PO-M4-SMP` in the
 [inventory](../verification/inventory.json).
 
 The [worker return proof](../verification/handoff/README.md#returning-to-a-live-thread)
-composes the paired slot transfers with an admitted request and its exact
-receipt. It tracks the root, thread identity and replacement register
-frame. The current task projection and saved registers are inputs.
+composes revalidation, ticket construction and paired slot transfers
+with issue and exact receipt. A refused reservation leaves the thread and
+root in place. It tracks the root, thread identity and replacement register
+frame. Accurate task and context projections and the captured registers
+are inputs.
 The receipt alone cannot prove the platform captured them correctly.
 
 The pthread runs provide functional coverage of serialized threads sharing

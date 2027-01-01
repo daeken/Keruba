@@ -1,5 +1,7 @@
 //! Execution reservations owned by the sole dispatcher. The linked methods
 //! and their Verus expansion share these bodies, including the array updates.
+use super::Choice;
+
 macro_rules! handoff_source {
     ($data:ident, $methods:ident, $scan:ident, $facts:ident) => {
         $data! {
@@ -174,6 +176,44 @@ macro_rules! handoff_source {
                     }
                 }
 
+                pub fn request(choice: Choice) -> (ticket: Ticket)
+                [
+                    ensures
+                        ticket.task == choice.owner.task, ticket.cpu == choice.owner.cpu,
+                        ticket.principal == choice.principal,
+                        ticket.slot == choice.root, ticket.generation == choice.root_generation,
+                        ticket.epoch == 0,
+                ]
+                {
+                    Ticket {
+                        cpu: choice.owner.cpu,
+                        task: choice.owner.task,
+                        principal: choice.principal,
+                        slot: choice.root,
+                        generation: choice.root_generation,
+                        epoch: 0,
+                    }
+                }
+
+                // Inspect this before removing either local slot. Only
+                // issue() can actually consume the epoch and install a run.
+                pub fn issue_epoch(&self, ticket: Ticket, count: usize, sharing: Sharing) -> (out: Option<u64>)
+                [
+                    ensures
+                        out.is_some() == (admissible(self, ticket, count) && observed(sharing)),
+                        out.is_some() ==> out.unwrap() as int == self.epoch as int + 1,
+                ]
+                {
+                    if count > CPUS || ticket.cpu == 0 || ticket.cpu >= count
+                        || ticket.generation == 0 || ticket.principal == 0
+                        || sharing.owners == 0 || sharing.snapshots > sharing.aliases
+                        || !self.available(ticket)
+                    {
+                        return None;
+                    }
+                    self.epoch.checked_add(1)
+                }
+
                 pub fn issue(&mut self, ticket: Ticket, count: usize, sent: u64, sharing: Sharing, context: C)
                     -> (out: Result<Ticket, C>)
                 [
@@ -197,14 +237,9 @@ macro_rules! handoff_source {
                         },
                 ]
                 {
-                    if count > CPUS || ticket.cpu == 0 || ticket.cpu >= count
-                        || ticket.generation == 0 || ticket.principal == 0
-                        || sharing.owners == 0 || sharing.snapshots > sharing.aliases
-                        || !self.available(ticket)
-                    {
+                    let Some(epoch) = self.issue_epoch(ticket, count, sharing) else {
                         return Err(context);
-                    }
-                    let Some(epoch) = self.epoch.checked_add(1) else { return Err(context); };
+                    };
                     let signed = Ticket { epoch, ..ticket };
                     if sharing.owners > 1 || sharing.aliases > sharing.snapshots {
                         self.waiting = ticket.cpu;
@@ -522,8 +557,10 @@ mod tests {
         let mut runs = Outstanding::new();
         assert!(runs.issue(U, 2, 103, PRIVATE, 23).is_err());
         runs.epoch = u64::MAX - 1;
+        assert_eq!(runs.issue_epoch(T, 3, PRIVATE), Some(u64::MAX));
         let one = runs.issue(T, 3, 104, PRIVATE, 17).unwrap();
         let before = (runs.epoch, runs.active);
+        assert_eq!(runs.issue_epoch(U, 3, PRIVATE), None);
         assert!(runs.issue(U, 3, 105, PRIVATE, 47).is_err());
         assert_eq!((runs.epoch, runs.active), before);
         assert_eq!(runs.accept(1, one), Some(17));

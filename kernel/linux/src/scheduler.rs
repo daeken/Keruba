@@ -1,7 +1,7 @@
 //! CPU 0 is the sole scheduler and syscall dispatcher. Each dispatch
 //! consumes one process context and ends in an IRQ or synchronous exception.
 //! Worker completions are collected before selecting more runnable tasks.
-use crate::recipient::Recipient;
+use crate::recipient::{Choice, Recipient};
 use crate::{
     Call, Kernel, RESUME, RETRY, State, TASKS, Task,
     memory::{self, FileFault, MAX_CPUS, Slice},
@@ -116,6 +116,11 @@ impl Stats {
 }
 
 impl Task {
+    pub(crate) fn choice(&self, slot: usize) -> Option<Choice> {
+        let owner = self.recipient(slot)?;
+        Some(self.context.as_ref()?.choice(owner))
+    }
+
     fn recipient(&self, slot: usize) -> Option<Recipient> {
         if self.state != State::Live {
             return None;
@@ -134,21 +139,72 @@ impl Task {
 }
 
 impl Kernel<'_> {
+    /// Service this winner once. No authority to enter userspace survives
+    /// a retry, a change of identity, or an unavailable root or CPU.
+    fn prepare_turn(
+        &mut self,
+        winner: Choice,
+        cost: i32,
+        now: u64,
+        blocked: &mut [bool; TASKS],
+    ) -> Option<Choice> {
+        let i = winner.owner.task;
+        let task = self.tasks.get(i)?;
+        if task.choice(i) != Some(winner) {
+            return None;
+        }
+        let space = self.spaces.get(task.mm)?.space.as_ref()?;
+        if !self.memory.resident(winner, space) {
+            return None;
+        }
+        self.memory.activate(space);
+        crate::priority::charge(&mut self.tasks[i], cost);
+        self.current = i;
+        self.expire_alarm(i, now);
+        self.deliver();
+        // In particular, group exit can move current to the leader.
+        if self.current != i || self.tasks[i].choice(i) != Some(winner) {
+            blocked.fill(false);
+            return None;
+        }
+        if let Some(call) = self.task_mut().pending.take() {
+            self.serve(call, false, blocked);
+            return None;
+        }
+
+        // A signal may have interrupted a blocked call. Its user handler
+        // must obey the current affinity and free mask even on a retry.
+        let placed = selection::place(&self.tasks, winner, self.memory.free_cpus())?;
+        let mm = self.tasks[i].mm;
+        let space = self.spaces.get(mm)?.space.as_ref()?;
+        // The root is resident and placement just found a free CPU.
+        // From here a refusal (for example, an exhausted ticket sequence)
+        // is terminal. Retrying that same choice could never make progress.
+        assert!(
+            self.memory.can_enter(placed, space, self.spaces.refs(mm)),
+            "cannot reserve the selected execution"
+        );
+        self.stats.enter(&mut self.tasks[i], placed.owner.cpu);
+        Some(placed)
+    }
+
     /// CPU 0 owns both slots until the selected thread and its root leave
     /// together. Keep the recipient with the context in the reservation.
-    fn dispatch_worker(&mut self, cpu: usize, i: usize) -> bool {
+    fn dispatch_worker(&mut self, placed: Choice) -> bool {
+        let cpu = placed.owner.cpu;
+        let i = placed.owner.task;
         let task = &mut self.tasks[i];
+        assert_eq!(task.choice(i), Some(placed));
         let mm = task.mm;
-        let (owner, thread, root) = Recipient::take(
-            task.recipient(i),
+        let (_, thread, root) = Recipient::take(
+            Some(placed.owner),
             &mut task.context,
             &mut self.spaces[mm].space,
         )
         .expect("worker requires a live context and its root");
-        assert_eq!(owner.cpu, cpu);
         let ctx = thread.pair(root);
         task.remote_pages = ctx.space.pages();
-        let (sent, serial) = self.memory.assign(owner, ctx, self.spaces.refs(mm));
+        let (sent, serial) = self.memory.assign(placed, ctx, self.spaces.refs(mm));
         assert!(self.stats.cores[cpu].dispatched.replace(sent).is_none());
         if serial {
             // The x86 local APIC can latch an interrupt while the
@@ -248,9 +304,9 @@ impl Kernel<'_> {
             let free = self.memory.free_cpus();
             let (weighted_blocked, cost) =
                 crate::priority::candidates(&mut self.tasks, &blocked, free);
-            let (next, selected) = selection::select(&self.tasks, &weighted_blocked, cursor, free);
+            let (next, selected) = selection::pick(&self.tasks, &weighted_blocked, cursor, free);
             cursor = next;
-            let Some(i) = selected else {
+            let Some(winner) = selected else {
                 self.flush_serial();
                 let start = memory::nanos();
                 if free != (1 << self.cpus) - 1 {
@@ -267,31 +323,17 @@ impl Kernel<'_> {
                 blocked.fill(false);
                 continue;
             };
-            crate::priority::charge(&mut self.tasks[i], cost);
-            self.current = i;
-            self.expire_alarm(i, now);
-            self.memory.activate(self.spaces[self.tasks[i].mm].space());
-            self.deliver();
-            if self.task().state != State::Live {
-                blocked.fill(false);
-                continue;
-            }
-            if let Some(call) = self.task_mut().pending.take() {
-                self.serve(call, false, &mut blocked);
-                continue;
-            }
-            // Signal delivery may have interrupted a blocked operation. A
-            // retry needs no CPU, but the signal handler must obey affinity.
-            let Some(cpu) = selection::choose_cpu(&self.tasks, i, free) else {
+            let Some(placed) = self.prepare_turn(winner, cost, now, &mut blocked) else {
                 continue;
             };
-            self.stats.enter(&mut self.tasks[i], cpu);
+            let i = placed.owner.task;
+            let cpu = placed.owner.cpu;
             if cpu != 0 {
                 let mm = self.tasks[i].mm;
                 // Siblings may run on any allowed CPU, one at a time.
                 // A remote slice must return its entire root before CPU 0
                 // can touch it or a mutable file alias through another task.
-                if self.dispatch_worker(cpu, i) {
+                if self.dispatch_worker(placed) {
                     let (owner, slice) = self.collect(cpu).expect("returned worker");
                     assert_eq!(owner, i);
                     self.memory.activate(self.spaces[mm].space());
@@ -305,7 +347,7 @@ impl Kernel<'_> {
             let start = memory::nanos();
             let task = &mut self.tasks[i];
             let space = self.spaces[task.mm].space();
-            let irq = self.memory.enter(i, task.ctx_mut(), space);
+            let irq = self.memory.enter(placed, task.ctx_mut(), space);
             let end = memory::nanos();
             if irq {
                 self.tick.acknowledge();

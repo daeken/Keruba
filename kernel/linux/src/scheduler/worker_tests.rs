@@ -2,9 +2,18 @@
 use super::*;
 
 fn send(k: &mut Kernel<'_>, slot: usize, cpu: usize) -> bool {
-    k.stats.enter(&mut k.tasks[slot], cpu);
+    let mask = k.tasks[slot].affinity;
+    assert_ne!(mask & (1 << cpu), 0);
+    k.tasks[slot].affinity = 1 << cpu;
+    let mut blocked = [false; TASKS];
+    let (_, winner) = selection::pick(&k.tasks, &blocked, slot, k.memory.free_cpus());
+    let placed = k
+        .prepare_turn(winner.unwrap(), 0, memory::nanos(), &mut blocked)
+        .unwrap();
+    assert_eq!((placed.owner.task, placed.owner.cpu), (slot, cpu));
     let stops = k.tick.stops;
-    let serial = k.dispatch_worker(cpu, slot);
+    let serial = k.dispatch_worker(placed);
+    k.tasks[slot].affinity = mask;
     assert_eq!(
         k.tick.stops - stops,
         usize::from(cfg!(keruba_x86) && serial)
@@ -31,7 +40,24 @@ fn siblings_borrow_one_root_and_return_to_their_own_tls() {
         assert!(send(&mut k, slot, cpu));
         assert!(k.tasks[slot].context.is_none());
         assert!(k.spaces[mm].space.is_none());
-        assert!(k.tasks[1 - slot].context.is_some());
+        let sibling = 1 - slot;
+        let before = k.tasks[sibling].choice(sibling).unwrap();
+        let migrations = k.stats.migrations;
+        let current = k.current;
+        let free = k.memory.free_cpus();
+        let mut blocked = [false; TASKS];
+        let (_, selected) = selection::pick(&k.tasks, &blocked, sibling, free);
+        assert_eq!(selected, Some(before));
+        assert!(
+            k.prepare_turn(before, 0, memory::nanos(), &mut blocked)
+                .is_none()
+        );
+        assert_eq!(k.memory.free_cpus(), free);
+        assert_eq!(k.tasks[sibling].choice(sibling), Some(before));
+        assert_eq!(k.current, current);
+        assert_eq!(k.stats.migrations, migrations);
+        assert!(k.spaces[mm].space.is_none());
+        assert_eq!(k.spaces.refs(mm), 2);
         k.assert_task_ownership();
         assert_eq!(k.collect(cpu).unwrap().0, slot);
         assert!(k.collect(cpu).is_none());
@@ -129,9 +155,23 @@ fn reaping_and_reusing_the_same_task_and_vm_slots_changes_the_recipient() {
     k.cpus = 2;
     k.memory.start_workers(2);
     k.tasks[0].affinity = 3;
+    let mut captured = None;
     let mut previous: Option<Recipient> = None;
     for pid in 2..5 {
         assert_eq!(k.process_call(220, [17, 0, 0, 0, 0, 0]), Ok(pid));
+        let mut blocked = [false; TASKS];
+        let fresh = k.tasks[1].choice(1).unwrap();
+        if let Some(stale) = captured {
+            assert!(
+                k.prepare_turn(stale, 0, memory::nanos(), &mut blocked)
+                    .is_none()
+            );
+            assert_eq!(k.tasks[1].choice(1), Some(fresh));
+            assert_eq!(k.current, 0);
+            assert_eq!(k.memory.free_cpus(), 3);
+            assert!(!k.tasks[1].has_run);
+        }
+        captured = Some(fresh);
         assert!(!send(&mut k, 1, 1));
         let actual = k.tasks[1].recipient(1).unwrap();
         if let Some(old) = previous {
@@ -165,6 +205,137 @@ fn reaping_and_reusing_the_same_task_and_vm_slots_changes_the_recipient() {
         assert_eq!(k.process_call(260, [pid, 0, 0, 0, 0, 0]), Ok(pid));
         assert!(k.tasks[1].recipient(1).is_none());
     }
+    k.drain_workers();
+    k.drain_tasks();
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
+fn stop_or_group_exit_before_user_entry_never_dispatches_the_selected_thread() {
+    use crate::test_support::{USER, kernel};
+    use keruba_linux::signal::{SIGKILL, SIGSTOP};
+    for signal in [SIGSTOP, SIGKILL] {
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        k.cpus = 2;
+        k.memory.start_workers(2);
+        k.tasks[0].affinity = 3;
+        assert_eq!(k.process_call(220, [17, 0, 0, 0, 0, 0]), Ok(2));
+        k.current = 1;
+        k.memory.activate(k.spaces[k.task().mm].space());
+        assert_eq!(
+            k.process_call(220, [0x9_0f00, USER + 4096, 0, USER + 128, 0, 0]),
+            Ok(3)
+        );
+        k.tasks[2].affinity = 2;
+        assert_eq!(
+            crate::test_support::syscall(&mut k, (131, 234), [2, 3, signal as usize, 0, 0, 0]),
+            Ok(0)
+        );
+        assert_eq!(k.process().killed, signal == SIGKILL);
+        let mut blocked = [true; TASKS];
+        blocked[2] = false;
+        let (_, selected) = selection::pick(&k.tasks, &blocked, 1, k.memory.free_cpus());
+        let winner = selected.unwrap();
+        assert_eq!(winner.owner.task, 2);
+        assert!(
+            k.prepare_turn(winner, 0, memory::nanos(), &mut blocked)
+                .is_none()
+        );
+        assert_eq!(blocked, [false; TASKS]);
+        if signal == SIGSTOP {
+            assert_eq!(k.tasks[1].state, State::Stopped);
+            assert_eq!(k.tasks[2].state, State::Stopped);
+        } else {
+            assert_eq!(k.current, 1);
+            assert!(matches!(k.tasks[1].state, State::Zombie(_)));
+            assert_eq!(k.tasks[2].state, State::Free);
+        }
+        assert!(k.stats.cores[1].dispatched.is_none());
+        assert_eq!(k.memory.free_cpus(), 3);
+        assert_eq!(k.stats.migrations, 0);
+        assert!(!k.tasks[2].has_run);
+        k.assert_task_ownership();
+        k.drain_workers();
+        k.drain_tasks();
+        k.memory.assert_drained();
+        k.fs.assert_drained();
+    }
+}
+
+#[test]
+fn interrupted_pipe_retry_waits_for_its_pinned_worker_before_entering_the_handler() {
+    use crate::test_support::{USER, kernel, syscall};
+    use keruba_linux::{layout::PAGE, signal};
+    let mut arena = [0; PAGE];
+    let mut k = kernel(&mut arena);
+    k.cpus = 2;
+    k.memory.start_workers(2);
+    k.tasks[0].affinity = 2;
+    let handler = USER + 3 * PAGE;
+    let mm = k.task().mm;
+    let space = k.spaces[mm].space.as_mut().unwrap();
+    k.memory
+        .map(space, USER + PAGE, handler, memory::Perm::Write, &[])
+        .unwrap();
+    k.memory
+        .map(space, handler, handler + PAGE, memory::Perm::Execute, &[])
+        .unwrap();
+    k.task_mut().ctx_mut().regs.sp = handler;
+    k.task_mut().ctx_mut().regs.pc = handler + 8;
+    k.copyout(USER, &handler.to_le_bytes()).unwrap();
+    k.copyout(USER + 8, &signal::SA_RESTORER.to_le_bytes())
+        .unwrap();
+    k.copyout(USER + 16, &(handler + 4).to_le_bytes()).unwrap();
+    assert_eq!(syscall(&mut k, (134, 13), [10, USER, 0, 8, 0, 0]), Ok(0));
+    assert_eq!(syscall(&mut k, (59, 293), [USER, 0, 0, 0, 0, 0]), Ok(0));
+    let mut fd = [0; 4];
+    k.copyin(USER, &mut fd).unwrap();
+    assert_eq!(k.process_call(220, [17, 0, 0, 0, 0, 0]), Ok(2));
+    let mut blocked = [false; TASKS];
+    let read = Call {
+        num: if cfg!(keruba_x86) { 0 } else { 63 },
+        args: [u32::from_le_bytes(fd) as usize, USER + 64, 1, 0, 0, 0],
+    };
+    k.serve(read, true, &mut blocked);
+    assert!(blocked[0] && k.tasks[0].pending.is_some());
+    assert!(!send(&mut k, 1, 1));
+    assert_eq!(k.memory.free_cpus(), 1);
+
+    // CPU 0 can retry the read despite user affinity. The read still blocks.
+    blocked.fill(false);
+    let (_, selected) = selection::pick(&k.tasks, &blocked, 0, k.memory.free_cpus());
+    let winner = selected.unwrap();
+    assert_eq!(winner.owner.task, 0);
+    assert!(
+        k.prepare_turn(winner, 0, memory::nanos(), &mut blocked)
+            .is_none()
+    );
+    assert!(blocked[0] && k.tasks[0].pending.is_some());
+    assert!(!k.tasks[0].has_run);
+
+    // A caught signal cancels the retry and installs the frame. The handler
+    // needs user execution and cannot borrow the dispatcher's free CPU.
+    k.queue_local(0, SignalInfo::new(10, 0)).unwrap();
+    blocked.fill(false);
+    let (_, selected) = selection::pick(&k.tasks, &blocked, 0, k.memory.free_cpus());
+    assert!(
+        k.prepare_turn(selected.unwrap(), 0, memory::nanos(), &mut blocked)
+            .is_none()
+    );
+    assert!(k.tasks[0].pending.is_none());
+    assert_eq!(k.tasks[0].ctx().regs.pc, handler);
+    assert!(!k.tasks[0].has_run);
+    assert_eq!(
+        selection::pick(&k.tasks, &blocked, 0, k.memory.free_cpus()).1,
+        None
+    );
+    assert_eq!(k.collect(1).unwrap().0, 1);
+    assert!(!send(&mut k, 0, 1));
+    assert_eq!(k.collect(1).unwrap().0, 0);
+    assert_eq!(k.tasks[0].last_cpu, 1);
+    assert_eq!(k.tasks[0].ctx().regs.pc, handler);
     k.drain_workers();
     k.drain_tasks();
     k.memory.assert_drained();

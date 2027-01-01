@@ -50,9 +50,11 @@ runs as root. The test machines have 512 MiB of RAM. Keruba has room for
 threads draw from this same pool. CPU 0 handles system calls and devices.
 Processes with separate address spaces can run in parallel. Threads
 sharing an address space run one at a time and can move between CPUs.
-[Before putting the registers back](docs/smp.md#ownership-and-ordering),
-the scheduler checks that the same thread, process and address space
-still own both slots. This matters because slots can be reused.
+[The scheduler](docs/smp.md#ownership-and-ordering) checks the thread,
+process and page tables before handing over the registers and again on
+return. A stop signal cancels the turn before user code runs. A blocked read
+can be retried on CPU 0, but its signal handler must wait for a CPU the
+thread is allowed to use.
 [Six placement cases](compat/thread-affinity/README.md) move threads
 between CPUs during condition waits, signal delivery and `exec`.
 Two busy pthreads exposed a timer problem on x86. CPU 0 could lose

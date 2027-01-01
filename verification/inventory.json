@@ -736,15 +736,16 @@
       "id": "M4-WORKER-RETURN",
       "profiles": ["linux"],
       "call_sites": [
+        {"path": "kernel/linux/src/selection.rs", "anchor": "winner.admit(tasks[i].choice(i), cpu)"},
         {"path": "kernel/linux/src/scheduler.rs", "anchor": "Recipient::take("},
         {"path": "kernel/linux/src/memory.rs", "anchor": ".issue(request, self.cpus, sent, sharing, (owner, context))"},
         {"path": "kernel/linux/src/memory.rs", "anchor": ".accept(cpu, ticket)"},
         {"path": "kernel/linux/src/scheduler.rs", "anchor": "t.recipient(i)"}
       ],
       "use": "CPU 0 withdraws a continuation and its root for dispatch and checks the current task identity and both empty destinations on return. The recorded VM generation is distinct from the ticket's translation-root generation.",
-      "scope": "kernel/linux/src/recipient.rs, paired withdrawal and restoration composed with one admitted handoff.rs reservation on a supplied recipient and register frame",
+      "scope": "kernel/linux/src/recipient.rs and handoff.rs, from a supplied winner and a second identity observation to issue, exact receipt and restoration",
       "status": "verified",
-      "claim": "Withdrawal requires a selected owner and both values or leaves the slots unchanged. Restoration requires the same supplied CPU, task index, TID, group index, PID, VM index and VM generation and both slots vacant. A refused return preserves the destinations and returns both values intact. For an admissible issue and its matching receipt, the composition restores the original identity and root with the supplied new registers exactly when the recipient still agrees. The caller supplies identity projections, ticket, counts and trap registers.",
+      "claim": "Admission compares the last CPU, task, TID, leader, PID, VM key, execution principal and translation key. Only the CPU may change at placement. In the composed cycle a changed observation, failed reservation precheck or missing half leaves both slots and the reservation table unchanged. Restoration requires the same supplied CPU, task index, TID, group index, PID, VM index and VM generation and both slots vacant. A refused return preserves the destinations and returns both values intact. For an admissible issue and its matching receipt, the composition restores the original identity and root with the supplied new registers exactly when the recipient still agrees. The ticket derives from the placed choice. The caller supplies task and context projections, root validity, counts and trap registers.",
       "check": "python3 -B verification/handoff/verify.py",
       "depends_on": ["TOOL-VERUS", "M4-EXECUTION-RESERVATIONS"]
     },
@@ -752,6 +753,8 @@
       "id": "M4-EXECUTION-RESERVATIONS",
       "profiles": ["linux"],
       "call_sites": [
+        {"path": "kernel/linux/src/memory.rs", "anchor": "let request = WorkerRuns::request(placed)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": ".issue_epoch(ticket, self.cpus, space.sharing(owners))"},
         {"path": "kernel/linux/src/memory.rs", "anchor": ".issue(request, self.cpus, sent, sharing,"},
         {"path": "kernel/linux/src/memory.rs", "anchor": ".accept(cpu, ticket)"},
         {"path": "kernel/linux/src/memory.rs", "anchor": "self.runs.may_access(space.key.slot)"}
@@ -759,7 +762,7 @@
       "use": "CPU 0 reserves a user slice, collects its matching ticket and checks access to a space. The caller supplies sharing and alias information.",
       "scope": "kernel/linux/src/handoff.rs, the single dispatcher's table of outstanding user executions",
       "status": "verified",
-      "claim": "Issue requires a free online secondary, a distinct task, principal and space slot, nonzero principal and generation, and a fresh nonwrapping sequence. The owner count must be positive and snapshots cannot exceed all aliases. Given these inputs, multiple owners or any non-snapshot alias block all subsequent reservations, local entries and mapping access decisions until the exact receipt. Refusals and unrelated returns preserve the wait. Local admission, idle, task and timestamp queries are exact. The placement mask contains the dispatcher and exactly the online unreserved workers. For each secondary request meeting the non-CPU prerequisites, its bit is set exactly when issue succeeds on that snapshot. Each reservation retains the supplied context and dispatch time. Only the exact outstanding receipt on the correct CPU releases it and returns that context. Every other transition preserves the record. Stale receipts stay stale through subsequent steps. Refusals preserve state and a denied issue returns the input context unchanged. In a finite client with no new issues, a collection pass leaves all space slots unreserved exactly when every original reservation was on a worker in the supplied online set and received its matching reply.",
+      "claim": "Ticket creation preserves the chosen CPU, task, principal, root slot and root generation. Preflight predicts the next epoch exactly when issue is admissible. Issue requires a free online secondary, a distinct task, principal and space slot, nonzero principal and generation, and a fresh nonwrapping sequence. The owner count must be positive and snapshots cannot exceed all aliases. Given these inputs, multiple owners or any non-snapshot alias block all subsequent reservations, local entries and mapping access decisions until the exact receipt. Refusals and unrelated returns preserve the wait. Local admission, idle, task and timestamp queries are exact. The placement mask contains the dispatcher and exactly the online unreserved workers. For each secondary request meeting the non-CPU prerequisites, its bit is set exactly when issue succeeds on that snapshot. Each reservation retains the supplied context and dispatch time. Only the exact outstanding receipt on the correct CPU releases it and returns that context. Every other transition preserves the record. Stale receipts stay stale through subsequent steps. Refusals preserve state and a denied issue returns the input context unchanged. In a finite client with no new issues, a collection pass leaves all space slots unreserved exactly when every original reservation was on a worker in the supplied online set and received its matching reply.",
       "check": "python3 -B verification/handoff/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },
@@ -781,12 +784,13 @@
       "id": "M4-SCHEDULER-SELECTION",
       "profiles": ["linux"],
       "call_sites": [
-        {"path": "kernel/linux/src/scheduler.rs", "anchor": "selection::select(&self.tasks"}
+        {"path": "kernel/linux/src/scheduler.rs", "anchor": "selection::pick(&self.tasks"},
+        {"path": "kernel/linux/src/scheduler.rs", "anchor": "selection::place(&self.tasks"}
       ],
       "use": "The scheduler picks among eligible slots after priority filtering. Selection bounds count choices, without bounding syscall time.",
-      "scope": "kernel/linux/src/selection.rs, the three scans over the observed task fields, blocked flags, cursor and free mask",
+      "scope": "kernel/linux/src/selection.rs and recipient.rs, selection and revalidation over the projected task fields, blocked flags, cursor and free masks",
       "status": "verified",
-      "claim": "Selection returns the first eligible slot in cyclic order and advances one past it, or preserves the cursor when no slot is eligible. Over one table length of decisions (16 or 32) using each previous result's cursor, every continuously eligible slot wins. Placement exactly implements the local peer preference and first permitted free worker policy. A selected nonretry slot has a placement given a four-CPU free mask and unchanged view. The bound counts decisions, without any time or whole-scheduler progress claim.",
+      "claim": "Selection returns the first eligible slot in cyclic order and advances one past it, or preserves the cursor when no slot is eligible. Over one table length of decisions (16 or 32) using each previous result's cursor, every continuously eligible slot wins. The winner carries the selected slot identity from the same snapshot. Placement requires a matching live identity, a local context and no pending call. It applies the local peer preference and first permitted free worker policy to the later affinity and free mask. A selected nonretry slot has a placement given a four-CPU free mask and unchanged view. The bound counts decisions, without any time or whole-scheduler progress claim.",
       "check": "python3 -B verification/selection/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },
@@ -883,7 +887,7 @@
       "profiles": ["linux-aarch64"],
       "call_sites": [
         {"path": "kernel/linux/src/main.rs", "anchor": "fn start(boot: memory::Boot)"},
-        {"path": "kernel/linux/src/scheduler.rs", "anchor": "self.memory.enter(i, task.ctx_mut(), space)"}
+        {"path": "kernel/linux/src/scheduler.rs", "anchor": "self.memory.enter(placed, task.ctx_mut(), space)"}
       ],
       "use": "The Arm image starts Linux programs and dispatches EL0 work. Its end-to-end behavior is specified and exercised in guests.",
       "scope": "kernel/linux, crates/arch-aarch64/src/runtime.rs, scripts/linux_build.sh and docs/linux-initramfs.md",

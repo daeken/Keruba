@@ -17,7 +17,7 @@ The proof and the image expand the same executable bodies. All three array
 scans share their initialization, loop condition, body, increment and
 result. The proof expansion adds contracts and loop invariants. The runner
 uses `--no-cheating`, checks the Verus and Rust versions, challenges the
-contracts with 57 changes in private copies and runs the hosted memory,
+contracts with 75 changes in private copies and runs the hosted memory,
 recipient and worker scheduling tests.
 
 ## What the contracts establish
@@ -97,22 +97,34 @@ different recipient, or either slot already occupied, returns the
 entire pair and leaves both destinations alone. The kernel treats
 a refusal as an internal error.
 
-In [`worker_cycle`](proof.rs), an admissible request carries this
-recipient and an opaque pair through the actual issue and accept
-methods. The same thread identity and root come back with the supplied
-post-trap registers. Only the original recipient may receive them.
-The active reservations after the cycle equal the original set,
-the serial wait has cleared and the epoch has advanced once.
-A changed recipient leaves the pair in the error result.
+In [`worker_cycle`](proof.rs), the [selected identity](../selection/README.md)
+must still agree after signal delivery. The CPU can change at placement.
+The request copies the chosen CPU, slot, execution principal and translation
+key. The same `issue_epoch` check runs before taking the pair and inside
+`issue`. A changed observation, unavailable reservation or missing value
+leaves both slots and the entire table unchanged in this composition.
+In the running kernel a stale choice or busy CPU ends the turn. A failed
+reservation after checking the live root and free CPU is an internal
+error. This also stops the kernel before withdrawing either value if the
+64-bit epoch is exhausted.
 
-The composition assumes the selected and current records accurately
-describe the tasks and that the given ticket belongs to the supplied
-context. It models one admitted issue and its exact return. It does
-not verify the scheduler's choice, every step during the wait, the
-representation change when pairing the context, or how the platform
-captures registers. [Hosted tests](../../kernel/linux/src/scheduler/worker_tests.rs)
-also cover two independent returns out of order, sibling migration
-with shared memory, shutdown and task and VM slot reuse.
+With a matching receipt, the same thread identity and root come back
+with the supplied post-trap registers. Only the original recipient may
+receive them. The previous active reservations remain intact, the
+serial wait has cleared and the epoch has advanced once. A changed
+recipient leaves the complete pair in the error result.
+
+The composition assumes accurate projections of the task and context,
+a live matching root and a single dispatcher. It models the linked
+operations for one issue and exact receipt. The surrounding scheduler,
+pair representation, MMU and capture of registers remain outside the
+proof. [Hosted tests](../../kernel/linux/src/scheduler/worker_tests.rs)
+exercise the actual scheduling path through a blocked pipe read and a
+caught signal, stop, group exit, shared-root migration, reverse returns,
+shutdown and reuse of both task and VM slots.
+A [sole-owner exec](../../kernel/linux/src/process/tests.rs) also checks
+that the new translation key invalidates the earlier choice even while
+the principal and logical VM key stay unchanged.
 
 ## Shutdown
 

@@ -50,7 +50,7 @@ fn migration_retires_the_local_root_and_blocks_edits_until_collection() {
     let mut ctx = m.bind(a, Registers::default());
     ctx.regs.x[1] = 472;
     let key = ctx.binding;
-    assert!(!m.assign(owner(1, 3), ctx, 1).1);
+    assert!(!m.assign(ctx.choice(owner(1, 3)), ctx, 1).1);
     assert_eq!(m.free_cpus(), 0b1101);
     assert!(!m.mmu.active(key.slot));
     assert!(
@@ -62,7 +62,7 @@ fn migration_retires_the_local_root_and_blocks_edits_until_collection() {
     assert!(catch_unwind(AssertUnwindSafe(|| m.park())).is_err());
     m.activate(&b);
     let ctx = m.bind(b, Registers::default());
-    assert!(!m.assign(owner(3, 2), ctx, 1).1);
+    assert!(!m.assign(ctx.choice(owner(3, 2)), ctx, 1).1);
     assert_eq!(m.free_cpus(), 0b0101);
     assert!(m.collect(2).is_none());
     let (task, b, _) = m.collect(3).unwrap();
@@ -72,7 +72,7 @@ fn migration_retires_the_local_root_and_blocks_edits_until_collection() {
     assert_eq!(m.available(), FRAMES - 1);
     let (task, a, _) = m.collect(1).unwrap();
     assert_eq!(task, owner(1, 3));
-    assert!(!m.assign(Recipient { cpu: 2, ..task }, a, 1).1);
+    assert!(!m.assign(a.choice(Recipient { cpu: 2, ..task }), a, 1).1);
     assert!(m.collect(1).is_none());
     let (task, a, _) = m.collect(2).unwrap();
     assert_eq!(task, owner(2, 3));
@@ -94,12 +94,12 @@ fn sibling_registers_follow_a_shared_root_between_cpus() {
     first.regs.tls = 41;
     other.regs.tls = 42;
     let independent = m.space().unwrap();
-    assert!(m.assign(owner(1, 0), first.pair(space), 2).1);
+    assert!(m.assign(first.choice(owner(1, 0)), first.pair(space), 2).1);
     assert!(catch_unwind(AssertUnwindSafe(|| m.activate(&independent))).is_err());
     let (_, context, _) = m.collect(1).unwrap();
     let (first, space) = context.split();
     m.activate(&independent);
-    assert!(m.assign(owner(2, 1), other.pair(space), 2).1);
+    assert!(m.assign(other.choice(owner(2, 1)), other.pair(space), 2).1);
     let (_, context, _) = m.collect(2).unwrap();
     let (other, space) = context.split();
     assert_eq!(first.regs.tls, 41);

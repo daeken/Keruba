@@ -10,6 +10,8 @@ mod production;
 #[path = "../../kernel/linux/src/recipient.rs"]
 mod recipient;
 
+use recipient::Choice;
+
 mod checked {
     use vstd::prelude::*;
 
@@ -67,7 +69,21 @@ mod checked {
         };
     }
 
+    macro_rules! checked_choice {
+        (impl $ty:ident {
+            $vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+            [$($contracts:tt)*] $body:block
+        }) => {
+            verus! {
+                impl $ty {
+                    fn $name($($args)*) -> ($out: $ret) $($contracts)* $body
+                }
+            }
+        };
+    }
+
     recipient_source!(checked_data, checked_recipient);
+    choice_source!(checked_choice);
     handoff_source!(checked_data, checked_methods, checked_scan, facts);
 
     verus! {
@@ -240,41 +256,68 @@ mod checked {
 
     // Every linked transition preserves a live reservation, removes only
     // the named one, or populates an empty CPU with a fresh dispatch.
-    // The opaque payload of a reservation includes the scheduler's recipient,
-    // an immutable execution identity B, replaceable registers R and root S.
-    // The platform supplies new registers. Rejection must return the complete
-    // updated pair without repopulating either local slot.
+    spec fn destination(winner: Choice, cpu: usize) -> Recipient {
+        Recipient { cpu, ..winner.owner }
+    }
+
+    spec fn requested(winner: Choice, cpu: usize) -> Ticket {
+        Ticket {
+            cpu, task: winner.owner.task, principal: winner.principal,
+            slot: winner.root, generation: winner.root_generation, epoch: 0,
+        }
+    }
+
+    // The same projection used by selection is re-read after signal delivery.
+    // CPU 0 alone can change the reservation table between preflight and issue.
+    // B is the immutable execution identity, R the replaceable registers and S
+    // the root. The hardware return supplies only new registers and the ticket.
     fn worker_cycle<B, R, S>(
-        s: &mut Outstanding<(Recipient, ((B, R), S))>, ticket: Ticket,
+        s: &mut Outstanding<(Recipient, ((B, R), S))>,
         count: usize, sent: u64, sharing: Sharing,
-        chosen: Recipient, current: Option<Recipient>, registers: R,
+        winner: Choice, observed_now: Option<Choice>, cpu: usize,
+        current: Option<Recipient>, registers: R,
         thread: &mut Option<(B, R)>, root: &mut Option<S>,
     ) -> (out: Option<Result<(), ((B, R), S)>>)
-        requires
-            valid(old(s)), observed(sharing), admissible(old(s), ticket, count),
-            chosen.task == ticket.task, chosen.cpu == ticket.cpu,
-            old(thread).is_some(), old(root).is_some(),
+        requires valid(old(s)),
         ensures
             valid(final(s)), final(s).active@ == old(s).active@,
-            final(s).waiting == 0,
-            final(s).epoch as int == old(s).epoch as int + 1,
-            out.is_some(),
-            out.unwrap().is_ok() == (current == Some(chosen)),
-            match out.unwrap() {
-                Ok(()) => {
-                    &&& *final(thread) == Some((old(thread).unwrap().0, registers))
-                    &&& *final(root) == *old(root)
+            out.is_some() == (
+                observed_now == Some(winner) && observed(sharing)
+                && admissible(old(s), requested(winner, cpu), count)
+                && old(thread).is_some() && old(root).is_some()
+            ),
+            match out {
+                None => {
+                    &&& *final(s) == *old(s)
+                    &&& *final(thread) == *old(thread) && *final(root) == *old(root)
                 },
-                Err(pair) => {
-                    &&& final(thread).is_none() && final(root).is_none()
-                    &&& pair == ((old(thread).unwrap().0, registers), old(root).unwrap())
+                Some(result) => {
+                    &&& final(s).waiting == 0
+                    &&& final(s).epoch as int == old(s).epoch as int + 1
+                    &&& result.is_ok() == (current == Some(destination(winner, cpu)))
+                    &&& match result {
+                        Ok(()) => {
+                            &&& *final(thread) == Some((old(thread).unwrap().0, registers))
+                            &&& *final(root) == *old(root)
+                        },
+                        Err(pair) => {
+                            &&& final(thread).is_none() && final(root).is_none()
+                            &&& pair == ((old(thread).unwrap().0, registers), old(root).unwrap())
+                        },
+                    }
                 },
             },
     {
+        let placed = winner.admit(observed_now, cpu)?;
+        let chosen = placed.owner;
+        let ticket = Outstanding::<(Recipient, ((B, R), S))>::request(placed);
+        assert(ticket == requested(winner, cpu));
+        let epoch = s.issue_epoch(ticket, count, sharing)?;
         assert(old(s).active@[ticket.cpu as int].is_none());
         let (owner, context, space) = Recipient::take(Some(chosen), thread, root)?;
         let Ok(receipt) = s.issue(ticket, count, sent, sharing, (owner, (context, space)))
             else { return None; };
+        assert(receipt == stamped(requested(winner, cpu), epoch));
         let wait = s.must_wait();
         assert(wait == serial(sharing));
         let (returned, ((identity, _), original)) = s.accept(ticket.cpu, receipt)?;

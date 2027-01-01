@@ -128,3 +128,39 @@ fn every_mask_pair_selects_an_allowed_cpu_with_and_without_a_local_peer() {
         }
     });
 }
+
+#[test]
+fn a_changed_winner_never_inherits_an_earlier_placement() {
+    with_tasks(|tasks| {
+        let mut blocked = [false; TASKS];
+        let i = TASKS - 1;
+        tasks[i].affinity = 4;
+        tasks[i].last_cpu = 1;
+        let (next, picked) = pick(tasks, &blocked, i, 5);
+        assert_eq!(next, 0);
+        let saved = picked.unwrap();
+        assert_eq!(saved.owner.task, i);
+        assert_eq!(saved.owner.cpu, 1);
+        assert_eq!(place(tasks, saved, 1), None);
+        assert_eq!(place(tasks, saved, 5), saved.admit(Some(saved), 2));
+        tasks[i].affinity = 8;
+        assert_eq!(place(tasks, saved, 5), None);
+        assert_eq!(place(tasks, saved, 13), saved.admit(Some(saved), 3));
+        tasks[i].pending.park(RETRY);
+        assert_eq!(pick(tasks, &blocked, i, 1).1, picked);
+        assert_eq!(place(tasks, saved, 13), None);
+        tasks[i].pending.take();
+        tasks[i].state = State::Stopped;
+        assert_eq!(place(tasks, saved, 13), None);
+        tasks[i].state = State::Live;
+        tasks[i].tid += 1;
+        assert_eq!(place(tasks, saved, 13), None);
+        tasks[i].tid -= 1;
+        blocked[i] = true;
+        assert_ne!(pick(tasks, &blocked, i, 13).1, picked);
+        tasks.swap(i, 0);
+        assert_eq!(place(tasks, saved, 13), None);
+        tasks.swap(i, 0);
+        assert_eq!(place(tasks, saved, 13), saved.admit(Some(saved), 3));
+    });
+}

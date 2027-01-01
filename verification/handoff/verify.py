@@ -10,6 +10,19 @@ SOURCE = Path("kernel/linux/src/handoff.rs")
 RECIPIENT = Path("kernel/linux/src/recipient.rs")
 PROOF = Path("verification/handoff/proof.rs")
 MUTATIONS = (
+    (RECIPIENT, "ignore the last CPU on admission", "if self.owner.cpu != now.owner.cpu", "if false"),
+    *((RECIPIENT, f"ignore the selected {field}", f"|| self.owner.{field} != now.owner.{field}", "")
+      for field in ("task", "tid", "leader", "pid", "vm", "generation")),
+    *((RECIPIENT, f"ignore the selected {field}", f"|| self.{field} != now.{field}", "")
+      for field in ("principal", "root", "root_generation")),
+    (RECIPIENT, "keep the previous CPU", "Some(Choice { owner: Recipient { cpu, ..self.owner }, ..self })",
+     "Some(self)"),
+    *((SOURCE, f"lose the request {field}", f"{field}: choice.{member},", f"{field}: 0,")
+      for field, member in (("cpu", "owner.cpu"), ("task", "owner.task"), ("principal", "principal"),
+                            ("slot", "root"), ("generation", "root_generation"))),
+    (PROOF, "skip the identity read before issue", "winner.admit(observed_now, cpu)", "winner.admit(Some(winner), cpu)"),
+    (PROOF, "take before validating the reservation", "let epoch = s.issue_epoch(ticket, count, sharing)?;",
+     "let epoch = s.epoch.wrapping_add(1);"),
     (RECIPIENT, "lose the thread on incomplete dispatch", "if thread.is_none() || root.is_none() {",
      "if thread.is_none() || root.is_none() { *thread = None;"),
     (RECIPIENT, "lose the root on incomplete dispatch", "if thread.is_none() || root.is_none() {",
