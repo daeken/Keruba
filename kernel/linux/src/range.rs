@@ -1,6 +1,6 @@
 //! Checked byte geometry and the exact 4 KiB page walk used by user copies.
 
-#[cfg(all(keruba_x86, feature = "bootstrap"))]
+#[cfg(feature = "bootstrap")]
 const _: () = assert!(usize::BITS == 64);
 
 macro_rules! range_source {
@@ -10,18 +10,18 @@ macro_rules! range_source {
             pub(super) const LOW_END: usize = 0x4000_0000;
             // The shared proof also models 32-bit usize. The bootstrap
             // build above requires the 64-bit layout.
-            #[cfg(all(keruba_x86, feature = "bootstrap"))]
+            #[cfg(feature = "bootstrap")]
             pub(super) const HIGH_START: usize = if usize::BITS == 64 {
                 0x1_0000_0000u64 as usize
             } else {
                 LOW_END
             };
             // The default layout has no upper user segment.
-            #[cfg(not(all(keruba_x86, feature = "bootstrap")))]
+            #[cfg(not(feature = "bootstrap"))]
             pub(super) const HIGH_START: usize = LOW_END;
-            #[cfg(not(all(keruba_x86, feature = "bootstrap")))]
+            #[cfg(not(feature = "bootstrap"))]
             pub(super) const LIMIT: usize = LOW_END;
-            #[cfg(all(keruba_x86, feature = "bootstrap"))]
+            #[cfg(feature = "bootstrap")]
             pub(super) const LIMIT: usize = if usize::BITS == 64 {
                 0x2_0000_0000u64 as usize
             } else {

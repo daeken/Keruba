@@ -5,7 +5,11 @@ use super::super::{
     Slice,
     handoff::{CPUS, Ticket},
 };
-use super::{Registers, Table, ZERO, clear, enable_mmu, nanos, publish, run_user};
+#[cfg(feature = "bootstrap")]
+use super::switch_user;
+use super::{Registers, Table, ZERO, enable_mmu, nanos, run_user};
+#[cfg(not(feature = "bootstrap"))]
+use super::{clear, publish};
 use arch_aarch64::{cpu, psci, runtime};
 use core::{
     arch::asm,
@@ -67,9 +71,14 @@ impl Engine<'_> {
     }
 
     fn switch(&mut self, table: u64) {
-        clear(self.root, 0);
-        self.root.set(0, table);
-        publish();
+        #[cfg(feature = "bootstrap")]
+        switch_user(self.root, table, self.idle);
+        #[cfg(not(feature = "bootstrap"))]
+        {
+            clear(self.root, 0);
+            self.root.set(0, table);
+            publish();
+        }
     }
 }
 
@@ -104,6 +113,8 @@ unsafe extern "C" fn linux_secondary(cpu: usize) -> ! {
         let mut engine = Engine {
             root,
             tick: &mut tick,
+            #[cfg(feature = "bootstrap")]
+            idle,
         };
         assert!(
             serve_packet(cpu, idle, &mut engine, work),

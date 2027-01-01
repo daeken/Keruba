@@ -35,6 +35,10 @@ pub(super) use workers::{await_trap, complete, healthy, park, post};
 
 unsafe extern "C" {
     static __image_end: u8;
+    #[cfg(feature = "bootstrap")]
+    static __bootstrap_state_start: u8;
+    #[cfg(feature = "bootstrap")]
+    static __bootstrap_state_end: u8;
     static __ro_start: u8;
     static __rw_start: u8;
     #[cfg(feature = "server-root")]
@@ -94,7 +98,11 @@ pub const SPACES: usize = if cfg!(feature = "server-root") {
 } else {
     24
 };
-pub const REGIONS: usize = 32;
+pub const REGIONS: usize = if cfg!(feature = "bootstrap") {
+    1024
+} else {
+    32
+};
 pub const FRAMES: usize = layout::user_pool_bytes() / PAGE;
 
 #[derive(Clone, Copy)]
@@ -123,8 +131,11 @@ impl Table {
 }
 
 #[derive(Clone, Copy)]
+#[cfg_attr(feature = "bootstrap", repr(C))]
 struct UserTables {
     l2: Table,
+    #[cfg(feature = "bootstrap")]
+    high_l2: [Table; HIGH_USER_DIRECTORIES.end - HIGH_USER_DIRECTORIES.start],
     leaves: [Table; REGIONS],
 }
 struct Tables {
@@ -132,23 +143,30 @@ struct Tables {
     idle: Table,
     ram: Table,
     worker_ram: Table,
+    #[cfg(feature = "bootstrap")]
+    staging_ram: Table,
     image: [Table; 32],
     scratch: Table,
     #[cfg(any(keruba_network, feature = "disk"))]
     transports: Table,
     users: [UserTables; SPACES],
 }
+#[cfg_attr(feature = "bootstrap", unsafe(link_section = ".bss.keruba_bootstrap"))]
 static mut TABLES: Tables = Tables {
     root: ZERO,
     idle: ZERO,
     ram: ZERO,
     worker_ram: ZERO,
+    #[cfg(feature = "bootstrap")]
+    staging_ram: ZERO,
     image: [ZERO; 32],
     scratch: ZERO,
     #[cfg(any(keruba_network, feature = "disk"))]
     transports: ZERO,
     users: [UserTables {
         l2: ZERO,
+        #[cfg(feature = "bootstrap")]
+        high_l2: [ZERO; HIGH_USER_DIRECTORIES.end - HIGH_USER_DIRECTORIES.start],
         leaves: [ZERO; REGIONS],
     }; SPACES],
 };
@@ -173,36 +191,103 @@ fn invalidate() {
     }
 }
 
+fn map_image(ram: &mut Table, image: &mut [Table; 32]) {
+    let ro = (&raw const __ro_start) as usize;
+    let rw = (&raw const __rw_start) as usize;
+    let end = (&raw const __image_end) as usize;
+    let guard = (&raw const __stack_bottom) as usize - PAGE;
+    let secondary = (&raw const __secondary_stacks) as usize;
+    let emergency = (&raw const __emergency_stacks) as usize;
+    assert_eq!(emergency, secondary + 3 * 0x21000);
+    assert_eq!(end, emergency + 4 * 0x9000);
+    for pa in (layout::IMAGE.start..end).step_by(PAGE) {
+        if pa == guard
+            || (secondary..emergency).contains(&pa) && (pa - secondary).is_multiple_of(0x21000)
+            || pa >= emergency && (pa - emergency).is_multiple_of(0x9000)
+        {
+            continue;
+        }
+        let flags = if pa < ro {
+            ACCESS | RO | UXN
+        } else if pa < rw {
+            KERNEL | RO
+        } else {
+            KERNEL
+        };
+        let b = (pa - layout::RAM.start) / BLOCK;
+        image[b].set((pa / PAGE) % 512, pa as u64 | flags | 3);
+        ram.set(b, image[b].descriptor());
+    }
+}
+
+#[cfg(feature = "bootstrap")]
+fn bootstrap_state() -> core::ops::Range<usize> {
+    (&raw const __bootstrap_state_start) as usize..(&raw const __bootstrap_state_end) as usize
+}
+
+#[cfg(feature = "bootstrap")]
+fn map_supervisor(directory: &mut Table, extent: core::ops::Range<usize>) {
+    assert!(extent.start.is_multiple_of(BLOCK) && extent.end.is_multiple_of(BLOCK));
+    for pa in extent.step_by(BLOCK) {
+        let slot = pa / BLOCK % 512;
+        assert_eq!(directory.get(slot), 0);
+        directory.set(slot, pa as u64 | KERNEL | 1);
+    }
+}
+
+// The temporary root has no user mappings and admits only the linked image,
+// the early devices, and one read-only FDT block. High data is still absent.
+#[cfg(feature = "bootstrap")]
+struct BootTables {
+    root: Table,
+    devices: Table,
+    ram: Table,
+    image: [Table; 32],
+}
+
+#[cfg(feature = "bootstrap")]
+static mut BOOT_TABLES: BootTables = BootTables {
+    root: ZERO,
+    devices: ZERO,
+    ram: ZERO,
+    image: [ZERO; 32],
+};
+
+#[cfg(feature = "bootstrap")]
+impl BootTables {
+    unsafe fn activate(&mut self) {
+        const _: () = assert!(layout::MAX_DTB == BLOCK && INPUTS.start.is_multiple_of(BLOCK));
+        map_image(&mut self.ram, &mut self.image);
+        self.devices.devices();
+        self.ram.set(
+            INPUTS.start / BLOCK % 512,
+            INPUTS.start as u64 | KERNEL | RO | 1,
+        );
+        self.root.set(0, self.devices.descriptor());
+        self.root.set(1, self.ram.descriptor());
+        // SAFETY: the low image and the current stack are identity-mapped.
+        unsafe { enable_mmu(self.root.descriptor() & !3) };
+    }
+
+    unsafe fn initialize_state(&mut self) {
+        let state = bootstrap_state();
+        assert!(state.start == layout::BOOTSTRAP_STATE.start && state.start < state.end);
+        assert!(state.end <= layout::BOOTSTRAP_STATE.end);
+        map_supervisor(&mut self.ram, state.clone());
+        invalidate();
+        // SAFETY: the FDT has admitted this distinct kernel-only workspace.
+        // No working references to any of its statics have been created yet.
+        unsafe { core::ptr::write_bytes(state.start as *mut u8, 0, state.len()) };
+    }
+}
+
 impl Tables {
     /// Run only before taking the RAM bank. The entire candidate pool stays
     /// unmapped. The upper, withheld input region is read-only and XN.
     unsafe fn activate(&mut self) {
-        let ro = (&raw const __ro_start) as usize;
-        let rw = (&raw const __rw_start) as usize;
+        map_image(&mut self.ram, &mut self.image);
+        #[cfg(not(keruba_shared))]
         let end = (&raw const __image_end) as usize;
-        let guard = (&raw const __stack_bottom) as usize - PAGE;
-        let secondary = (&raw const __secondary_stacks) as usize;
-        let emergency = (&raw const __emergency_stacks) as usize;
-        assert_eq!(emergency, secondary + 3 * 0x21000);
-        assert_eq!(end, emergency + 4 * 0x9000);
-        for pa in (layout::IMAGE.start..end).step_by(PAGE) {
-            if pa == guard
-                || (secondary..emergency).contains(&pa) && (pa - secondary).is_multiple_of(0x21000)
-                || pa >= emergency && (pa - emergency).is_multiple_of(0x9000)
-            {
-                continue;
-            }
-            let flags = if pa < ro {
-                ACCESS | RO | UXN
-            } else if pa < rw {
-                KERNEL | RO
-            } else {
-                KERNEL
-            };
-            let b = (pa - layout::RAM.start) / BLOCK;
-            self.image[b].set((pa / PAGE) % 512, pa as u64 | flags | 3);
-            self.ram.set(b, self.image[b].descriptor());
-        }
         // This immutable view stops at the linked image. The input
         // reservation and transient scratch alias belong only to CPU 0.
         self.worker_ram = self.ram;
@@ -260,8 +345,24 @@ impl Tables {
         }
         self.root.set(0, self.idle.descriptor());
         self.root.set(1, self.ram.descriptor());
+        #[cfg(feature = "bootstrap")]
+        {
+            map_supervisor(&mut self.ram, bootstrap_state());
+            map_supervisor(&mut self.staging_ram, layout::REMAP_SCRATCH);
+            self.root.set(2, self.staging_ram.descriptor());
+            // SAFETY: the current kernel image, stack and admitted bootstrap
+            // statics have unchanged identity mappings in the new root.
+            unsafe {
+                asm!("dsb ishst", "msr ttbr0_el1, {}", "isb",
+                     in(reg) self.root.descriptor() & !3, options(nostack));
+            }
+            invalidate();
+        }
+        #[cfg(not(feature = "bootstrap"))]
         // SAFETY: the identity mappings cover all CPU 0 bootstrap state.
-        unsafe { enable_mmu(self.root.descriptor() & !3) }
+        unsafe {
+            enable_mmu(self.root.descriptor() & !3)
+        }
     }
 
     #[cfg(feature = "server-root")]
@@ -316,20 +417,39 @@ unsafe fn enable_mmu(base: u64) {
 /// owner, which serializes access with execution and keeps its own effect log.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
+    #[cfg(not(feature = "bootstrap"))]
     // SAFETY: single boot entry after BSS initialization, no earlier reference.
     let tables = unsafe { &mut *addr_of_mut!(TABLES) };
-    unsafe { tables.activate() };
+    #[cfg(not(feature = "bootstrap"))]
+    unsafe {
+        tables.activate()
+    };
+    #[cfg(feature = "bootstrap")]
+    // SAFETY: the BSP alone owns the initialized low boot tables.
+    let early = unsafe { &mut *addr_of_mut!(BOOT_TABLES) };
+    #[cfg(feature = "bootstrap")]
+    unsafe {
+        early.activate()
+    };
     let (uart, tick) = unsafe { runtime::claim() }.expect("virt platform");
     uart.write_args(format_args!("Keruba arm64 / FDT {dtb:#x}\n"));
     let image_end = (&raw const __image_end) as usize;
     let result = (|| {
-        layout::dtb_range(dtb, 40).map_err(|_| "DTB placement")?;
+        #[cfg(feature = "bootstrap")]
+        let dtb_range = layout::arm_bootstrap_dtb_range;
+        #[cfg(not(feature = "bootstrap"))]
+        let dtb_range = layout::dtb_range;
+        dtb_range(dtb, 40).map_err(|_| "DTB placement")?;
         // SAFETY: boot input range validated and mapped read-only above.
         let size = unsafe { u32::from_be(read_volatile((dtb + 4) as *const u32)) } as usize;
-        layout::dtb_range(dtb, size).map_err(|_| "DTB length")?;
+        dtb_range(dtb, size).map_err(|_| "DTB length")?;
         let tree = unsafe { core::slice::from_raw_parts(dtb as *const u8, size) };
         let (info, cpus) = fdt::parse_platform(tree).map_err(|_| "DTB or missing initrd")?;
-        let plan = layout::admit(&info, image_end, dtb, size).map_err(|_| "boot layout")?;
+        #[cfg(feature = "bootstrap")]
+        let admit = layout::admit_arm_bootstrap;
+        #[cfg(not(feature = "bootstrap"))]
+        let admit = layout::admit;
+        let plan = admit(&info, image_end, dtb, size).map_err(|_| "boot layout")?;
         if plan.pool != POOL {
             return Err("pool mismatch");
         }
@@ -371,6 +491,13 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
             poweroff()
         }
     };
+    #[cfg(feature = "bootstrap")]
+    let tables = unsafe {
+        early.initialize_state();
+        let tables = &mut *addr_of_mut!(TABLES);
+        tables.activate();
+        tables
+    };
     #[cfg(feature = "server-root")]
     if plan.extra_shared {
         tables.enable_extra_shared_cache();
@@ -409,12 +536,12 @@ const _: () = {
         assert!(layout::WORKSPACE.end.is_multiple_of(BLOCK));
         assert!(layout::SERVER_POOL.end.is_multiple_of(BLOCK));
         assert!(layout::WRITEBACK.end.is_multiple_of(BLOCK));
-        assert!(
-            FRAMES
-                == user_leaf::FRAME_COUNT
-                    + user_leaf::EXTRA_FRAMES
-                    + (layout::SERVER_POOL.end - layout::SERVER_POOL.start) / PAGE
-        );
+        let frames = user_leaf::FRAME_COUNT
+            + user_leaf::EXTRA_FRAMES
+            + (layout::SERVER_POOL.end - layout::SERVER_POOL.start) / PAGE;
+        #[cfg(feature = "bootstrap")]
+        let frames = frames + layout::BOOTSTRAP_POOL_BYTES / PAGE;
+        assert!(FRAMES == frames);
     }
     #[cfg(not(feature = "large-root"))]
     assert!(FRAMES == user_leaf::FRAME_COUNT);
@@ -433,6 +560,33 @@ fn clear(table: &mut Table, i: usize) {
     invalidate();
     assert_eq!(table.get(i), 0);
 }
+#[cfg(feature = "bootstrap")]
+fn switch_user(root: &mut Table, table: u64, idle: u64) {
+    const _: () = {
+        assert!(core::mem::offset_of!(UserTables, l2) == 0);
+        assert!(core::mem::offset_of!(UserTables, high_l2) == PAGE);
+    };
+    // Remove all user directories before invalidating this CPU's cached
+    // translations. The supervisor directories and stack stay reachable.
+    unsafe { asm!("dsb ish", options(nostack)) };
+    root.set(0, 0);
+    for slot in HIGH_USER_DIRECTORIES {
+        root.set(slot, 0);
+    }
+    invalidate();
+    assert_eq!(root.get(0), 0);
+    root.set(0, table);
+    for (offset, slot) in HIGH_USER_DIRECTORIES.enumerate() {
+        assert_eq!(root.get(slot), 0);
+        if table != idle {
+            // The ticket carries the low directory's aligned descriptor.
+            // Its high directories follow it in the same UserTables object.
+            root.set(slot, table + ((offset + 1) * PAGE) as u64);
+        }
+    }
+    publish();
+}
+
 impl Mmu {
     pub(super) fn start_workers(&self, count: usize) {
         // SAFETY: boot CPU only, after one-time GIC setup and layout
@@ -468,9 +622,14 @@ impl Mmu {
             None => self.tables.idle.descriptor(),
             Some(i) => self.tables.users[i].l2.descriptor(),
         };
-        clear(&mut self.tables.root, 0);
-        self.tables.root.set(0, next);
-        publish();
+        #[cfg(feature = "bootstrap")]
+        switch_user(&mut self.tables.root, next, self.tables.idle.descriptor());
+        #[cfg(not(feature = "bootstrap"))]
+        {
+            clear(&mut self.tables.root, 0);
+            self.tables.root.set(0, next);
+            publish();
+        }
         self.active = slot;
     }
 }

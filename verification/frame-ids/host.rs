@@ -119,7 +119,7 @@ fn reprotect_keeps_the_frame_charged_to_the_original_lease() {
     assert_ne!(replacement.lease, changed.lease);
 }
 
-#[cfg(all(keruba_x86, feature = "bootstrap"))]
+#[cfg(feature = "bootstrap")]
 #[test]
 fn recycle_keeps_the_full_bootstrap_frame_index() {
     const COUNT: usize = u16::MAX as usize + 2;

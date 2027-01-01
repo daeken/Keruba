@@ -664,7 +664,7 @@
         {"path": "kernel/linux/src/memory.rs", "anchor": ".advance(e.frame, receipt.effect(), Step::Acknowledge)"},
         {"path": "kernel/linux/src/memory.rs", "anchor": "self.ledger.retire_frame(e)"}
       ],
-      "use": "The ledger leases and recycles private frame indices. The caller establishes exclusive access, withdrawal and physical zeroing.",
+      "use": "The ledger leases and recycles private frames with 16-bit indices, widened to 32 bits on the developer profile. The caller establishes exclusive access, withdrawal and physical zeroing.",
       "scope": "kernel/linux/src/frame_ids.rs with the software retirement records for 16-bit and 32-bit indices",
       "status": "verified",
       "claim": "The unused suffix, duplicate-free recycled stack and charged leases partition the pool. Issue selects the top recycled index or advances the cursor. An exact withdrawn record and reported scrub are required to return an index. Each accepted local transition changes only the selected record, preserving its charge. The caller owns the records exclusively and is responsible for completing physical withdrawal and scrub.",
@@ -704,7 +704,7 @@
         {"path": "kernel/linux/src/access.rs", "anchor": "let mut walk = match plan(addr, len)"},
         {"path": "kernel/linux/src/access.rs", "anchor": "let Some((page, next)) = next_page(walk)"}
       ],
-      "use": "The copy loop plans each intersecting 4 KiB page. Lookup and data transfer remain outside the arithmetic proof.",
+      "use": "The copy loop visits each 4 KiB page of the selected user range. The developer profile excludes the supervisor gap. Lookup and transfer remain outside the arithmetic proof.",
       "scope": "kernel/linux/src/range.rs, numeric planning and page iteration",
       "status": "verified",
       "claim": "Every empty request yields no pages. A nonempty request must fit wholly in the first GiB or, on the x86-64 developer kernel, wholly in [4 GiB, 8 GiB). Those are exactly the admitted spans. Iteration terminates after visiting exactly the intersecting 4 KiB pages in ascending order. The proof excludes lookup, authority selection, active roots and copy effects.",

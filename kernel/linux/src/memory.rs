@@ -57,6 +57,9 @@ mod retirement;
 #[path = "sparse.rs"]
 mod sparse;
 use sparse::Reservations;
+#[cfg(all(not(keruba_x86), feature = "bootstrap"))]
+#[path = "arm_bootstrap_leaf.rs"]
+mod arm_bootstrap_leaf;
 #[cfg(all(not(keruba_x86), feature = "server-root"))]
 #[path = "server_leaf.rs"]
 mod server_leaf;
@@ -85,7 +88,7 @@ pub use platform::{Tick, Uart};
 pub use platform::{counter_hz, nanos, poweroff};
 use range::LIMIT;
 pub(crate) const USER_LIMIT: usize = LIMIT;
-#[cfg(all(keruba_x86, feature = "bootstrap"))]
+#[cfg(feature = "bootstrap")]
 pub(crate) const HIGH_USER_START: usize = range::HIGH_START;
 #[cfg(keruba_x86)]
 pub(crate) fn user_byte_address(addr: usize) -> bool {
@@ -148,7 +151,7 @@ pub struct Space {
     regions: [Region; REGIONS],
     // mmaps in the developer guest span hundreds of regions. Do not
     // rescan every slot on every page probe. Zero means no hardware table.
-    #[cfg(all(keruba_x86, feature = "bootstrap"))]
+    #[cfg(feature = "bootstrap")]
     directory: [u16; LIMIT / REGION],
     resident: usize,
     sparse: usize,
@@ -157,14 +160,14 @@ pub struct Space {
     snapshots: usize,
 }
 impl Space {
-    #[cfg(all(keruba_x86, feature = "bootstrap"))]
+    #[cfg(feature = "bootstrap")]
     fn region(&self, addr: usize) -> Option<usize> {
         const _: () = assert!(REGIONS <= u16::MAX as usize && LIMIT == crate::vm::END);
         let index = self.directory.get(addr / REGION)?.checked_sub(1)? as usize;
         debug_assert_eq!(self.regions[index].base, addr & !(REGION - 1));
         Some(index)
     }
-    #[cfg(not(all(keruba_x86, feature = "bootstrap")))]
+    #[cfg(not(feature = "bootstrap"))]
     fn region(&self, addr: usize) -> Option<usize> {
         let base = addr & !(REGION - 1);
         self.regions.iter().position(|r| r.base == base)
@@ -382,7 +385,7 @@ impl Memory {
             key,
             reserved_principal,
             regions: [UNUSED; REGIONS],
-            #[cfg(all(keruba_x86, feature = "bootstrap"))]
+            #[cfg(feature = "bootstrap")]
             directory: [0; LIMIT / REGION],
             resident: 0,
             sparse: 0,
@@ -690,7 +693,7 @@ impl Memory {
                 let i = s.regions.iter().position(|r| r.base == EMPTY).unwrap();
                 assert!(self.reservations[s.key.slot].files[i].empty());
                 s.regions[i].base = va & !(REGION - 1);
-                #[cfg(all(keruba_x86, feature = "bootstrap"))]
+                #[cfg(feature = "bootstrap")]
                 {
                     s.directory[va / REGION] = (i + 1) as u16;
                 }
@@ -865,7 +868,7 @@ impl Memory {
         if r.count == 0 {
             assert!(self.reservations[s.key.slot].files[region].empty());
             self.mmu.detach(s.key.slot, region, r.base);
-            #[cfg(all(keruba_x86, feature = "bootstrap"))]
+            #[cfg(feature = "bootstrap")]
             {
                 s.directory[r.base / REGION] = 0;
             }

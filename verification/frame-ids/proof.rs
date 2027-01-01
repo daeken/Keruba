@@ -82,7 +82,7 @@ mod checked_retirement {
         }
 
         proof fn profile_capacity()
-            ensures index_capacity() == if cfg!(all(keruba_x86, feature = "bootstrap")) {
+            ensures index_capacity() == if cfg!(feature = "bootstrap") {
                 4_294_967_296int
             } else {
                 65_536int

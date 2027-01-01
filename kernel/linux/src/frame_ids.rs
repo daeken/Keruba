@@ -3,9 +3,9 @@
 
 use super::retirement::{self, Effect, Perm, Record, SpaceKey};
 
-#[cfg(all(keruba_x86, feature = "bootstrap"))]
+#[cfg(feature = "bootstrap")]
 pub(super) type FrameIndex = u32;
-#[cfg(not(all(keruba_x86, feature = "bootstrap")))]
+#[cfg(not(feature = "bootstrap"))]
 pub(super) type FrameIndex = u16;
 
 macro_rules! frame_ids_source {

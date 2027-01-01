@@ -37,10 +37,6 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
-if [[ -n $bootstrap && $target != x86_64-unknown-none ]]; then
-    echo '--bootstrap requires --x86_64 and the 3 GiB developer guest' >&2
-    exit 2
-fi
 if [[ -n $provenance && ( $profile != network || -z $server || -n $bootstrap || -n $trace || -n $diagnostics || -n $paired ) ]]; then
     echo '--provenance requires the standard --network --server-root build' >&2
     exit 2

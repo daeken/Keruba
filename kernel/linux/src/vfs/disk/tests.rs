@@ -30,7 +30,7 @@ fn mounted(vfs: &mut Vfs<'_>, disk: &mut Disk) -> Node {
     root
 }
 
-#[cfg(all(keruba_x86, feature = "bootstrap"))]
+#[cfg(feature = "bootstrap")]
 #[test]
 fn bootstrap_stages_a_large_cached_output_and_recovers_it() {
     // Enlarge the single-group fixture to 64 MiB. Its bitmap initially

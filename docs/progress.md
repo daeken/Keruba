@@ -57,6 +57,19 @@ library loading. A version query that timed out after 50 seconds took
 about two seconds with batched reads on the same smaller test guest.
 The standard profiles keep their RAM and networking limits.
 
+The Arm developer guest now checks for 3 GiB of contiguous RAM in
+the device tree. In a four-CPU test, a process mapped memory above
+4 GiB, migrated to CPU 1 and read it back. The developer profile accepts
+the generic Armv8 CPU description from QEMU with Hypervisor.framework.
+The regular 512 MiB profiles still use Cortex-A72.
+
+Ubuntu's static Arm BusyBox has five indirect function relocations.
+The loader accepts complete, native, symbol-free IRELATIVE entries
+and leaves resolution to glibc startup. With that change the Mac
+ran Git 2.53.0, rustc and Cargo 1.100.1 on Arm Keruba. Git and the
+Linux control read the same HEAD from GitHub over HTTPS. Both used
+fresh ext4 disks and passed read-only filesystem checks afterwards.
+
 ### Proofs for the larger guest
 
 The [x86 bank proof](../verification/x86-banks/README.md) now checks the

@@ -1140,7 +1140,7 @@ fn sparse_partial_replacement_preserves_holes_and_fork_snapshots() {
     m.assert_drained();
 }
 
-#[cfg(all(keruba_x86, feature = "bootstrap"))]
+#[cfg(feature = "bootstrap")]
 #[test]
 fn developer_mappings_keep_the_supervisor_gap_and_recycle_directory_slots() {
     let mut m = bank();

@@ -70,7 +70,8 @@ fn num(d: &[u8], p: usize) -> Result<usize, Error> {
 }
 /// Plan the executable named by exec. Native ET_EXEC and PIE can delegate
 /// relocation to PT_INTERP, and a self-relocating ET_DYN can enter directly.
-/// Static ET_EXEC must be ready to enter as mapped.
+/// Static ET_EXEC must be ready to enter as mapped. Its own startup code
+/// can resolve indirect functions before calling main.
 pub fn parse(data: &[u8]) -> Result<Plan, Error> {
     parse_image(data, false)
 }
@@ -278,8 +279,13 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
 }
 
 fn check_static_sections(data: &[u8]) -> Result<(), Error> {
-    // A present section table can expose relocations that the kernel cannot
-    // apply. A static ET_EXEC must also omit PT_DYNAMIC.
+    // A static ET_EXEC must omit PT_DYNAMIC. Static glibc can still have a
+    // RELA table of symbol-free IRELATIVE records for its own IFUNC startup.
+    // Only the process reads the resolver and destination addresses. The
+    // kernel neither calls a resolver nor modifies any loaded segment.
+    const IRELATIVE: u64 = if cfg!(keruba_x86) { 37 } else { 1032 };
+    const RELA: usize = 24;
+    let mut budget = data.len();
     let shoff = num(data, 40)?;
     let shentsize = u16le(data, 58)? as usize;
     let shnum = u16le(data, 60)? as usize;
@@ -295,8 +301,19 @@ fn check_static_sections(data: &[u8]) -> Result<(), Error> {
         let kind = u32le(data, off + 4)?;
         let flags = u64le(data, off + 8)?;
         let size = num(data, off + 32)?;
-        if (kind == 4 || kind == 9 || kind == 19) && flags & 2 != 0 && size != 0 {
+        if !matches!(kind, 4 | 9 | 19) || flags & 2 == 0 || size == 0 {
+            continue;
+        }
+        if kind != 4 || num(data, off + 56)? != RELA || !size.is_multiple_of(RELA) {
             return Err(Error::Unsupported);
+        }
+        // Bound the total scan even if section headers refer to the same bytes.
+        budget = budget.checked_sub(size).ok_or(Error::Unsupported)?;
+        let table = bytes(data, num(data, off + 24)?, size)?;
+        for record in table.chunks_exact(RELA) {
+            if u64le(record, 8)? != IRELATIVE {
+                return Err(Error::Unsupported);
+            }
         }
     }
     Ok(())
@@ -479,7 +496,7 @@ mod tests {
         assert!(matches!(parse(&v), Err(Error::Conflict)));
     }
     #[test]
-    fn rejects_allocatable_relocations() {
+    fn rejects_unspecified_allocatable_relocations() {
         let mut v = image();
         w64(&mut v, 40, 0x200);
         w16(&mut v, 58, 64);
@@ -488,6 +505,38 @@ mod tests {
         w64(&mut v, 0x208, 2);
         w64(&mut v, 0x220, 24);
         assert!(matches!(parse(&v), Err(Error::Unsupported)));
+    }
+
+    #[test]
+    fn static_glibc_resolves_its_own_native_ifuncs() {
+        let mut v = image();
+        w64(&mut v, 40, 0x200);
+        w16(&mut v, 58, 64);
+        w16(&mut v, 60, 1);
+        w32(&mut v, 0x204, 4);
+        w64(&mut v, 0x208, 2);
+        w64(&mut v, 0x218, 0x300);
+        w64(&mut v, 0x220, 48);
+        w64(&mut v, 0x238, 24);
+        let native = if cfg!(keruba_x86) { 37 } else { 1032 };
+        w64(&mut v, 0x308, native);
+        w64(&mut v, 0x320, native);
+        assert_eq!(parse(&v).unwrap().entry, 0x400080);
+        for other in [0, 37 + 1032 - native, native | (1 << 32)] {
+            w64(&mut v, 0x320, other);
+            assert!(matches!(parse(&v), Err(Error::Unsupported)));
+        }
+        w64(&mut v, 0x320, native);
+        for kind in [9, 19] {
+            w32(&mut v, 0x204, kind);
+            assert!(matches!(parse(&v), Err(Error::Unsupported)));
+        }
+        w32(&mut v, 0x204, 4);
+        w64(&mut v, 0x220, 47);
+        assert!(matches!(parse(&v), Err(Error::Unsupported)));
+        w64(&mut v, 0x220, 48);
+        w64(&mut v, 0x218, 4096 - 47);
+        assert!(matches!(parse(&v), Err(Error::Truncated)));
     }
 
     const INTERP_PATH: &[u8] = if cfg!(keruba_x86) {

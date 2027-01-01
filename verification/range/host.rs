@@ -88,7 +88,7 @@ fn each_complete_user_segment_ends_at_its_exact_last_page() {
     }
 }
 
-#[cfg(all(keruba_x86, feature = "bootstrap"))]
+#[cfg(feature = "bootstrap")]
 #[test]
 fn excluded_gap_rejects_every_overlap_and_preserves_both_adjacent_pages() {
     assert_eq!(LOW_END, 1 << 30);

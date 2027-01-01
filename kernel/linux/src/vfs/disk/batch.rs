@@ -5,16 +5,16 @@
 use super::{Block, Device, EINVAL, ENOSPC, Result, Volume};
 use crate::ext4::{AllocationMap, MAX_BLOCKS};
 
-// The bootstrap cache can hold 44 MiB of file contents. Give its ordinary
-// writeback enough room for that working set and filesystem metadata.
+// Bootstrap reserves up to 60 MiB for a writeback batch. The larger
+// staging arena is also used for temporary mappings during remap.
 // Other profiles retain their original 20 MiB staging bound.
-pub const STAGE_BLOCKS: usize = if cfg!(all(keruba_x86, feature = "bootstrap")) {
+pub const STAGE_BLOCKS: usize = if cfg!(feature = "bootstrap") {
     15360
 } else {
     5120
 };
 // Keep the bootstrap table below half full, including at the stage limit.
-const LOCATION_SLOTS: usize = if cfg!(all(keruba_x86, feature = "bootstrap")) {
+const LOCATION_SLOTS: usize = if cfg!(feature = "bootstrap") {
     (STAGE_BLOCKS * 2).next_power_of_two()
 } else {
     STAGE_BLOCKS.next_power_of_two()

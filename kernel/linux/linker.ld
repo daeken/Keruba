@@ -22,6 +22,15 @@ SECTIONS {
         __staging_end = .;
     } :NONE
     ASSERT(__staging_end <= 0x5f000000, "writeback exceeds CPU 0 reservation")
+    .bootstrap_state 0x64000000 (NOLOAD) : {
+        __bootstrap_state_start = .;
+        *(.bss.keruba_bootstrap)
+        . = ALIGN(0x200000);
+        __bootstrap_state_end = .;
+    } :NONE
+    ASSERT(__bootstrap_state_end <= 0x80000000, "bootstrap supervisor workspace exceeds reservation")
+    ASSERT((SIZEOF(.bootstrap_state) != 0) == DEFINED(__bootstrap_profile),
+           "bootstrap supervisor workspace does not match profile")
     . = 0x40080000;
     __image_start = .;
     .text : {

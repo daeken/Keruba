@@ -121,10 +121,10 @@ pub const TEXT: Range<usize> = if cfg!(feature = "server-root") {
 const _: () = assert!(TEXT.start <= TEXT.end && TEXT.end <= RAM.end);
 
 /// Virtual extent reserved for linked bootstrap page tables and accounting.
-#[cfg(all(keruba_x86, feature = "bootstrap"))]
+#[cfg(feature = "bootstrap")]
 pub const BOOTSTRAP_STATE: Range<usize> = 0x6400_0000..0x8000_0000;
 /// Supervisor work area borrowed by the CPU 0 VM service during remap.
-#[cfg(all(keruba_x86, feature = "bootstrap"))]
+#[cfg(feature = "bootstrap")]
 pub const REMAP_SCRATCH: Range<usize> = 0x8000_0000..0x9000_0000;
 /// Supervisor alias for the high prefetchable BARs assigned by SeaBIOS.
 #[cfg(all(keruba_x86, feature = "bootstrap"))]
@@ -139,9 +139,29 @@ pub const BOOTSTRAP_POOL_BYTES: usize = BOOTSTRAP_POOLS[0].end - BOOTSTRAP_POOLS
     + BOOTSTRAP_POOLS[1].end
     - BOOTSTRAP_POOLS[1].start;
 
+/// The developer Arm guest has one 3 GiB bank starting at `RAM.start`.
+/// Its 27 additional frame banks begin after the CPU 0 writeback arena.
+#[cfg(all(not(keruba_x86), feature = "bootstrap"))]
+pub const ARM_BOOTSTRAP_POOL: Range<usize> = 0x9000_0000..0xfc00_0000;
+#[cfg(all(not(keruba_x86), feature = "bootstrap"))]
+pub const ARM_BOOTSTRAP_RAM_END: usize = 0x1_0000_0000;
+#[cfg(all(not(keruba_x86), feature = "bootstrap"))]
+pub const BOOTSTRAP_POOL_BYTES: usize = ARM_BOOTSTRAP_POOL.end - ARM_BOOTSTRAP_POOL.start;
+#[cfg(all(not(keruba_x86), feature = "bootstrap"))]
+const _: () = {
+    assert!(RAM.end < BOOTSTRAP_STATE.start);
+    assert!(BOOTSTRAP_STATE.start.is_multiple_of(2 << 20));
+    assert!(BOOTSTRAP_STATE.end.is_multiple_of(1 << 30));
+    assert!(BOOTSTRAP_STATE.end == REMAP_SCRATCH.start);
+    assert!(REMAP_SCRATCH.end == ARM_BOOTSTRAP_POOL.start);
+    assert!(ARM_BOOTSTRAP_POOL.end <= ARM_BOOTSTRAP_RAM_END);
+    assert!(ARM_BOOTSTRAP_POOL.start.is_multiple_of(64 << 20));
+    assert!(BOOTSTRAP_POOL_BYTES == 27 * (64 << 20));
+};
+
 // Keep the Cargo executable, linker and active build products resident
 // together. Shared libraries too large for the arena stream from ext4.
-pub const FILE_ARENA: usize = if cfg!(all(keruba_x86, feature = "bootstrap")) {
+pub const FILE_ARENA: usize = if cfg!(feature = "bootstrap") {
     128 * 1024 * 1024
 } else if cfg!(feature = "server-root") {
     44 * 1024 * 1024
@@ -157,7 +177,7 @@ pub const fn user_pool_bytes() -> usize {
     let extra = POOL_EXTRA.end - POOL_EXTRA.start + (SERVER_POOL.end - SERVER_POOL.start);
     #[cfg(not(feature = "large-root"))]
     let extra = 0;
-    #[cfg(all(keruba_x86, feature = "bootstrap"))]
+    #[cfg(feature = "bootstrap")]
     let extra = extra + BOOTSTRAP_POOL_BYTES;
     POOL.end - POOL.start + extra
 }
@@ -236,9 +256,79 @@ pub fn admit(boot: &Boot<'_>, image_end: usize, dtb: usize, len: usize) -> Resul
     })
 }
 
+/// Check the narrow read-only FDT window before inspecting any loader bytes.
+#[cfg(all(not(keruba_x86), feature = "bootstrap"))]
+pub fn arm_bootstrap_dtb_range(addr: usize, len: usize) -> Result<Range<usize>, Error> {
+    let tree = dtb_range(addr, len)?;
+    if tree.end > INPUTS.start + MAX_DTB {
+        return Err(Error::Dtb);
+    }
+    Ok(tree)
+}
+
+/// The platform FDT parser has already excluded reserve-map entries and
+/// reserved-memory children. Require the complete usable 3 GiB bank and an
+/// explicit disk root before admitting the separate bootstrap extents.
+#[cfg(all(not(keruba_x86), feature = "bootstrap"))]
+pub fn admit_arm_bootstrap(
+    boot: &Boot<'_>,
+    image_end: usize,
+    dtb: usize,
+    len: usize,
+) -> Result<Plan, Error> {
+    if boot.ram_start != RAM.start || boot.ram_size != ARM_BOOTSTRAP_RAM_END - RAM.start {
+        return Err(Error::Ram);
+    }
+    if boot.disk_root().is_none() {
+        return Err(Error::Initrd);
+    }
+    arm_bootstrap_dtb_range(dtb, len)?;
+    // Reuse the checked low layout with its legacy reservation boundaries.
+    let low = Boot {
+        ram_size: RAM.len(),
+        ..*boot
+    };
+    admit(&low, image_end, dtb, len)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(not(keruba_x86), feature = "bootstrap"))]
+    #[test]
+    fn arm_bootstrap_admits_only_disk_root_with_the_full_ram_and_low_fdt() {
+        let mut boot = Boot {
+            ram_start: RAM.start,
+            ram_size: ARM_BOOTSTRAP_RAM_END - RAM.start,
+            initrd_start: 0,
+            initrd_end: 0,
+            bootargs: b"root=/dev/vda rootfstype=ext4 rw init=/sbin/init",
+        };
+        let plan = |boot: &Boot<'_>| admit_arm_bootstrap(boot, IMAGE.end, INPUTS.start, MAX_DTB);
+        assert_eq!(plan(&boot).unwrap().pool, POOL);
+        assert_eq!(user_pool_bytes(), 31 * (64 << 20));
+        boot.ram_size -= PAGE;
+        assert_eq!(plan(&boot).unwrap_err(), Error::Ram);
+        boot.ram_size += PAGE;
+        boot.initrd_start = INPUTS.start + MAX_DTB;
+        boot.initrd_end = boot.initrd_start + PAGE;
+        assert_eq!(plan(&boot).unwrap_err(), Error::Initrd);
+        assert_eq!(
+            arm_bootstrap_dtb_range(INPUTS.start + MAX_DTB - 40, 40)
+                .unwrap()
+                .end,
+            INPUTS.start + MAX_DTB
+        );
+        assert_eq!(
+            arm_bootstrap_dtb_range(INPUTS.start + MAX_DTB - 32, 40),
+            Err(Error::Dtb)
+        );
+        assert_eq!(
+            arm_bootstrap_dtb_range(ARM_BOOTSTRAP_POOL.start, 40),
+            Err(Error::Dtb)
+        );
+    }
 
     #[cfg(not(keruba_shared))]
     #[test]
@@ -331,7 +421,7 @@ mod tests {
         assert_eq!(plan.pool, POOL);
         assert_eq!(plan.extra_pool, POOL_EXTRA);
         let extra = POOL_EXTRA.len() + SERVER_POOL.len();
-        #[cfg(all(keruba_x86, feature = "bootstrap"))]
+        #[cfg(feature = "bootstrap")]
         let extra = extra + BOOTSTRAP_POOL_BYTES;
         assert_eq!(user_pool_bytes(), POOL.len() + extra);
         assert_eq!(dtb_range(POOL_EXTRA.start - 32, 40), Err(Error::Dtb));

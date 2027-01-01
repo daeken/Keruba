@@ -112,9 +112,12 @@ impl<'a> Platform<'a> {
 
     fn add_cpu(&mut self, cpu: Cpu<'a>) -> Result<(), Error> {
         require_available(cpu.status)?;
-        if cpu.device_type.ok_or(Error::Missing)? != b"cpu"
-            || cpu.compatible.ok_or(Error::Missing)? != b"arm,cortex-a72"
-        {
+        // QEMU virt with -cpu host and HVF advertises the generic
+        // ARMv8 string. Keep the same PSCI, affinity and root checks.
+        let model = cpu.compatible.ok_or(Error::Missing)?;
+        let supported =
+            model == b"arm,cortex-a72" || (cfg!(feature = "bootstrap") && model == b"arm,armv8");
+        if cpu.device_type.ok_or(Error::Missing)? != b"cpu" || !supported {
             return Err(Error::Unsupported);
         }
         let affinity = cpu.affinity.ok_or(Error::Missing)? as usize;

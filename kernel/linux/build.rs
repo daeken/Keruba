@@ -27,7 +27,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", linker.display());
     if guest {
         if std::env::var_os("CARGO_FEATURE_BOOTSTRAP").is_some() {
-            assert!(x86, "bootstrap requires the x86_64 PVH guest target");
+            assert!(x86 || std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64"));
             println!("cargo:rustc-link-arg-bin=keruba-linux=--defsym=__bootstrap_profile=1");
         }
         if !file_cache {

@@ -84,8 +84,11 @@ used a prepared ext4 disk with stock Linux Git, Rust 1.100.1 and a Cargo
 dependency cache. The host provided QEMU, copied the disk and extracted
 each kernel after shutdown. The checkout and compilation ran in Keruba.
 
-Build the developer kernel with `bash scripts/linux_build.sh --x86_64 --bootstrap`.
-It uses a 3 GiB q35 machine, a larger mmap area and an expanded file cache.
+Build the developer kernel with `bash scripts/linux_build.sh --x86_64 --bootstrap`
+for q35 or `bash scripts/linux_build.sh --bootstrap` for AArch64 virt.
+Both use 3 GiB of RAM, a larger mmap area and an expanded file cache.
+The Arm guest has run Ubuntu's Git and the native Rust tools on Apple
+silicon and fetched GitHub's current commit ID over HTTPS.
 Only this profile enables outbound TCP over the QEMU user network. The VM
 still needs explicit permission to reach GitHub. The standard test launchers
 keep their network restrictions.

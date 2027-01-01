@@ -627,6 +627,24 @@ mod tests {
     }
 
     #[test]
+    fn generic_armv8_cpu_is_specific_to_the_developer_machine() {
+        for model in [b"arm,armv8\0".as_slice(), b"arm,other\0"] {
+            let blob = platform_tree(&[0, 1], |name, props| {
+                if name.starts_with(b"cpu@") {
+                    props.retain(|(key, _)| *key != b"compatible");
+                    props.push((b"compatible", model));
+                }
+            });
+            let actual = parse_platform(&blob).map(|(_, count)| count);
+            if cfg!(feature = "bootstrap") && model == b"arm,armv8\0" {
+                assert_eq!(actual, Ok(2));
+            } else {
+                assert_eq!(actual, Err(Error::Unsupported));
+            }
+        }
+    }
+
+    #[test]
     fn rejects_duplicate_holey_or_out_of_range_affinities() {
         for (affinities, error) in [
             (&[][..], Error::Missing),
