@@ -1,5 +1,6 @@
-//! Descriptor-range operations, with a split on CLOSE_RANGE_UNSHARE.
-use super::{EINVAL, Kernel, fd};
+//! Descriptor-table splits by unshare and CLOSE_RANGE_UNSHARE.
+use super::{EINVAL, ENOSYS, Kernel, fd};
+use crate::process::CLONE_FILES;
 
 const UNSHARE: u32 = 2;
 const CLOEXEC: u32 = 4;
@@ -13,15 +14,38 @@ fn fd_range(first: u32, last: u32, flags: u32) -> Result<core::ops::Range<usize>
 }
 
 impl Kernel<'_> {
+    pub(super) fn unshare(&mut self, flags: usize) -> Result<usize, i32> {
+        // Bits accepted by check_unshare_flags in the 6.12 ABI. Preserve
+        // ENOSYS for unimplemented kinds of sharing. Validate the entire
+        // request before changing the caller's table.
+        const KNOWN: usize = 0x7e07_0f80;
+        if flags & !KNOWN != 0 {
+            return Err(EINVAL);
+        }
+        if flags & !CLONE_FILES != 0 {
+            return Err(ENOSYS);
+        }
+        if flags & CLONE_FILES != 0 {
+            self.unshare_files()?;
+        }
+        Ok(0)
+    }
+
+    fn unshare_files(&mut self) -> Result<(), i32> {
+        let old = self.task().fd_table;
+        if self.tables.refs(old) > 1 {
+            let pid = self.process().pid;
+            let copy = self.tables.copy_for_thread(&mut self.files, old, pid)?;
+            self.tasks[self.current].fd_table = copy;
+            assert!(self.tables.release(old).is_none());
+        }
+        Ok(())
+    }
+
     pub(super) fn close_range(&mut self, first: u32, last: u32, flags: u32) -> Result<usize, i32> {
         let range = fd_range(first, last, flags)?;
-        let old = self.task().fd_table;
-        if flags & UNSHARE != 0 && self.tables.refs(old) > 1 {
-            let key = self.tables.vacant()?;
-            let mut copy = self.files.fork(&self.tables[old])?;
-            copy.set_record_owner(self.process().pid);
-            self.tasks[self.current].fd_table = self.tables.put(key, copy);
-            assert!(self.tables.release(old).is_none());
+        if flags & UNSHARE != 0 {
+            self.unshare_files()?;
         }
         for slot in range {
             let fd = slot as i32;

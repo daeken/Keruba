@@ -1,16 +1,17 @@
 //! Linux thread-group operations. Every admitted thread clone shares the
-//! process, VM and descriptor table and gets a private continuation.
+//! process and VM and gets a private continuation. CLONE_FILES selects
+//! the caller's descriptor table or a private copy of it.
 use super::*;
 use crate::{GroupId, procfs::Usage};
 
 const FS: usize = 0x200;
-const FILES: usize = 0x400;
 const SIGHAND: usize = 0x800;
 pub(super) const THREAD: usize = 0x10000;
 const SYSVSEM: usize = 0x40000;
 const DETACHED: usize = 0x400000;
-const REQUIRED: usize = VM | FS | FILES | SIGHAND | THREAD;
-const OPTIONAL: usize = SYSVSEM | DETACHED | SETTLS | PARENT_SETTID | CHILD_SETTID | CHILD_CLEARTID;
+const REQUIRED: usize = VM | FS | SIGHAND | THREAD;
+const OPTIONAL: usize =
+    CLONE_FILES | SYSVSEM | DETACHED | SETTLS | PARENT_SETTID | CHILD_SETTID | CHILD_CLEARTID;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ParentChange {
@@ -102,6 +103,14 @@ impl Kernel<'_> {
         if flags & SETTLS != 0 {
             context.regs.tls = tls;
         }
+        // Make copying the last fallible operation. On error neither the
+        // caller's table nor the TID output words have changed.
+        let fd_table = if flags & CLONE_FILES != 0 {
+            self.tables.share(parent.fd_table)
+        } else {
+            self.tables
+                .copy_for_thread(&mut self.files, parent.fd_table, group.pid)?
+        };
         // All fallible admissions precede user stores and publication.
         if flags & PARENT_SETTID != 0 {
             self.memory.write(space, ptid, &tid.to_le_bytes()).unwrap();
@@ -118,7 +127,7 @@ impl Kernel<'_> {
             state: State::Live,
             context: Some(context),
             mm: self.spaces.share(parent.mm),
-            fd_table: self.tables.share(parent.fd_table),
+            fd_table,
             affinity: parent.affinity,
             last_cpu: parent.last_cpu,
             priority: parent.priority.inherited(),

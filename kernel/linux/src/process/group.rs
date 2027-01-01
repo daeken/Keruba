@@ -39,7 +39,7 @@ pub(crate) struct Process {
     pub oom_score_adj: procfs::OomScoreAdj,
     pub umask: u32,
     pub stack_limit: crate::system::StackLimit,
-    // close_range(UNSHARE) splits descriptor tables within a process.
+    // Threads can have separate tables after clone, unshare or close_range.
     // The limit belongs to the process until its status is reaped.
     pub nofile: keruba_linux::fd::FileLimit,
     pub dispositions: keruba_linux::signal::Dispositions,

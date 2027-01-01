@@ -253,6 +253,16 @@ allocation limit in every live table in the same group. Fork copies
 the value and a later change in the parent leaves the child alone.
 The ownership check compares every active table with its process.
 
+The [descriptor tests](../kernel/linux/src/process/tests/files.rs)
+also call the native dispatchers on both architectures. A thread
+created without `CLONE_FILES` gets a private copy through either
+`clone` or `clone3`. A worker can split its table later with
+`unshare(CLONE_FILES)`. Its next pthread shares that table. Both
+paths reserve the new slot and check the reference increments before
+publishing a copy. A full pool leaves owner counts and TID outputs
+unchanged. Other forms of `unshare` remain unsupported except for
+the no-op `unshare(0)`.
+
 ## Selecting a thread for user entry
 
 A turn now records the winning thread, group, logical VM, execution

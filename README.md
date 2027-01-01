@@ -78,9 +78,11 @@ checks that the initial data fits the byte limit before the kernel
 rounds the mapping to whole pages.
 
 [Four pipe tests](compat/thread-release/README.md) show when the last
-writer closes on exit and `exec`. Threads can use `close_range` to
-separate their file descriptors. They still share one limit on open
-files, even after the thread that created the process exits.
+writer closes on exit and `exec`. A thread can start with a private
+descriptor table or split off later with `unshare(CLONE_FILES)` or
+`close_range`. Closing a file in a private table leaves the other
+threads' descriptors open. They still share file offsets and one
+limit on open files, even after the original thread exits.
 [The teardown proof](verification/resource-lifetime/README.md#detaching-a-thread)
 checks when the kernel can release a file table, an address space and
 the last thread in a process. Each can happen at a different time.

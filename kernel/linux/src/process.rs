@@ -22,6 +22,7 @@ mod tests;
 
 const SIGCHLD: u8 = 17;
 const VM: usize = 0x100;
+pub(crate) const CLONE_FILES: usize = 0x400;
 const PIDFD: usize = 0x1000;
 const VFORK: usize = 0x4000;
 const SETTLS: usize = 0x80000;

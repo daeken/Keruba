@@ -151,6 +151,7 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         269 => 48, // faccessat
         270 => 72, // pselect6
         271 => 73, // ppoll
+        272 => 97, // unshare
         273 => 99, // set_robust_list
         274 => 100, // get_robust_list
         280 => 88, // utimensat

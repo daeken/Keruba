@@ -109,6 +109,15 @@ comparison with a supplied list. It assumes that the caller identifies the
 group correctly and that the supplied list stays accurate while siblings
 retire. The actual cleanup loop and PID reservation remain open.
 
+The [thread clone path](../kernel/linux/src/process/threads.rs) and
+[descriptor operations](../kernel/linux/src/system/local.rs) can create
+a private table in the same process. Copying retains each open file
+description once per descriptor, including duplicated descriptors.
+The process identity used by record locks stays the same. The
+[copy routine](../kernel/linux/src/fd.rs) checks all increments before
+updating counts. Its relationship to the live file objects is tested
+separately from the pool proof.
+
 Both architectures and all image profiles use the same entry operations in
 [resource pools](../kernel/linux/src/resources.rs) for address spaces and
 descriptor tables. The [entry proof](../verification/resource-lifetime/README.md)

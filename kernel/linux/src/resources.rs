@@ -7,6 +7,7 @@ use core::{
 };
 
 use crate::{TASKS, process::Members};
+use keruba_linux::fd::{Fds, Files};
 
 #[macro_use]
 mod detach;
@@ -133,6 +134,23 @@ impl<T> Pool<T> {
 
     pub fn release(&mut self, key: Key<T>) -> Option<T> {
         self.entries[key.slot].release(key.generation)
+    }
+}
+
+impl Pool<Fds> {
+    /// Reserve a slot before taking any open-file references. The copy
+    /// owns its descriptor flags but uses the same open file descriptions
+    /// and process record-lock identity. No fallible work follows fork.
+    pub(crate) fn copy_for_thread(
+        &mut self,
+        files: &mut Files,
+        source: Key<Fds>,
+        pid: i32,
+    ) -> Result<Key<Fds>, i32> {
+        let key = self.vacant()?;
+        let mut copy = files.fork(&self[source])?;
+        copy.set_record_owner(pid);
+        Ok(self.put(key, copy))
     }
 }
 
