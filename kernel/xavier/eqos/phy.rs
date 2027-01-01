@@ -163,7 +163,9 @@ pub(super) fn start(hw: &mut impl Io, fw: &mut Channel) -> Result<Link, Error> {
     fw.reset(hw, Reset::Eqos, false)?;
     hw.delay_us(3000);
     let rev = hw.read(EQOS + 0x110);
-    if (rev as u8) >> 4 != 4 {
+    // The kit reports 0x1050. GMAC 5.00 retains the 4.10 normal
+    // descriptors and queue registers used by this driver.
+    if !matches!(rev as u8, 0x41 | 0x50) {
         return Err(Error::Version(rev));
     }
     hw.write(EQOS + 0x1000, 1);

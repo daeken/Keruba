@@ -45,6 +45,18 @@ fn encode(addr: Address) -> [u8; 16] {
     data
 }
 
+// SIOCGIFCONF returns one full LP64 ifreq per IPv4 address. A null
+// destination is a size query. Linux never emits a partial record.
+fn interface_record(ip: [u8; 4], length: i32, query: bool) -> Option<[u8; 40]> {
+    if ip == [0; 4] || (!query && length < 40) {
+        return None;
+    }
+    let mut out = [0; 40];
+    out[..4].copy_from_slice(b"eth0");
+    out[16..32].copy_from_slice(&encode(Address { ip, port: 0 }));
+    Some(out)
+}
+
 // Linux uses the same LP64 msghdr and iovec layout on both architectures.
 // Copy the descriptors once per message. Unix and IP sockets validate their
 // own address and control layouts before consuming the staged data.
@@ -366,6 +378,21 @@ impl Kernel<'_> {
         if net::unix_slot(id).is_some() {
             return Err(25);
         }
+        if req == 0x8912 {
+            let mut header = [0; 16];
+            self.copyin(ptr, &mut header)?;
+            let length = i32::from_le_bytes(header[..4].try_into().unwrap());
+            let buffer = usize::from_le_bytes(header[8..].try_into().unwrap());
+            let mut written = 0;
+            if let Some(row) = interface_record(self.net.ip(), length, buffer == 0) {
+                if buffer != 0 {
+                    self.copyout(buffer, &row)?;
+                }
+                written = row.len() as i32;
+            }
+            self.copyout(ptr, &written.to_le_bytes())?;
+            return Ok(0);
+        }
         if !matches!(
             req,
             0x8913..=0x8916 | 0x8919 | 0x891b | 0x891c | 0x8921 | 0x8927 | 0x8933
@@ -431,6 +458,21 @@ impl Kernel<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ifconf_sizes_only_configured_ipv4_addresses_and_writes_whole_records() {
+        let addr = [192, 0, 2, 7];
+        assert!(interface_record([0; 4], 1000, false).is_none());
+        assert!(interface_record([0; 4], 0, true).is_none());
+        for room in [-1, 0, 39] {
+            assert!(interface_record(addr, room, false).is_none());
+        }
+        let record = interface_record(addr, 0, true).unwrap();
+        assert_eq!(interface_record(addr, 40, false), Some(record));
+        assert_eq!(&record[..5], b"eth0\0");
+        assert_eq!(&record[16..24], &[2, 0, 0, 0, 192, 0, 2, 7]);
+        assert!(record[24..].iter().all(|&v| v == 0));
+    }
 
     #[test]
     fn native_ipv4_sockaddr_preserves_family_byte_order_and_network_fields() {
