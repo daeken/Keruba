@@ -97,6 +97,13 @@ def make_report(arch):
 
 
 class ArchivedReportTests(unittest.TestCase):
+    def test_x86_64_at_5e3a5b3(self):
+        report = gate.read(gate.HERE.parent / 'results/thread-gate-5e3a5b3/x86_64.json')
+        self.assertEqual(report['inputs']['kernels']['keruba'],
+                         '74ad2c7ee0679301c6e022129b7e0fcf1cd4c2dacee8406ad0a508a5e994701b')
+        self.assertEqual(summary.validate(report), {'arch': 'x86_64', 'native_boots': 40,
+                                                   'server_boots': 32, 'glibc_cases': 59, 'musl_cases': 6})
+
     def test_x86_64_at_43a679c(self):
         report = gate.read(gate.HERE.parent / 'results/thread-gate-43a679c/x86_64.json')
         self.assertEqual(report['inputs']['kernels']['keruba'],
@@ -131,6 +138,12 @@ class SummaryTests(unittest.TestCase):
                 summary.validate(report)
             suite = gate.SUITES[name]
             report['native'][name] = native_row(suite.cases, suite.payload_sha)
+        with self.assertRaisesRegex(ValueError, 'firmware timer'):
+            summary.validate(report)
+        for workload in report['server'].values():
+            for row in workload.values():
+                for boot in row['boots']:
+                    boot['masked_timer'] = 'fwupd-refresh.timer'
         self.assertEqual(summary.validate(report), {'arch': 'x86_64', 'native_boots': 44,
                                                     'server_boots': 32, 'glibc_cases': 65, 'musl_cases': 6})
         report['schema'] = 'keruba-thread-gate/5'

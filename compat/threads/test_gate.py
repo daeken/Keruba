@@ -164,6 +164,14 @@ class GateTests(unittest.TestCase):
             report = dict(self.inputs, disk_sha256='base', workload=workload, cpus=1, boots=boots[:count])
             with self.subTest(workload=workload):
                 gate.check_server(report, self.inputs, workload, 1, 'base')
+                masked = dict(report, boots=[dict(boot, masked_timer='fwupd-refresh.timer')
+                                             for boot in boots[:count]])
+                gate.check_server(masked, self.inputs, workload, 1, 'base', mask_fwupd_timer=True)
+                with self.assertRaisesRegex(ValueError, 'unexpected firmware timer'):
+                    gate.check_server(masked, self.inputs, workload, 1, 'base')
+                del masked['boots'][-1]['masked_timer']
+                with self.assertRaisesRegex(ValueError, 'wrong firmware timer'):
+                    gate.check_server(masked, self.inputs, workload, 1, 'base', mask_fwupd_timer=True)
                 with self.assertRaisesRegex(ValueError, 'boot sequence'):
                     gate.check_server(dict(report, boots=boots[:6 - count]), self.inputs, workload, 1, 'base')
 

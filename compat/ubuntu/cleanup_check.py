@@ -46,12 +46,14 @@ def main():
     parser.add_argument('--cpus', type=int, choices=(1, 4), default=4)
     parser.add_argument('--timeout', type=int, default=1800)
     parser.add_argument('--review', action='store_true')
+    WORK['timer_option'](parser)
     args = parser.parse_args()
     if args.timeout < 1:
         parser.error('choose a positive timeout per boot')
     try:
         run(WORK['Server'](args.cloud_run.resolve(strict=True), args.out.resolve(), args.kernel,
-                           args.cpus, args.review, args.timeout))
+                           args.cpus, args.review, args.timeout,
+                           mask_fwupd_timer=args.mask_fwupd_timer))
     except (ValueError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         parser.exit(1, f'Ubuntu cleanup check error: {exc}\n')
 

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Reject incomplete starts, altered handoffs, resource drift and new warnings."""
+import json
 from pathlib import Path
 import runpy
 import unittest
@@ -27,6 +28,45 @@ def console(handoff=False):
 
 
 class ServiceCheckTests(unittest.TestCase):
+    def test_earlier_firmware_activation_rejects_an_otherwise_complete_database_run(self):
+        saved = HERE.parent / 'results/thread-maintenance-20270101.json'
+        comparison = json.loads(saved.read_bytes())
+        self.assertEqual(comparison['result'], 'rejected')
+        boots = comparison['boots']
+        self.assertEqual(boots['linux']['pristine_sha256'], boots['keruba']['pristine_sha256'])
+        for boot in boots.values():
+            self.assertEqual(boot['status'], 0)
+            self.assertNotIn('fwupd-refresh', boot['bootargs'])
+            self.assertEqual(sum(line.startswith(PREFIX + 'PASS ') for line in boot['excerpts']), 5)
+            self.assertIn(PREFIX + 'CHECK rows=5 journal=wal integrity=ok', boot['excerpts'])
+        observe(boots['linux']['excerpts'], 5)
+        failed = boots['keruba']['excerpts']
+        self.assertNotIn(PREFIX + 'system=running', failed)
+        self.assertIn('fwupd-refresh.service: Main process exited, code=exited, status=237/KEYRING', failed)
+        with self.assertRaisesRegex(ValueError, 'fwupd-refresh'):
+            observe(failed, 5)
+
+    def test_timer_control_is_exact_and_does_not_suppress_failed_units(self):
+        work = CHECK['WORK']
+        command = ['qemu', '-append', 'root=/dev/vda', '-kernel', 'keruba']
+        step, = work['timer_request'](command)
+        self.assertEqual(command[2], 'root=/dev/vda systemd.mask=fwupd-refresh.timer')
+        self.assertIn(b'LoadState', step[1])
+        self.assertIn(b'ActiveState', step[1])
+        with self.assertRaises(ValueError):
+            work['timer_request'](command)
+        observation = 'THREAD-FIXTURE masked inactive'
+        lines = console()
+        lines.insert(1, observation)
+        self.assertEqual(work['timer_observation'](lines), 'fwupd-refresh.timer')
+        for bad in (console(), lines + [observation], [observation] + console(),
+                    lines[:1] + [observation] + lines[1:],
+                    [line.replace('masked inactive', 'loaded active') for line in lines]):
+            with self.assertRaises(ValueError):
+                work['timer_observation'](bad)
+        with self.assertRaisesRegex(ValueError, 'fwupd-refresh'):
+            observe(lines + ['fwupd-refresh.service: Failed to set up kernel keyring'], 3)
+
     def test_handoff_requires_original_journal(self):
         source = observe(console(), 3)
         self.assertEqual(source['rows'], 3)

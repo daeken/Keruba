@@ -116,7 +116,7 @@ def native(args, inputs, *, existing_only=False):
     return reports
 
 
-def check_server(report, inputs, workload, cpus, pristine):
+def check_server(report, inputs, workload, cpus, pristine, *, mask_fwupd_timer=False):
     require(report['arch'] == inputs['arch'] and report['workload'] == workload
             and type(report['cpus']) is int and report['cpus'] == cpus, 'wrong Server workload or CPU count')
     require(report['kernels'] == inputs['kernels'] and report['qemu_sha256'] == inputs['qemu_sha256'],
@@ -129,6 +129,10 @@ def check_server(report, inputs, workload, cpus, pristine):
     boots = report['boots']
     require([(b['case'], b['system']) for b in boots] == expected, 'wrong Server boot sequence')
     for i, boot in enumerate(boots):
+        if mask_fwupd_timer:
+            require(boot.get('masked_timer') == 'fwupd-refresh.timer', 'wrong firmware timer state')
+        else:
+            require('masked_timer' not in boot, 'unexpected firmware timer option')
         before = pristine if i < 2 else boots[i - 2]['after']
         require(type(boot['cpus']) is int and boot['cpus'] == cpus
                 and boot['before'] == before and boot['after'] != before,
@@ -144,14 +148,15 @@ def server(args, inputs, *, existing_only=False):
             folder = args.out / f'{name}-{cpus}'
             if existing_only and not folder.exists():
                 continue
-            options = [folder, '--cloud-run', args.cloud_run, '--kernel', args.kernel, '--cpus', cpus]
+            options = [folder, '--cloud-run', args.cloud_run, '--kernel', args.kernel, '--cpus', cpus,
+                       '--mask-fwupd-timer']
             if not args.review and not existing_only and not (args.resume and folder.exists()):
                 run(script, *options)
             # Each reviewer replays the exact console requests and results,
             # checks private disk ancestry and runs the offline disk checks.
             run(script, *options, '--review')
             report = read(folder / 'result.json')
-            check_server(report, inputs, workload, cpus, pristine)
+            check_server(report, inputs, workload, cpus, pristine, mask_fwupd_timer=True)
             reports[name][str(cpus)] = report
     return reports
 

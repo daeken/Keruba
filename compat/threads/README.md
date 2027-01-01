@@ -54,6 +54,12 @@ Each complete run boots **44 native and 32 Server guests per architecture**.
 The two services that write application data and the SQLite recovery
 test each reboot their private disks under the opposite kernel.
 
+Since version 6 the runner asks systemd to [mask the scheduled firmware
+refresh](../ubuntu/service.md#offline-thread-comparisons) for these
+offline Server boots on both kernels. It checks the timer state inside
+each guest, including the reboots. Versions 3 through 5 ran with the
+usual timer settings and their saved reports must match that setup.
+
 1. [Build the eleven fixtures](fixtures.md) and transfer them to the
    QEMU host. Leave the originals read-only.
 2. Retain a [paired Ubuntu Server cloud run](../ubuntu/cloud.md) including

@@ -12,6 +12,32 @@ AMD, CHECK, HANDOFF, require, sha = (ABI[key] for key in ('AMD', 'CHECK', 'HANDO
 PROMPT = CHECK['CONSOLE']['PROMPT']
 
 
+FIRMWARE_TIMER = 'fwupd-refresh.timer'
+
+
+def timer_option(parser):
+    parser.add_argument('--mask-fwupd-timer', action='store_true',
+                        help='disable the offline guest firmware refresh timer for this workload')
+
+
+def timer_request(command):
+    # Mask only the network maintenance timer. Keep the unit installed
+    # and keep all failed services visible to the usual reviewers.
+    pos = command.index('-append') + 1
+    option = f'systemd.mask={FIRMWARE_TIMER}'
+    require(option not in command[pos].split(), 'duplicate firmware timer option')
+    command[pos] += ' ' + option
+    return console(["printf 'THREAD-FIXTURE %s %s\\n' "
+                    f'"$(systemctl show -p LoadState --value {FIRMWARE_TIMER})" '
+                    f'"$(systemctl show -p ActiveState --value {FIRMWARE_TIMER})"'])
+
+
+def timer_observation(lines):
+    require(active_output(lines, 'THREAD-FIXTURE ') == ['masked inactive'],
+            'expected one masked and inactive firmware timer')
+    return FIRMWARE_TIMER
+
+
 def console(commands):
     steps = [(PROMPT, command.encode() + b'\n') for command in commands]
     require(all(len(data) < 512 and data.count(b'\n') == 1 for _, data in steps),
@@ -58,7 +84,8 @@ def handoffs(vm, drive):
 
 
 class Server:
-    def __init__(self, source, out, kernel, cpus, review, timeout):
+    def __init__(self, source, out, kernel, cpus, review, timeout, *, mask_fwupd_timer=False):
+        self.mask_fwupd_timer = mask_fwupd_timer
         machine, platform, names, kernels, digest, self.check_disk = ABI['inputs'](source, cpus)
         self.source, self.out = source, out
         self.reference = json.loads((source / 'result.json').read_bytes())
@@ -94,7 +121,8 @@ class Server:
         else:
             command = CHECK['SYSTEMD_CONSOLE']['command'](self.qemu, kernel, disk, self.cpus, cloud=True)
         standard = CHECK['drive'](True, platform=self.platform)
-        requests = standard[:-2] + extra + standard[-2:]
+        prelude = timer_request(command) if self.mask_fwupd_timer else []
+        requests = standard[:-2] + prelude + extra + standard[-2:]
         if not self.review:
             HANDOFF['boot_case'](case, original, digest, command, self.timeout, requests)
         record = CHECK['inspect_case'](case, command, digest, system, self.cpus, True, requests,
@@ -104,7 +132,10 @@ class Server:
         require(sha(original) == digest, 'source disk changed')
         self.report['boots'].append(record)
         self.serial = (case / 'serial.bin').read_bytes()
-        return record, CHECK['serial_lines'](self.serial)
+        lines = CHECK['serial_lines'](self.serial)
+        if self.mask_fwupd_timer:
+            record['masked_timer'] = timer_observation(lines)
+        return record, lines
 
     def finish(self, workload, source):
         path = self.out / 'result.json'

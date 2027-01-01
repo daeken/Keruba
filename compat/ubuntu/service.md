@@ -45,6 +45,25 @@ launch records, kernel and disk hashes, serial command and response streams,
 shutdown and offline filesystem results. The public record stores summaries
 and hashes. Full disks and serial streams remain on the test machines.
 
+## Offline thread comparisons
+
+On a [long four-CPU Arm run](../results/thread-maintenance-20270101.json)
+systemd started `fwupd-refresh.service`. Keruba could not change the
+group for the user keyring. The unit exited with `237/KEYRING` and the
+service check failed even though all five application starts passed.
+The kernel still has a single-user model.
+
+Standalone runs keep the distribution timers enabled by default.
+The version 6 [thread comparison](../threads/README.md#run-the-thread-gate)
+uses `--mask-fwupd-timer` on both offline guests. For a standalone
+reproduction with that setting, supply the flag on both the run and
+the review. It adds `systemd.mask=fwupd-refresh.timer` to the kernel
+command line for this boot only. Each guest must report the timer
+as masked and inactive. The reviewer checks that response, the exact
+command line and the normal system health checks, including failed
+units. The standard Ubuntu boot, service and timer comparisons have
+no such mask.
+
 ## What a pass requires
 
 * A selector reads the expected payload over a Unix socket pair, a child

@@ -91,6 +91,17 @@ can now check a build-host digest before launching QEMU. Supplying the
 older Arm build with the new digest rejected the run before it created
 a capture directory.
 
+## Scheduled maintenance during the service workload
+
+A [four-CPU Arm guest](../compat/results/thread-maintenance-20270101.json)
+at `ca2ee8d` passed all five service starts, then failed the final system
+state check. The scheduled firmware refresh failed at the systemd keyring
+step while changing group. That operation is still unsupported. The
+[offline thread comparison](../compat/ubuntu/service.md#offline-thread-comparisons)
+now disables that timer equally on Linux and Keruba. A four-CPU x86-64
+run at `d6b2b82` passed the service, reboot and independent review checks
+with this setting. The standalone comparison still uses the usual timers.
+
 ## Native glibc threads
 
 **31 December 2026 UTC.** At `cdfbd2d`, all 13 cases of the
@@ -138,8 +149,8 @@ and immediate reuse of a retired descriptor slot.
 
 ## Returning a thread from a worker CPU
 
-At `b0f351d` the two hosted ABI configurations across six profiles passed
-4,577 checks with 120 existing ignores. Clippy passed all twelve with
+At `d6b2b82` the two hosted ABI configurations across six profiles passed
+4,693 checks with 120 existing ignores. Clippy passed all twelve with
 warnings treated as errors. These counts include repeated configurations.
 
 The [scheduler tests](../kernel/linux/src/scheduler/worker_tests.rs) use

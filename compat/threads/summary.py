@@ -167,7 +167,7 @@ def check_fsck(value):
     require(0 < files <= inodes and 0 < blocks <= capacity, 'invalid Server e2fsck totals')
 
 
-def check_server(reports, inputs):
+def check_server(reports, inputs, *, mask_fwupd_timer):
     fields(reports, gate.SERVER, 'Server workloads')
     pristine = reports['python']['1']['disk_sha256']
     check_hash(pristine, 'pristine Server disk')
@@ -179,7 +179,8 @@ def check_server(reports, inputs):
         for cpus in gate.CPUS:
             try:
                 report = reports[name][str(cpus)]
-                gate.check_server(report, inputs, workload, cpus, pristine)
+                gate.check_server(report, inputs, workload, cpus, pristine,
+                                  mask_fwupd_timer=mask_fwupd_timer)
                 require(report['guest_sha256'] == guest, 'wrong guest program digest')
                 boots = report['boots']
                 for index, boot in enumerate(boots):
@@ -220,7 +221,8 @@ def validate(report):
         musl_cases = len(native['musl']['cases'])
         require((native_boots, glibc_cases, musl_cases) == (expected_boots, expected_glibc, 6),
                 'wrong native gate coverage')
-        server_boots = check_server(report['server'], inputs)
+        server_boots = check_server(report['server'], inputs,
+                                    mask_fwupd_timer=report['schema'] == 'keruba-thread-gate/6')
         require(server_boots == 32, 'wrong Server gate coverage')
     except (KeyError, IndexError, TypeError) as exc:
         raise ValueError(f'malformed thread gate summary: {exc}') from exc

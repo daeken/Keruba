@@ -90,6 +90,20 @@ separate from the passing run.
 
 ## Combined thread comparisons
 
+The [x86-64 affinity run](thread-gate-5e3a5b3/x86_64.json) at
+`5e3a5b3` passed all 40 native boots and 32 Ubuntu Server boots.
+Version 5 checks 59 glibc cases and six musl cases on both kernels
+with one and four CPUs. A separate review of all 72 captures produced
+a byte-identical report. This includes the worker handoff that
+[stalled on two earlier boots](thread-stall-20270101/manifest.json).
+
+A [four-CPU Arm service run](thread-maintenance-20270101.json) at
+`ca2ee8d` failed when systemd started a scheduled firmware refresh.
+The five application starts passed, but the machine did not finish in
+the required running state. The record includes the console excerpts
+and launch arguments for both kernels. See the [offline timer setting](../ubuntu/service.md#offline-thread-comparisons)
+used by version 6. The earlier run stays excluded.
+
 The [x86-64 membership run](thread-gate-43a679c/x86_64.json) at
 `43a679c` adds five glibc CPU clock cases. Its 36 native boots and 32
 Ubuntu Server boots passed. A separate review of all 68 captures
