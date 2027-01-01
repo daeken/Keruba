@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: MIT
+"""Replay the plans without access to a VM, RAID device or local roots."""
+import gzip
+import json
+from pathlib import Path
+import runpy
+import unittest
+
+M = runpy.run_path(str(Path(__file__).with_name('mount_repeat.py')))
+WORK, CHECK, ROOT = M['WORK'], M['CHECK'], M['RESULTS']
+
+
+def plan(row, task):
+    script, argument = task
+    platform = CHECK['ARM'] if row['arch'] == 'aarch64' else WORK['AMD']['NATIVE']
+    command = list(row['argv'])
+    index = command.index('-append') + 1
+    command[index] = command[index].removesuffix(' systemd.mask=fwupd-refresh.timer')
+    usual = CHECK['drive'](True, platform=platform)
+    requests = usual[:-2] + WORK['timer_request'](command) + script['drive'](argument) + usual[-2:]
+    return command, b''.join(data for _, data in requests)
+
+
+class MountRepeat(unittest.TestCase):
+    def test_all_four_starting_points_and_corresponding_workloads(self):
+        table = M['cases']()
+        self.assertEqual(set(table), {'aarch64-5858c7a', 'x86_64-5bdd9ab', 'aarch64-9facf89', 'x86_64-203fcd0'})
+        for name, row in table.items():
+            with self.subTest(name=name):
+                task = M['workload'](row)
+                command, data = plan(row, task)
+                self.assertEqual(command, row['argv'])
+                M['check_plan'](row, command, row['disk_before_sha256'], data)
+                if row['suite'] == 'thread-compression':
+                    archive = ROOT.parent / 'thread-compression-20270101'
+                    first = json.loads(gzip.decompress((archive / 'weighted-x86_64-1.json.gz').read_bytes()))
+                    report = first['report']
+                    raw = first['consoles']['measured'].encode()
+                    reference = M['read'](archive / 'references.json')[row['arch']]
+                    boot = report['boots'][-1]
+                    image = 'measured'
+                else:
+                    archive = ROOT / 'repeat'
+                    report = M['read'](archive / (name + '.json'))['report']
+                    raw = (archive / (name + '.serial.bin')).read_bytes()
+                    reference = M['read'](archive / 'warning-baselines.json')[row['arch']]
+                    boot, = report['boots']
+                    image = 'keruba'
+                self.assertEqual(boot['before'], row['disk_before_sha256'])
+                self.assertEqual(report['qemu_sha256'], row['qemu_sha256'])
+                self.assertEqual(report['kernels'][image], row['kernel_sha256'])
+                self.assertEqual(M['sha'](task[0]['GUEST']), report['guest_sha256'])
+                candidate = {k: boot[k] for k in ('observations', 'warnings', 'system', 'cpus')}
+                M['observe'](task, row, raw, reference, candidate)
+                self.assertEqual(candidate, {k: boot[k] for k in candidate})
+
+    def test_changed_launch_disk_or_console_is_rejected(self):
+        row = M['cases']()['aarch64-5858c7a']
+        argv, data = plan(row, M['workload'](row))
+        before = row['disk_before_sha256']
+        changed = list(argv)
+        changed[changed.index('-smp') + 1] = '1'
+        for arguments in [(changed, before, data), (argv, '0' * 64, data), (argv, before, data[:-1])]:
+            with self.assertRaises(ValueError):
+                M['check_plan'](row, *arguments)
+
+    def test_aggregate_observation_is_bound_to_both_counter_samples(self):
+        stats = M['measurement']('ext4', 'raid10', '2027-01-01T00:00:22+00:00',
+                                 [100, 4, 6, 1], [100000100, 7, 7, 32])
+        self.assertEqual(M['review_counters'](stats), stats)
+        for changed in (dict(writes=2), dict(start=[1, 4, 6, 1]), dict(end=[100000100, 7, 7]),
+                        dict(end=[100000100, 7, 7, 21.0]), dict(started_utc='2027-01-01')):
+            with self.assertRaises(ValueError):
+                M['review_counters']({**stats, **changed})
+
+    def test_device_interval_rejects_reversed_time_and_reset_counters(self):
+        start = (100, 4, 6, 1)
+        end = (100000100, 7, 7, 32)
+        self.assertEqual(M['interval'](start, end), dict(elapsed_ns=100000000, reads=3, writes=1, io_ms=31))
+        for bad in [start, (99, 7, 7, 32), (10000100, 3, 7, 32), (10000100, 7, 7, 0)]:
+            with self.assertRaises(ValueError):
+                M['interval'](start, bad)

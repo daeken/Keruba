@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Repeat a recorded Ubuntu mount refusal on a new private copy of its initial disk."""
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import time
+
+HERE = Path(__file__).resolve().parent
+RESULTS = HERE.parent / 'results/thread-mount-rejected-20270101'
+WORK = runpy.run_path(str(HERE.parent / 'ubuntu/workload.py'))
+CHECK, require, sha = WORK['CHECK'], WORK['require'], WORK['sha']
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def cases():
+    runs = read(RESULTS / 'mounts.json')['runs']
+    extra = read(RESULTS / 'flush-x86_64-203fcd0/report.json')
+    rows = {}
+    for row in [*runs, extra]:
+        item = dict(row)
+        name = item['arch'] + '-' + item['revision'][:7]
+        if 'qemu_sha256' not in item:
+            repeat = read(RESULTS / 'repeat' / (name + '.json'))
+            item['qemu_sha256'] = repeat['report']['qemu_sha256']
+        rows[name] = item
+    return rows
+
+
+def workload(row):
+    jobs = {
+        'wal-exit': ('threads/wal_exit.py', row.get('phase') == 'linux-to-keruba'),
+        'python': ('threads/check.py', row['cpus']),
+        'thread-compression': ('thread-compression/check.py', row['cpus']),
+    }
+    script, argument = jobs[row['suite']]
+    return runpy.run_path(str(HERE.parent / script)), argument
+
+
+def portable(argv):
+    args = list(map(str, argv))
+    args[0] = '$QEMU'
+    args[args.index('-kernel') + 1] = '$KERNEL'
+    index = args.index('-blockdev') + 1
+    device = json.loads(args[index])
+    device['file']['filename'] = '$ROOT'
+    args[index] = json.dumps(device, separators=(',', ':'), sort_keys=True)
+    return args
+
+
+def check_plan(row, command, before, data):
+    require(portable(command) == portable(row['argv']), 'changed VM configuration')
+    require(before == row['disk_before_sha256'], 'wrong starting disk')
+    require(hashlib.sha256(data).hexdigest() == row['planned_input_sha256'], 'changed console input')
+
+
+def observe(task, row, raw, reference, boot):
+    job, argument = task
+    cpus = row['cpus']
+    lines = CHECK['serial_lines'](raw)
+    if row['suite'] == 'thread-compression':
+        boot.update(job['inspect'](raw, cpus, 'keruba', True))
+    else:
+        key = 'threads' if row['suite'] == 'python' else 'wal_exit'
+        boot[key] = job['observations'](lines, argument)
+    boot['warning_changes'] = job['SERVICE']['warnings'](
+        boot, reference, cpus, guest=job['GUEST'], target=job['TARGET'], raw=raw)
+    require(not boot['warning_changes']['new'], 'new workload warnings')
+
+
+def device_for(image, device):
+    # Require a block device in the file's actual mount ancestry. Keep
+    # host-specific names and paths out of the observation.
+    def run(*args):
+        return subprocess.check_output(args, text=True).strip()
+
+    mount = run('findmnt', '-T', str(image), '-no', 'SOURCE')
+    ancestors = run('lsblk', '-snr', '-o', 'KNAME', mount).splitlines()
+    require(device in ancestors, 'counter device does not back the VM disk')
+    stat = Path('/sys/class/block') / device / 'stat'
+    filesystem = run('findmnt', '-T', str(image), '-no', 'FSTYPE')
+    level = stat.parent / 'md/level'
+    kind = level.read_text().strip() if level.exists() else 'block'
+    return stat, filesystem, kind
+
+
+def counters(stat):
+    fields = [int(f) for f in stat.read_text().split()]
+    return time.monotonic_ns(), fields[0], fields[4], fields[9]
+
+
+def interval(start, end):
+    elapsed, reads, writes, active = [b - a for a, b in zip(start, end, strict=True)]
+    require(elapsed > 0 and min(reads, writes, active) >= 0, 'nonmonotonic block counters')
+    return dict(elapsed_ns=elapsed, reads=reads, writes=writes, io_ms=active)
+
+
+def measurement(filesystem, storage, utc, start, end):
+    return dict(filesystem=filesystem, storage=storage, started_utc=utc,
+                start=start, end=end, **interval(start, end))
+
+
+def review_counters(record):
+    utc = datetime.fromisoformat(record['started_utc'])
+    require(utc.tzinfo == timezone.utc, 'missing UTC launch time')
+    for edge in ('start', 'end'):
+        sample = record[edge]
+        require(len(sample) == 4 and all(type(v) is int and v >= 0 for v in sample),
+                'bad device counter sample')
+    expected = measurement(record['filesystem'], record['storage'], record['started_utc'],
+                           record['start'], record['end'])
+    require(expected == record, 'changed host I/O totals')
+    return record
+
+
+class Recorder:
+    def __init__(self, row, device):
+        self.row = row
+        self.device = device
+
+    def launch(self, case, command, timeout, requests, before):
+        check_plan(self.row, command, before, b''.join(data for _, data in requests))
+        stat, filesystem, kind = device_for(case / 'root.img', self.device)
+        utc = datetime.now(timezone.utc).isoformat()
+        start = counters(stat)
+        try:
+            CHECK['launch_case'](case, command, timeout, requests, before)
+        finally:
+            stats = measurement(filesystem, kind, utc, start, counters(stat))
+            CHECK['write_json'](case / 'host-io.json', stats)
+
+    def replay(self, case, command):
+        return command
+
+
+def run(args):
+    row = cases()[args.name]
+    task = workload(row)
+    job, argument = task
+    label = row.get('phase') or row['step']
+    out = args.out.resolve()
+    require(bool(args.writer_disk) == (label == 'linux-to-keruba'),
+            'only the Linux writer handoff requires --writer-disk')
+    require(sha(args.kernel) == row['kernel_sha256'], 'wrong guest kernel')
+    if args.writer_disk:
+        require(sha(args.writer_disk) == row['disk_before_sha256'], 'wrong Linux writer output')
+    vm = WORK['Server'](args.cloud_run.resolve(), out, args.kernel.resolve(), row['cpus'],
+                        args.review, 1800, mask_fwupd_timer=True)
+    require(vm.report['qemu_sha256'] == row['qemu_sha256'], 'changed QEMU')
+    require(vm.report['arch'] == row['arch'], 'wrong guest architecture')
+    boot, _ = vm.boot(label, 'keruba', job['drive'](argument),
+                      source=args.writer_disk, before=row['disk_before_sha256'],
+                      recorder=Recorder(row, args.device))
+    case = out / label
+    launch = read(case / 'launch.json')
+    check_plan(row, launch['argv'], launch['before'], (case / 'stdin.bin').read_bytes())
+    observe(task, row, vm.serial, vm.reference, boot)
+    vm.report['host_io'] = review_counters(read(case / 'host-io.json'))
+    vm.finish(row['suite'], job['GUEST'])
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('name', choices=cases())
+    cli.add_argument('out', type=Path)
+    cli.add_argument('--cloud-run', required=True, type=Path)
+    cli.add_argument('--kernel', required=True, type=Path)
+    cli.add_argument('--writer-disk', type=Path)
+    cli.add_argument('--device', help='backing kernel block device name for aggregate host counters')
+    cli.add_argument('--review', action='store_true')
+    args = cli.parse_args()
+    if not args.review and not args.device:
+        cli.error('choose a backing --device when collecting a new run')
+    try:
+        run(args)
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+        cli.exit(1, f'Cannot accept mount repeat. {error}\n')
+
+
+if __name__ == '__main__':
+    main()

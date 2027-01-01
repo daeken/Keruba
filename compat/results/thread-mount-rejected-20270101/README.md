@@ -100,3 +100,28 @@ using `e2fsck -p -E journal_only` on that copy. The
 A second [read-only check](flush-x86_64-203fcd0/replay/verify.txt)
 completed all five passes without a warning. The original disk was
 hashed again and was unchanged.
+
+## Repeating a previous mount timeout
+
+[`mount_repeat.py`](../../diagnostics/mount_repeat.py) uses the original
+kernel, QEMU, guest input and disk digests. The console driver and VM
+settings must match before launch. It writes a new private disk and
+checks the result again offline. On a Linux host with the retained
+[Ubuntu Server inputs](../../ubuntu/cloud.md), run one case at a time.
+
+```sh
+python3 -B compat/diagnostics/mount_repeat.py aarch64-5858c7a "$out" \
+    --cloud-run "$cloud" --kernel "$kernel" --writer-disk "$linux_output" \
+    --device "$block_device"
+python3 -B compat/diagnostics/mount_repeat.py aarch64-5858c7a "$out" \
+    --cloud-run "$cloud" --kernel "$kernel" --writer-disk "$linux_output" \
+    --review
+```
+
+Use the corresponding architecture and revision from `--help` for each
+other case. Omit `--writer-disk` when the input is a pristine root.
+Choose a backing block device by its kernel name. The runner verifies
+that it backs the new image and reads its aggregate counters just before
+and after QEMU. These counts include other processes on the host.
+[Offline tests](../../diagnostics/test_mount_repeat.py) reconstruct all
+four planned launches from their original observations.
