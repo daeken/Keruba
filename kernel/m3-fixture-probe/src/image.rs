@@ -142,8 +142,7 @@ const SCTLR_WXN: u64 = 1 << 19;
 /// A | SA | SA0 | E0E | EE | UCI, bits 1, 3, 4, 24, 25 and 26. `E0E` shifts
 /// explicit data accesses at EL0 to big-endian when set, so it is part of the
 /// register contract rather than left to whatever the boot value happens to be.
-const SCTLR_MUST_BE_CLEAR: u64 =
-    (1 << 1) | (1 << 3) | (1 << 4) | (1 << 24) | (1 << 25) | (1 << 26);
+const SCTLR_MUST_BE_CLEAR: u64 = (1 << 1) | (1 << 3) | (1 << 4) | (1 << 24) | (1 << 25) | (1 << 26);
 const SCTLR_MUST_BE_SET: u64 = SCTLR_M | SCTLR_C | SCTLR_I | SCTLR_WXN;
 
 const ATTR_NORMAL: u64 = 0; // MAIR attr0: Normal WB non-transient RA/WA
@@ -288,7 +287,8 @@ const MODE_MARKER: &str = "M3 fixture probe: spsr-nzcv";
     feature = "movz-x2",
     feature = "movz-x8",
     feature = "sp-el0",
-    feature = "spsr-nzcv", feature = "service"
+    feature = "spsr-nzcv",
+    feature = "service"
 )))]
 const MODE_MARKER: &str = "M3 fixture probe: fixture";
 
@@ -321,7 +321,8 @@ pub extern "C" fn keruba_kernel_main(mut uart: Uart) -> ! {
         "M3 fixture probe: pages read back, code={:#x} stack={:#x} sp={:#x}",
         USER_CODE_VA, USER_STACK_VA, INSTALLED_SP,
     );
-    #[cfg(feature = "service")] m3f_service_boot(&mut uart);
+    #[cfg(feature = "service")]
+    m3f_service_boot(&mut uart);
     let _ = writeln!(
         uart,
         "M3 fixture probe: entering EL0 at {:#x} sp={:#x} spsr={:#x}",
@@ -407,7 +408,9 @@ fn prepare() -> Setup {
 
     let vbar = addr_of!(__m3fp_vectors) as u64;
     if vbar != VECTORS_ADDR || vbar & 0x7ff != 0 {
-        panic!("M3 fixture probe: vector table is at {vbar:#x}, not the 2 KiB aligned contract address");
+        panic!(
+            "M3 fixture probe: vector table is at {vbar:#x}, not the 2 KiB aligned contract address"
+        );
     }
     check_vector_layout(vbar);
     write_vbar(vbar);
@@ -428,8 +431,7 @@ fn prepare() -> Setup {
         ttbr0_ok: read_ttbr0() == l1,
         ttbr1_zero: read_ttbr1() == 0,
         mmu_on: sctlr & SCTLR_M != 0,
-        wxn_set: sctlr & SCTLR_MUST_BE_SET == SCTLR_MUST_BE_SET
-            && sctlr & SCTLR_MUST_BE_CLEAR == 0,
+        wxn_set: sctlr & SCTLR_MUST_BE_SET == SCTLR_MUST_BE_SET && sctlr & SCTLR_MUST_BE_CLEAR == 0,
     };
 
     check_regime();
@@ -641,7 +643,9 @@ fn check_vector_layout(base: u64) {
     ];
     for (offset, address) in slots {
         if address.wrapping_sub(base) != offset {
-            panic!("M3 fixture probe: vector slot {offset:#05x} is at {address:#x} (base {base:#x})");
+            panic!(
+                "M3 fixture probe: vector slot {offset:#05x} is at {address:#x} (base {base:#x})"
+            );
         }
     }
 }
@@ -660,7 +664,9 @@ fn check_regime() {
         let value = unsafe { user.add(index).read_volatile() };
         if value != 0 {
             if index != 0 && index != 2 {
-                panic!("M3 fixture probe: user L3 entry {index} is mapped despite the fixed regime");
+                panic!(
+                    "M3 fixture probe: user L3 entry {index} is mapped despite the fixed regime"
+                );
             }
             mapped += 1;
         }
@@ -672,16 +678,24 @@ fn check_regime() {
     let code = unsafe { user.add(0).read_volatile() };
     let stack = unsafe { user.add(2).read_volatile() };
     if code != code_frame | PAGE_USER_CODE {
-        panic!("M3 fixture probe: user L3 entry 0 is {code:#x}, not the code frame {:#x}", code_frame | PAGE_USER_CODE);
+        panic!(
+            "M3 fixture probe: user L3 entry 0 is {code:#x}, not the code frame {:#x}",
+            code_frame | PAGE_USER_CODE
+        );
     }
     if stack != stack_frame | PAGE_USER_RW {
-        panic!("M3 fixture probe: user L3 entry 2 is {stack:#x}, not the stack frame {:#x}", stack_frame | PAGE_USER_RW);
+        panic!(
+            "M3 fixture probe: user L3 entry 2 is {stack:#x}, not the stack frame {:#x}",
+            stack_frame | PAGE_USER_RW
+        );
     }
     if code & UXN != 0 || code & AP_EL0_RO != AP_EL0_RO {
         panic!("M3 fixture probe: user L3 entry 0 is not EL0 read+execute: {code:#x}");
     }
     if stack & UXN == 0 || stack & AP_EL0_RW != AP_EL0_RW {
-        panic!("M3 fixture probe: user L3 entry 2 is not EL0 read/write and execute-never: {stack:#x}");
+        panic!(
+            "M3 fixture probe: user L3 entry 2 is not EL0 read/write and execute-never: {stack:#x}"
+        );
     }
     if unsafe { user.add(1).read_volatile() } != 0 {
         panic!("M3 fixture probe: the {USER_GAP_VA:#x} entry is mapped");
@@ -697,7 +711,9 @@ fn check_regime() {
             _ => (RW_BASE + (((page - 141) as u64) << 12)) | PAGE_KERNEL_RW,
         };
         if value != expected {
-            panic!("M3 fixture probe: identity L3 entry {page} is {value:#x}, expected {expected:#x}");
+            panic!(
+                "M3 fixture probe: identity L3 entry {page} is {value:#x}, expected {expected:#x}"
+            );
         }
         if value & AP_EL0_BIT != 0 {
             panic!("M3 fixture probe: identity L3 entry {page} grants EL0 access");
@@ -734,14 +750,24 @@ fn check_user_pages() {
 
     // The two words the fixture's execution prefix turns on, named explicitly.
     let entry_va = read_u32(USER_CODE_VA + ENTRY_SITE_OFFSET);
-    let entry_source = read_source_u32(addr_of!(M3FP_CODE_PAGE).cast::<u8>(), ENTRY_SITE_OFFSET as usize);
+    let entry_source = read_source_u32(
+        addr_of!(M3FP_CODE_PAGE).cast::<u8>(),
+        ENTRY_SITE_OFFSET as usize,
+    );
     if entry_va != entry_source {
-        panic!("M3 fixture probe: the mapped entry word {entry_va:#x} is not the source's {entry_source:#x}");
+        panic!(
+            "M3 fixture probe: the mapped entry word {entry_va:#x} is not the source's {entry_source:#x}"
+        );
     }
     let svc_va = read_u32(USER_CODE_VA + SVC_SITE_OFFSET);
-    let svc_source = read_source_u32(addr_of!(M3FP_CODE_PAGE).cast::<u8>(), SVC_SITE_OFFSET as usize);
+    let svc_source = read_source_u32(
+        addr_of!(M3FP_CODE_PAGE).cast::<u8>(),
+        SVC_SITE_OFFSET as usize,
+    );
     if svc_va != svc_source {
-        panic!("M3 fixture probe: the mapped svc word {svc_va:#x} is not the source's {svc_source:#x}");
+        panic!(
+            "M3 fixture probe: the mapped svc word {svc_va:#x} is not the source's {svc_source:#x}"
+        );
     }
 }
 
@@ -753,7 +779,9 @@ fn compare_user_page(va: u64, source: *const u8) {
         let mapped = unsafe { core::ptr::read_volatile((va as *const u8).add(index)) };
         let wanted = unsafe { core::ptr::read_volatile(source.add(index)) };
         if mapped != wanted {
-            panic!("M3 fixture probe: the page at {va:#x} differs from its source at offset {index:#x}");
+            panic!(
+                "M3 fixture probe: the page at {va:#x} differs from its source at offset {index:#x}"
+            );
         }
         index += 1;
     }
@@ -779,7 +807,8 @@ fn read_source_u32(source: *const u8, offset: usize) -> u32 {
 /// offset, and the nine expected operands are individual volatile loads from
 /// `M3FP_GATE`; the handler performs no `mrs`, so a handler that printed live
 /// values cannot pass the static check. It never returns.
-#[cfg(not(feature = "service"))] #[unsafe(no_mangle)]
+#[cfg(not(feature = "service"))]
+#[unsafe(no_mangle)]
 extern "C" fn m3f_lower_a64_stop(frame: *const u64) -> ! {
     let esr = load_frame(frame, 0x110);
     let elr = load_frame(frame, 0x100);
@@ -842,7 +871,8 @@ fn load_frame(frame: *const u64, offset: usize) -> u64 {
 }
 
 /// One gate word, addressed through the exported symbol.
-#[cfg(not(feature = "service"))] #[inline(always)]
+#[cfg(not(feature = "service"))]
+#[inline(always)]
 fn load_gate(gate: *const u64, word: usize) -> u64 {
     // SAFETY: `M3FP_GATE` is nine `u64` and `word` is 0..8.
     unsafe { core::ptr::read_volatile(gate.add(word)) }
@@ -1482,4 +1512,3 @@ const MODE_MARKER: &str = "M3 fixture probe: service-zero";
     ))
 ))]
 const MODE_MARKER: &str = "M3 fixture probe: service-exitcode";
-

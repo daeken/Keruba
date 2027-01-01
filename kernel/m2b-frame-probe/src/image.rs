@@ -387,10 +387,14 @@ fn prepare() -> Setup {
     check_vector_layout(vbar);
     let record = addr_of!(__m2bf_exception_record) as u64;
     if record != RECORD_ADDR || record & 0xf != 0 {
-        panic!("M2b frame: exception record is at {record:#x}, not the pinned, aligned {RECORD_ADDR:#x}");
+        panic!(
+            "M2b frame: exception record is at {record:#x}, not the pinned, aligned {RECORD_ADDR:#x}"
+        );
     }
     if record + RECORD_BYTES > STACK_LO {
-        panic!("M2b frame: exception record {record:#x}+{RECORD_BYTES:#x} overlaps the stack at {STACK_LO:#x}");
+        panic!(
+            "M2b frame: exception record {record:#x}+{RECORD_BYTES:#x} overlaps the stack at {STACK_LO:#x}"
+        );
     }
     write_vbar(vbar);
     isb();
@@ -839,7 +843,10 @@ fn negative_phase(uart: &mut Uart, pool: &mut Pool) {
         panic!("M2b frame: captured ELR is {elr:#x}, not the pinned instruction {probe:#x}");
     }
     if spsr & 0xf != EL1H_MODE {
-        panic!("M2b frame: captured SPSR mode is {:#x}, not EL1h", spsr & 0xf);
+        panic!(
+            "M2b frame: captured SPSR mode is {:#x}, not EL1h",
+            spsr & 0xf
+        );
     }
 
     // The full SPSR is printed, not just the mode: its flags are part of the

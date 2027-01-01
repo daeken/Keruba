@@ -22,8 +22,7 @@
 
 use std::process::Command;
 
-const CODE_PAGE_SHA256: &str =
-    "94499781cefd28599aa51fd410ec59b3cce4b4359d6b6d029751ec823777a1d6";
+const CODE_PAGE_SHA256: &str = "94499781cefd28599aa51fd410ec59b3cce4b4359d6b6d029751ec823777a1d6";
 const STACK_PAGE_SHA256: &str = "e3277935d1c3b2dd0dedc430f2f78a6f43a722122268c60f4af24359e36bb046";
 // Each discriminator scenario runs a deliberately mutated page, so it pins its
 // own digest: the same four digests `scripts/m3_fixture_smoke.py` and the design
@@ -139,9 +138,7 @@ fn main() {
         let output = command
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .output()
-            .unwrap_or_else(|error| {
-                fail(&format!("could not run the page generator: {error}"))
-            });
+            .unwrap_or_else(|error| fail(&format!("could not run the page generator: {error}")));
         if !output.status.success() {
             fail(&format!(
                 "the page generator refused the committed fixture (status {status}):\n{stderr}",

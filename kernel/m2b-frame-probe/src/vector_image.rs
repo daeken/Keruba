@@ -1045,8 +1045,14 @@ extern "C" fn m2bf_unexpected(kind: u64) -> ! {
     panic!(
         "M2b vector gate: FAIL kind={} want={} spsr={:#x} want={:#x} elr={:#x} \
          want={:#x} intid={} want={}",
-        kind, SCENARIO.kind_expected, spsr, SCENARIO.spsr_expected, elr, elr_expected,
-        intid, SCENARIO.intid_expected
+        kind,
+        SCENARIO.kind_expected,
+        spsr,
+        SCENARIO.spsr_expected,
+        elr,
+        elr_expected,
+        intid,
+        SCENARIO.intid_expected
     );
 }
 
