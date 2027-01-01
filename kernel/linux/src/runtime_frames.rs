@@ -9,6 +9,7 @@ use super::with_pool;
 // Recycled entries store the next frame plus one, with zero ending the list.
 // The high bits distinguish available entries from their two possible owners.
 const LINK_MASK: u32 = (1 << 28) - 1;
+pub(super) const MAX_FRAMES: usize = LINK_MASK as usize;
 const USER: u32 = 1 << 28;
 const HEAP: u32 = 1 << 29;
 const CLEAN: u32 = 1 << 30;
@@ -28,7 +29,7 @@ impl Pool {
     /// The caller supplies one zeroed cell per managed frame in physical
     /// frame ID order. No frame belongs to either owner at initialization.
     pub(super) fn new(cells: &'static mut [u32]) -> Self {
-        assert!(cells.len() <= LINK_MASK as usize, "physical frame limit");
+        assert!(cells.len() <= MAX_FRAMES, "physical frame limit");
         Self {
             available: cells.len(),
             cells,

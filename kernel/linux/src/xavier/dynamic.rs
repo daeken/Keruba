@@ -1,10 +1,10 @@
 //! CPU 0 owns the private heap and frame service. The heap maps only
 //! frames checked out for kernel use. On release its translation is
 //! invalidated before a frame can be leased to a process.
-use super::super::runtime_plan::ROOT_SPAN;
 use super::super::{
     Perm, pool_leaf, runtime_frames::Pool, runtime_plan::Plan, slabs::Slabs, virtual_buddy::Buddy,
 };
+use super::super::{REGION_PAGES, REGIONS, SPACES, runtime_plan::ROOT_SPAN};
 #[cfg(keruba_x86)]
 use super::HEAP;
 use super::{KERNEL, PAGE, Table, clear_leaf, publish};
@@ -32,7 +32,11 @@ pub(in crate::memory) use region_pages::RegionPages;
 #[cfg(not(keruba_x86))]
 const HEAP: usize = 256 * ROOT_SPAN;
 const PHYSICAL: u64 = 0x0000_00ff_ffff_f000;
-const _: () = assert!(size_of::<Table>() == PAGE && HEAP.is_multiple_of(256 * ROOT_SPAN));
+const REGION_SLOTS: usize = REGION_PAGES * REGIONS * SPACES;
+const _: () = {
+    assert!(size_of::<Table>() == PAGE && HEAP.is_multiple_of(256 * ROOT_SPAN));
+    assert!(REGION_SLOTS <= super::super::virtual_buddy::MAX_PAGES);
+};
 
 // Not reachable from a worker root. An active CPU 0 allocator cannot be
 // interrupted by another allocating context. Keep exclusion explicit so
@@ -70,6 +74,8 @@ struct Pages {
     pool: Pool,
     slots: Buddy,
     leaves: &'static mut [Table],
+    region_reserve: usize,
+    live_region_pages: usize,
 }
 
 struct State {
@@ -120,14 +126,43 @@ pub(super) fn decode_leaf(word: u64) -> Result<Option<(usize, Perm)>, ()> {
     with_pages(|pages| pool_leaf::decode(&pages.frames, word))
 }
 
+fn take_region() -> *mut u8 {
+    with_pages(|pages| {
+        if pages.pool.available() == 0 {
+            return null_mut();
+        }
+        let Some(slot) = pages.slots.alloc(1, 1) else {
+            return null_mut();
+        };
+        assert!(pages.live_region_pages < REGION_SLOTS);
+        pages.live_region_pages += 1;
+        pages.map(slot, 1)
+    })
+}
+
+/// ptr is the live base of a region allocation whose last reference ended.
+unsafe fn release_region(ptr: *mut u8) {
+    with_pages(|pages| {
+        pages.release(ptr, 1, 1);
+        pages.live_region_pages -= 1;
+    });
+}
+
 impl Pages {
     fn take(&mut self, count: usize, alignment: usize) -> *mut u8 {
         if count > self.pool.available() {
             return null_mut();
         }
-        let Some(first) = self.slots.alloc(count, alignment) else {
+        // A user mapping preflights only physical pages. Preserve VA for
+        // every as-yet unused region slot when the heap aperture is capped.
+        let reserve = self.region_reserve.saturating_sub(self.live_region_pages);
+        let Some(first) = self.slots.alloc_reserving(count, alignment, reserve) else {
             return null_mut();
         };
+        self.map(first, count)
+    }
+
+    fn map(&mut self, first: usize, count: usize) -> *mut u8 {
         for page in first..first + count {
             let frame = self.pool.take_heap().expect("preflighted heap allocation");
             let pa = self.frames.address(frame).expect("physical frame");

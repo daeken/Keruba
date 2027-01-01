@@ -7,8 +7,8 @@ use super::super::{BLOCK, Ledger, Tables, Uart, ZERO};
 #[cfg(keruba_x86)]
 use super::super::{HUGE, PRESENT, RUNTIME_WINDOW, RW, current_root, switch_root};
 use super::{
-    Buddy, FrameMap, HEAP, KERNEL, OWNER, PAGE, PHYSICAL, Pages, Plan, Pool, ROOT_SPAN, Slabs,
-    State, Table, publish,
+    Buddy, FrameMap, HEAP, KERNEL, OWNER, PAGE, PHYSICAL, Pages, Plan, Pool, REGION_SLOTS,
+    ROOT_SPAN, Slabs, State, Table, publish,
 };
 use crate::memory::{
     REGIONS, Region, ReservationTable, SPACES, UNUSED,
@@ -223,6 +223,12 @@ pub(in crate::memory::platform) unsafe fn initialize(
         slots,
         frames,
         leaves,
+        region_reserve: if plan.heap_is_capped() {
+            REGION_SLOTS
+        } else {
+            0
+        },
+        live_region_pages: 0,
     };
     OWNER.borrow(|slot| {
         assert!(slot.is_none());

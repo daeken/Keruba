@@ -1,6 +1,6 @@
 //! Buddy allocation for a power-of-two window of virtual pages.
 
-const MAX_PAGES: usize = 1 << 26;
+pub(super) const MAX_PAGES: usize = 1 << 26;
 const OCCUPIED: u8 = u8::MAX;
 
 /// One byte for each node of the complete buddy tree.
@@ -29,6 +29,7 @@ pub(crate) struct Buddy {
     // Level one represents a single page. Only split nodes have live children.
     nodes: &'static mut [u8],
     root_level: u8,
+    free_pages: usize,
 }
 
 impl Buddy {
@@ -36,7 +37,11 @@ impl Buddy {
         let nodes = bytes.get_mut(..storage(pages)?)?;
         let root_level = pages.trailing_zeros() as u8 + 1;
         nodes[0] = root_level;
-        Some(Self { nodes, root_level })
+        Some(Self {
+            nodes,
+            root_level,
+            free_pages: pages,
+        })
     }
 
     fn largest_free(&self, node: usize) -> u8 {
@@ -62,8 +67,20 @@ impl Buddy {
 
     /// Reserve the lowest aligned buddy slot that fits the request.
     pub(crate) fn alloc(&mut self, pages: usize, align_pages: usize) -> Option<usize> {
+        self.alloc_reserving(pages, align_pages, 0)
+    }
+
+    /// Allocate while leaving at least reserve pages usable as single slots.
+    pub(crate) fn alloc_reserving(
+        &mut self,
+        pages: usize,
+        align_pages: usize,
+        reserve: usize,
+    ) -> Option<usize> {
         let wanted = level_for(pages, align_pages)?;
-        if self.largest_free(0) < wanted {
+        if self.largest_free(0) < wanted
+            || self.free_pages.saturating_sub(reserve) < block_pages(wanted)
+        {
             return None;
         }
 
@@ -88,6 +105,7 @@ impl Buddy {
         }
 
         self.nodes[node] = OCCUPIED;
+        self.free_pages -= block_pages(wanted);
         self.refresh_ancestors(node, level);
         Some(offset)
     }
@@ -120,6 +138,7 @@ impl Buddy {
         }
 
         self.nodes[node] = wanted;
+        self.free_pages += block_pages(wanted);
         self.refresh_ancestors(node, wanted);
         true
     }
@@ -182,10 +201,36 @@ mod tests {
     }
 
     #[test]
+    fn reserved_pages_stay_available_to_single_page_allocations() {
+        let mut buddy = buddy(16);
+        assert_eq!(buddy.alloc_reserving(6, 1, 5), Some(0));
+        let before = buddy.nodes.to_vec();
+        assert_eq!(buddy.alloc_reserving(3, 1, 5), None);
+        assert_eq!(buddy.alloc_reserving(1, 4, 5), None);
+        assert_eq!(buddy.nodes, before.as_slice());
+        assert_eq!(buddy.free_pages, 8);
+
+        assert_eq!(buddy.alloc_reserving(2, 2, 5), Some(8));
+        assert_eq!(buddy.alloc_reserving(1, 1, 5), Some(10));
+        assert_eq!(buddy.alloc_reserving(1, 1, 5), None);
+        for offset in 11..16 {
+            assert_eq!(buddy.alloc(1, 1), Some(offset));
+        }
+        assert_eq!(buddy.alloc(1, 1), None);
+        for offset in 11..16 {
+            assert!(buddy.free(offset, 1, 1));
+        }
+        assert_eq!(buddy.alloc_reserving(1, 1, 5), None);
+        assert!(buddy.free(0, 6, 1));
+        assert_eq!(buddy.alloc_reserving(8, 1, 5), Some(0));
+    }
+
+    #[test]
     fn invalid_requests_do_not_change_tree() {
         let mut buddy = buddy(16);
         assert_eq!(buddy.alloc(7, 1), Some(0));
         let before = buddy.nodes.to_vec();
+        let free_pages = buddy.free_pages;
         assert_eq!(buddy.alloc(0, 1), None);
         assert_eq!(buddy.alloc(1, 0), None);
         assert_eq!(buddy.alloc(1, 3), None);
@@ -203,6 +248,7 @@ mod tests {
         assert!(!buddy.free(16, 1, 1));
         assert!(!buddy.free(usize::MAX, 1, 1));
         assert_eq!(buddy.nodes, before.as_slice());
+        assert_eq!(buddy.free_pages, free_pages);
 
         assert!(buddy.free(0, 7, 1));
         assert!(!buddy.free(0, 7, 1));

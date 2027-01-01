@@ -1,15 +1,12 @@
 //! One supervisor page per live 2 MiB user region, per table kind.
 //! A region needs one hardware leaf, one file-tail map and one alias map.
 //! CPU 0 preflights all three pages before destructive address-space edits.
-use super::{ALLOCATOR, PAGE};
+use super::{PAGE, release_region, take_region};
 use crate::memory::REGIONS;
 use core::{
-    alloc::{GlobalAlloc, Layout},
     ops::{Index, IndexMut},
     ptr::NonNull,
 };
-
-const LAYOUT: Layout = Layout::new::<super::Table>();
 
 pub(in crate::memory) struct RegionPages<T: Copy> {
     slots: [Option<NonNull<T>>; REGIONS],
@@ -30,10 +27,9 @@ impl<T: Copy> RegionPages<T> {
         }
         let slot = &mut self.slots[i];
         assert!(slot.is_none());
+        let ptr = NonNull::new(take_region().cast::<T>()).expect("preflighted region allocation");
         // SAFETY: one fresh page, aligned and large enough for T. No typed
         // reference is created until after the object has been written.
-        let ptr = unsafe { ALLOCATOR.alloc(LAYOUT) }.cast::<T>();
-        let ptr = NonNull::new(ptr).expect("preflighted region allocation");
         unsafe { ptr.write(initial) };
         *slot = Some(ptr);
     }
@@ -43,7 +39,7 @@ impl<T: Copy> RegionPages<T> {
         // SAFETY: this slot owns the allocation. Mutable access excludes
         // surviving references. T is Copy and the hardware table owner
         // withdraws the parent descriptor before releasing the final leaf.
-        unsafe { ALLOCATOR.dealloc(ptr.as_ptr().cast(), LAYOUT) }
+        unsafe { release_region(ptr.as_ptr().cast()) }
     }
 }
 

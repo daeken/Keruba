@@ -84,6 +84,15 @@ number of mappings. The first frame in a 6 GiB rehearsal has a physical
 address above 4 GiB. This exercises the 40-bit translation regime as soon
 as the root filesystem is unpacked.
 
+The runtime frame map indexes up to 64 physical banks below 1 TiB, within
+the CPU's supported physical address width. Boot metadata uses a 32 GiB
+virtual window and needs enough usable 2 MiB-aligned blocks. The separate
+kernel heap window grows to 256 GiB of virtual address space. On larger
+machines, the heap keeps enough single-page virtual slots for every
+process-region table and allocates their physical backing only on demand.
+Processes can still use managed physical RAM when general heap virtual
+space is exhausted.
+
 A tmpfs inode no longer needs an entry in a fixed-size table. The kernel
 allocates storage on demand and reuses deleted slots after their last
 reference closes. As with Linux tmpfs configured with `nr_inodes=0`,
