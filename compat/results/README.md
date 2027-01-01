@@ -313,6 +313,12 @@ two successful pilots. Full comparisons at `203fcd0` and `e7c85ad` measured abou
 The replay retains the two failures. The x86-64 one-CPU measurement is
 a repeat after the mount timeout described below.
 
+The [Rust standard library comparison](../thread-rust/README.md)
+runs a scoped worker pool with bounded channels and a reusable barrier.
+All [eight Ubuntu Base boots](thread-rust-20270101/rust.json) checked
+each output and all nine thread-local destructors. Rust is built
+separately from the GCC cases in the combined gate.
+
 ## Combined thread comparisons
 
 [Three four-CPU Server boots](thread-mount-rejected-20270101/README.md)

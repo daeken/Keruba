@@ -732,6 +732,31 @@ FAULT = Suite(
     linux_x86=SYNC.linux_x86, init_may_run=True,
 )
 
+# Built by native Linux rustc. This is separate from the pinned GCC matrix.
+RUST = Suite(
+    name='rust', result=HERE.parent / 'results/thread-rust-20270101',
+    revision='4860947babcf47c978ee11b8b6990b7c6932802d',
+    cases=case_map('rust-scoped'),
+    inputs=input_map({
+        'aarch64': {
+            **FAULT.inputs['aarch64'],
+            'disk_sha256': '07df66a44d5ab0a8102b432a2d9a114ed218ec5ac44e10fac62f9c7978103f6c',
+            'pthread_sha256': '55a5f545248d267b18e9996b583fabbf6a19cac032b76a1ff14dc549a9d0f672',
+            'keruba_sha256': '03328d03423277e0e5575aa46f692930c237e56517d41bcfcdd2763c8e46e8e5',
+        },
+        'x86_64': {
+            **FAULT.inputs['x86_64'],
+            'disk_sha256': '486fd4545671457cbd10d5dea3c6d746e39ea16c2a81d042625e259a05da146e',
+            'pthread_sha256': 'a638f5c31ec3f929be785717078e4b4bd8c7bc045732f54ba75b6505e9adb486',
+            'keruba_sha256': 'bdb245ceab37d9f117394e484dd1465f4ab3bbe0bd78ce29a8394e515abe5d9e',
+        },
+    }),
+    payload_sha='d625cfad321ca8d21cbc042627392c7fad2d2d12810f3c100c8ae574adb3a115',
+    capture_prefix='rust1', capture_candidate='keruba', disk='rust1/{deb}/root.img',
+    binary='rust1/pthread-{deb}', kernel='trapPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -993,7 +1018,7 @@ def main(argv=None):
     make.add_argument('source', type=Path)
     make.add_argument('out', type=Path)
     make.add_argument('--x86-linux', type=Path, help='path to the pinned x86 Linux bzImage')
-    archives = {**SUITES, PLACED_WAKE.name: PLACED_WAKE}
+    archives = {**SUITES, PLACED_WAKE.name: PLACED_WAKE, RUST.name: RUST}
     for parser in (check, make):
         parser.add_argument('--suite', choices=archives, default=NATIVE.name, help='baseline suite (default: native)')
     args = cli.parse_args(argv)
@@ -1005,7 +1030,8 @@ def main(argv=None):
         total = review(out, suite=suite)
     except (OSError, ValueError, RuntimeError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
         cli.exit(1, f'{suite.name} pthread baseline: {exc}\n')
-    print(f'Verified {total} boots of the {suite.name!r} suite, {len(suite.cases)} cases per boot')
+    unit = 'case' if len(suite.cases) == 1 else 'cases'
+    print(f'Verified {total} boots of the {suite.name!r} suite, {len(suite.cases)} {unit} per boot')
 
 
 if __name__ == '__main__':

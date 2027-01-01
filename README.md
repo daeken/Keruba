@@ -95,6 +95,13 @@ variables, timeouts, signals, and starting a new program from a worker.
 One case creates and joins 128 workers in groups of four. Another has
 the main thread exit while a worker stays alive.
 
+A [Rust program](compat/thread-rust/README.md) also runs on both
+architectures. It starts three workers at a time, passes jobs through
+bounded channels and checks every answer. After each group joins,
+the parent checks that each worker cleaned up its thread-local data.
+All [eight boots](compat/results/thread-rust-20270101/rust.json)
+matched the expected 2,304 results and nine destructor calls.
+
 [Six process-limit tests](compat/thread-limits/README.md) follow what
 happens when a worker changes the stack limit, starts another program
 or outlives the main thread. Ubuntu's glibc picked up the requested

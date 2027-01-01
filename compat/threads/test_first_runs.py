@@ -12,6 +12,25 @@ def checker(suite):
     return runpy.run_path(str(record.HERE.parent / f'thread-{suite.name}/check.py'))
 
 
+class ScopedRustArchiveTests(unittest.TestCase):
+    def test_each_boot_matches_the_rust_reference_calculation(self):
+        suite = record.RUST
+        self.assertEqual(record.review(suite.result, suite=suite), 8)
+        check = checker(suite)
+        folder = suite.result / suite.name
+        for key, *_ in record.profiles():
+            with self.subTest(boot=key):
+                check['payload']((folder / f'{key}.serial.bin').read_bytes(), ['01'])
+
+    def test_original_source_and_report(self):
+        suite = record.RUST
+        source = record.HERE.parent / 'thread-rust/guest.rs'
+        self.assertEqual(record.sha(source.read_bytes()),
+                         'c9ef2c9d1b29c089075ae7004f0098871f2fa26f1ff1778056061d5d578eac03')
+        self.assertEqual(record.sha((suite.result / 'rust.json').read_bytes()),
+                         '6d9805228e2f6f848a4def1ca0b43d15ffff1c24f4ff25426f0f2b1c870a40e0')
+
+
 class PairArchiveTests(unittest.TestCase):
     def test_filter_work_windows(self):
         reader = runpy.run_path(str(record.HERE.parent / 'thread-phase/archive.py'))
