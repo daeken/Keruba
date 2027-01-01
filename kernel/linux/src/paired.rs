@@ -18,6 +18,41 @@ pub(crate) struct ReturnedPair {
     pub local: Slice,
 }
 
+pub(super) struct LocalEngine<'a> {
+    pub(super) mmu: &'a mut super::Mmu,
+    pub(super) tick: &'a mut crate::Tick,
+}
+
+impl LocalEngine<'_> {
+    pub(super) fn current(&self) -> (Option<usize>, u64) {
+        self.mmu.observed_root()
+    }
+
+    pub(super) fn arm(&mut self) {
+        self.tick.arm_quantum();
+    }
+
+    pub(super) fn now(&self) -> u64 {
+        nanos()
+    }
+
+    pub(super) fn enter(&mut self, regs: &mut super::Registers) -> bool {
+        self.mmu.enter(regs)
+    }
+
+    pub(super) fn acknowledge(&mut self) {
+        self.tick.acknowledge();
+    }
+
+    pub(super) fn stop(&mut self) {
+        self.tick.stop();
+    }
+
+    pub(super) fn detach(&mut self) {
+        self.mmu.switch(None);
+    }
+}
+
 impl Memory {
     pub(crate) fn can_pair(&self, pair: Pair, space: &Space, owners: usize) -> bool {
         self.resident(pair.worker, space)
@@ -52,6 +87,7 @@ impl Memory {
         // same immutable user subtree the worker will install. Neither CPU
         // can modify a user translation until both attachments are gone.
         self.mmu.switch(None);
+        let idle = self.mmu.idle_table();
         let table = self.mmu.user_table(slot);
         self.mmu.switch(Some(slot));
         let sent = nanos();
@@ -75,25 +111,17 @@ impl Memory {
             sent,
         );
         platform::post(remote, table, regs);
-        tick.arm_quantum();
-        let start = nanos();
-        let irq = self.mmu.enter(&mut local.regs);
-        let end = nanos();
-        if irq {
-            tick.acknowledge();
-        }
-        tick.stop();
-
-        // CPU 0's local invalidation completes before dropping its
-        // ticket. The waiting worker still excludes all mapping access.
-        assert!(self.mmu.active(slot));
-        self.mmu.switch(None);
-        let released = nanos();
-        assert!(!self.mmu.active(slot));
-        assert!(self.runs.withdraw_local(here));
+        let mut engine = LocalEngine {
+            mmu: &mut self.mmu,
+            tick,
+        };
+        let slice = self
+            .runs
+            .run_local(here, table, idle, &mut local.regs, &mut engine)
+            .expect("invalid local pair transition");
         self.await_trap(remote.cpu, remote.task);
         #[cfg(feature = "diagnostics")]
-        crate::diagnostics::waited(released);
+        crate::diagnostics::waited(slice.released);
         // The response is released only after the worker has switched
         // to idle and completed its own invalidation. collect checks the
         // exact CPU, epoch, principal, task, root and root generation.
@@ -105,12 +133,7 @@ impl Memory {
             #[cfg(any(test, feature = "pair-stats"))]
             epoch: remote.epoch,
             worker,
-            local: Slice {
-                start,
-                end,
-                released,
-                irq,
-            },
+            local: slice,
         }
     }
 }

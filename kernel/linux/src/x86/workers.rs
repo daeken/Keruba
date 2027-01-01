@@ -51,13 +51,7 @@ pub(super) fn start(count: usize, idle: u64) {
 
 impl Engine<'_> {
     fn current(&self) -> u64 {
-        // SAFETY: the worker runs in kernel mode. PCID stays disabled
-        // and every installed CR3 is the physical root with low bits clear.
-        let current: u64;
-        unsafe {
-            core::arch::asm!("mov {}, cr3", out(reg) current, options(nostack, preserves_flags))
-        };
-        current
+        super::current_root()
     }
 
     fn switch(&mut self, table: u64) {

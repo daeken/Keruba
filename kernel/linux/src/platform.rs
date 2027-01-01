@@ -445,6 +445,14 @@ impl Mmu {
             )
         }
     }
+    #[cfg(feature = "paired")]
+    pub(super) fn idle_table(&self) -> u64 {
+        self.tables.idle.descriptor()
+    }
+    #[cfg(feature = "paired")]
+    pub(super) fn observed_root(&self) -> (Option<usize>, u64) {
+        (self.active, self.tables.root.get(0))
+    }
     pub(super) fn user_table(&self, slot: usize) -> u64 {
         assert!(!self.active(slot));
         self.tables.users[slot].l2.descriptor()

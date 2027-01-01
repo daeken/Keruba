@@ -516,7 +516,7 @@ We check Keruba in two different ways.
   and installs those pages is a separate question.
 
 The [proof inventory](docs/progress.md#proof-status) records **51 verified
-claims, 3 conditional claims and 18 specified without proof**. There are
+claims, 4 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
 or follow the [verification guide](docs/verification.md) to rerun the proofs.
@@ -541,6 +541,11 @@ again. The [mailbox proof](verification/exchange/README.md#returning-a-saved-fra
 checks which registers go in, which come out and which thread gets
 named on the reply. It assumes the processor reports the active table
 correctly. Clearing stale translations still needs a hardware argument.
+
+[CPU 0 checks its own table](verification/handoff/README.md#checking-the-local-page-table)
+before user entry, on return and after switching back to idle. If
+the hardware observation and the selected slot disagree, neither
+thread can release the shared address space.
 
 The [worker return proof](verification/handoff/README.md#returning-to-a-live-thread)
 checks a worker's reply against the saved thread and address space.

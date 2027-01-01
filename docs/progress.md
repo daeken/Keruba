@@ -1047,11 +1047,16 @@ banner and panic-path smoke tests passed.
 ## Proof status
 
 The [inventory](../verification/inventory.json) has **51 verified claims,
-three conditional claims and 18 specified without proof**. Of 36 open
+four conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
-to match the checked model.
+to match the checked model. Both CPUs depend on faithful timer, frame
+and page-table observations.
 
+- [CPU 0's local check](../verification/handoff/README.md#checking-the-local-page-table)
+  links both reservations to entry, the trap and the observed switch
+  back to idle. A worker can finish first. If CPU 0's readback fails,
+  even the worker's exact ticket leaves both attachments reserved.
 - [Weighted turns](../verification/priority/README.md) check credit
   accumulation and the debit for a single dispatch at both task limits.
   When neither operation saturates, the sum of all credits is unchanged.

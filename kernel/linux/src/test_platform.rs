@@ -28,8 +28,10 @@ impl Withdrawal {
         self.0
     }
 }
+type RootReadback = (Option<usize>, u64);
 #[derive(Default)]
 pub(super) struct Mmu {
+    pub(super) pair_reads: std::cell::RefCell<std::collections::VecDeque<RootReadback>>,
     active: Option<usize>,
     pages: BTreeMap<usize, Box<[u8; PAGE]>>,
     roots: BTreeMap<(usize, usize), usize>,
@@ -60,6 +62,17 @@ impl Mmu {
     }
 
     pub(super) fn start_workers(&self, _: usize) {}
+    pub(super) fn idle_table(&self) -> u64 {
+        IDLE_ROOT
+    }
+    pub(super) fn observed_root(&self) -> RootReadback {
+        self.pair_reads.borrow_mut().pop_front().unwrap_or_else(|| {
+            (
+                self.active,
+                self.active.map_or(IDLE_ROOT, |slot| slot as u64),
+            )
+        })
+    }
     pub(super) fn user_table(&self, slot: usize) -> u64 {
         assert!(!self.active(slot));
         slot as u64

@@ -9,7 +9,30 @@ from linked_checks import verify
 SOURCE = Path("kernel/linux/src/handoff.rs")
 RECIPIENT = Path("kernel/linux/src/recipient.rs")
 PROOF = Path("verification/handoff/proof.rs")
+LOCAL = Path("kernel/linux/src/local_cycle.rs")
+MODEL = Path("verification/handoff/local.rs")
 MUTATIONS = (
+    (LOCAL, "run without checking local ticket", "!self.holds_local(here) || ", ""),
+    (LOCAL, "enter on idle table", " || table == idle", ""),
+    (LOCAL, "skip local slot on entry", "slot != Some(here.slot) || ", ""),
+    (LOCAL, "skip installed table on entry", " || root != table", ""),
+    (LOCAL, "start before arming local timer", "engine.arm();", ""),
+    (LOCAL, "acknowledge local syscall", "if irq {", "if !irq {"),
+    (LOCAL, "leave local timer armed", "engine.stop();", ""),
+    (LOCAL, "return from a different slot", "prior != Some(here.slot) || ", ""),
+    (LOCAL, "return from a different table", " || user != table", ""),
+    (LOCAL, "omit local detach", "engine.detach();", ""),
+    (LOCAL, "ignore logical alias after detach", "after.is_some() || ", ""),
+    (LOCAL, "trust idle slot without readback", " || installed != idle", ""),
+    (LOCAL, "expect user table at local release", "installed != idle", "installed != table"),
+    (LOCAL, "record local release before withdrawal", "let released = engine.now();", "let released = end;"),
+    (LOCAL, "discard local ticket before detach", "engine.detach();", "let _ = self.withdraw_local(here); engine.detach();"),
+    (LOCAL, "leave local ticket active on success", "!self.withdraw_local(here)", "false"),
+    (LOCAL, "report a different local trap kind", "end, released, irq }", "end, released, irq: !irq }"),
+    (LOCAL, "exchange the local clock samples", "start, end, released,", "start: end, end: start, released,"),
+    (MODEL, "call the local step with the remote ticket", "s.run_local(here,", "s.run_local(remote,"),
+    (MODEL, "use the wrong worker frame after local entry", "let got = s.recover(remote.cpu, remote, fresh)?;",
+     "let got = s.recover(remote.cpu, remote, early)?;"),
     (RECIPIENT, "ignore the last CPU on admission", "if self.owner.cpu != now.owner.cpu", "if false"),
     *((RECIPIENT, f"ignore the selected {field}", f"|| self.owner.{field} != now.owner.{field}", "")
       for field in ("task", "tid", "leader", "pid", "vm", "generation")),
@@ -133,5 +156,9 @@ MUTATIONS = (
 
 
 if __name__ == "__main__":
-    verify(SOURCE, PROOF, MUTATIONS, "memory::", 54, extra_sources=(RECIPIENT,),
-           extra_filters=("recipient::", "scheduler::worker_tests::"))
+    verify(SOURCE, PROOF, MUTATIONS, "memory::", 80, extra_sources=(RECIPIENT, LOCAL, MODEL),
+           extra_filters=("recipient::", "scheduler::worker_tests::",
+                          "memory::handoff::local_tests::stale_or_misdirected_local_entry_cannot_run",
+                          "memory::handoff::local_tests::wrong_table_at_trap_or_after_withdrawal_keeps_both_reservations",
+                          "memory::handoff::local_tests::observed_idle_releases_exactly_one_local_slot_before_worker_acceptance",
+                          "memory::handoff::local_tests::wrong_idle_readback_stops_run_pair_with_worker_reply_unread"))

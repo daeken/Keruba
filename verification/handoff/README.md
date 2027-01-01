@@ -102,11 +102,43 @@ for the exact receipt. Neither ticket can be consumed twice. Across
 steps a stale local receipt stays stale, including after CPU and root
 reuse.
 
-This verifies the software gate given the supplied choices and counts.
-Issuing the local acknowledgement only after switching to idle and
-acquiring a worker reply only after its invalidation are platform
-obligations. The proof does not model instruction execution, timestamps,
-TLB behavior or the worker transport.
+## Checking the local page table
+
+[The same local step](../../kernel/linux/src/local_cycle.rs) runs in
+both ports and in Verus. It checks the exact held ticket and requires
+distinct user and idle tables. CPU 0 makes three observations of the
+selected slot and the installed translation table.
+
+| Point | Slot | Installed table |
+| --- | --- | --- |
+| Before arming the timer | Ticket slot | User |
+| Back from the trap, timer stopped | Ticket slot | User |
+| After requesting local withdrawal | None | Idle |
+
+AArch64 reads the first descriptor of CPU 0's root. x86-64 reads CR3.
+Changing the software slot alone cannot satisfy the final check.
+[The engine model](local.rs) permits the slot and table to disagree at
+any of the three observations. It also provides an arbitrary trap,
+saved frame and timestamps. The proof checks the order of calls,
+interrupt acknowledgement and exactly which frame and readings return.
+
+The `checked_pair_cycle` proof reserves both tickets and offers the
+worker's exact reply too early. A failed local check keeps the entire
+reservation table unchanged, so the reply is still refused and the
+root remains unavailable. After a successful local step the worker
+still owns the root. Its exact return restores the saved context with
+the supplied worker frame. A duplicate cannot replace it. The
+[host tests](../../kernel/linux/src/local_cycle_tests.rs) run this path
+with a response already waiting in a real mailbox. One test supplies
+the wrong table on CPU 0's final readback during `Memory::run_pair`.
+It checks that the kernel stops before collecting the worker's reply.
+The verifier requires all four named tests.
+
+This depends on the supplied table addresses and accurate timer,
+register and translation adapters. The [worker proof](../exchange/README.md#returning-a-saved-frame)
+separately checks the response publication. Neither proof shows that
+the hardware completed a TLB invalidation, drained earlier accesses or
+saved the right registers. A failed check is terminal in the kernel.
 
 ## Installing the returned registers
 

@@ -257,12 +257,17 @@ user data during this interval. Each CPU still has its own timer.
 Each trap returns to its own kernel stack. Arm drains accesses, clears
 the local entry, invalidates local translations and installs the idle
 entry. x86 reloads the idle CR3 with PCID and global pages disabled.
-CPU 0 drops its local ticket after switching to idle. The worker
+CPU 0 checks the selected slot and the installed table before user entry
+and again after the trap. After switching back it must observe both an
+empty selection and the idle table before dropping its local ticket.
+A disagreement stops the kernel with both reservations held. The worker
 publishes its answer only after its own switch. CPU 0 acquires the
 reply and checks the worker ticket, even if the worker finished first.
 The [withdrawal proof](../verification/handoff/README.md#withdrawing-two-attachments)
-covers the software ordering of receipts. Hardware execution and the
-placement of the barriers remain platform assumptions.
+covers the software ordering of receipts. A
+[local execution proof](../verification/handoff/README.md#checking-the-local-page-table)
+connects those receipts to the three observations. Hardware execution and
+the effects of the barriers remain platform assumptions.
 
 CPU 0 restores and accounts for both threads before serving either
 trap. Synchronous faults take precedence over a syscall that might edit

@@ -16,12 +16,14 @@ invoking the solver or running tests.
 
 The [profile table](../verification/profiles.md) maps each claim to its
 builds and source entry points. To filter it to a particular Linux guest,
-select the architecture, root profile and optionally the network provider.
-The default root is the initramfs. For example, these commands show the
-Arm serial build and x86-64 Ubuntu Server.
+select the architecture, root profile and any optional features.
+The default root is the initramfs. Server includes paired user entry.
+For smaller profiles use `--paired` to include that code. The following
+commands show two Arm builds and x86-64 Ubuntu Server.
 
 ```sh
 python3 -B verification/profiles.py --arch aarch64
+python3 -B verification/profiles.py --arch aarch64 --paired
 python3 -B verification/profiles.py --arch x86_64 --root server-root --network
 ```
 
@@ -126,6 +128,7 @@ the same Rust bodies as the corresponding images.
 | [ext4 directory records](../verification/ext4-record/README.md) | Exact record acceptance and forward progress, aligned placement and legal final padding for both 4 KiB directory layouts |
 | [Worker return](../verification/handoff/README.md#returning-to-a-live-thread) | Paired withdrawal, matching task and VM identity, [installation of the returned registers](../verification/handoff/README.md#installing-the-returned-registers), occupied-slot rejection and restoration through one admitted dispatch |
 | [SMP reservations](../verification/handoff/README.md) | Disjoint worker reservations, exact free CPU mask, required return given owner and alias counts, [paired local and worker withdrawal](../verification/handoff/README.md#withdrawing-two-attachments), context recovery, stale receipt rejection and conditions for clearing all reservations |
+| [Local user entry](../verification/handoff/README.md#checking-the-local-page-table) | Three checks of CPU 0's selected slot and installed page table. A failed check retains both reservations, conditional on accurate platform observations. |
 | [SMP mailboxes](../verification/exchange/README.md) | Exclusive ownership, exact transfers and the saved response after observing the idle table, conditional on the atomic, cell and worker adapters |
 | [Weighted turns](../verification/priority/README.md) | Eligible credits, maximum ties, saturation, rejected choices, exact winner debit and conservation away from saturation |
 | [Scheduler decisions](../verification/selection/README.md) | First eligible slot, selection within 16 decisions by default or 32 on Server for every continuously eligible slot, local peer preference, [paired placement and second trap identity](../verification/selection/README.md#choosing-a-sibling) |

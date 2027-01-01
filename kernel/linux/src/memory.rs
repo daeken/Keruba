@@ -13,6 +13,10 @@ mod authority;
 mod file_tail;
 #[path = "frame_ids.rs"]
 mod frame_ids;
+#[cfg(any(test, feature = "paired"))]
+#[macro_use]
+#[path = "local_cycle.rs"]
+mod local_cycle;
 #[path = "handoff.rs"]
 mod handoff;
 #[cfg(any(test, feature = "paired"))]

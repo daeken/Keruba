@@ -758,7 +758,7 @@
         {"path": "kernel/linux/src/memory.rs", "anchor": ".issue(request, self.cpus, sent, sharing,"},
         {"path": "kernel/linux/src/memory.rs", "anchor": ".recover(cpu, ticket, regs)"},
         {"path": "kernel/linux/src/paired.rs", "anchor": "self.runs.issue_pair("},
-        {"path": "kernel/linux/src/paired.rs", "anchor": "self.runs.withdraw_local(here)"},
+        {"path": "kernel/linux/src/local_cycle.rs", "anchor": "self.withdraw_local(here)"},
         {"path": "kernel/linux/src/memory.rs", "anchor": "self.runs.may_access(space.key.slot)"}
       ],
       "use": "CPU 0 reserves a user slice, collects its matching ticket and checks access to a space. The caller supplies sharing and alias information. Calls in paired.rs require the paired feature.",
@@ -767,6 +767,21 @@
       "claim": "Ticket creation preserves the chosen CPU, task, principal, root slot and root generation. Preflight predicts the next epoch exactly when issue is admissible. Issue requires a free online secondary, a distinct task, principal and space slot, nonzero principal and generation, and a fresh nonwrapping sequence. The owner count must be positive and snapshots cannot exceed all aliases. Given these inputs, multiple owners or any non-snapshot alias block all subsequent reservations, local entries and mapping access decisions until the exact receipt. Refusals and unrelated returns preserve the wait. Local admission, idle, task and timestamp queries are exact. The placement mask contains the dispatcher and exactly the online unreserved workers. For each secondary request meeting the non-CPU prerequisites, its bit is set exactly when issue succeeds on that snapshot. Each reservation retains the supplied context and dispatch time. Paired issue requires a vacant table and two VM owners or more. The choices share the process, VM and root identities but have distinct CPUs, slots, TIDs and principals. It adds a CPU 0 ticket with the same epoch. Only the exact matching local withdrawal clears it. Until then every worker receipt is refused. After any local withdrawal, only the exact outstanding receipt on the correct CPU releases the reservation and returns that context. Every other transition preserves the record. Stale receipts stay stale through subsequent steps. Refusals preserve state and a denied issue returns the input context unchanged. In a finite client with no new issues, a collection pass leaves all space slots unreserved exactly when no local ticket remained and every original reservation was on a worker in the supplied online set and received its matching reply.",
       "check": "python3 -B verification/handoff/verify.py",
       "depends_on": ["TOOL-VERUS"]
+    },
+    {
+      "id": "M4-LOCAL-WITHDRAWAL",
+      "profiles": ["paired"],
+      "call_sites": [
+        {"path": "kernel/linux/src/paired.rs", "anchor": ".run_local(here,"},
+        {"path": "kernel/linux/src/paired.rs", "anchor": "self.mmu.observed_root()"},
+        {"path": "kernel/linux/src/local_cycle.rs", "anchor": "self.withdraw_local(here)"}
+      ],
+      "use": "In paired builds CPU 0 runs its own thread and returns to idle before it can accept the other thread's reply.",
+      "scope": "kernel/linux/src/local_cycle.rs and handoff.rs with the engine in verification/handoff/local.rs",
+      "status": "conditionally_verified",
+      "claim": "Given an accurate local engine and the supplied user and idle tables, entry requires the exact held ticket, distinct tables and matching logical and physical selections. After the trap CPU 0 must observe its user table, request withdrawal and observe both an empty selection and the idle table. A refusal preserves both reservations and rejects even the right worker reply. On success only the local attachment is released, and only the exact worker return can then restore the saved context. Hardware invalidation, ordering, timer accuracy and the register adapter remain open.",
+      "check": "python3 -B verification/handoff/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-EXECUTION-RESERVATIONS", "PO-M4-SMP", "TRUST-M4-PLATFORM"]
     },
     {
       "id": "M4-MAILBOX-OWNERSHIP",
