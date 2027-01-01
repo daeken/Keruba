@@ -232,6 +232,12 @@ new threads. Run `python3 -B compat/shared-anon/record.py review` to
 
 ## Combined thread comparisons
 
+At `5858c7a` the [x86-64 run](thread-gate-5858c7a/x86_64.json)
+passed 60 native and 32 offline Server boots under KVM. Version 10 added
+six [waitable shared VM cases](../thread-vm/README.md), for 86 glibc and
+six musl cases in each comparison. Replaying the 92 boots, including the
+disk checks and cross-kernel reboots, reproduced the report byte for byte.
+
 At `e740d5b` the [x86-64 run](thread-gate-e740d5b/x86_64.json)
 passed all 56 native and 32 offline Server boots on KVM. Version 9
 includes the five [thread ID cleanup cases](../thread-tid/README.md),
