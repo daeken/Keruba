@@ -566,6 +566,9 @@ checks new captures against the same Linux reference.
 The [threaded kernel run](../compat/results/ltp-20260930/README.md#threaded-kernel-regression)
 at `09fd064` and the [membership run](../compat/results/ltp-20260930/README.md#thread-membership-regression)
 at `43a679c` matched again with 328 new Linux and Keruba boots each.
+The [Server comparison](../compat/results/ltp-20260930/README.md#paired-server-revision)
+at `4860947` also matched all 163 comparable results with the original
+one-CPU settings. The first run stays unchanged.
 
 We repeated the original test with [rebuilt pre-fix kernels](../compat/results/ltp-20260930/README.md#rebuilding-the-first-kernels).
 The first and rebuilt tables are byte-identical. This adds 164

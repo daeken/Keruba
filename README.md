@@ -139,9 +139,10 @@ gave the same verdict and pass count. [Compare the 82 commands](compat/results/l
 or [inspect the original logs](compat/results/ltp-20260930/README.md).
 We also [rebuilt the original kernels](compat/results/ltp-20260930/README.md#rebuilding-the-first-kernels)
 and reproduced the first results, including the setup errors.
-Fresh runs after changes to [thread membership](compat/results/ltp-20260930/README.md#thread-membership-regression)
-and [heap mappings](compat/results/ltp-20260930/README.md#heap-mapping-regression)
-still matched Linux on every comparable command. These numbers describe
+The [thread membership](compat/results/ltp-20260930/README.md#thread-membership-regression),
+[heap mapping](compat/results/ltp-20260930/README.md#heap-mapping-regression)
+and [paired Server](compat/results/ltp-20260930/README.md#paired-server-revision)
+revisions still matched Linux on every comparable command. These numbers describe
 the selected commands only.
 
 ## Boot Alpine Linux on AArch64

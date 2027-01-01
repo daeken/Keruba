@@ -787,7 +787,8 @@ on rebuilt images. A separate [reproduction of the first run](ltp-20260930/READM
 confirmed the original results after rebuilding the old kernels.
 Fresh runs on the [threaded kernel](ltp-20260930/README.md#threaded-kernel-regression),
 after [membership changes](ltp-20260930/README.md#thread-membership-regression)
-and after [heap mapping changes](ltp-20260930/README.md#heap-mapping-regression)
+after [heap mapping changes](ltp-20260930/README.md#heap-mapping-regression)
+and at the [paired Server revision](ltp-20260930/README.md#paired-server-revision)
 matched Linux on all 81 comparable Arm commands and all 82 on x86-64.
 
 The [Ubuntu Server syscall results](ubuntu-syscalls-2026-12-31.json)
