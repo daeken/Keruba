@@ -34,7 +34,14 @@ caught an incorrect test expectation before we changed Keruba.
 
 ## Building inside Keruba
 
-On 1 January the x86-64 developer guest fetched `7efa0f6` from GitHub
+The [first uninterrupted runs](../compat/results/bootstrap-20270101/first/README.md)
+built `d421afa` in two successive x86-64 Keruba guests and in a Linux
+control. All 1,235,432 bytes matched. The second guest-built kernel booted
+with outbound networking disabled, compiled a Rust program and ran it.
+The first in-guest Verus trial used the same revision. It checked the
+standard user range proof with 15 verified items and no errors.
+
+Earlier on 1 January the x86-64 developer guest fetched `7efa0f6` from GitHub
 over HTTPS with Git 2.48.1, passed `git fsck --full` and had a clean
 checkout. The base ext4 image contained an empty work directory, Debian
 tools, public certificates, the stock Rust 1.100.1 compiler, and the

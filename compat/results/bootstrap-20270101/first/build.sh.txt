@@ -1,0 +1,35 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+echo '== developer tools =='
+uname -a
+git --version
+python3 -V
+rustc -Vv
+cargo -V
+cc -dumpfullversion
+cd /work
+[[ ! -e Keruba && ! -e kernel ]]
+echo '== fresh checkout =='
+git -c credential.helper= -c http.version=HTTP/1.1 -c pack.threads=1 clone --quiet \
+    --depth=1 --no-tags --single-branch --branch main https://github.com/daeken/Keruba.git Keruba
+cd Keruba
+git rev-parse HEAD 'HEAD^{tree}'
+git fsck --no-progress --full
+changes="$(git status --porcelain)"
+[[ -z "$changes" ]]
+sync
+echo '== building Keruba =='
+case "${1:-server}" in
+    server) profile=(--network --server-root) ;;
+    bootstrap) profile=(--bootstrap) ;;
+    *) exit 2 ;;
+esac
+image="$(bash scripts/linux_build.sh --x86_64 "${profile[@]}")"
+[[ -s "$image" ]]
+cp "$image" /work/kernel
+changes="$(git status --porcelain)"
+[[ -z "$changes" ]]
+sync
+sha256sum /work/kernel
+echo '== clean build complete =='

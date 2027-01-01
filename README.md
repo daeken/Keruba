@@ -21,7 +21,7 @@ The matching files are `/proc/version` and `/proc/sys/kernel/{ostype,osrelease,v
 The version names our compatibility target. Some Linux features are
 [still missing](docs/progress.md#boundaries-and-next-work).
 
-[What works](#what-works-today) · [Threads](#what-works-with-threads)
+[What works](#what-works-today) · [Self-hosting](#building-inside-keruba) · [Threads](#what-works-with-threads)
 · [Storage limits](#storage-and-service-limits) · [Linux tests](#linux-test-project)
 · [Proofs](#how-much-is-verified)
 
@@ -72,10 +72,17 @@ pthreads at two, three and four CPUs. The one-CPU controls showed none.
 
 ## Building inside Keruba
 
-The new x86-64 developer kernel runs stock Git, Cargo, rustc and the LLVM
-linker. It [checked out this repository](docs/progress.md#building-inside-keruba)
-over HTTPS, verified the Git objects and started a locked, offline release
-build. Testing a complete rebuild and boot is in progress.
+**Keruba can build itself on x86-64.** It cloned this repository from
+GitHub over HTTPS, verified the Git objects and built a release kernel.
+We booted the result on another empty work disk and it did the same
+thing again. Both kernels matched Linux's build byte for byte. The
+[second kernel](compat/results/bootstrap-20270101/first/boot.serial.txt)
+then compiled and ran a new Rust program offline.
+
+The [first run](compat/results/bootstrap-20270101/first/README.md)
+used a prepared ext4 disk with stock Linux Git, Rust 1.100.1 and a Cargo
+dependency cache. The host provided QEMU, copied the disk and extracted
+each kernel after shutdown. The checkout and compilation ran in Keruba.
 
 Build the developer kernel with `bash scripts/linux_build.sh --x86_64 --bootstrap`.
 It uses a 3 GiB q35 machine, a larger mmap area and an expanded file cache.

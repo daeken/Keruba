@@ -1,0 +1,34 @@
+builder# bash /opt/build.sh bootstrap; echo "build rc=$?"
+== developer tools ==
+Linux (none) 6.12.121 #1 SMP Tue Nov 14 22:13:20 UTC 2023 x86_64 GNU/Linux
+git version 2.48.1
+Python 3.13.3
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+14.2.0
+== fresh checkout ==
+d421afa4fe6889256dfcdcb90c803fa1d3dc28c4
+c3cf891b018eea8699e3093503dcfc6ff92ce3e0
+== building Keruba ==
+   Compiling heapless v0.9.4
+   Compiling byteorder v1.5.1
+   Compiling hash32 v0.3.1
+   Compiling stable_deref_trait v1.2.1
+   Compiling smoltcp v0.14.0
+   Compiling managed v0.8.0
+   Compiling keruba-network v0.1.0 (/work/Keruba/kernel/linux-net)
+   Compiling bitflags v1.3.2
+   Compiling cfg-if v1.0.5
+    Finished `release` profile [optimized] target(s) in 25.46s
+9f0d9c42fa72554ce9e65db340845301b43382cd3d9bf0e5a9fa62d054b52a5e  /work/kernel
+== clean build complete ==
+build rc=0
+builder# exit 0
+exit
+[   32.530017] reboot: Power down
