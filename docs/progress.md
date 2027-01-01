@@ -207,6 +207,23 @@ four CPUs again. A separate replay checked all eight launches, kernel
 and disk hashes, consoles and shutdowns. The 16 small-kernel musl
 boots at the same revision also passed execution and replay.
 
+## Checking repeated thread creation before shutdown
+
+The [live pool comparison](../compat/results/README.md#thread-resource-use)
+ran the same program with zero, one and 32 batches. All ten pool counts
+returned to their control levels on both architectures. The two private
+pages acquired after entry were already present in the empty run. Both
+architectures also saw one `ENOMEM` at startup. An Arm diagnostic run
+traced a 4 KiB `PROT_NONE` request with flags `0x32` at the start of
+the allocated heap. The kernel rejected fixed mappings below the ordinary
+mapping arena.
+
+The [heap change](linux-initramfs.md) permits private anonymous replacement
+within the current heap. The fresh one-CPU controls and 32-batch runs
+on both ABIs reported zero resource-limit errors. They still ended with
+303 private frames on Arm and 304 on x86-64. The earlier result remains
+in the archive.
+
 ## Sharing an anonymous page through fork
 
 The [small-root musl test](../compat/shared-anon/README.md) runs as

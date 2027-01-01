@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::{USER, kernel, syscall};
 
 mod anonymous;
+mod heap;
 mod limits;
 
 #[test]

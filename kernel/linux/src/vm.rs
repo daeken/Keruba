@@ -35,6 +35,21 @@ impl Vm {
     pub fn space(&self) -> &crate::memory::Space {
         self.space.as_ref().expect("root on worker")
     }
+    /// The last page belongs to the heap even for a byte-granular break.
+    /// Never admit ELF pages below the floor or the unallocated gap above.
+    fn heap_span(&self, start: usize, bytes: usize) -> bool {
+        self.floor >= 0x10000
+            && self.floor.is_multiple_of(PAGE)
+            && self.floor <= start
+            && start.is_multiple_of(PAGE)
+            && start < self.brk
+            && self.brk <= HEAP_END
+            && bytes >= PAGE
+            && bytes.is_multiple_of(PAGE)
+            && bytes <= HEAP_END - start
+            && start + bytes - PAGE < self.brk
+    }
+
     fn space_mut(&mut self) -> &mut crate::memory::Space {
         self.space.as_mut().expect("root on worker")
     }
@@ -60,14 +75,18 @@ fn protection(prot: usize) -> Result<Perm> {
         _ => Err(22),
     }
 }
-fn bounds(start: usize, len: usize) -> Result<usize> {
+fn rounded_end(start: usize, len: usize) -> Result<usize> {
     if !start.is_multiple_of(PAGE) || len == 0 {
         return Err(22);
     }
-    let end = start
+    start
         .checked_add(len)
         .and_then(|v| v.checked_next_multiple_of(PAGE))
-        .ok_or(12)?;
+        .ok_or(12)
+}
+
+fn bounds(start: usize, len: usize) -> Result<usize> {
+    let end = rounded_end(start, len)?;
     if start < START || end > END {
         return Err(12);
     }
@@ -137,6 +156,24 @@ impl Kernel<'_> {
         let fixed = flags & (FIXED | NOREPLACE) != 0;
         let replace = flags & FIXED != 0 && flags & NOREPLACE == 0;
         let mut start = if fixed { hint } else { hint & !(PAGE - 1) };
+        // A private anonymous MAP_FIXED inside the current brk range can
+        // replace a heap page with a guard. Use the resident private path
+        // even for PROT_NONE. The sparse bitmap only covers the mmap arena.
+        // A later mprotect must expose zero bytes, never the old contents.
+        let mm = self.task().mm;
+        if fixed && !shared && file.is_none() && self.spaces[mm].heap_span(start, bytes) {
+            let s = self.spaces[mm].space_mut();
+            if !replace
+                && (start..start + bytes)
+                    .step_by(PAGE)
+                    .any(|va| self.memory.mapped(s, va))
+            {
+                return Err(17);
+            }
+            self.memory
+                .map_private(s, start..start + bytes, perm, bytes, replace, |_| &[])?;
+            return Ok(start);
+        }
         let s = self.spaces[self.tasks[self.current].mm].space();
         let clear = |at: usize| {
             bounds(at, bytes)
@@ -297,12 +334,12 @@ impl Kernel<'_> {
         match n {
             214 => Ok(self.brk(a[0])),
             215 => {
-                let end = bounds(a[0], a[1])?;
-                self.memory.unmap(
-                    self.spaces[self.tasks[self.current].mm].space_mut(),
-                    a[0],
-                    end,
-                )?;
+                let end = rounded_end(a[0], a[1])?;
+                let vm = &mut self.spaces[self.tasks[self.current].mm];
+                if (a[0] < START || end > END) && !vm.heap_span(a[0], end - a[0]) {
+                    return Err(12);
+                }
+                self.memory.unmap(vm.space_mut(), a[0], end)?;
                 Ok(0)
             }
             222 => self.mmap(a),

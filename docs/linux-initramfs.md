@@ -271,8 +271,21 @@ vector and the executable name. Argument and environment storage together
 fit in 32 KiB and 256 strings. The 512 KiB RW/NX stack ends at
 `0x3ff00000` with an unmapped guard below. The RX signal-return trampoline
 is at `0x3ffff000`. A separate `brk` and private anonymous or file-backed
-mappings in `0x10000000..0x38000000` support musl and glibc. A fresh
-anonymous `PROT_NONE` mapping reserves addresses without allocating
+mappings in `0x10000000..0x38000000` support musl and glibc.
+
+A private, anonymous fixed mapping can also replace pages entirely
+inside the existing `brk` heap. Musl uses this operation to put a
+guard on its first heap page. The kernel retires the old frames and
+installs zeroed private pages, even for `PROT_NONE`. Restoring access
+cannot reveal the old bytes. `MAP_FIXED_NOREPLACE` checks for occupied
+pages first. `munmap` can release heap pages without changing the
+break. The final page counts when the break falls inside it. The
+operation cannot cross into the executable or extend the heap.
+The [hosted tests](../kernel/linux/src/process/tests/heap.rs) check
+siblings, fork snapshots, unmap and regrowth through both syscall ABIs.
+
+Inside the usual mapping arena a fresh anonymous `PROT_NONE`
+mapping reserves addresses without allocating
 physical pages or attaching leaf tables. A [20 KiB bitmap](../kernel/linux/src/sparse.rs)
 per space covers the 640 MiB mapping arena. A reservation can occupy
 pages in more than 32 regions. When `mprotect` grants access, Keruba
