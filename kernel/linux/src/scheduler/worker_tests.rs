@@ -724,8 +724,12 @@ mod paired {
         k.tasks[1].affinity = 1;
         assert_eq!(k.priority_call(true, [0, 2, 10, 0, 0, 0]), Ok(0));
         let mut cursor = 0;
-        let mut turns = [0; 2];
-        for _ in 0..12 {
+        // With weights 20:10 the ideal sequence is 0,1,0. Pair the
+        // first two turns but never skip a repeat winner to make a pair.
+        for iteration in 0..8 {
+            for task in &mut k.tasks[..2] {
+                load(task, (178, 186), 99);
+            }
             let mut blocked = [false; TASKS];
             let free = k.memory.free_cpus();
             let (mask, cost) = crate::priority::candidates(&mut k.tasks, &blocked, free);
@@ -735,11 +739,54 @@ mod paired {
             let first = k
                 .prepare_turn(chosen.unwrap(), cost, memory::nanos(), &mut blocked)
                 .unwrap();
-            turns[first.owner.task] += 1;
-            assert!(!k.try_pair(first, &mut cursor, &mut blocked, cost));
-            assert_eq!(cursor, next);
+            assert_eq!(first.owner.task, 0);
+            let paired = k.try_pair(first, &mut cursor, &mut blocked, cost);
+            assert_eq!(paired, iteration % 2 == 0);
+            if paired {
+                assert_eq!(cursor, 2);
+                assert_eq!(k.tasks[1].ctx().regs.x[0], 2);
+            } else {
+                assert_eq!(cursor, next);
+                k.dispatch_worker(first);
+                let (slot, slice) = k.collect(1).unwrap();
+                assert_eq!(slot, 0);
+                k.memory.activate(k.spaces[k.tasks[0].mm].space());
+                k.trap(slice, &mut blocked);
+            }
+            assert_eq!(k.tasks[0].ctx().regs.x[0], 1);
         }
-        assert_eq!(turns, [8, 4]);
+        assert_eq!(k.stats.cores[1].runs, 8);
+        assert_eq!(k.stats.cores[0].runs, 4);
+        finish(&mut k);
+    }
+
+    #[test]
+    fn refusing_a_weighted_turn_does_not_pay_or_advance_it() {
+        let mut arena = [0; 4096];
+        let mut k = siblings(&mut arena);
+        k.tasks[0].affinity = 2;
+        k.tasks[1].affinity = 2;
+        assert_eq!(k.priority_call(true, [0, 2, 10, 0, 0, 0]), Ok(0));
+        for task in &mut k.tasks[..2] {
+            load(task, (178, 186), 99);
+        }
+        let mut blocked = [false; TASKS];
+        let (mask, cost) = crate::priority::candidates(&mut k.tasks, &blocked, 15);
+        let (mut cursor, chosen) = selection::pick(&k.tasks, &mask, 0, 15);
+        let first = k
+            .prepare_turn(chosen.unwrap(), cost, memory::nanos(), &mut blocked)
+            .unwrap();
+        let before = k.tasks.each_ref().map(|t| t.priority);
+        for _ in 0..4 {
+            assert!(!k.try_pair(first, &mut cursor, &mut blocked, cost));
+            assert_eq!(k.tasks.each_ref().map(|t| t.priority), before);
+            assert_eq!(cursor, 1);
+            assert!(!k.tasks[1].has_run);
+        }
+        k.tasks[1].affinity = 1;
+        assert!(k.try_pair(first, &mut cursor, &mut blocked, cost));
+        assert_eq!(cursor, 2);
+        assert_eq!(k.tasks[1].ctx().regs.x[0], 2);
         finish(&mut k);
     }
 

@@ -19,7 +19,7 @@ fn checked_io(value: u16, privileged: bool) -> Result<u16, i32> {
     }
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Priority {
     nice: i8,
     // Linux exposes the raw setting separately from the effective value.
@@ -353,6 +353,26 @@ mod tests {
         assert_eq!(syscall(&mut k, get, [1, 2, 0, 0, 0, 0]), Err(ESRCH));
         assert_eq!(syscall(&mut k, set, [1, 2, 0x8000, 0, 0, 0]), Err(EINVAL));
         assert_eq!(syscall(&mut k, get, [1, 0, 0, 0, 0, 0]), Ok(0x6000));
+    }
+
+    #[test]
+    fn preview_leaves_saturated_and_inactive_credits_unchanged_until_commit() {
+        let mut tasks = [const { Task::empty() }; TASKS];
+        tasks[0].priority.credit = i32::MAX - 1;
+        tasks[1].priority.credit = i32::MAX;
+        tasks[2].priority.credit = i32::MIN;
+        tasks[3].priority.nice = 19;
+        let ready = core::array::from_fn(|i| matches!(i, 0 | 2 | 3));
+        let before = tasks.each_ref().map(|t| t.priority);
+        let proposal = credits(&tasks, &ready);
+        assert_eq!(tasks.each_ref().map(|t| t.priority), before);
+        let (blocked, cost) = proposal.commit(&mut tasks);
+        assert_eq!(cost, 41);
+        assert_eq!(blocked, core::array::from_fn(|i| i != 0));
+        assert_eq!(tasks[0].priority.credit, i32::MAX);
+        assert_eq!(tasks[1].priority, before[1]);
+        assert_eq!(tasks[2].priority.credit, i32::MIN + 20);
+        assert_eq!(tasks[3].priority.credit, 1);
     }
 
     #[test]
