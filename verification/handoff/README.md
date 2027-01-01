@@ -75,13 +75,13 @@ With one owner and only immutable snapshots or no aliases, an independent
 dispatch can still overlap. An idle slot and a free CPU can therefore
 both be unavailable for another dispatch while a return is required.
 
-The [scheduler](../../kernel/linux/src/scheduler.rs) supplies the number
-of owners from the VM pool before assignment. The [memory service](../../kernel/linux/src/memory.rs)
+Before transferring the registers and root, the [scheduler](../../kernel/linux/src/scheduler.rs)
+checks the VM count against the task array. The [resource proof](../resource-lifetime/README.md#counting-owners-before-a-handoff)
+covers that query. The [memory service](../../kernel/linux/src/memory.rs)
 supplies the root's alias and immutable snapshot counts and uses the table
-decision to request collection. Completeness and accuracy of these inputs,
-routing of all accesses through the guard, and hardware progress are
-outside the proof. In particular the table cannot infer whether the
-scheduler counted all siblings.
+decision to request collection. The reservation proof still assumes it
+receives accurate inputs. Key publication, alias accounting, routing
+all accesses through the guard and hardware progress remain separate.
 
 ## Returning to a live thread
 

@@ -193,6 +193,7 @@ impl Kernel<'_> {
     fn dispatch_worker(&mut self, placed: Choice) -> bool {
         let cpu = placed.owner.cpu;
         let i = placed.owner.task;
+        let owners = self.spaces.users(&self.tasks, i);
         let task = &mut self.tasks[i];
         assert_eq!(task.choice(i), Some(placed));
         let mm = task.mm;
@@ -204,7 +205,7 @@ impl Kernel<'_> {
         .expect("worker requires a live context and its root");
         let ctx = thread.pair(root);
         task.remote_pages = ctx.space.pages();
-        let (sent, serial) = self.memory.assign(placed, ctx, self.spaces.refs(mm));
+        let (sent, serial) = self.memory.assign(placed, ctx, owners);
         assert!(self.stats.cores[cpu].dispatched.replace(sent).is_none());
         if serial {
             // The x86 local APIC can latch an interrupt while the

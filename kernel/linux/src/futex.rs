@@ -106,8 +106,8 @@ impl Kernel<'_> {
         // The caller retires itself or a sibling on its own resident root.
         let mm = self.tasks[i].mm;
         assert!(self.task().mm == mm);
+        let owners = self.spaces.users(&self.tasks, i);
         let address = core::mem::take(&mut self.tasks[i].clear_tid);
-        let owners = self.spaces.refs(mm);
         owner::clear_tid(self, address, owners);
     }
 

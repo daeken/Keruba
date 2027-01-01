@@ -8,8 +8,22 @@ from linked_checks import verify
 
 SOURCE = Path("kernel/linux/src/resources/lifetime.rs")
 DETACH = Path("kernel/linux/src/resources/detach.rs")
+OWNERS = Path("kernel/linux/src/resources/owners.rs")
 MEMBERS = Path("kernel/linux/src/process/members.rs")
 PROOF = Path("verification/resource-lifetime/proof.rs")
+OWNER_MUTATIONS = (
+    (OWNERS, "select a file slot for a VM", "self.mm.slot", "self.fd_table.slot"),
+    (OWNERS, "use a file generation for a VM", "self.mm.generation", "self.fd_table.generation"),
+    (OWNERS, "select a VM slot for a file table", "self.fd_table.slot", "self.mm.slot"),
+    (OWNERS, "use a VM generation for a file table", "self.fd_table.generation", "self.mm.generation"),
+    (OWNERS, "accept an out-of-range task", "if i >= TASKS", "if i > TASKS"),
+    (OWNERS, "read the leader instead of the selected task", "tasks[i].owner_key()", "tasks[0].owner_key()"),
+    (OWNERS, "accept an out-of-range resource", "if slot >= TASKS", "if slot > TASKS"),
+    (OWNERS, "read the wrong resource", "&pool.entries[slot]", "&pool.entries[0]"),
+    (OWNERS, "scan another resource", "entry.accounts_for(slot, tasks)", "entry.accounts_for(0, tasks)"),
+    (OWNERS, "trust a stored count alone", " || !entry.accounts_for(slot, tasks)", ""),
+    (OWNERS, "report a sole owner unconditionally", "Some(entry.refs)", "Some(1)"),
+)
 DETACH_MUTATIONS = (
     (DETACH, "accept a remote thread", " || context.is_none()", ""),
     (DETACH, "skip the VM slot bound", "mm.slot >= TASKS || ", ""),
@@ -59,11 +73,13 @@ MUTATIONS = (
 
 if __name__ == "__main__":
     check = "resources::tests::"
-    extras = (DETACH, MEMBERS)
-    verify(SOURCE, PROOF, MUTATIONS + DETACH_MUTATIONS, check, 9, extra_sources=extras,
-           extra_filters=("process::tests::limits::", "scheduler::worker_tests::"))
+    extras = (OWNERS, DETACH, MEMBERS)
+    table_mutations = OWNER_MUTATIONS + DETACH_MUTATIONS
+    verify(SOURCE, PROOF, table_mutations + MUTATIONS, check, 10, extra_sources=extras,
+           extra_filters=("process::tests::limits::", "scheduler::worker_tests::",
+                          "process::tests::anonymous::clear_tid_", "system::local::tests::"))
     # The entry theorems are generic over the slot count. The composition
     # indexes the actual fixed-size pools, so exercise both table widths.
-    verify(SOURCE, PROOF, DETACH_MUTATIONS, check, 9, cfg="server_root",
+    verify(SOURCE, PROOF, table_mutations, check, 10, cfg="server_root",
            profile=("--features", "image,server-root", "--bin", "keruba-linux"),
            extra_sources=extras)

@@ -22,6 +22,40 @@ fn send(k: &mut Kernel<'_>, slot: usize, cpu: usize) -> bool {
 }
 
 #[test]
+fn worker_checks_every_vm_key_before_taking_the_context_or_root() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let mut arena = [0; 4096];
+    let mut k = crate::test_support::kernel(&mut arena);
+    k.cpus = 2;
+    k.memory.start_workers(2);
+    k.tasks[0].affinity = 2;
+    let mm = k.task().mm;
+    let mut blocked = [false; TASKS];
+    let (_, winner) = selection::pick(&k.tasks, &blocked, 0, k.memory.free_cpus());
+    let placed = k
+        .prepare_turn(winner.unwrap(), 0, memory::nanos(), &mut blocked)
+        .unwrap();
+    assert_eq!(placed.owner.cpu, 1);
+
+    // Model a publication that missed its increment after selection.
+    k.tasks[TASKS - 1].mm = mm;
+    assert!(catch_unwind(AssertUnwindSafe(|| k.dispatch_worker(placed))).is_err());
+    assert_eq!(k.tasks[0].choice(0), Some(placed));
+    assert!(k.tasks[0].context.is_some() && k.spaces[mm].space.is_some());
+    assert_eq!(k.memory.free_cpus(), 3);
+    assert!(k.stats.cores[1].dispatched.is_none());
+
+    k.tasks[TASKS - 1].mm = crate::resources::Key::NONE;
+    assert!(!k.dispatch_worker(placed));
+    assert_eq!(k.spaces.users(&k.tasks, 0), 1);
+    assert_eq!(k.collect(1).unwrap().0, 0);
+    k.drain_workers();
+    k.drain_tasks();
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
 fn siblings_borrow_one_root_and_return_to_their_own_tls() {
     use crate::test_support::{USER, kernel};
     let mut arena = [0; 4096];

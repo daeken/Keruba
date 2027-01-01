@@ -90,7 +90,9 @@ the write succeeded or the shared mapping is still readable.
 The latter matters when a process makes shared memory read-only.
 
 The proof takes the address, VM owner count and memory permissions as
-inputs. Calling the function at the right time, copying to user memory,
+inputs. A [separate proof](../resource-lifetime/README.md#counting-owners-before-a-handoff)
+checks how the kernel counts the tasks with that VM key.
+Calling the function at the right time, copying to user memory,
 resolving aliases and connecting this request to the verified wake
 loop remain outside this proof. The [hosted tests](../../kernel/linux/src/process/tests/anonymous.rs)
 exercise those connections, including a worker outliving the leader

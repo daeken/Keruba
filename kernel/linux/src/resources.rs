@@ -6,14 +6,16 @@ use core::{
     ops::{Index, IndexMut},
 };
 
-use crate::{TASKS, process::Members};
+use crate::{TASKS, Task, process::Members, vm::Vm};
 use keruba_linux::fd::{Fds, Files};
 
 #[macro_use]
 mod detach;
+#[macro_use]
+mod owners;
 
 mod lifetime;
-use lifetime::Entry;
+use lifetime::{Entry, Owner};
 
 // A key identifies the payload type without owning a T.
 type Marker<T> = fn() -> T;
@@ -29,6 +31,26 @@ macro_rules! step {
 }
 
 detach_source!(data, step, [pub(crate)]);
+
+macro_rules! project {
+    ($kind:ident, $this:ident, $body:expr) => {
+        impl Owner<$kind> for Task {
+            fn owner_key(&$this) -> (usize, u64) {
+                $body
+            }
+        }
+    };
+}
+macro_rules! query {
+    (fn $name:ident<T, O: Owner<T>>($($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contract:tt)*] $body:block) => {
+        fn $name<T, O: Owner<T>>($($args)*) -> $ret $body
+    };
+}
+macro_rules! runtime_facts {
+    ($($body:tt)*) => {};
+}
+owners_source!(project, query, runtime_facts);
 
 impl<T> Key<T> {
     /// The scheduler records this pair across selection and worker handoff.
@@ -62,20 +84,29 @@ impl<T> Pool<T> {
         self.entries.iter().filter(|item| item.refs > 0).count()
     }
 
-    /// Inspect the owner list only at a stable point, outside publication
-    /// and retirement. An active worker still owns its keys while on a CPU.
-    pub fn assert_owners(&self, tasks: &[crate::Task; TASKS], key: fn(&crate::Task) -> Key<T>) {
-        let owners = tasks.each_ref().map(|task| {
-            let id = key(task);
+    /// CPU 0 must finish publishing or withdrawing keys before this check.
+    pub fn users(&self, tasks: &[Task; TASKS], i: usize) -> usize
+    where
+        Task: Owner<T>,
+    {
+        checked_refs(self, tasks, i).expect("resource owner mismatch")
+    }
+
+    /// At quiescence, check unoccupied slots and task state as well.
+    pub fn assert_owners(&self, tasks: &[Task; TASKS])
+    where
+        Task: Owner<T>,
+    {
+        for task in tasks {
+            let (slot, generation) = <Task as Owner<T>>::owner_key(task);
             if task.active() {
-                assert!(id.slot < TASKS);
+                assert!(slot < TASKS);
             } else {
-                assert!(id == Key::NONE);
+                assert_eq!((slot, generation), (TASKS, 0));
             }
-            (id.slot, id.generation)
-        });
+        }
         for (slot, entry) in self.entries.iter().enumerate() {
-            assert!(entry.accounts_for(slot, &owners), "resource owner mismatch");
+            assert!(entry.accounts_for(slot, tasks), "resource owner mismatch");
         }
     }
 
@@ -280,6 +311,37 @@ mod tests {
     }
 
     #[test]
+    fn selected_count_requires_a_live_key_and_unanimous_generations_for_only_its_slot() {
+        let mut pool = Pool::<u32>::new();
+        let mut owners = [(TASKS, 0); TASKS];
+        let retired = pool.put(pool.vacant().unwrap(), 17);
+        assert_eq!(pool.release(retired), Some(17));
+        let key = pool.put(pool.vacant().unwrap(), 18);
+        let other = pool.put(pool.vacant().unwrap(), 19);
+        let last = TASKS - 1;
+        owners[0] = other.identity();
+        owners[last] = key.identity();
+        assert_eq!(checked_refs(&pool, &owners, TASKS), None);
+        assert_eq!(checked_refs(&pool, &owners, 1), None);
+        assert_eq!(checked_refs(&pool, &owners, last), Some(1));
+        let second = pool.share(key);
+        assert_eq!(checked_refs(&pool, &owners, last), None);
+        owners[1] = retired.identity();
+        assert_eq!(checked_refs(&pool, &owners, last), None);
+        assert_eq!(checked_refs(&pool, &owners, 1), None);
+        assert_eq!(checked_refs(&pool, &owners, 0), Some(1));
+        owners[1] = second.identity();
+        assert_eq!(checked_refs(&pool, &owners, last), Some(2));
+        assert_eq!(checked_refs(&pool, &owners, 1), Some(2));
+        pool.release(key);
+        assert_eq!(checked_refs(&pool, &owners, last), None);
+        assert_eq!(pool.release(second), Some(18));
+        assert_eq!(checked_refs(&pool, &owners, 1), None);
+        assert_eq!(pool.release(other), Some(19));
+        pool.assert_drained();
+    }
+
+    #[test]
     fn owner_scan_rejects_stale_extra_missing_and_retired_keys() {
         let mut entry = Entry::<u8, 3>::empty();
         let other = (3, 7);
@@ -307,7 +369,7 @@ mod tests {
     fn owner_scan_checks_the_payload_and_reference_limit() {
         let mut entry = Entry::<u8, 1>::empty();
         entry.value = Some(8);
-        assert!(!entry.accounts_for(0, &[]));
+        assert!(!entry.accounts_for(0, &[] as &[(usize, u64)]));
         entry.refs = 1;
         assert!(!entry.accounts_for(0, &[(0, 0)]));
         entry.generation = 3;

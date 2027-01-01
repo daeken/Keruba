@@ -902,8 +902,15 @@ to match the checked model.
   step and checks the exact remaining word after each retirement. The
   task projection and the effects of the callbacks remain open.
 - The [resource lifetime suite](../verification/resource-lifetime/README.md)
-  checked 25 items at each table size, rejected 50 variants in total
-  and passed 24 RAM and nine Server tests. Its detach step composes
+  now checks 29 items at each table size. The two runs rejected 72
+  altered implementations and passed 34 RAM and ten Server tests.
+  The proof covers both key types in the task table. The selected count is above one exactly when another slot
+  has the same key. CPU 0 checks that count before worker assignment,
+  thread ID cleanup, descriptor splitting and teardown. A stopped parent
+  still counts, as does a task whose registers are with a worker.
+  The earlier detach check at `b5a1833` covered 25 items at each size,
+  rejected 50 variants in total and passed 24 RAM and nine Server
+  tests. Its detach step composes
   both array operations with thread membership removal. It checks that
   only the last owner receives each payload and a rejected detach leaves
   both pools and all supplied fields unchanged. The actual file close
@@ -1358,9 +1365,10 @@ The next steps depend on the [open obligations](../verification/inventory.json).
 
 - The [selection](../verification/selection/README.md) and
   [handoff](../verification/handoff/README.md) checks now agree on the
-  identity of the winning thread and its root. Proving how the real task
-  table, VM pool and context supply those projections across signal
-  delivery, exec and retirement remains open.
+  identity of the winning thread and its root. The selected count is
+  checked against actual VM keys. Proving how the task table, VM pool
+  and context preserve those identities across signal delivery, exec
+  and retirement remains open.
 - The platform owner can connect `workers::switch` to the return receipt.
   This needs the platform ordering and local invalidation contracts for
   AArch64 and x86-64. The mailbox proof alone cannot establish that an

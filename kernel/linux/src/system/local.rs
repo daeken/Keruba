@@ -33,7 +33,7 @@ impl Kernel<'_> {
 
     fn unshare_files(&mut self) -> Result<(), i32> {
         let old = self.task().fd_table;
-        if self.tables.refs(old) > 1 {
+        if self.tables.users(&self.tasks, self.current) > 1 {
             let pid = self.process().pid;
             let copy = self.tables.copy_for_thread(&mut self.files, old, pid)?;
             self.tasks[self.current].fd_table = copy;
@@ -79,14 +79,50 @@ mod tests {
             .files
             .install(&mut k.tables[key], fd::Target::Console, 2, false)
             .unwrap();
-        let sibling = k.tables.share(key);
+        use crate::test_support::USER;
+        let clone = [0x3d0f00, USER + 4096, USER + 64, USER + 128, USER + 68, 0];
+        assert_eq!(k.process_call(220, clone), Ok(2));
+        let sibling = k.tasks[1].fd_table;
+        assert!(sibling == key);
         k.close_range(fd as u32, fd as u32, UNSHARE).unwrap();
         assert_eq!(k.files.getfd(k.fds(), fd), Err(9));
         assert_eq!(k.files.getfd(&k.tables[sibling], fd), Ok(0));
         assert_eq!(k.tables.refs(sibling), 1);
         assert_eq!(k.tables.refs(k.task().fd_table), 1);
-        assert!(k.tables.release(sibling).is_some());
+        assert_eq!(k.spaces.users(&k.tasks, 1), 2);
+        k.drain_tasks();
+        k.memory.assert_drained();
+        k.fs.assert_drained();
     }
+    #[cfg(not(any(feature = "disk", keruba_network)))]
+    #[test]
+    fn unshare_checks_table_owners_before_copy_or_close() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let mut arena = [0; 4096];
+        let mut k = crate::test_support::kernel(&mut arena);
+        let key = k.task().fd_table;
+        let fd = k
+            .files
+            .install(&mut k.tables[key], fd::Target::Console, 2, false)
+            .unwrap();
+        let extra = k.tables.share(key);
+        let free = k.tables.vacant().unwrap();
+        assert!(
+            catch_unwind(AssertUnwindSafe(|| {
+                k.close_range(fd as u32, fd as u32, UNSHARE)
+            }))
+            .is_err()
+        );
+        assert!(k.task().fd_table == key && k.tables.vacant().unwrap() == free);
+        assert_eq!(k.files.getfd(k.fds(), fd), Ok(0));
+        assert!(k.tables.release(extra).is_none());
+        k.close_range(fd as u32, fd as u32, UNSHARE).unwrap();
+        assert_eq!(k.files.getfd(k.fds(), fd), Err(9));
+        k.drain_tasks();
+        k.memory.assert_drained();
+        k.fs.assert_drained();
+    }
+
     #[test]
     fn close_range_is_inclusive_and_bounded_even_for_uint_max() {
         assert_eq!(fd_range(1, 1, CLOEXEC), Ok(1..2));

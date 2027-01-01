@@ -325,7 +325,7 @@ impl Kernel<'_> {
         }
         let args = exec::Arguments::from_user(&self.memory, self.space(), argv, env)?;
         let mm = self.task().mm;
-        let new_mm = if self.spaces.refs(mm) > 1 {
+        let new_mm = if self.spaces.users(&self.tasks, self.current) > 1 {
             Some(self.spaces.vacant()?)
         } else {
             None
@@ -357,7 +357,7 @@ impl Kernel<'_> {
         self.fs.release_executable(&old).unwrap();
         self.become_leader();
         self.task_mut().command = image.command;
-        let old_mm_shared = self.spaces.refs(mm) > 1;
+        let old_mm_shared = self.spaces.users(&self.tasks, self.current) > 1;
         let task = &mut self.tasks[self.current];
         if old_mm_shared {
             let key = new_mm.expect("preflighted shared exec");
@@ -385,6 +385,8 @@ impl Kernel<'_> {
         Err(RESUME)
     }
     fn release_task(&mut self, i: usize) {
+        self.spaces.users(&self.tasks, i);
+        self.tables.users(&self.tasks, i);
         #[cfg(feature = "diagnostics")]
         crate::diagnostics::canceled(i);
         let task = &mut self.tasks[i];
@@ -431,8 +433,8 @@ impl Kernel<'_> {
         self.reap_unix_rights();
     }
     pub(crate) fn assert_task_ownership(&self) {
-        self.spaces.assert_owners(&self.tasks, |task| task.mm);
-        self.tables.assert_owners(&self.tasks, |task| task.fd_table);
+        self.spaces.assert_owners(&self.tasks);
+        self.tables.assert_owners(&self.tasks);
         self.processes.assert_owners(&self.tasks);
         for task in self.tasks.iter().filter(|t| t.active()) {
             assert_eq!(

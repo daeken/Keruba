@@ -1,7 +1,20 @@
 //! Lifetime transitions for one slot in the CPU 0 resource pool.
 
+// A thread can own a VM and a different descriptor table. The pool's
+// payload type selects which key the scan reads from the task.
+pub(crate) trait Owner<T> {
+    fn owner_key(&self) -> (usize, u64);
+}
+
+#[cfg(test)]
+impl<T> Owner<T> for (usize, u64) {
+    fn owner_key(&self) -> (usize, u64) {
+        *self
+    }
+}
+
 macro_rules! resource_entry_source {
-    ($data:ident, $step:ident, $scan:ident) => {
+    ($data:ident, $step:ident, $scan:ident, $facts:ident) => {
         $data! {
             pub(super) struct Entry<T, const LIMIT: usize> {
                 pub(super) generation: u64,
@@ -60,9 +73,9 @@ macro_rules! resource_entry_source {
         // Check every owner of this slot, including the generation. An
         // unoccupied slot can still have a nonzero retired generation.
         $scan! {
-            pub(super) fn accounts_for(&self, slot: usize, owners: &[(usize, u64)]) -> (out: bool)
+            pub(super) fn accounts_for<O: Owner<T>>(&self, slot: usize, owners: &[O]) -> (out: bool)
             [
-                ensures out == self.accounts(slot, owners@),
+                ensures out == self.accounts(slot, owner_keys::<T, O>(owners@)),
             ]
             {
                 let mut i = 0usize;
@@ -73,14 +86,17 @@ macro_rules! resource_entry_source {
                 invariant
                     i <= owners.len(),
                     count <= i,
-                    count == owner_count(owners@, slot, i as int),
-                    forall |j: int| 0 <= j < i && owners@[j].0 == slot
-                        ==> owners@[j].1 == self.generation,
+                    count == owner_count(owner_keys::<T, O>(owners@), slot, i as int),
+                    forall |j: int| 0 <= j < i && owner_keys::<T, O>(owners@)[j].0 == slot
+                        ==> owner_keys::<T, O>(owners@)[j].1 == self.generation,
                 decreases owners.len() - i,
             ] {
-                let (index, generation) = owners[i];
+                let (index, generation) = owners[i].owner_key();
                 if index == slot {
                     if generation != self.generation {
+                        $facts! {
+                            assert(owner_keys::<T, O>(owners@)[i as int] == (index, generation));
+                        }
                         return false;
                     }
                     count += 1;
@@ -181,11 +197,11 @@ macro_rules! runtime_step {
 }
 
 macro_rules! runtime_scan {
-    ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+    ($vis:vis fn $name:ident <$o:ident : $bound:ident<T>> ($($args:tt)*) -> ($out:ident : $ret:ty)
         [$($contract:tt)*] { $($init:tt)* }
         while [$condition:expr] [$($invariant:tt)*] $body:block $finish:block) => {
         impl<T, const LIMIT: usize> Entry<T, LIMIT> {
-            $vis fn $name($($args)*) -> $ret {
+            $vis fn $name<$o: $bound<T>>($($args)*) -> $ret {
                 $($init)*
                 while $condition $body
                 $finish
@@ -194,4 +210,8 @@ macro_rules! runtime_scan {
     };
 }
 
-resource_entry_source!(runtime_data, runtime_step, runtime_scan);
+macro_rules! runtime_facts {
+    ($($body:tt)*) => {};
+}
+
+resource_entry_source!(runtime_data, runtime_step, runtime_scan, runtime_facts);

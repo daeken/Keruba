@@ -257,6 +257,8 @@ During group exit or exec, the [membership walk](../verification/thread-members/
 checks the caller and slot snapshot before requesting wait cancellation
 for every live member. Only then does it retire siblings. Shutdown
 withdraws worker proc entries before their leaders. The [resource proof](../verification/resource-lifetime/README.md)
-covers the count and generation check on each supplied list and the
-effect of changing one owner. The connection to the real task table
-and the ordering with worker collection remain assumptions.
+covers the task key reads and count for either resource. Before sending a
+worker, CPU 0 checks the selected VM against every task slot, including
+slots whose registers are away. Only then does it take the registers and
+root. The proof assumes the task table is stable and the caller selects
+the right slot. The ordering with worker collection remains separate.

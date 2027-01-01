@@ -118,6 +118,33 @@ fn small_root_accepts_anonymous_sharing_and_keeps_file_sharing_unsupported() {
 }
 
 #[test]
+fn clear_tid_checks_the_count_before_consuming_the_address_or_waking_a_joiner() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    assert_eq!(spawn(&mut k), Ok(2));
+    k.copyout(CTID, &2i32.to_le_bytes()).unwrap();
+    let wait = [CTID, 0, 2, 0, 0, 0];
+    assert_eq!(k.futex(wait), Err(RETRY));
+    switch_to(&mut k, 1);
+    let extra = k.spaces.share(k.task().mm);
+    assert!(catch_unwind(AssertUnwindSafe(|| k.clear_child_tid(1))).is_err());
+    assert_eq!(k.task().clear_tid, CTID);
+    assert_eq!(word(&k, CTID), 2);
+    assert!(k.spaces.release(extra).is_none());
+    switch_to(&mut k, 0);
+    assert_eq!(k.futex(wait), Err(RETRY));
+    switch_to(&mut k, 1);
+    assert_eq!(k.process_call(93, [0; 6]), Err(RESUME));
+    switch_to(&mut k, 0);
+    assert_eq!(word(&k, CTID), 0);
+    assert_eq!(k.futex(wait), Ok(0));
+    k.drain_tasks();
+    k.memory.assert_drained();
+    k.fs.assert_drained();
+}
+
+#[test]
 fn clear_tid_keeps_a_shared_word_and_waiter_when_the_child_owns_its_vm_alone() {
     for exec in [false, true] {
         let mut arena = [0; 4096];

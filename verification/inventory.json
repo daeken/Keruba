@@ -798,14 +798,19 @@
       "id": "M4-RESOURCE-LIFETIME",
       "profiles": ["linux"],
       "call_sites": [
-        {"path": "kernel/linux/src/resources.rs", "anchor": "entry.accounts_for(slot, &owners)"},
+        {"path": "kernel/linux/src/resources.rs", "anchor": "entry.accounts_for(slot, tasks)"},
+        {"path": "kernel/linux/src/resources/owners.rs", "anchor": "entry.accounts_for(slot, tasks)"},
+        {"path": "kernel/linux/src/scheduler.rs", "anchor": "self.spaces.users(&self.tasks, i)"},
+        {"path": "kernel/linux/src/futex.rs", "anchor": "self.spaces.users(&self.tasks, i)"},
+        {"path": "kernel/linux/src/system/local.rs", "anchor": "self.tables.users("},
+        {"path": "kernel/linux/src/process.rs", "anchor": "self.tables.users(&self.tasks, i)"},
         {"path": "kernel/linux/src/process.rs", "anchor": "self.spaces.assert_owners("},
         {"path": "kernel/linux/src/process.rs", "anchor": "self.tables.assert_owners("}
       ],
-      "use": "Shutdown compares VM and file-table references with the supplied keys. Diagnostic builds also sample process transitions. The projection of tasks to keys is trusted.",
-      "scope": "kernel/linux/src/resources/lifetime.rs, operations and owner scan on one generation-tagged resource slot",
+      "use": "Worker assignment, clear_child_tid and exec check VM users. Descriptor unsharing checks file-table users. Retirement checks both. Shutdown checks all entries.",
+      "scope": "kernel/linux/src/resources/lifetime.rs and resources/owners.rs, entry transitions and the selected VM or file-table count across the task array",
       "status": "verified",
-      "claim": "In a valid entry, publication advances the vacant generation without wrapping. Share adds a reference, release removes one and only the last release returns the payload. Reuse rejects old generations. The scan accepts exactly valid entries whose count and generation agree with the supplied owners of that slot. First publication, sharing and withdrawal of one owner preserve agreement under the checked key updates. Slot choice, task projection and serialization are assumed.",
+      "claim": "In a valid entry, publication advances the vacant generation without wrapping. Share adds a reference, release removes one and only the last release returns the payload. Reuse rejects old generations. The scan accepts exactly valid entries whose count and generation agree with the supplied owners of that slot. First publication, sharing and withdrawal of one owner preserve agreement under the checked key updates. Both task key projections are checked. The selected query returns a count exactly for an in-range task with a live key and agreement on that entry. A value above one is equivalent to another task holding the same key. Stable publication, caller selection and serialization are assumed.",
       "check": "python3 -B verification/resource-lifetime/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },
@@ -892,12 +897,12 @@
         {"path": "kernel/linux/src/futex.rs", "anchor": "owner::clear_tid("},
         {"path": "kernel/linux/src/process/threads.rs", "anchor": "self.clear_child_tid(i)"}
       ],
-      "use": "Exit and exec check the old VM before detaching the thread. The caller supplies its owner count and the adapter supplies access results.",
+      "use": "Exit and exec query the old VM's task keys before detaching the thread. The adapter supplies access results.",
       "scope": "kernel/linux/src/futex/owner.rs, clear_tid and the ordered calls it makes to the resident VM adapter",
       "status": "verified",
       "claim": "Do nothing for a zero address or at most one VM owner. Otherwise attempt exactly one zero store, then request one non-private all-bits wake at the same address exactly when the word is aligned and either the store succeeded or the shared word is readable. The proof assumes correct VM ownership, adapter effects and key resolution.",
       "check": "python3 -B verification/futex-wake/verify.py",
-      "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAKE"]
+      "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAKE", "M4-RESOURCE-LIFETIME"]
     },
     {
       "id": "M4-ROBUST-OWNER",
@@ -1369,7 +1374,7 @@
       "id": "PO-M4-THREADS",
       "state": "open",
       "scope": "kernel/linux/src/{process,process/threads,resources,scheduler,memory}.rs and compat/threads",
-      "detail": "Relate task, group, VM and descriptor ownership across clone, fork, vfork, exec, exit, wait and reuse. Show every key refers to the intended slot, every publication has an uninterrupted reservation and the supplied owner lists are complete and authoritative throughout the real transitions, including simultaneous slot changes at exec. Connect the two sibling callbacks to concrete wait removal and resource detach and show each callback preserves the caller and all unrelated slots. Establish the owner and alias counts supplied to the worker reservation proof and show the scheduler and all mutation paths obey its return and access checks. Prove retirement after the last owner."
+      "detail": "Relate task, group, VM and descriptor ownership across clone, fork, vfork, exec, exit, wait and reuse. Show every key refers to the intended slot, every publication has an uninterrupted reservation and the scanned task keys remain complete and authoritative throughout the real transitions, including simultaneous slot changes at exec. Connect the two sibling callbacks to concrete wait removal and resource detach and show each callback preserves the caller and all unrelated slots. Connect the selected VM count and alias counts to the worker reservation proof and show the scheduler and all mutation paths obey its return and access checks. Prove retirement after the last owner."
     },
     {
       "id": "PO-M4-FUTEX",

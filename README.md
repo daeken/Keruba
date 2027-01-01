@@ -52,7 +52,11 @@ Processes with separate address spaces can run in parallel. Threads
 sharing an address space run one at a time and can move between CPUs.
 [The scheduler](docs/smp.md#ownership-and-ordering) checks the thread,
 process and page tables before handing over the registers and again on
-return. A stop signal cancels the turn before user code runs. A blocked read
+return. Before sending a worker, the kernel [counts the tasks using
+its address space](verification/resource-lifetime/README.md#counting-owners-before-a-handoff).
+A sleeping parent still counts. A main thread that has already exited
+no longer counts, even while its process is alive.
+A stop signal cancels the turn before user code runs. A blocked read
 can be retried on CPU 0, but its signal handler must wait for a CPU the
 thread is allowed to use.
 [Six placement cases](compat/thread-affinity/README.md) move threads
@@ -444,12 +448,12 @@ shows why this matters. The child receives a wakeup that a departing
 thread could have taken. At shutdown the kernel compares each set with the live task
 table, catching wrong slots even when the count is right.
 
-The kernel also counts which threads still hold
-each address space and file table. The [reference-count proof](verification/resource-lifetime/README.md)
-checks that scan and what happens when a thread joins or leaves the
-owner list. It assumes the kernel supplied the right list. The kernel
-also checks that all waits, open files and address spaces are gone
-before it reports a clean shutdown.
+A separate [proof](verification/resource-lifetime/README.md#counting-owners-before-a-handoff)
+checks how the kernel reads each task's address space and file table.
+It shows when a second task holds the same resource, even if that task
+is asleep or running on a worker CPU. The proof assumes that creating or
+retiring a task has finished before the count starts. At shutdown the
+kernel checks that all waits, open files and address spaces are gone.
 
 One permission check now covers a buffer even if it crosses from
 private memory into a shared mapping. Its [proof](verification/space/README.md#user-copies)
