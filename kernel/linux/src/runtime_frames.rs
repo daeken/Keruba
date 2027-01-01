@@ -12,6 +12,7 @@ const LINK_MASK: u32 = (1 << 28) - 1;
 const USER: u32 = 1 << 28;
 const HEAP: u32 = 1 << 29;
 const CLEAN: u32 = 1 << 30;
+const SHARED: u32 = 1 << 31;
 
 pub(super) struct Pool {
     cells: &'static mut [u32],
@@ -110,6 +111,14 @@ impl Pool {
 
     pub(super) fn release_heap(&mut self, frame: usize) -> bool {
         self.release(frame, HEAP, 0)
+    }
+
+    pub(super) fn take_shared(&mut self) -> Option<usize> {
+        self.take(SHARED).map(|(frame, _)| frame)
+    }
+
+    pub(super) fn release_shared(&mut self, frame: usize) -> bool {
+        self.release(frame, SHARED, 0)
     }
 }
 
@@ -287,6 +296,30 @@ pub(super) mod tests {
         assert!(pool.release_heap(1));
         assert!(pool.release_user(2));
         assert!(pool.release_user(0));
+        assert_eq!(pool.available(), pool.total());
+    }
+
+    #[test]
+    fn shared_frames_have_exclusive_pool_ownership_and_return_dirty() {
+        let mut pool = pool(3);
+        assert_eq!(pool.take_user(), Some((0, false)));
+        assert_eq!(pool.take_shared(), Some(1));
+        assert_eq!(pool.take_heap(), Some(2));
+        assert_eq!(pool.take_shared(), None);
+        assert!(!pool.release_shared(0));
+        assert!(!pool.release_shared(2));
+        assert!(!pool.release_user(1));
+        assert!(!pool.release_heap(1));
+        assert!(pool.release_shared(1));
+        assert!(!pool.release_shared(1));
+        assert_eq!(pool.take_user(), Some((1, false)));
+        assert!(pool.release_user(1));
+        assert_eq!(pool.take_shared(), Some(1));
+        assert!(pool.release_shared(1));
+        assert_eq!(pool.take_heap(), Some(1));
+        assert!(pool.release_user(0));
+        assert!(pool.release_heap(1));
+        assert!(pool.release_heap(2));
         assert_eq!(pool.available(), pool.total());
     }
 

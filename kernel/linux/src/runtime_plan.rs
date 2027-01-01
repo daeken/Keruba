@@ -32,7 +32,9 @@ impl Plan {
         let mut bytes = rounded(permanent)?;
         for size in [
             frames.checked_mul(size_of::<Record>())?,
-            frames.checked_mul(size_of::<u32>())?,
+            frames.checked_mul(size_of::<u32>())?, // pool state
+            frames.checked_mul(size_of::<u32>())?, // shared alias counts
+            frames.checked_mul(size_of::<u64>())?, // shared lease identities
             buddy_bytes,
             leaves.checked_mul(PAGE)?,
             directories.checked_mul(PAGE)?,

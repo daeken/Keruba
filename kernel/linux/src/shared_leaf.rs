@@ -3,9 +3,11 @@
 //! its access bits. Mutable cache pages can never be executed. Immutable
 //! text snapshots have distinct physical storage and no writable user tag.
 use super::super::shared::Entry;
-#[cfg(not(keruba_x86))]
+#[cfg(not(any(keruba_x86, keruba_runtime)))]
 use super::RO;
-use super::{KERNEL, Mmu, PAGE, Perm, clear, layout, publish};
+#[cfg(not(keruba_runtime))]
+use super::{KERNEL, Perm, layout};
+use super::{Mmu, PAGE, clear, publish};
 
 impl Mmu {
     #[cfg(keruba_x86)]
@@ -19,7 +21,7 @@ impl Mmu {
         va
     }
 
-    #[cfg(not(keruba_x86))]
+    #[cfg(not(any(keruba_x86, keruba_runtime)))]
     fn location(&self, index: usize) -> usize {
         let pa = layout::shared_cache_address(index).expect("shared cache index");
         #[cfg(feature = "server-root")]
@@ -36,6 +38,18 @@ impl Mmu {
         pa
     }
 
+    #[cfg(keruba_runtime)]
+    fn shared_descriptor(&self, entry: Entry) -> u64 {
+        super::dynamic::encode_leaf(entry.index(), entry.perm()).expect("managed shared frame")
+    }
+
+    #[cfg(keruba_runtime)]
+    pub(in super::super) fn zero_shared(&mut self, frame: usize) {
+        let address = super::dynamic::frame_address(frame).expect("managed shared frame");
+        self.scratch_frame(address, |page| page.fill(0));
+    }
+
+    #[cfg(not(keruba_runtime))]
     fn shared_descriptor(&self, entry: Entry) -> u64 {
         #[cfg(feature = "server-root")]
         if let Some(index) = entry.text_index() {
@@ -118,6 +132,7 @@ impl Mmu {
         };
     }
 
+    #[cfg(not(keruba_runtime))]
     pub(in super::super) fn store_cache(&mut self, index: usize, offset: usize, bytes: &[u8]) {
         assert!(offset <= PAGE && bytes.len() <= PAGE - offset);
         // SAFETY: caller holds the file-cache service on CPU 0 with all
@@ -131,6 +146,7 @@ impl Mmu {
         };
     }
 
+    #[cfg(not(keruba_runtime))]
     pub(in super::super) fn scrub_cache(&mut self, index: usize) {
         let ptr = self.location(index) as *mut u8;
         // SAFETY: every leaf for this frame has been withdrawn. The

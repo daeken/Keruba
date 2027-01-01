@@ -351,12 +351,12 @@ impl Tables {
         #[cfg(keruba_runtime)] inputs: [core::ops::Range<usize>; 2],
     ) {
         map_image(&mut self.ram, &mut self.image);
-        #[cfg(not(keruba_shared))]
+        #[cfg(not(any(keruba_shared, keruba_runtime)))]
         let end = (&raw const __image_end) as usize;
         // This immutable view stops at the linked image. The input
         // reservation and transient scratch alias belong only to CPU 0.
         self.worker_ram = self.ram;
-        #[cfg(not(keruba_shared))]
+        #[cfg(not(any(keruba_shared, keruba_runtime)))]
         {
             // Reserve a privileged, non-executable CPU 0 view. A worker
             // uses only the individual user leaves for shared pages.

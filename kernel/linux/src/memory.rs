@@ -58,7 +58,11 @@ mod platform;
 #[cfg(test)]
 #[path = "test_platform.rs"]
 mod platform;
-#[path = "shared.rs"]
+#[cfg(any(test, keruba_runtime))]
+#[path = "runtime_shared_frames.rs"]
+mod runtime_shared_frames;
+#[cfg_attr(not(keruba_runtime), path = "shared.rs")]
+#[cfg_attr(keruba_runtime, path = "runtime_shared.rs")]
 mod shared;
 #[cfg(keruba_shared)]
 pub(crate) use shared::Mapping;
@@ -880,10 +884,14 @@ impl Memory {
         let needed_pages = pages + s.region_cost(start, end)?;
         if needed_pages > available {
             let replaced = if replace {
-                (start..end)
+                #[cfg(keruba_runtime)]
+                let count = self.reclaimable(s, start..end);
+                #[cfg(not(keruba_runtime))]
+                let count = (start..end)
                     .step_by(PAGE)
                     .filter(|va| self.lookup(s, *va).is_some())
-                    .count()
+                    .count();
+                count
             } else {
                 0
             };

@@ -10,6 +10,7 @@ use crate::memory::{
     REGIONS, Region, ReservationTable, SPACES, UNUSED,
     retirement::Record,
     runtime_plan::{self, MAX_METADATA_DIRS},
+    runtime_shared_frames::SharedFrames,
 };
 use core::{arch::asm, mem::MaybeUninit, ops::Range, ptr::addr_of_mut};
 use keruba_linux::xavier::{MemoryMap, layout};
@@ -128,6 +129,7 @@ pub(in crate::memory::platform) struct BootPages {
     pub(in crate::memory::platform) region_storage: &'static mut [Region],
     pub(in crate::memory::platform) reservations: &'static mut ReservationTable,
     pub(in crate::memory::platform) ledger: &'static mut Ledger,
+    pub(in crate::memory::platform) shared_frames: SharedFrames,
 }
 
 /// Only the boot CPU, once, after validating the FDT and activating the
@@ -164,6 +166,8 @@ pub(in crate::memory::platform) unsafe fn initialize(
     let region_storage = arena.array(REGION_COUNT, UNUSED);
     let records = arena.array(frames.len(), Record::EMPTY);
     let pool = Pool::new(arena.array(frames.len(), 0));
+    let shared_frames =
+        SharedFrames::new(arena.array(frames.len(), 0), arena.array(frames.len(), 0));
     let slots = Buddy::new(arena.array(plan.buddy_bytes, 0), plan.heap_pages)?;
     let dirs = arena.array(plan.directories, ZERO);
     let leaves = arena.array(plan.leaves, ZERO);
@@ -198,5 +202,6 @@ pub(in crate::memory::platform) unsafe fn initialize(
         ledger,
         reservations,
         region_storage,
+        shared_frames,
     })
 }

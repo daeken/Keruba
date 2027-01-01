@@ -146,6 +146,10 @@ unsafe fn start_personality(
     let reservations = unsafe { &mut *addr_of_mut!(RESERVATIONS) };
     #[cfg(keruba_runtime)]
     let reservations = pages.reservations;
+    // SAFETY: one boot invocation and a disjoint zero-initialized alias table.
+    let shared = unsafe { &mut *addr_of_mut!(SHARED_TABLES) };
+    #[cfg(keruba_runtime)]
+    shared.install_frames(pages.shared_frames);
     let memory = Memory::new(
         Mmu {
             tables,
@@ -155,8 +159,7 @@ unsafe fn start_personality(
         #[cfg(keruba_runtime)]
         pages.region_storage,
         reservations,
-        // SAFETY: one boot invocation, disjoint zero-initialized table.
-        unsafe { &mut *addr_of_mut!(SHARED_TABLES) },
+        shared,
     );
     #[cfg(feature = "server-root")]
     let mut memory = memory;
