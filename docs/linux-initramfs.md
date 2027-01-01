@@ -408,11 +408,15 @@ A process-directed signal is consumed by one eligible thread. Thread-directed
 signals from `tkill` and `tgkill` are queued for the specified TID. The
 [futex subset](../kernel/linux/src/futex.rs) supports wait and wake
 operations, including bitsets and wait deadlines. Private futexes use
-the address-space generation and virtual address. Non-private futexes
+the address-space generation and virtual address. A private wake checks
+alignment and the user address range without reading the word. It can
+reach an existing waiter after a page becomes inaccessible or a waiter
+moves there by requeue. A wait still needs to compare the word. A
+non-private wake still requires a readable mapping. Non-private futexes
 use a shared backing word when the mapping has one and otherwise use
 the address-space generation and virtual address with a separate key.
-On thread exit, clearing a registered TID word wakes a waiting joiner
-using the non-private key.
+When another task still owns the address space, clearing a registered
+TID word on exit requests a wake using the non-private key.
 
 `FUTEX_REQUEUE` and `FUTEX_CMP_REQUEUE` can wake some waiters and
 transfer others to the end of a second queue. A zero wake count moves

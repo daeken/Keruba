@@ -127,10 +127,21 @@ impl Kernel<'_> {
         } else {
             u32::MAX
         };
+        let private = flags & PRIVATE != 0;
+        let waking = matches!(op, WAKE | WAKE_BITSET);
         let mut word = [0; 4];
-        self.copyin(address, &mut word)?;
-        let identity = self.identity(self.task().mm, address, flags & PRIVATE != 0);
-        if matches!(op, WAKE | WAKE_BITSET) {
+        if private && waking {
+            // The private key is the VM generation and virtual address.
+            // Page permissions can change after enrollment or requeue.
+            // Alignment was checked above and USER_LIMIT is page aligned.
+            if address >= memory::USER_LIMIT {
+                return Err(14);
+            }
+        } else {
+            self.copyin(address, &mut word)?;
+        }
+        let identity = self.identity(self.task().mm, address, private);
+        if waking {
             // Linux tests the limit after removing the first matching waiter.
             return Ok(self.wake(identity, bits, (value as i32).max(1) as usize));
         }
@@ -170,6 +181,62 @@ mod tests {
         );
         assert_eq!(operation(8, WAKE, 0), Ok(WAKE));
         assert_eq!(operation(8, PRIVATE | WAIT | REALTIME, 1), Err(38));
+    }
+
+    #[cfg(not(any(feature = "disk", keruba_network)))]
+    #[test]
+    fn private_wake_uses_the_vm_and_address_without_reading_a_protected_word() {
+        use crate::test_support::{USER, kernel};
+        use keruba_linux::layout::PAGE;
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        let vm = k.task().mm;
+        k.tasks[1].mm = k.spaces.share(vm);
+        let wait = [USER, (WAIT_BITSET | PRIVATE) as usize, 0, 0, 0, 4];
+        assert_eq!(k.futex(wait), Err(RETRY));
+        k.current = 1;
+        assert_eq!(k.vm_call(226, [USER, PAGE, 0, 0, 0, 0]), Ok(0));
+        let wake = |flags, bits| [USER, flags as usize, 1, 0, 0, bits];
+        assert_eq!(k.futex(wait), Err(14));
+        assert_eq!(k.futex(wake(WAKE, 0)), Err(14));
+        assert_eq!(k.futex(wake(WAKE_BITSET, 4)), Err(14));
+        assert_eq!(k.futex(wake(WAKE_BITSET | PRIVATE, 0)), Err(22));
+        assert_eq!(k.futex(wake(WAKE_BITSET | PRIVATE, 2)), Ok(0));
+        assert_eq!(k.futex(wake(WAKE_BITSET | PRIVATE, 4)), Ok(1));
+        assert_eq!(k.futex(wake(WAKE | PRIVATE, 0)), Ok(0));
+        assert_eq!(k.vm_call(226, [USER, PAGE, 3, 0, 0, 0]), Ok(0));
+        k.current = 0;
+        assert_eq!(k.futex(wait), Ok(0));
+        assert!(k.spaces.release(vm).is_none());
+    }
+
+    #[cfg(not(any(feature = "disk", keruba_network)))]
+    #[test]
+    fn private_wake_keeps_address_checks_and_wakes_a_requeued_waiter() {
+        use crate::test_support::{USER, kernel};
+        use keruba_linux::layout::PAGE;
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        let vm = k.task().mm;
+        k.tasks[1].mm = k.spaces.share(vm);
+        let wait = [USER, (WAIT | PRIVATE) as usize, 0, 0, 0, 0];
+        assert_eq!(k.futex(wait), Err(RETRY));
+        k.current = 1;
+        let target = USER + PAGE;
+        let wake = |address| [address, (WAKE | PRIVATE) as usize, 1, 0, 0, 0];
+        assert_eq!(
+            k.futex([USER, (REQUEUE | PRIVATE) as usize, 0, 1, target, 0]),
+            Ok(1)
+        );
+        assert_eq!(k.futex(wake(target + 2)), Err(22));
+        assert_eq!(k.futex(wake(memory::USER_LIMIT)), Err(14));
+        assert_eq!(k.futex(wake(USER)), Ok(0));
+        assert_eq!(k.futex(wake(memory::USER_LIMIT - 4)), Ok(0));
+        assert_eq!(k.futex(wake(target)), Ok(1));
+        assert_eq!(k.futex(wake(target)), Ok(0));
+        k.current = 0;
+        assert_eq!(k.futex(wait), Ok(0));
+        assert!(k.spaces.release(vm).is_none());
     }
 
     #[cfg(not(any(feature = "disk", keruba_network)))]
