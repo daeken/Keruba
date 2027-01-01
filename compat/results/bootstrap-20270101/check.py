@@ -152,6 +152,10 @@ def check(here=HERE, *, git=False):
                     'f4e618af31a88fadd6353eed47d9048b380a1f3d77560c3790f961e3b142ef5b',
                     '0e599e3105884cbbce05013840ccafb232f85e0ba3cfe7613a1ed30e4241aa67',
                 ),
+                'x86_64': (
+                    'a45e60155077b74a18802e40bf9a5abe036a4fc834ee0d3bb3d5071e503937c2',
+                    '2ddfe8ce7f8fe9f3c0303aba20b49e16349c5aa239e8fe4903c15db9d5cd0540',
+                ),
             }, cold=True, git=git,
             totals={
                 'aarch64': (

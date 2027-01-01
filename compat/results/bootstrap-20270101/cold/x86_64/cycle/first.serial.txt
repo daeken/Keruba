@@ -1,0 +1,63 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# bash /opt/build.sh e98c618c523ce6a0142e4c22cc13b94c0eefd1c3 --cold 669a5ea62db60207251a2f3691269eb369895ee7f333854819950d7641b6dc2f
+== guest DNS and empty Cargo registry ==
+== developer tools ==
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+git version 2.48.1
+Python 3.13.3
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+14.2.0
+== fresh checkout ==
+https://github.com/daeken/Keruba.git
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+== fetching locked crates ==
+669a5ea62db60207251a2f3691269eb369895ee7f333854819950d7641b6dc2f  kernel/linux-net/Cargo.lock
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded managed v0.8.0
+  Downloaded smoltcp v0.14.0
+  Downloaded heapless v0.9.4
+  Downloaded byteorder v1.5.1
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded hash32 v0.3.1
+  Downloaded cfg-if v1.0.5
+  Downloaded bitflags v1.3.2
+bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/bitflags-1.3.2.crate
+34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/byteorder-1.5.1.crate
+4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/cfg-if-1.0.5.crate
+47d60b12902ba28e2730cd37e95b8c9223af2808df9e902d4df49588d1470606  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/hash32-0.3.1.crate
+411fdef4df93751117bd9ef8caa0e7f99c65dafec5bd84313eb8e2fdd75e32f2  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/heapless-0.9.4.crate
+0ca88d725a0a943b096803bd34e73a4437208b6077654cc4ecb2947a5f91618d  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/managed-0.8.0.crate
+b6f8b28ad56c6e35524a37dd492af5d1a47e31e1a4d175cd12f89c075f01980f  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/smoltcp-0.14.0.crate
+6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/stable_deref_trait-1.2.1.crate
+== back offline ==
+== building Keruba ==
+   Compiling heapless v0.9.4
+   Compiling byteorder v1.5.1
+   Compiling hash32 v0.3.1
+   Compiling smoltcp v0.14.0
+   Compiling stable_deref_trait v1.2.1
+   Compiling managed v0.8.0
+   Compiling keruba-network v0.1.0 (/work/Keruba/kernel/linux-net)
+   Compiling bitflags v1.3.2
+   Compiling cfg-if v1.0.5
+    Finished `release` profile [optimized] target(s) in 3m 25s
+a45e60155077b74a18802e40bf9a5abe036a4fc834ee0d3bb3d5071e503937c2  /work/kernel
+== clean build complete ==
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down
