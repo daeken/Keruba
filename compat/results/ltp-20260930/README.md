@@ -223,6 +223,26 @@ python3 -B compat/ltp/record.py "$run" --review
 python3 -B compat/ltp/history.py --check "$run"
 ```
 
+## Typed futex regression
+
+[Per-command results](typed/cases.csv) · [Inputs and counts](typed/manifest.json)
+
+At [`bee1222`](https://github.com/daeken/Keruba/commit/bee1222bdc0f81fa169a4288b6f8584f135b2d58)
+we ran a fresh set of 328 boots, one per command, kernel and architecture.
+Linux and Keruba both passed 81 commands on Arm and skipped `futimesat01`.
+Both passed 82 on x86-64. The table matches the
+[paired Server run](paired/cases.csv) byte for byte.
+
+This one-CPU run checks that the existing 82 commands still work after the
+futex changes. The [six dedicated cases](../../thread-futex2/README.md)
+exercise the new calls and signal handling separately.
+
+```sh
+run=compat/results/ltp-20260930/typed
+python3 -B compat/ltp/record.py "$run" --review
+python3 -B compat/ltp/history.py --check "$run"
+```
+
 ## Replay the original boots
 
 From the repository root, use Python 3.11 or later. The first command

@@ -117,8 +117,15 @@ Four [Ubuntu Server boots](compat/results/thread-mount-rejected-20270101/README.
 timed out while mounting ext4. All four used the test host's local RAID
 volume. [All four workloads passed](compat/results/thread-mount-rejected-20270101/README.md#four-repeats-on-the-same-array)
 when we ran them one at a time from fresh copies on that array.
-The cause of the timeouts remains open. We excluded three separate
-Arm runs that reported I/O errors on an external drive.
+In [four more boots with disk timings](compat/results/thread-mount-rejected-20270101/README.md#timing-the-virtual-disk),
+one flush per boot took 2–5 seconds. None reached the 30-second timeout.
+The cause of the earlier failures remains open.
+
+Three different Arm guests saw I/O errors on an external drive.
+[The Ubuntu base image was intact](compat/results/thread-mount-rejected-20270101/README.md#what-survived-on-the-external-drive).
+Both Keruba disks passed a filesystem check after journal recovery
+on private copies. The Linux disk needed further repair on a copy.
+All three interrupted runs remain excluded.
 
 [![Four-CPU Alpine boot showing Linux 6.12.121-keruba in OpenRC and uname](docs/images/alpine-aarch64.png)](docs/images/alpine-aarch64.png)
 
@@ -147,10 +154,11 @@ or [inspect the original logs](compat/results/ltp-20260930/README.md).
 We also [rebuilt the original kernels](compat/results/ltp-20260930/README.md#rebuilding-the-first-kernels)
 and reproduced the first results, including the setup errors.
 The [thread membership](compat/results/ltp-20260930/README.md#thread-membership-regression),
-[heap mapping](compat/results/ltp-20260930/README.md#heap-mapping-regression)
-and [paired Server](compat/results/ltp-20260930/README.md#paired-server-revision)
-revisions still matched Linux on every comparable command. These numbers describe
-the selected commands only.
+[heap mapping](compat/results/ltp-20260930/README.md#heap-mapping-regression),
+[paired Server](compat/results/ltp-20260930/README.md#paired-server-revision)
+and [typed futex](compat/results/ltp-20260930/README.md#typed-futex-regression)
+revisions still matched Linux on every comparable command. These numbers
+cover only the selected commands on one CPU.
 
 ## Boot Alpine Linux on AArch64
 

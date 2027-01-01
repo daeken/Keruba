@@ -1,0 +1,216 @@
+{
+  "images": {
+    "base": {
+      "container": "debian@sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f",
+      "copy_storage": "internal",
+      "external_recheck_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "external_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "finished_utc": "2027-01-01T11:06:44.075427+00:00",
+      "flags": [
+        "Filesystem features:      has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
+        "Filesystem flags:         unsigned_directory_hash ",
+        "Filesystem state:         clean",
+        "Journal features:         (none)",
+        "Journal start:            0"
+      ],
+      "input_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "read_utc": "2027-01-01T11:06:22.873907+00:00",
+      "readonly": {
+        "command": "e2fsck -fn",
+        "exit": 0,
+        "output": "e2fsck 1.47.0 (5-Feb-2023)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\ncloudimg-rootfs: 54629/65536 files (0.1% non-contiguous), 313650/524288 blocks\n"
+      },
+      "size_bytes": 2147483648
+    },
+    "g11-a": {
+      "after_check": {
+        "command": "e2fsck -fn",
+        "exit": 0,
+        "output": "e2fsck 1.47.0 (5-Feb-2023)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nFree blocks count wrong (210638, counted=208583).\nFix? no\n\nFree inodes count wrong (10907, counted=10889).\nFix? no\n\ncloudimg-rootfs: 54629/65536 files (0.1% non-contiguous), 313650/524288 blocks\n"
+      },
+      "after_flags": [
+        "Filesystem features:      has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
+        "Filesystem flags:         unsigned_directory_hash ",
+        "Filesystem state:         clean",
+        "Journal features:         journal_64bit journal_checksum_v3",
+        "Journal start:            0"
+      ],
+      "after_journal_sha256": "339b971ef0e449a511c843a53fcd73cb15ce546b4eebe85823cd6e219b476457",
+      "container": "debian@sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f",
+      "copy_storage": "ram",
+      "external_recheck_sha256": "c35e7464b701e0e822ea1937712a85e8ae296f72817274a164e33926811f9deb",
+      "external_sha256": "c35e7464b701e0e822ea1937712a85e8ae296f72817274a164e33926811f9deb",
+      "finished_utc": "2027-01-01T11:09:11.290216+00:00",
+      "flags": [
+        "Filesystem features:      has_journal ext_attr resize_inode dir_index filetype needs_recovery extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
+        "Filesystem flags:         unsigned_directory_hash ",
+        "Filesystem state:         clean",
+        "Journal features:         journal_64bit journal_checksum_v3",
+        "Journal start:            1"
+      ],
+      "input_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "journal_only": {
+        "command": "e2fsck -p -E journal_only",
+        "exit": 0,
+        "output": "cloudimg-rootfs: recovering journal\n"
+      },
+      "launch_sha256": "8369f54f89d18ba83e3deef6455841e06cddf2f3df13b0dd0a8cffb040f0c7fc",
+      "read_utc": "2027-01-01T11:08:13.136320+00:00",
+      "readonly": {
+        "command": "e2fsck -fn",
+        "exit": 0,
+        "output": "e2fsck 1.47.0 (5-Feb-2023)\nWarning: skipping journal recovery because doing a read-only filesystem check.\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nFree blocks count wrong (210638, counted=208583).\nFix? no\n\nFree inodes count wrong (10907, counted=10889).\nFix? no\n\ncloudimg-rootfs: 54629/65536 files (0.1% non-contiguous), 313650/524288 blocks\n"
+      },
+      "size_bytes": 2147483648
+    },
+    "g11-a-repair": {
+      "after_check": {
+        "command": "e2fsck -fn",
+        "exit": 0,
+        "output": "e2fsck 1.47.0 (5-Feb-2023)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nFree blocks count wrong (210638, counted=208583).\nFix? no\n\nFree inodes count wrong (10907, counted=10889).\nFix? no\n\ncloudimg-rootfs: 54629/65536 files (0.1% non-contiguous), 313650/524288 blocks\n"
+      },
+      "after_flags": [
+        "Filesystem features:      has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
+        "Filesystem flags:         unsigned_directory_hash ",
+        "Filesystem state:         clean",
+        "Journal features:         journal_64bit journal_checksum_v3",
+        "Journal start:            0"
+      ],
+      "after_journal_sha256": "ce328eac6462478f3994a96d5274b5084c898c1895edc134b58789415d6f69d7",
+      "after_repair_sha256": "2c0426c4dc852a5127fb3750650aeed53783ec9e60569a6738eabfbe8b56521d",
+      "container": "debian@sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f",
+      "copy_storage": "ram",
+      "counts": [
+        "Inode count:              65536",
+        "Block count:              524288",
+        "Free blocks:              208531",
+        "Free inodes:              10889"
+      ],
+      "external_recheck_sha256": "c35e7464b701e0e822ea1937712a85e8ae296f72817274a164e33926811f9deb",
+      "external_sha256": "c35e7464b701e0e822ea1937712a85e8ae296f72817274a164e33926811f9deb",
+      "finished_utc": "2027-01-01T11:10:49.319000+00:00",
+      "flags": [
+        "Filesystem features:      has_journal ext_attr resize_inode dir_index filetype needs_recovery extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
+        "Filesystem flags:         unsigned_directory_hash ",
+        "Filesystem state:         clean",
+        "Journal features:         journal_64bit journal_checksum_v3",
+        "Journal start:            1"
+      ],
+      "input_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "journal_only": {
+        "command": "e2fsck -p -E journal_only",
+        "exit": 0,
+        "output": "cloudimg-rootfs: recovering journal\n"
+      },
+      "launch_sha256": "8369f54f89d18ba83e3deef6455841e06cddf2f3df13b0dd0a8cffb040f0c7fc",
+      "read_utc": "2027-01-01T11:09:32.252045+00:00",
+      "readonly": {
+        "command": "e2fsck -fn",
+        "exit": 0,
+        "output": "e2fsck 1.47.0 (5-Feb-2023)\nWarning: skipping journal recovery because doing a read-only filesystem check.\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nFree blocks count wrong (210638, counted=208583).\nFix? no\n\nFree inodes count wrong (10907, counted=10889).\nFix? no\n\ncloudimg-rootfs: 54629/65536 files (0.1% non-contiguous), 313650/524288 blocks\n"
+      },
+      "repair": {
+        "command": "e2fsck -fp",
+        "exit": 1,
+        "output": "cloudimg-rootfs: 54647/65536 files (0.1% non-contiguous), 315757/524288 blocks\n"
+      },
+      "repaired_flags": [
+        "Filesystem features:      has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
+        "Filesystem flags:         unsigned_directory_hash ",
+        "Filesystem state:         clean",
+        "Journal features:         journal_64bit journal_checksum_v3",
+        "Journal start:            0"
+      ],
+      "size_bytes": 2147483648,
+      "verify": {
+        "command": "e2fsck -fn",
+        "exit": 0,
+        "output": "e2fsck 1.47.0 (5-Feb-2023)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\ncloudimg-rootfs: 54647/65536 files (0.1% non-contiguous), 315757/524288 blocks\n"
+      }
+    },
+    "g8b-a": {
+      "after_check": {
+        "command": "e2fsck -fn",
+        "exit": 0,
+        "output": "e2fsck 1.47.0 (5-Feb-2023)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\ncloudimg-rootfs: 54648/65536 files (0.1% non-contiguous), 315705/524288 blocks\n"
+      },
+      "after_flags": [
+        "Filesystem features:      has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
+        "Filesystem flags:         unsigned_directory_hash ",
+        "Filesystem state:         clean",
+        "Journal features:         journal_64bit journal_checksum_v3",
+        "Journal start:            0"
+      ],
+      "after_journal_sha256": "c63614218045766b2738af8a9a1a1a9b1debf73d4d3c3ccc31a3893f3cb49599",
+      "container": "debian@sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f",
+      "copy_storage": "internal",
+      "external_recheck_sha256": "1ae3f5ca4bb1233a9f1b63142398c6272609a98a4726f119c8fd860a471901e2",
+      "external_sha256": "1ae3f5ca4bb1233a9f1b63142398c6272609a98a4726f119c8fd860a471901e2",
+      "finished_utc": "2027-01-01T11:07:10.860098+00:00",
+      "flags": [
+        "Filesystem features:      has_journal ext_attr resize_inode dir_index filetype needs_recovery extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
+        "Filesystem flags:         unsigned_directory_hash ",
+        "Filesystem state:         clean",
+        "Journal features:         journal_64bit journal_checksum_v3",
+        "Journal start:            0"
+      ],
+      "input_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "journal_only": {
+        "command": "e2fsck -p -E journal_only",
+        "exit": 0,
+        "output": "cloudimg-rootfs: recovering journal\n"
+      },
+      "launch_sha256": "7d84c7e1a5261e2bd278688bbae5906c39612fc93bda221f3f7c0e8a8c1f4a09",
+      "read_utc": "2027-01-01T11:06:44.079688+00:00",
+      "readonly": {
+        "command": "e2fsck -fn",
+        "exit": 0,
+        "output": "e2fsck 1.47.0 (5-Feb-2023)\nWarning: skipping journal recovery because doing a read-only filesystem check.\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\ncloudimg-rootfs: 54648/65536 files (0.1% non-contiguous), 315705/524288 blocks\n"
+      },
+      "size_bytes": 2147483648
+    },
+    "g9-a": {
+      "after_check": {
+        "command": "e2fsck -fn",
+        "exit": 0,
+        "output": "e2fsck 1.47.0 (5-Feb-2023)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\ncloudimg-rootfs: 54623/65536 files (0.1% non-contiguous), 315688/524288 blocks\n"
+      },
+      "after_flags": [
+        "Filesystem features:      has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
+        "Filesystem flags:         unsigned_directory_hash ",
+        "Filesystem state:         clean",
+        "Journal features:         journal_64bit journal_checksum_v3",
+        "Journal start:            0"
+      ],
+      "after_journal_sha256": "47b0a4cc37ff2268ea442d4e09397e9d10a058d046ce3cbf9517b0cdabb38a93",
+      "container": "debian@sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f",
+      "copy_storage": "internal",
+      "external_recheck_sha256": "6548670ad5a9aadff16b6218cc597cf8d58503d0250ff9555828d086bfb20994",
+      "external_sha256": "6548670ad5a9aadff16b6218cc597cf8d58503d0250ff9555828d086bfb20994",
+      "finished_utc": "2027-01-01T11:07:37.507342+00:00",
+      "flags": [
+        "Filesystem features:      has_journal ext_attr resize_inode dir_index filetype needs_recovery extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
+        "Filesystem flags:         unsigned_directory_hash ",
+        "Filesystem state:         clean",
+        "Journal features:         journal_64bit journal_checksum_v3",
+        "Journal start:            0"
+      ],
+      "input_sha256": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "journal_only": {
+        "command": "e2fsck -p -E journal_only",
+        "exit": 0,
+        "output": "cloudimg-rootfs: recovering journal\n"
+      },
+      "launch_sha256": "dc7e22e91bf2a8e4acf45a4f5ce6d42da374ee93c9c41c812c4e0e69958b1c36",
+      "read_utc": "2027-01-01T11:07:10.864715+00:00",
+      "readonly": {
+        "command": "e2fsck -fn",
+        "exit": 0,
+        "output": "e2fsck 1.47.0 (5-Feb-2023)\nWarning: skipping journal recovery because doing a read-only filesystem check.\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\ncloudimg-rootfs: 54623/65536 files (0.1% non-contiguous), 315688/524288 blocks\n"
+      },
+      "size_bytes": 2147483648
+    }
+  },
+  "interrupted_sha256": "be3866be9c7657b03c202bfb28637bb092b20755aeb9c513375ca04137d5dff8",
+  "schema": "keruba-ext4-interrupted-copies/1"
+}

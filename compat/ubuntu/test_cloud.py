@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 import csv
 import hashlib
+import json
 import os
 from pathlib import Path
 import runpy
@@ -87,6 +88,27 @@ class UbuntuCloud(unittest.TestCase):
         with patch('subprocess.run') as run, self.assertRaisesRegex(ValueError, 'KERUBA_UBUNTU_FSCK'):
             CLOUD['check'](self.work / 'disk')
         run.assert_not_called()
+
+    def test_zero_exit_from_the_interrupted_disk_still_requires_clean_output(self):
+        root = Path(__file__).resolve().parents[1] / 'results/thread-mount-rejected-20270101'
+        images = json.loads((root / 'interrupted-disks.json').read_bytes())['images']
+        image = self.work / 'checked.img'
+        # The recovery flag has cleared. Only the checker output shows the
+        # remaining free-space mismatches on this particular Linux image.
+        image.write_bytes(superblock())
+        for native in (True, False):
+            for key, stage, ok in [('base', 'readonly', True), ('g8b-a', 'after_check', True),
+                                   ('g9-a', 'after_check', True), ('g11-a', 'after_check', False),
+                                   ('g11-a-repair', 'verify', True)]:
+                record = images[key][stage]
+                self.assertEqual(record['exit'], 0)
+                outcome = subprocess.CompletedProcess([], record['exit'], record['output'].encode())
+                with self.subTest(key=key, native=native), patch('subprocess.run', return_value=outcome):
+                    if ok:
+                        self.assertEqual(CLOUD['check'](image, native=native), record['output'])
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, 'Free blocks count wrong'):
+                            CLOUD['check'](image, native=native)
 
     def test_checker_rejects_dirty_journal_before_launch(self):
         image = self.work / 'dirty.img'

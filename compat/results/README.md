@@ -379,7 +379,9 @@ using RAM-backed copies of the same inputs succeeded.
 [All four later repeats](thread-mount-rejected-20270101/README.md#four-repeats-on-the-same-array)
 passed on the same RAID10 volume with one guest at a time. Each fresh
 copy passed a read-only filesystem check. All four failed disks kept
-their original hashes. The cause of the timeouts remains open.
+their original hashes. A separate [timing run for each case](thread-mount-rejected-20270101/README.md#timing-the-virtual-disk)
+recorded 91,910 completed read, write and flush requests. None reached
+the guest's 30-second deadline. The earlier cause remains open.
 
 At `4860947` we tested the Server build with paired thread entry
 enabled by default. The version 22 comparison passed 116 native
@@ -828,9 +830,10 @@ through the fixes and an [independent repeat](ltp-20260930/README.md#independent
 on rebuilt images. A separate [reproduction of the first run](ltp-20260930/README.md#rebuilding-the-first-kernels)
 confirmed the original results after rebuilding the old kernels.
 Fresh runs on the [threaded kernel](ltp-20260930/README.md#threaded-kernel-regression),
-after [membership changes](ltp-20260930/README.md#thread-membership-regression)
-after [heap mapping changes](ltp-20260930/README.md#heap-mapping-regression)
-and at the [paired Server revision](ltp-20260930/README.md#paired-server-revision)
+after [membership changes](ltp-20260930/README.md#thread-membership-regression),
+after [heap mapping changes](ltp-20260930/README.md#heap-mapping-regression),
+at the [paired Server revision](ltp-20260930/README.md#paired-server-revision)
+and after the [typed futex changes](ltp-20260930/README.md#typed-futex-regression)
 matched Linux on all 81 comparable Arm commands and all 82 on x86-64.
 
 The [Ubuntu Server syscall results](ubuntu-syscalls-2026-12-31.json)
