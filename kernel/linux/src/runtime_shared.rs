@@ -1,6 +1,9 @@
 //! Shared aliases backed by the same physical pool as private RAM and heap.
 #[cfg(keruba_file_alias)]
 use super::runtime_file_index::Cache;
+#[cfg(feature = "server-root")]
+use super::runtime_file_index::TextCache;
+pub(super) use super::runtime_shared_entry::Entry;
 use super::{
     Memory, NO_MEMORY, PAGE, Perm, REGION, Result, SPACES, Space, access::AliasKind,
     platform::dynamic::RegionPages, runtime_shared_frames::SharedFrames, with_pool,
@@ -13,70 +16,14 @@ use keruba_linux::vfs::Node;
 mod file;
 #[cfg(keruba_file_alias)]
 pub(crate) use file::Mapping;
+#[cfg(feature = "server-root")]
+#[path = "runtime_shared_text.rs"]
+mod text;
+#[cfg(feature = "server-root")]
+pub(crate) use text::TextMapping;
 
 const PAGES: usize = REGION / PAGE;
-const FRAME_MASK: u32 = (1 << 28) - 1;
-const READ: u32 = 1 << 28;
-const WRITE: u32 = 1 << 29;
-#[cfg(keruba_file_alias)]
-const FILE: u32 = 1 << 30;
-#[cfg(keruba_file_alias)]
-const MAY_WRITE: u32 = 1 << 31;
 const _: () = assert!(SPACES * super::REGIONS * PAGES <= u32::MAX as usize);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Entry(u32);
-
-impl Entry {
-    const EMPTY: Self = Self(0);
-
-    fn new(frame: usize, perm: Perm) -> Self {
-        assert!(frame < FRAME_MASK as usize);
-        let tag = match perm {
-            Perm::None => 0,
-            Perm::Read => READ,
-            Perm::Write => WRITE,
-            Perm::Execute => unreachable!("executable anonymous alias"),
-        };
-        Self((frame as u32 + 1) | tag)
-    }
-
-    #[cfg(keruba_file_alias)]
-    fn file(frame: usize, perm: Perm, writable: bool) -> Self {
-        Self(Self::new(frame, perm).0 | FILE | (u32::from(writable) * MAY_WRITE))
-    }
-
-    #[cfg(keruba_file_alias)]
-    fn is_file(self) -> bool {
-        self.0 & FILE != 0
-    }
-
-    #[cfg(keruba_file_alias)]
-    fn writable(self) -> bool {
-        self.0 & MAY_WRITE != 0
-    }
-
-    pub(super) fn index(self) -> usize {
-        (self.0 & FRAME_MASK) as usize - 1
-    }
-
-    pub(super) fn perm(self) -> Perm {
-        match self.0 & (READ | WRITE) {
-            0 => Perm::None,
-            READ => Perm::Read,
-            WRITE => Perm::Write,
-            _ => unreachable!("invalid shared permission"),
-        }
-    }
-
-    pub(super) fn allows(self, perm: Perm) -> bool {
-        #[cfg(keruba_file_alias)]
-        if self.is_file() && perm == Perm::Write {
-            return self.writable();
-        }
-        perm != Perm::Execute
-    }
-}
 
 /// Futex waiters name a backing lease and byte offset, independent of VA.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -89,6 +36,8 @@ pub(crate) enum SharedWord {
 pub(super) struct Tables {
     entries: [RegionPages<[Entry; PAGES]>; SPACES],
     frames: Option<SharedFrames>,
+    #[cfg(feature = "server-root")]
+    text: TextCache,
     #[cfg(keruba_file_alias)]
     file: Cache,
     #[cfg(keruba_file_alias)]
@@ -99,6 +48,8 @@ impl Tables {
     pub(super) const EMPTY: Self = Self {
         entries: [const { RegionPages::EMPTY }; SPACES],
         frames: None,
+        #[cfg(feature = "server-root")]
+        text: TextCache::EMPTY,
         #[cfg(keruba_file_alias)]
         file: Cache::EMPTY,
         #[cfg(keruba_file_alias)]
@@ -132,6 +83,8 @@ impl Tables {
 
     pub(super) fn assert_drained(&self) {
         assert_eq!(self.frames().used(), 0);
+        #[cfg(feature = "server-root")]
+        assert!(self.text.empty());
         #[cfg(keruba_file_alias)]
         assert!(self.file.empty());
         assert!(self.entries.iter().all(RegionPages::empty));
@@ -142,6 +95,10 @@ impl Memory {
     pub(crate) fn shared_word(&self, s: &Space, address: usize) -> Option<SharedWord> {
         self.authorize(s);
         let entry = self.alias(s, address)?;
+        #[cfg(feature = "server-root")]
+        if entry.is_text() {
+            return None;
+        }
         #[cfg(keruba_file_alias)]
         if entry.is_file() {
             let page = self.shared.file.page(self.file_page(entry));
@@ -177,11 +134,16 @@ impl Memory {
         }
         assert!(super::authority::owns_effects(self.live[s.key.slot], s.key));
         assert!(self.shared.frames().users(entry.index()) != 0);
+        assert!(entry.allows(entry.perm()));
         self.mmu.verify_alias(s.key.slot, region, va, entry);
+        #[cfg(feature = "server-root")]
+        if entry.is_text() {
+            assert!(self.shared.text.contains(entry.index()));
+            return Some((entry, AliasKind::Text));
+        }
         #[cfg(keruba_file_alias)]
         if entry.is_file() {
             assert!(self.shared.frames().users(entry.index()) >= 2);
-            assert!(entry.allows(entry.perm()));
             self.file_page(entry);
             return Some((entry, AliasKind::File));
         }
@@ -193,7 +155,12 @@ impl Memory {
         let slot = &mut self.shared.entries[s.key.slot][region][va / PAGE % PAGES];
         assert_eq!(*slot, Entry::EMPTY);
         *slot = entry;
+        assert!(entry.allows(entry.perm()));
         self.shared.frames_mut().retain(entry.index());
+        #[cfg(feature = "server-root")]
+        if entry.is_text() {
+            s.snapshots += 1;
+        }
         #[cfg(keruba_file_alias)]
         if entry.is_file() {
             let index = self.file_page(entry);
@@ -211,6 +178,13 @@ impl Memory {
         self.shared.entries[s.key.slot][region][va / PAGE % PAGES] = Entry::EMPTY;
         s.shared -= 1;
         let frame = entry.index();
+        #[cfg(feature = "server-root")]
+        if entry.is_text() {
+            s.snapshots -= 1;
+            self.release_text(frame);
+            self.release_region_page(s, region);
+            return;
+        }
         // The hardware alias is already gone. Reuse goes through the dirty
         // list so every new user lease initializes the whole frame.
         let released = self.shared.frames_mut().release(frame);
@@ -238,16 +212,13 @@ impl Memory {
         if perm == entry.perm() {
             return;
         }
-        let next = Entry::new(entry.index(), perm);
+        assert!(entry.allows(perm));
         #[cfg(keruba_file_alias)]
-        let next = if entry.is_file() {
-            assert!(entry.allows(perm));
+        if entry.is_file() {
             let index = self.file_page(entry);
             self.shared.file.page_mut(index).may_be_dirty |= perm == Perm::Write;
-            Entry::file(entry.index(), perm, entry.writable())
-        } else {
-            next
-        };
+        }
+        let next = entry.with_perm(perm);
         self.mmu.remove_alias(s.key.slot, region, va, entry);
         self.shared.entries[s.key.slot][region][va / PAGE % PAGES] = next;
         self.mmu.add_alias(s.key.slot, region, va, next);

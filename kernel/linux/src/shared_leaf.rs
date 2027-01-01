@@ -177,6 +177,34 @@ impl Mmu {
     }
 }
 
+#[cfg(all(keruba_runtime, feature = "server-root"))]
+impl Mmu {
+    pub(in super::super) fn same_runtime_text(&mut self, frame: usize, data: &[u8; PAGE]) -> bool {
+        let address = super::dynamic::frame_address(frame).expect("managed text frame");
+        self.read_scratch_frame(address, |saved| saved == data)
+    }
+
+    pub(in super::super) fn fill_runtime_text(&mut self, frame: usize, data: &[u8; PAGE]) {
+        let address = super::dynamic::frame_address(frame).expect("managed text frame");
+        self.scratch_frame(address, |page| page.copy_from_slice(data));
+        super::sync_code();
+    }
+
+    pub(in super::super) fn scrub_runtime_text(&mut self, frame: usize) {
+        let address = super::dynamic::frame_address(frame).expect("managed text frame");
+        self.scratch_frame(address, |page| {
+            page.fill(0);
+            super::sync_zero();
+            let words = page.as_ptr().cast::<u64>();
+            // SAFETY: the final user leaf is gone. The checked scratch
+            // frame is aligned and each volatile read lies within it.
+            for i in 0..PAGE / 8 {
+                assert_eq!(unsafe { core::ptr::read_volatile(words.add(i)) }, 0);
+            }
+        });
+    }
+}
+
 #[cfg(keruba_fixed_server)]
 impl Mmu {
     pub(in super::super) fn same_text(&self, index: usize, data: &[u8]) -> bool {

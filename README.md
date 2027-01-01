@@ -38,6 +38,9 @@ test above touched every page of its 24 GiB allocation.
 
 Use [`--dynamic-ram` or `--dynamic-disk`](compat/alpine/ram/README.md#distribution-builds)
 to select this allocator. The network and Server builds can use it too.
+In a [4 GiB x86-64 Ubuntu guest](compat/x86_64/ubuntu/README.md#use-the-firmware-ram-map),
+both disk handoffs passed. Sharing [identical executable pages](compat/ubuntu/runtime-text/README.md)
+also let the four-CPU Server guest complete both handoffs with 512 MiB.
 The original distribution commands still select the fixed builds.
 The self-hosting profile uses its own reserved memory banks.
 

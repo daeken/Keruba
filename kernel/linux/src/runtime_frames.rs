@@ -121,6 +121,11 @@ impl Pool {
     pub(super) fn release_shared(&mut self, frame: usize) -> bool {
         self.release(frame, SHARED, 0)
     }
+
+    #[cfg(all(keruba_runtime, feature = "server-root"))]
+    pub(super) fn release_scrubbed_shared(&mut self, frame: usize) -> bool {
+        self.release(frame, SHARED, CLEAN)
+    }
 }
 
 pub(super) struct Ledger {

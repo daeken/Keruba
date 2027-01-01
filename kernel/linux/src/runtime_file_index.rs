@@ -20,6 +20,12 @@ mod tree;
 use slabs::Slabs;
 use tree::{Arena, Link, Links, Tree, link, slot};
 
+#[cfg(feature = "server-root")]
+#[path = "runtime_text_index.rs"]
+mod text;
+#[cfg(all(keruba_runtime, feature = "server-root"))]
+pub(super) use text::TextCache;
+
 fn reserve<T>(items: &mut Vec<T>, count: usize) -> Result<()> {
     items
         .try_reserve(count)

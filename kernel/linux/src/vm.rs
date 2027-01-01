@@ -2,6 +2,8 @@
 //! Private pages are eager snapshots with reservations past EOF.
 //! Anonymous mappings can be shared on all profiles. Large roots add tmpfs and ext4.
 
+#[cfg(all(keruba_runtime, feature = "server-root"))]
+use crate::memory::TextMapping;
 use crate::{Kernel, memory::Perm, sysfs::O_PATH};
 use keruba_linux::{
     elf::{INTERP_BASE, INTERP_END},
@@ -307,6 +309,25 @@ impl Kernel<'_> {
             #[cfg(keruba_dynamic_ram)]
             {
                 let file = self.fs.file_view(node)?;
+                #[cfg(all(keruba_runtime, feature = "server-root"))]
+                if perm == Perm::Execute
+                    && self.memory.map_runtime_text(
+                        s,
+                        TextMapping {
+                            range: start..start + bytes,
+                            node,
+                            offset,
+                            backed: file.len().saturating_sub(offset).min(bytes),
+                            replace,
+                        },
+                        |_, off, out| {
+                            assert_eq!(file.read(offset + off, out), out.len());
+                            Ok(())
+                        },
+                    )?
+                {
+                    return Ok(start);
+                }
                 map_file_snapshot(
                     &mut self.memory,
                     s,
@@ -360,10 +381,10 @@ impl Kernel<'_> {
         let size = self.fs.stat(node)?.size;
         let backed = size.saturating_sub(offset as u64).min(bytes as u64) as usize;
         let read_page = |off: usize,
-                         out: &mut [u8; PAGE],
+                         out: &mut [u8],
                          media: &mut dyn crate::disk::Media,
                          _mem: &mut crate::memory::Memory| {
-            let count = PAGE.min(backed - off);
+            let count = out.len().min(backed - off);
             let read =
                 self.fs
                     .read_ext4_range(node, media, (offset + off) as u64, &mut out[..count])?;
@@ -376,6 +397,22 @@ impl Kernel<'_> {
         };
         let pages = backed.div_ceil(PAGE);
         let s = self.spaces[self.tasks[self.current].mm].space_mut();
+        #[cfg(all(keruba_runtime, feature = "server-root"))]
+        if perm == Perm::Execute
+            && self.memory.map_runtime_text(
+                s,
+                TextMapping {
+                    range: start..start + bytes,
+                    node,
+                    offset,
+                    backed,
+                    replace: overlap,
+                },
+                |memory, off, out| read_page(off, out, self.disk.media, memory).map(|_| ()),
+            )?
+        {
+            return Ok(());
+        }
         // Finish fallible I/O before changing a fixed mapping. Load a
         // complete fitting snapshot in one ext4 operation as well: this
         // resolves its extent tree once and batches contiguous DMA reads.

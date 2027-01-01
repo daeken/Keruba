@@ -62,6 +62,9 @@ mod platform;
 #[cfg(any(keruba_runtime, keruba_dynamic_disk))]
 #[path = "runtime_file_index.rs"]
 mod runtime_file_index;
+#[cfg(any(keruba_runtime, all(test, keruba_dynamic_disk)))]
+#[path = "runtime_shared_entry.rs"]
+mod runtime_shared_entry;
 #[cfg(any(test, keruba_runtime))]
 #[path = "runtime_shared_frames.rs"]
 mod runtime_shared_frames;
@@ -71,6 +74,8 @@ mod shared;
 #[cfg(keruba_file_alias)]
 pub(crate) use shared::Mapping;
 pub(crate) use shared::SharedWord;
+#[cfg(all(keruba_runtime, feature = "server-root"))]
+pub(crate) use shared::TextMapping;
 #[cfg(all(keruba_x86, feature = "large-root", not(keruba_runtime)))]
 #[path = "x86/banks.rs"]
 mod banks;

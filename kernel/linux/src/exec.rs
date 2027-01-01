@@ -2,6 +2,8 @@
 //! A failed exec returns with the old image intact. Building the candidate
 //! never activates it, exposes an RX alias, or edits the caller's descriptors.
 
+#[cfg(all(keruba_runtime, feature = "server-root"))]
+use crate::memory::TextMapping;
 use crate::memory::{Memory, Perm, Registers, Space};
 use keruba_linux::{
     elf,
@@ -223,7 +225,13 @@ fn executable<'a>(fs: &'a Vfs<'_>, node: Node) -> Result<Executable<'a>> {
     fs.regular(node).map_err(|_| 13)
 }
 
-fn map_segments(mem: &mut Memory, space: &mut Space, plan: &elf::Plan, data: &[u8]) -> Result<()> {
+fn map_segments(
+    mem: &mut Memory,
+    space: &mut Space,
+    _node: Node,
+    plan: &elf::Plan,
+    data: &[u8],
+) -> Result<()> {
     for seg in plan.segments() {
         let perm = if seg.execute {
             Perm::Execute
@@ -242,6 +250,29 @@ fn map_segments(mem: &mut Memory, space: &mut Space, plan: &elf::Plan, data: &[u
         } else {
             &data[start..seg.offset + seg.filesz]
         };
+        #[cfg(all(keruba_runtime, feature = "server-root"))]
+        if perm == Perm::Execute && !init.is_empty() {
+            let backed_end = first + init.len().next_multiple_of(PAGE);
+            if mem.map_runtime_text(
+                space,
+                TextMapping {
+                    range: first..backed_end,
+                    node: _node,
+                    offset: start,
+                    backed: init.len(),
+                    replace: false,
+                },
+                |_, off, out| {
+                    out.copy_from_slice(&init[off..off + out.len()]);
+                    Ok(())
+                },
+            )? {
+                if backed_end != end {
+                    mem.map(space, backed_end, end, perm, &[])?;
+                }
+                continue;
+            }
+        }
         mem.map(space, first, end, perm, init)?;
     }
     Ok(())
@@ -349,6 +380,7 @@ pub fn load_node(
         mem.flush_shared(fs, node, 0..usize::MAX);
         let data = executable(fs, node)?;
         Some((
+            node,
             elf::parse_interpreter(data.as_ref()).map_err(|_| ELIBBAD)?,
             data,
         ))
@@ -359,16 +391,18 @@ pub fn load_node(
     let data = executable(fs, file.node())?;
     let (entry, interp_base) = interpreter
         .as_ref()
-        .map_or((plan.entry, 0), |(interp, _)| (interp.entry, interp.base));
+        .map_or((plan.entry, 0), |(_, interp, _)| {
+            (interp.entry, interp.base)
+        });
     let mut tail = [0u8; crate::exec_stack::TAIL];
     let (sp, arg_start, auxv) = args.stack(&plan, interp_base, path, &mut tail, seed)?;
     // Validate the entire staged range before allocating the candidate root.
     let stack = crate::exec_stack::plan(sp, stack_limit.bytes()).ok_or(E2BIG)?;
     let mut space = mem.space()?;
     let populate = (|| {
-        map_segments(mem, &mut space, &plan, data.as_ref())?;
-        if let Some((interp, data)) = &interpreter {
-            map_segments(mem, &mut space, interp, data.as_ref())?;
+        map_segments(mem, &mut space, file.node(), &plan, data.as_ref())?;
+        if let Some((node, interp, data)) = &interpreter {
+            map_segments(mem, &mut space, *node, interp, data.as_ref())?;
         }
         if stack.bottom < stack.copy_at {
             mem.map(&mut space, stack.bottom, stack.copy_at, Perm::Write, &[])?;

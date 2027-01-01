@@ -204,7 +204,9 @@ unsafe fn start_personality(
 
         let mut staging = Vec::new();
         if staging.try_reserve_exact(STAGE_BLOCKS).is_err() {
-            uart.write_args(format_args!("Keruba boot refused disk staging allocation\n"));
+            uart.write_args(format_args!(
+                "Keruba boot refused disk staging allocation\n"
+            ));
             poweroff()
         }
         staging.resize(STAGE_BLOCKS, [0u8; BLOCK_SIZE]);
@@ -370,6 +372,23 @@ impl Mmu {
         op(unsafe { &mut *(SCRATCH as *mut [u8; PAGE]) });
         const _: () = assert!(SCRATCH.is_multiple_of(BLOCK));
         clear_leaf(&mut self.tables.scratch, SCRATCH);
+    }
+    #[cfg(all(keruba_runtime, feature = "server-root"))]
+    fn read_scratch_frame(&mut self, address: u64, read: impl FnOnce(&[u8; PAGE]) -> bool) -> bool {
+        assert_eq!(self.tables.scratch.get(0), 0);
+        #[cfg(keruba_x86)]
+        let word = address | (KERNEL & !RW);
+        #[cfg(not(keruba_x86))]
+        let word = address | KERNEL | RO | 3;
+        self.tables.scratch.set(0, word);
+        publish();
+        assert_eq!(self.tables.scratch.get(0), word);
+        // SAFETY: the runtime text index retains the frame for this
+        // comparison. Executable aliases and this scratch mapping are
+        // read-only and the borrowed page cannot escape the callback.
+        let matches = read(unsafe { &*(SCRATCH as *const [u8; PAGE]) });
+        clear_leaf(&mut self.tables.scratch, SCRATCH);
+        matches
     }
     pub(super) fn initialize(&mut self, e: Effect, bytes: &[u8], clean: bool) {
         if !clean || !bytes.is_empty() {
