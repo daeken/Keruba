@@ -325,6 +325,12 @@ disk byte for byte. We verified journal recovery on a separate copy.
 using RAM-backed copies of the same inputs succeeded. The cause of the
 original timeouts remains open.
 
+Version 18 at `e849168` [passed on AArch64 under TCG](thread-gate-e849168/aarch64.json)
+with 100 native and 32 offline Server boots. The 145 glibc and six musl
+cases include [a full descriptor table during clone](../thread-capacity/README.md).
+The reviewer reproduced the report byte for byte. This kernel schedules
+one thread at a time in each address space.
+
 Version 17 at `4b8342e` passed on [x86-64 under KVM](thread-gate-4b8342e/x86_64.json).
 It includes [five fork callback cases](../thread-atfork/README.md)
 while another thread is live. The 96 native boots cover 141 glibc cases
