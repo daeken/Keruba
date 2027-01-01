@@ -419,6 +419,12 @@ The [six cases](../compat/thread-arguments/README.md) matched Linux on
 both architectures at one and four CPUs. Version 14 of the thread gate
 adds the argument checks.
 
+The [timer arithmetic proof](../verification/cpu-timers/README.md)
+covers the initial 4 ms tick, reading the remaining time, disarming and
+one-period advancement without wraparound. Verus checked six items
+and rejected all 15 altered implementations. The timer tests ran on
+both hosted ABIs. The proof uses the sampled CPU charge as an input.
+
 ## Selecting a thread for user entry
 
 A turn now records the winning thread, group, logical VM, execution
@@ -1048,7 +1054,7 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **50 verified claims,
+The [inventory](../verification/inventory.json) has **51 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters

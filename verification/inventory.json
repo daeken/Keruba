@@ -960,6 +960,22 @@
       "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAKE"]
     },
     {
+      "id": "M4-CPU-TIMERS",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/system/itimer.rs", "anchor": "self.remaining(now)"},
+        {"path": "kernel/linux/src/system/itimer.rs", "anchor": "timer.set(now, duration, interval)"},
+        {"path": "kernel/linux/src/system/itimer.rs", "anchor": "timers.profile.expire(usage.cpu_time_ns())"},
+        {"path": "kernel/linux/src/system/itimer.rs", "anchor": "timers.user.expire(usage.user_time_ns())"}
+      ],
+      "use": "The virtual and profiling interval timers compare process CPU charges against a deadline.",
+      "scope": "kernel/linux/src/system/itimer_arithmetic.rs, internal nanosecond arithmetic on a supplied CPU time sample",
+      "status": "verified",
+      "claim": "The initial delay adds exactly one 4 ms tick with saturating bounds. Disarming retains the requested bounded interval. A remaining-time read distinguishes disabled, due and future timers. Only a due timer fires. A one-shot clears and a periodic deadline advances one interval from its prior value or disarms on overflow. Sampling, accounting, syscall conversion and signal delivery are outside this claim.",
+      "check": "python3 -B verification/cpu-timers/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-FUTEX-ARGUMENTS",
       "profiles": ["linux"],
       "call_sites": [
@@ -1053,6 +1069,7 @@
         "M4-FUTEX-WAIT",
         "M4-FUTEX-WAKE",
         "M4-FUTEX-REQUEUE",
+        "M4-CPU-TIMERS",
         "M4-FUTEX-ARGUMENTS",
         "M4-ROBUST-OWNER",
         "M4-ROBUST-LIST",
