@@ -11,7 +11,12 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use keruba_linux::fd::Target;
 
 const MAGIC: u64 = u64::from_le_bytes(*b"KRBDIAG1");
+// The original layout left these six words unused. Keep the same offsets
+// for the tickets and ring, and let readers recognize older records by zero.
+const POOL_STAGE: usize = 39;
+const INITIAL_PAIRS: [usize; 5] = [60, 61, 62, 94, 95];
 const POOLS: usize = 64;
+const _: () = assert!(POOLS + INITIAL_PAIRS.len() * 2 * 3 == INITIAL_PAIRS[3]);
 const TICKETS: usize = 96;
 const ACTIVE: usize = TICKETS + 4 * 8;
 const WIDTH: usize = 16;
@@ -86,6 +91,16 @@ impl Record {
         self.peak(at + 1, used as u64);
         self.set(at + 2, capacity as u64);
     }
+    fn save_initial(&self) {
+        // Two 32-bit occupancy counts per word. Publish only after all ten.
+        for (index, word) in INITIAL_PAIRS.into_iter().enumerate() {
+            let at = POOLS + index * 6;
+            let low = u32::try_from(self.get(at)).unwrap();
+            let high = u32::try_from(self.get(at + 3)).unwrap();
+            self.set(word, u64::from(low) | (u64::from(high) << 32));
+        }
+        self.0[POOL_STAGE].store(1, Ordering::Release);
+    }
     fn latch(&self, at: usize, errno: i32, call: u64) {
         if self.get(at) == 0 {
             self.set(at + 1, call);
@@ -104,6 +119,22 @@ pub(super) fn start(cpus: usize) {
 pub(super) fn panic() {
     // Independent of CPU 0, its clock, and the normal event path.
     RECORD.0[63].store(1, Ordering::Release);
+}
+
+pub(super) fn before_init(k: &Kernel<'_>) {
+    sample(k, u64::MAX);
+    RECORD.save_initial();
+}
+
+// All workers have returned. Preserve this live measurement through
+// teardown so cleanup by shutdown cannot conceal a leaked guest resource.
+pub(super) fn before_drain(k: &Kernel<'_>) {
+    sample(k, u64::MAX);
+    RECORD.0[POOL_STAGE].store(2, Ordering::Release);
+}
+
+pub(super) fn drained() {
+    RECORD.0[POOL_STAGE].store(3, Ordering::Release);
 }
 
 pub(super) fn stopping() {
@@ -220,6 +251,9 @@ fn sample(k: &Kernel<'_>, operation: u64) {
     let (total, free) = k.memory.user_pool_bytes();
     RECORD.pool(6, ((total - free) / 4096) as usize, (total / 4096) as usize);
     RECORD.pool(7, waiting, TASKS);
+    RECORD.pool(8, k.processes.occupied(), TASKS);
+    let (used, capacity) = k.memory.diagnostic_shared_pages();
+    RECORD.pool(9, used, capacity);
 }
 
 pub(super) fn finish(k: &Kernel<'_>, slot: usize, result: Result<usize, i32>, start: u64) {
@@ -376,6 +410,23 @@ pub(super) fn device_end(op: usize, bytes: usize, start: u64, result: Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn initial_occupancy_survives_later_samples_and_leaves_tickets_intact() {
+        let r = Record::new();
+        r.set(63, 7);
+        r.set(TICKETS, 9);
+        for i in 0..10 {
+            r.pool(i, 65536 + i, 100000);
+        }
+        r.save_initial();
+        for i in 0..10 {
+            r.pool(i, 0, 100000);
+            let packed = r.get(INITIAL_PAIRS[i / 2]);
+            assert_eq!((packed >> (32 * (i % 2))) as u32, 65536 + i as u32);
+        }
+        assert_eq!((r.get(63), r.get(TICKETS), r.get(POOL_STAGE)), (7, 9, 1));
+    }
+
     #[test]
     fn wrap_preserves_committed_order_and_latches_first_failure() {
         let record = Record::new();

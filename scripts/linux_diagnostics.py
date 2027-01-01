@@ -27,6 +27,9 @@ SPECIAL = {MASK: 'native', MASK - 1: 'poll', MASK - 2: 'select', MASK - 3: 'paus
 DEVICES = ('read', 'write', 'flush')
 POOLS = ('tasks', 'spaces', 'fd_tables', 'current_fds', 'open_files', 'pipes',
          'private_frames', 'waiting')
+LIFETIME_POOLS = POOLS + ('processes', 'shared_pages')
+INITIAL_PAIRS = (60, 61, 62, 94, 95)
+POOL_STAGES = {1: 'initial', 2: 'before-drain', 3: 'drained'}
 COUNTERS = {
     4: 'events', 5: 'overwritten', 6: 'calls', 7: 'returned', 8: 'blocked', 9: 'retries',
     10: 'interrupted', 11: 'canceled', 12: 'service_ns', 13: 'max_attempt_ns',
@@ -107,9 +110,18 @@ def decode(raw):
     report = dict(schema='keruba-diagnostics/1', state='panic' if words[63] else PHASES[state],
                   cpus=cpus, slots=slots, counters={v: words[k] for k, v in COUNTERS.items()},
                   pools={}, tickets=[], devices={}, active=[], history=[], incomplete=[])
-    for n, name in enumerate(POOLS):
+    # Word 39 stayed zero in older records. Never interpret padding in a
+    # legacy or not-yet-started VM as evidence of an empty resource pool.
+    stage = words[39]
+    require(not stage or stage in POOL_STAGES, 'invalid pool stage')
+    if stage:
+        report['pool_stage'] = POOL_STAGES[stage]
+    for n, name in enumerate(LIFETIME_POOLS if stage else POOLS):
         base = 64 + n * 3
         report['pools'][name] = dict(zip(('last', 'peak', 'capacity'), words[base:base+3]))
+        if stage:
+            saved = words[INITIAL_PAIRS[n // 2]]
+            report['pools'][name]['initial'] = (saved >> (32 * (n % 2))) & 0xffffffff
     for cpu in range(1, cpus):
         base = TICKETS + cpu * 8
         if words[base]:

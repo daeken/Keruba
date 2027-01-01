@@ -130,6 +130,11 @@ impl Processes {
         self[id] = Process::new(0, 0);
     }
 
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn occupied(&self) -> usize {
+        self.0.iter().filter(|p| p.pid != 0).count()
+    }
+
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Process> {
         self.0.iter_mut().filter(|p| p.pid != 0)
     }

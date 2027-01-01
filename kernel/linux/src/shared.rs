@@ -445,6 +445,11 @@ impl Memory {
         s.check_regions(start, end)
     }
 
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn diagnostic_shared_pages(&self) -> (usize, usize) {
+        (self.shared.used, self.shared.capacity())
+    }
+
     pub(crate) fn map_shared_anonymous(
         &mut self,
         s: &mut Space,

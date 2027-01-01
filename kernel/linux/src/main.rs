@@ -381,6 +381,8 @@ fn start(boot: memory::Boot) -> ! {
         kernel.mounts.boot_id = kernel.net.seed().expect("boot ID entropy");
     }
     kernel.tasks[0] = init;
+    #[cfg(feature = "diagnostics")]
+    diagnostics::before_init(&kernel);
     kernel.run()
 }
 

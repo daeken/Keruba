@@ -65,6 +65,17 @@ separate from normal disk checks and throw away the affected copies.
   collection times. Outstanding tickets count dispatched work. The
   collection lag measures time from a worker's release until CPU 0
   takes the result. These intervals can overlap.
+* New images record the initial occupancy of ten pools before PID 1
+  enters userspace. These include processes, tasks, descriptor tables,
+  waits, private frames and shared backing pages. On shutdown CPU 0
+  takes a final sample after the workers return and before it releases
+  any remaining tasks. The reader keeps this sample in `last` so that
+  shutdown cleanup cannot hide a leak during the workload.
+* `pool_stage` advances from `initial` to `before-drain`, then to
+  `drained` after the task, description, filesystem and memory
+  assertions pass. Check the separate `state` and disk results too.
+  A failed flush can leave no live tasks. Older records lack this
+  stage and the initial counts. The reader leaves those fields absent.
 * Pool counts are samples at syscall boundaries. The descriptor count
   is for the current table. Description and pipe scans are limited to
   selected operations. Peaks can miss short allocations within a call.

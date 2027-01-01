@@ -39,6 +39,27 @@ def blocked():
 
 
 class Diagnostics(unittest.TestCase):
+    def test_pool_lifetime_extension_and_legacy_record(self):
+        words = blocked()
+        old = DIAG['decode'](raw(words))
+        self.assertNotIn('pool_stage', old)
+        self.assertEqual(tuple(old['pools']), DIAG['POOLS'])
+        self.assertNotIn('initial', old['pools']['tasks'])
+        for i, index in enumerate((60, 61, 62, 94, 95)):
+            words[index] = (65536 + i * 2) | ((65537 + i * 2) << 32)
+        words[88:94] = [1, 2, 16, 0, 1, 512]
+        for stage, name in enumerate(('initial', 'before-drain', 'drained'), start=1):
+            words[39] = stage
+            report = DIAG['decode'](raw(words))
+            self.assertEqual(report['pool_stage'], name)
+            pools = report['pools']
+            self.assertEqual([p['initial'] for p in pools.values()], list(range(65536, 65546)))
+            self.assertEqual(pools['processes']['peak'], 2)
+            self.assertEqual(pools['shared_pages']['capacity'], 512)
+        words[39] = 4
+        with self.assertRaisesRegex(ValueError, 'invalid pool stage'):
+            DIAG['decode'](raw(words))
+
     def test_decode_and_identify_pending_read_without_serial(self):
         report = DIAG['decode'](raw(blocked()))
         report['arch'] = 'x86_64'

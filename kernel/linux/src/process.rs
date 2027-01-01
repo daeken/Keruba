@@ -474,6 +474,8 @@ impl Kernel<'_> {
         crate::diagnostics::stopping();
         self.flush_serial();
         self.drain_workers();
+        #[cfg(feature = "diagnostics")]
+        crate::diagnostics::before_drain(self);
         self.drain_tasks();
         #[cfg(keruba_shared)]
         if let Err(e) = self.memory.reap_shared(&mut self.fs, &mut self.disk) {
@@ -499,6 +501,8 @@ impl Kernel<'_> {
             ));
         }
         self.memory.assert_drained();
+        #[cfg(feature = "diagnostics")]
+        crate::diagnostics::drained();
         if self.audit {
             let (retired, frame, old, fresh) = self.memory.check_reuse();
             self.uart.write_args(format_args!(
