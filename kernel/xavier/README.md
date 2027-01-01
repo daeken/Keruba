@@ -146,3 +146,27 @@ stock AArch64 minirootfs with a serial inittab and the native musl
 thread tests. Linux and Keruba boot the same archive. The test checks
 all four CPUs, tmpfs and proc, and an offline installation of four
 packages. The filesystem disappears on reset.
+
+## Storage handoff
+
+```sh
+python3 -B scripts/xavier.py --storage --smoke
+```
+
+This builds a separate `target/xavier/storage/Image`. The QEMU
+rehearsal tests entry and reset and skips Tegra registers. On the
+kit the probe checks the addresses of four device tree nodes before
+contacting the boot and power management processor (BPMP). It uses
+the synchronous CCPLEX mailbox, a bounded channel reset and a ping
+before asking about SDMMC4 and PCIe C0. It leaves inactive controllers
+alone. Register access is limited to those two controllers, the
+mailbox and the serial console. The inventory has no disk commands.
+
+The [AGX Xavier guide](https://docs.nvidia.com/jetson/archives/r35.6.1/DeveloperGuide/HR/JetsonModuleAdaptationAndBringUp/JetsonAgxXavierSeries.html)
+places the M.2 Key M slot on C0. The protocol references are the
+[BPMP ABI](https://github.com/torvalds/linux/blob/v6.12/include/soc/tegra/bpmp-abi.h),
+[IVC state machine](https://github.com/torvalds/linux/blob/v6.12/drivers/firmware/tegra/ivc.c),
+[HSP layout](https://github.com/torvalds/linux/blob/v6.12/drivers/mailbox/tegra-hsp.c)
+and [Tegra194 PCIe registers](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/controller/dwc/pcie-tegra194.c).
+An EL2 exception stops the probe, prints a diagnostic and requests
+a PSCI reset. Use a separate menu entry and retain a bootable fallback.

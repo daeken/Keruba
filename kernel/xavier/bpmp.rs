@@ -1,0 +1,250 @@
+//! Polled CCPLEX to BPMP messages on the Tegra194 boot processor.
+//! Channel 3 has one 128-byte frame per direction. The first cache line
+//! belongs to the sender and the second to the receiver. Only the boot CPU
+//! may operate this channel during the handoff.
+const TX: usize = 0x4004_e000 + 3 * 256;
+const RX: usize = 0x4004_f000 + 3 * 256;
+const HSP: usize = 0x03c0_0000;
+const STATE: usize = 4;
+const CONSUMER: usize = 64;
+const FRAME: usize = 128;
+const SYNC: u32 = 1;
+const ACK: u32 = 2;
+
+pub trait Io {
+    fn read(&mut self, pa: usize) -> u32;
+    fn write(&mut self, pa: usize, value: u32);
+    fn barrier(&mut self);
+    fn delay_us(&mut self, us: u32);
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum Error {
+    Doorbell,
+    Sync,
+    Busy,
+    Timeout,
+    Reply,
+    Firmware(i32),
+}
+
+// Doorbell 3 is the BPMP receiver. The block follows all of HSP's
+// shared mailboxes, shared semaphores and arbitrated semaphores.
+fn doorbell(dim: u32) -> Option<usize> {
+    let sm = dim & 15;
+    let ss = (dim >> 4) & 15;
+    let arb = (dim >> 8) & 15;
+    let count = (dim >> 12) & 15;
+    let block = 1 + sm / 2 + ss + arb;
+    (sm.is_multiple_of(2) && count > 3 && block < 10)
+        .then_some(HSP + (block as usize * 65536) + 3 * 256)
+}
+
+pub struct Channel {
+    trigger: usize,
+    ready: bool,
+}
+
+impl Channel {
+    fn ring(&self, hw: &mut impl Io) {
+        hw.barrier();
+        hw.write(self.trigger, 1);
+        hw.barrier();
+    }
+
+    pub fn open(hw: &mut impl Io) -> Result<Self, Error> {
+        let trigger = doorbell(hw.read(HSP + 0x380)).ok_or(Error::Doorbell)?;
+        if hw.read(trigger + 4) & (1 << 17) == 0 {
+            return Err(Error::Doorbell);
+        }
+        let mut channel = Self {
+            trigger,
+            ready: false,
+        };
+        hw.write(TX + STATE, SYNC);
+        channel.ring(hw);
+        for _ in 0..20000 {
+            let peer = hw.read(RX + STATE);
+            let own = hw.read(TX + STATE);
+            match (own, peer) {
+                (0, 0) => {
+                    hw.barrier();
+                    channel.ready = true;
+                    if channel.request(hw, 0, [0x4b52, 0, 0])?[0] != 0x96a4 {
+                        return Err(Error::Reply);
+                    }
+                    return Ok(channel);
+                }
+                (SYNC, ACK) | (_, SYNC) if own != ACK => {
+                    // Only clear our producer and our consumer. The
+                    // other two counters are owned by the remote CPU.
+                    hw.barrier();
+                    hw.write(TX, 0);
+                    hw.write(RX + CONSUMER, 0);
+                    hw.barrier();
+                    hw.write(TX + STATE, if peer == SYNC { ACK } else { 0 });
+                    channel.ring(hw);
+                }
+                (ACK, ACK | 0) => {
+                    hw.write(TX + STATE, 0);
+                    channel.ring(hw);
+                }
+                _ => (),
+            }
+            hw.delay_us(5);
+        }
+        Err(Error::Sync)
+    }
+
+    fn request(&mut self, hw: &mut impl Io, code: u32, data: [u32; 3]) -> Result<[u32; 2], Error> {
+        let tx = hw.read(TX);
+        let rx = hw.read(RX + CONSUMER);
+        if !self.ready
+            || hw.read(TX + STATE) != 0
+            || hw.read(RX + STATE) != 0
+            || hw.read(TX + CONSUMER) != tx
+            || hw.read(RX) != rx
+        {
+            return Err(Error::Busy);
+        }
+        self.ready = false;
+        hw.barrier();
+        hw.write(TX + FRAME, code);
+        hw.write(TX + FRAME + 4, 1); // ACK requested, poll for completion
+        for i in 0..30 {
+            hw.write(TX + FRAME + 8 + 4 * i, data.get(i).copied().unwrap_or(0));
+        }
+        hw.barrier();
+        hw.write(TX, tx.wrapping_add(1));
+        self.ring(hw);
+        for _ in 0..20000 {
+            let count = hw.read(RX);
+            if count != rx {
+                hw.barrier();
+                if count != rx.wrapping_add(1) || hw.read(RX + STATE) != 0 {
+                    return Err(Error::Reply);
+                }
+                let status = hw.read(RX + FRAME) as i32;
+                let response = [hw.read(RX + FRAME + 8), hw.read(RX + FRAME + 12)];
+                hw.barrier();
+                hw.write(RX + CONSUMER, count);
+                self.ring(hw);
+                self.ready = true;
+                return if status == 0 {
+                    Ok(response)
+                } else {
+                    Err(Error::Firmware(status))
+                };
+            }
+            hw.delay_us(5);
+        }
+        Err(Error::Timeout)
+    }
+
+    pub fn clock_enabled(&mut self, hw: &mut impl Io, id: u16) -> Result<bool, Error> {
+        let [val, _] = self.request(hw, 22, [(6 << 24) | u32::from(id), 0, 0])?;
+        match val {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(Error::Reply),
+        }
+    }
+
+    pub fn rate(&mut self, hw: &mut impl Io, id: u16) -> Result<u64, Error> {
+        let [lo, hi] = self.request(hw, 22, [(1 << 24) | u32::from(id), 0, 0])?;
+        Ok(u64::from(lo) | (u64::from(hi) << 32))
+    }
+
+    pub fn power(&mut self, hw: &mut impl Io, domain: u16) -> Result<u32, Error> {
+        self.request(hw, 66, [2, u32::from(domain), 0])
+            .map(|r| r[0])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct Firmware {
+        words: BTreeMap<usize, u32>,
+        stalled: bool,
+    }
+
+    impl Io for Firmware {
+        fn read(&mut self, a: usize) -> u32 {
+            match a {
+                a if a == HSP + 0x380 => 0x8228,
+                a if a == HSP + 0x90304 => 1 << 17,
+                _ => self.words.get(&a).copied().unwrap_or(0),
+            }
+        }
+        fn write(&mut self, a: usize, v: u32) {
+            if a != HSP + 0x90300 {
+                assert!(
+                    a == TX
+                        || a == TX + STATE
+                        || a == RX + CONSUMER
+                        || (TX + FRAME..TX + 256).contains(&a)
+                );
+                self.words.insert(a, v);
+                return;
+            }
+            if self.stalled {
+                return;
+            }
+            if self.read(TX + STATE) == SYNC {
+                self.words.insert(RX + STATE, ACK);
+            } else if self.read(RX + STATE) == ACK {
+                self.words.insert(RX + STATE, 0);
+            } else if self.read(TX) != self.read(TX + CONSUMER) {
+                let next = self.read(TX);
+                assert_eq!(self.read(TX + FRAME + 4), 1);
+                let data = self.read(TX + FRAME + 8);
+                let reply = match self.read(TX + FRAME) {
+                    0 => data.wrapping_mul(2),
+                    22 if data >> 24 == 6 => 1,
+                    22 => 200000000,
+                    66 => 2,
+                    _ => unreachable!(),
+                };
+                self.words.insert(TX + CONSUMER, next);
+                self.words.insert(RX + FRAME + 8, reply);
+                self.words.insert(RX, next);
+            }
+        }
+        fn barrier(&mut self) {}
+        fn delay_us(&mut self, _: u32) {}
+    }
+
+    #[test]
+    fn state_queries_and_counters() {
+        let mut hw = Firmware::default();
+        let mut channel = Channel::open(&mut hw).unwrap();
+        assert_eq!(channel.power(&mut hw, 21), Ok(2));
+        assert_eq!(channel.clock_enabled(&mut hw, 220), Ok(true));
+        assert_eq!(channel.rate(&mut hw, 123), Ok(200000000));
+        assert_eq!(hw.read(RX + CONSUMER), 4);
+        for addr in [TX, TX + CONSUMER, RX, RX + CONSUMER] {
+            hw.words.insert(addr, u32::MAX);
+        }
+        assert_eq!(channel.power(&mut hw, 21), Ok(2));
+        assert_eq!(hw.read(RX + CONSUMER), 0);
+        hw.stalled = true;
+        assert_eq!(channel.power(&mut hw, 21), Err(Error::Timeout));
+        assert_eq!(channel.power(&mut hw, 21), Err(Error::Busy));
+    }
+
+    #[test]
+    fn missing_doorbell_and_stalled_peer() {
+        assert_eq!(doorbell(0), None);
+        assert_eq!(doorbell(0xffff), None);
+        assert_eq!(doorbell(0x8228), Some(HSP + 0x90300));
+        let mut hw = Firmware {
+            stalled: true,
+            ..Default::default()
+        };
+        assert!(matches!(Channel::open(&mut hw), Err(Error::Sync)));
+    }
+}

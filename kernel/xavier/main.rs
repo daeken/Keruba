@@ -5,9 +5,15 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod board;
+#[cfg(storage)]
+mod bpmp;
 #[allow(dead_code)]
 #[path = "../../crates/arch-aarch64/src/cpu.rs"]
 mod cpu;
+#[cfg(storage)]
+mod storage;
+#[cfg(storage)]
+mod storage_map;
 
 use board::{Board, PL011, TX};
 use core::arch::{asm, global_asm};
@@ -123,7 +129,7 @@ impl Console {
         self.hex(bytes as u64)?;
         self.text(b"\nCounter Hz ")?;
         self.hex(hz)?;
-        self.text(b"\nKeruba serial OK\nPSCI SYSTEM_RESET\n")
+        self.text(b"\nKeruba serial OK\n")
     }
 }
 
@@ -158,6 +164,13 @@ unsafe extern "C" fn xavier_boot(dtb: *const u8, base: usize) -> ! {
             timeout: hz / 10,
         };
         let _ = console.banner(base, bytes, midr, hz);
+        #[cfg(storage)]
+        {
+            // SAFETY: the complete device tree was admitted above.
+            let fdt = unsafe { core::slice::from_raw_parts(dtb, bytes) };
+            let _ = storage::run(&console, fdt, hz);
+        }
+        let _ = console.text(b"PSCI SYSTEM_RESET\n");
         let _ = console.ready();
         let start = counter();
         while counter().wrapping_sub(start) < hz {
