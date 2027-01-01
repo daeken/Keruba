@@ -363,7 +363,7 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **38 verified
+The [proof inventory](docs/progress.md#proof-status) records **39 verified
 claims, 3 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
@@ -377,6 +377,11 @@ each keeps its original timeout and wake mask. For a robust mutex,
 shows that only the departing owner can mark its word abandoned and
 that this preserves the waiter bit. Following the list in user memory
 and applying the store before waking a thread remain open.
+
+The [worker return proof](verification/handoff/README.md#returning-to-a-live-thread)
+checks that a returned pair of registers and memory goes back to the
+same live owner or leaves both slots untouched. It relies on accurate
+thread and memory identities and on the platform saving the right registers.
 
 A process tracks the exact slots occupied by its threads. When a worker
 replaces the program with `exec`, it takes the leader's slot and releases

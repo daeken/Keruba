@@ -17,7 +17,8 @@ The proof and the image expand the same executable bodies. All three array
 scans share their initialization, loop condition, body, increment and
 result. The proof expansion adds contracts and loop invariants. The runner
 uses `--no-cheating`, checks the Verus and Rust versions, challenges the
-contracts with 41 changes in private copies and runs the host memory tests.
+contracts with 57 changes in private copies and runs the hosted memory,
+recipient and worker scheduling tests.
 
 ## What the contracts establish
 
@@ -47,8 +48,8 @@ contracts with 41 changes in private copies and runs the host memory tests.
   matching ticket on the reporting CPU. Rejection preserves the entire
   table. The task and timestamp queries observe that same record.
 - These properties hold for arbitrary context values. The image instantiates
-  the table with the memory service's noncopyable `Context`. The dispatcher
-  updates the register frame only after recovering that context.
+  the table with a recipient and the memory service's noncopyable
+  `Context`. The dispatcher updates the register frame only after recovering that context.
 - The idle scan is exact for every slot. The memory service checks it
   on authorization, withdrawal and recycling. The local admission scan
   additionally checks task, principal and CPU. These are decisions on the
@@ -81,6 +82,37 @@ decision to request collection. Completeness and accuracy of these inputs,
 routing of all accesses through the guard, and hardware progress are
 outside the proof. In particular the table cannot infer whether the
 scheduler counted all siblings.
+
+## Returning to a live thread
+
+A valid ticket identifies a reservation. CPU 0 also needs to put its
+contents back in the right task and VM slots. The worker never sees
+the extra [recipient record](../../kernel/linux/src/recipient.rs).
+
+The proof shares the two value transfers with the guest. The first
+requires a selected owner, a thread and a root. Otherwise both slots
+stay unchanged. The second checks the worker number, task index, TID,
+leader index, PID, VM pool index and its generation. A missing or
+different recipient, or either slot already occupied, returns the
+entire pair and leaves both destinations alone. The kernel treats
+a refusal as an internal error.
+
+In [`worker_cycle`](proof.rs), an admissible request carries this
+recipient and an opaque pair through the actual issue and accept
+methods. The same thread identity and root come back with the supplied
+post-trap registers. Only the original recipient may receive them.
+The active reservations after the cycle equal the original set,
+the serial wait has cleared and the epoch has advanced once.
+A changed recipient leaves the pair in the error result.
+
+The composition assumes the selected and current records accurately
+describe the tasks and that the given ticket belongs to the supplied
+context. It models one admitted issue and its exact return. It does
+not verify the scheduler's choice, every step during the wait, the
+representation change when pairing the context, or how the platform
+captures registers. [Hosted tests](../../kernel/linux/src/scheduler/worker_tests.rs)
+also cover two independent returns out of order, sibling migration
+with shared memory, shutdown and task and VM slot reuse.
 
 ## Shutdown
 

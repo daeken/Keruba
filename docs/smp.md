@@ -226,6 +226,12 @@ the software decisions to the assembly and memory ordering remains open.
 See `PO-M4-SMP` in the
 [inventory](../verification/inventory.json).
 
+The [worker return proof](../verification/handoff/README.md#returning-to-a-live-thread)
+composes the paired slot transfers with an admitted request and its exact
+receipt. It tracks the root, thread identity and replacement register
+frame. The current task projection and saved registers are inputs.
+The receipt alone cannot prove the platform captured them correctly.
+
 The pthread runs provide functional coverage of serialized threads sharing
 a root. The proofs above cover scheduling, reservation and exchange, with
 thread-group lifetime and futex behavior outside their scope.

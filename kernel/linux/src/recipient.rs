@@ -2,57 +2,109 @@
 //! into the hardware mailbox. A matching worker ticket identifies the
 //! borrowed context. This record identifies where it can be put back.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Recipient {
-    pub cpu: usize,
-    pub task: usize,
-    pub tid: i32,
-    pub leader: usize,
-    pub pid: i32,
-    pub vm: usize,
-    pub generation: u64,
+macro_rules! recipient_source {
+    ($data:ident, $methods:ident) => {
+        $data! {
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            pub(crate) struct Recipient {
+                pub cpu: usize,
+                pub task: usize,
+                pub tid: i32,
+                pub leader: usize,
+                pub pid: i32,
+                pub vm: usize,
+                pub generation: u64,
+            }
+        }
+
+        $methods! {
+            impl Recipient {
+                pub fn take<T, S>(
+                    selected: Option<Self>,
+                    thread: &mut Option<T>,
+                    root: &mut Option<S>,
+                ) -> (out: Option<(Self, T, S)>)
+                [
+                    ensures
+                        out.is_some() == (selected.is_some() && old(thread).is_some() && old(root).is_some()),
+                        match out {
+                            None => *final(thread) == *old(thread) && *final(root) == *old(root),
+                            Some((owner, t, s)) => {
+                                &&& selected == Some(owner)
+                                &&& *old(thread) == Some(t)
+                                &&& *old(root) == Some(s)
+                                &&& final(thread).is_none() && final(root).is_none()
+                            },
+                        },
+                ]
+                {
+                    let owner = selected?;
+                    if thread.is_none() || root.is_none() {
+                        return None;
+                    }
+                    Some((owner, thread.take().unwrap(), root.take().unwrap()))
+                }
+
+                pub fn restore<T, S>(
+                    self,
+                    current: Option<Self>,
+                    thread: &mut Option<T>,
+                    root: &mut Option<S>,
+                    pair: (T, S),
+                ) -> (out: Result<(), (T, S)>)
+                [
+                    ensures
+                        out.is_ok() == (current == Some(self) && old(thread).is_none() && old(root).is_none()),
+                        match out {
+                            Ok(()) => *final(thread) == Some(pair.0) && *final(root) == Some(pair.1),
+                            Err(returned) => {
+                                &&& returned == pair
+                                &&& *final(thread) == *old(thread)
+                                &&& *final(root) == *old(root)
+                            },
+                        },
+                ]
+                {
+                    let Some(now) = current else {
+                        return Err(pair);
+                    };
+                    if self.cpu != now.cpu
+                        || self.task != now.task
+                        || self.tid != now.tid
+                        || self.leader != now.leader
+                        || self.pid != now.pid
+                        || self.vm != now.vm
+                        || self.generation != now.generation
+                        || thread.is_some()
+                        || root.is_some()
+                    {
+                        return Err(pair);
+                    }
+                    *thread = Some(pair.0);
+                    *root = Some(pair.1);
+                    Ok(())
+                }
+            }
+        }
+    };
 }
 
-impl Recipient {
-    pub fn take<T, S>(
-        selected: Option<Self>,
-        thread: &mut Option<T>,
-        root: &mut Option<S>,
-    ) -> Option<(Self, T, S)> {
-        let owner = selected?;
-        if thread.is_none() || root.is_none() {
-            return None;
-        }
-        Some((owner, thread.take().unwrap(), root.take().unwrap()))
-    }
-
-    pub fn restore<T, S>(
-        self,
-        current: Option<Self>,
-        thread: &mut Option<T>,
-        root: &mut Option<S>,
-        pair: (T, S),
-    ) -> Result<(), (T, S)> {
-        let Some(now) = current else {
-            return Err(pair);
-        };
-        if self.cpu != now.cpu
-            || self.task != now.task
-            || self.tid != now.tid
-            || self.leader != now.leader
-            || self.pid != now.pid
-            || self.vm != now.vm
-            || self.generation != now.generation
-            || thread.is_some()
-            || root.is_some()
-        {
-            return Err(pair);
-        }
-        *thread = Some(pair.0);
-        *root = Some(pair.1);
-        Ok(())
-    }
+macro_rules! runtime_data {
+    ($($items:item)*) => { $($items)* };
 }
+
+macro_rules! runtime_methods {
+    (impl $ty:ident {
+        $($vis:vis fn $name:ident<$t:ident, $s:ident> ($($args:tt)*) -> ($out:ident : $ret:ty)
+            [$($contract:tt)*] $body:block)*
+    }) => {
+        impl $ty {
+            $($vis fn $name<$t, $s>($($args)*) -> $ret $body)*
+        }
+    };
+}
+
+recipient_source!(runtime_data, runtime_methods);
 
 #[cfg(test)]
 mod tests {

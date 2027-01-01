@@ -686,6 +686,22 @@
       ]
     },
     {
+      "id": "M4-WORKER-RETURN",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/scheduler.rs", "anchor": "Recipient::take("},
+        {"path": "kernel/linux/src/memory.rs", "anchor": ".issue(request, self.cpus, sent, sharing, (owner, context))"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": ".accept(cpu, ticket)"},
+        {"path": "kernel/linux/src/scheduler.rs", "anchor": "t.recipient(i)"}
+      ],
+      "use": "CPU 0 withdraws a continuation and its root for dispatch and checks the current task identity and both empty destinations on return. The recorded VM generation is distinct from the ticket's translation-root generation.",
+      "scope": "kernel/linux/src/recipient.rs, paired withdrawal and restoration composed with one admitted handoff.rs reservation on a supplied recipient and register frame",
+      "status": "verified",
+      "claim": "Withdrawal requires a selected owner and both values or leaves the slots unchanged. Restoration requires the same supplied CPU, task index, TID, group index, PID, VM index and VM generation and both slots vacant. A refused return preserves the destinations and returns both values intact. For an admissible issue and its matching receipt, the composition restores the original identity and root with the supplied new registers exactly when the recipient still agrees. The caller supplies identity projections, ticket, counts and trap registers.",
+      "check": "python3 -B verification/handoff/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-EXECUTION-RESERVATIONS"]
+    },
+    {
       "id": "M4-EXECUTION-RESERVATIONS",
       "profiles": ["linux"],
       "call_sites": [
@@ -836,6 +852,7 @@
         "M4-USER-RANGE",
         "M4-COPY-ADMISSION",
         "M4-EXECUTION-RESERVATIONS",
+        "M4-WORKER-RETURN",
         "M4-MAILBOX-OWNERSHIP",
         "M4-SCHEDULER-SELECTION",
         "M4-RESOURCE-LIFETIME",

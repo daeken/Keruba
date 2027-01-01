@@ -703,12 +703,18 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **38 verified claims,
+The [inventory](../verification/inventory.json) has **39 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [handoff suite](../verification/handoff/README.md#returning-to-a-live-thread)
+  checked 50 items, rejected 57 altered variants and passed 54 hosted
+  tests. For a matching return, a thread keeps its execution identity
+  and root and receives the new registers. If its identity has changed
+  or either slot is occupied, neither slot is overwritten. This assumes
+  the caller supplies the right identity, ticket and returned registers.
 - The [thread membership suite](../verification/thread-members/README.md)
   verified 40 items, rejected 16 altered implementations and passed 34
   hosted process tests. It checks the exact live slots after publication,

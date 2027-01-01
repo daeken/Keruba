@@ -53,7 +53,8 @@ def pinned():
 
 
 def verify(source, proof, mutations, test_filter, minimum, *,
-           profile=("--features", "image", "--bin", "keruba-linux"), cfg=None, extra_sources=()):
+           profile=("--features", "image", "--bin", "keruba-linux"), cfg=None, extra_sources=(),
+           extra_filters=()):
     try:
         verus, host, env = pinned()
         inputs = {path: (ROOT / path).read_text() for path in (source, proof, *extra_sources)}
@@ -64,13 +65,17 @@ def verify(source, proof, mutations, test_filter, minimum, *,
         with tempfile.TemporaryDirectory(prefix=f"keruba-{source.stem}-") as directory:
             check_mutations(command, env, Path(directory), inputs, mutations)
             env["CARGO_TARGET_DIR"] = directory
+            filters = ("--", test_filter, *extra_filters) if extra_filters else (test_filter,)
             tests = subprocess.check_output([
                 "cargo", "test", "--locked", "--offline", "-p", "keruba-linux",
-                *profile, "--target", host, test_filter,
+                *profile, "--target", host, *filters,
             ], cwd=ROOT, env=env, text=True, timeout=120)
             print(tests, end="")
             count = re.search(r"test result: ok\. (\d+) passed;", tests)
             if count is None or int(count[1]) < minimum:
                 raise ValueError(f"missing native test coverage for {test_filter}")
+            for name in extra_filters:
+                if not re.search(r"^test " + re.escape(name) + r".* \.\.\. ok$", tests, re.M):
+                    raise ValueError(f"missing native test coverage for {name}")
     except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
         sys.exit(f"{source.stem} verification failed: {error}")

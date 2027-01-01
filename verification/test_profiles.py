@@ -27,7 +27,7 @@ class ProfileTests(unittest.TestCase):
     def test_thread_and_host_scopes_do_not_depend_on_disk_or_network(self):
         core = {'M4-FUTEX-WAIT', 'M4-FUTEX-WAKE', 'M4-FUTEX-REQUEUE', 'M4-ROBUST-OWNER',
                 'M4-THREAD-MEMBERS', 'M4-RESOURCE-LIFETIME', 'M4-MAILBOX-OWNERSHIP',
-                'M4-EXECUTION-RESERVATIONS',
+                'M4-EXECUTION-RESERVATIONS', 'M4-WORKER-RETURN',
                 'M4-SCHEDULER-SELECTION', 'M4-COPY-ADMISSION'}
         for arch in profiles.ARCHES:
             for root in profiles.ROOTS:

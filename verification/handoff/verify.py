@@ -7,8 +7,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from linked_checks import verify
 
 SOURCE = Path("kernel/linux/src/handoff.rs")
+RECIPIENT = Path("kernel/linux/src/recipient.rs")
 PROOF = Path("verification/handoff/proof.rs")
 MUTATIONS = (
+    (RECIPIENT, "lose the thread on incomplete dispatch", "if thread.is_none() || root.is_none() {",
+     "if thread.is_none() || root.is_none() { *thread = None;"),
+    (RECIPIENT, "lose the root on incomplete dispatch", "if thread.is_none() || root.is_none() {",
+     "if thread.is_none() || root.is_none() { *root = None;"),
+    (RECIPIENT, "misroute a selected task", "Some((owner, thread.take()",
+     "Some((Recipient { task: 0, ..owner }, thread.take()"),
+    (RECIPIENT, "return to another CPU", "if self.cpu != now.cpu", "if false"),
+    *((RECIPIENT, f"ignore the returned {field}", f"|| self.{field} != now.{field}", "")
+      for field in ("task", "tid", "leader", "pid", "vm", "generation")),
+    (RECIPIENT, "overwrite an occupied thread", "|| thread.is_some()", ""),
+    (RECIPIENT, "overwrite an occupied root", "|| root.is_some()", ""),
+    (RECIPIENT, "report success without a thread", "*thread = Some(pair.0);", ""),
+    (RECIPIENT, "report success without a root", "*root = Some(pair.1);", ""),
+    (PROOF, "restore the pre-trap registers", "((identity, _), original)",
+     "((identity, registers), original)"),
+    (PROOF, "ignore a recipient change", "returned.restore(current,", "returned.restore(Some(chosen),"),
     (SOURCE, "share a reference-free VM", "sharing.owners == 0 || ", ""),
     (SOURCE, "accept impossible snapshot count", "sharing.snapshots > sharing.aliases", "false"),
     (SOURCE, "let a second owner overlap", "sharing.owners > 1", "sharing.owners > 2"),
@@ -61,4 +78,5 @@ MUTATIONS = (
 
 
 if __name__ == "__main__":
-    verify(SOURCE, PROOF, MUTATIONS, "memory::", 32)
+    verify(SOURCE, PROOF, MUTATIONS, "memory::", 54, extra_sources=(RECIPIENT,),
+           extra_filters=("recipient::", "scheduler::worker_tests::"))
