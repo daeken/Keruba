@@ -76,60 +76,61 @@ pthreads at two, three and four CPUs. The one-CPU controls showed none.
 
 ## Building inside Keruba
 
-**Keruba can build itself on Arm and x86-64.** On each architecture
-it cloned this repository from GitHub over HTTPS, checked the Git
-objects and built a release kernel. That kernel booted on a fresh
-disk, fetched the same revision and built it again. Both generations
-matched a native Linux build byte for byte. We booted each second
-generation offline and used it to compile and run a new Rust program.
+**Keruba built itself twice from GitHub on both Arm and x86-64.**
+We started each build with an empty work directory, an empty Cargo
+cache, Git and the Rust toolchain. Each guest resolved the servers,
+cloned Keruba over HTTPS, checked the Git objects and downloaded all
+eight locked crates. The host checked the crate hashes on disk.
 
-An [empty-cache run on both architectures](compat/results/bootstrap-20270101/cold/README.md)
-started without a Cargo registry or a GitHub entry in the hosts file.
-Each guest resolved the servers and downloaded all eight locked crates.
-At `e98c618` both generations matched Linux byte for byte, producing
-a 1,024,000-byte Arm kernel and a 1,253,016-byte x86-64 kernel. Both
-rebuilt kernels matched Linux on all 52 positive proof configurations.
-The Arm guest also passed all 584 Rust tests, including 15 ext4 cases.
+A Linux control built the first kernel. We booted it on a fresh disk
+and repeated the build inside Keruba. That output booted and rebuilt
+itself on another fresh disk. **All three release files matched byte
+for byte** on each architecture.
+
+| [Empty-cache run at `e98c618`](compat/results/bootstrap-20270101/cold/README.md) | Release bytes | Proof configurations matching Linux | Rust tests passed |
+| --- | ---: | ---: | ---: |
+| [AArch64 on Apple silicon](compat/results/bootstrap-20270101/cold/aarch64/cycle/boot.serial.txt) | 1,024,000 | 52 / 52 | [584 / 584](compat/results/bootstrap-20270101/cold/aarch64/ext4/second.serial.txt) |
+| [x86-64 on KVM](compat/results/bootstrap-20270101/cold/x86_64/cycle/boot.serial.txt) | 1,253,016 | 52 / 52 | [592 / 592](compat/results/bootstrap-20270101/cold/x86_64/ext4/second.serial.txt) |
+
+Each second-generation kernel booted offline, compiled a new Rust
+program and ran Verus and Z3 on the checkout it had just built.
+The verifier reported 2,154 successes across 52 runs, including
+repeated checks of the same code under different configurations.
+These cover [specific contracts](verification/profiles.md).
+The whole kernel and the supplied compiler remain unproved.
+
+Both test executables matched Linux byte for byte on each architecture.
+The default runs passed 569 tests on Arm and 577 on x86-64. We supplied
+ten filesystem images and ran the remaining 15 tests on each. All
+eleven output images matched across the four runs. Across both
+architectures we counted 599 distinct test names, with 577 shared.
+
+We also changed the kernel version inside each guest and booted the
+result. Both [Arm](compat/results/bootstrap-20270101/cold/aarch64/edit/restore.serial.txt)
+and [x86-64](compat/results/bootstrap-20270101/cold/x86_64/edit/restore.serial.txt)
+printed the new label through `uname -v`. Git restored the original
+file and another offline build reproduced every byte of the starting
+kernel. Both restored kernels booted with a clean checkout.
 
 We also tested a [full Git clone inside Keruba](compat/results/bootstrap-20270101/history/README.md).
 The Arm guest checked all 822 commits reachable at `e1bfe32`, rebuilt
 the same kernel and booted it offline. It ran the project’s evidence
 checker against its own checkout. Every line of output matched Linux.
-| [Rebuilds at `4f701da`](compat/results/bootstrap-20270101/README.md) | Matching release bytes | Proofs matched Linux | Rust tests passed |
-| --- | ---: | ---: | ---: |
-| [AArch64 on Apple silicon](compat/results/bootstrap-20270101/aarch64/cycle/boot.serial.txt) | 1,011,712 | 51 / 51 | [575 / 575](compat/results/bootstrap-20270101/aarch64/ext4/README.md) |
-| [x86-64 on KVM](compat/results/bootstrap-20270101/x86_64/cycle/boot.serial.txt) | 1,235,432 | 51 / 51 | [583 / 583](compat/results/bootstrap-20270101/x86_64/ext4/README.md) |
 
-Both kernels ran the pinned Verus verifier and Z3 solver offline on the
-checkout used for the build. All 51 positive runs agreed with Linux,
-including the counts for every configuration. They check individual
-[contracts](verification/profiles.md). Neither the entire kernel nor
-the toolchain has a correctness proof.
+[Replay the VMs](compat/bootstrap/README.md) or
+[check the evidence offline](compat/results/bootstrap-20270101/README.md#check-the-evidence-offline).
+From a full clone, this checks the original source trees, lockfiles,
+edits and recorded results without downloads or a VM.
 
-Each kernel also compiled its own library and kernel test executables.
-They matched Linux byte for byte. The default runs passed 560 tests
-on Arm and 568 on x86-64. With ten disk images supplied separately,
-the same test programs passed the remaining 15 ext4 cases. All eleven
-output images matched across both kernels and architectures.
-The [14 recovery boots](compat/results/bootstrap-20270101/x86_64/recovery/README.md)
-used x86-64 Linux and the kernel built inside Keruba.
-That kernel also ran the [standalone proof scripts](compat/results/bootstrap-20270101/x86_64/standalone/README.md),
-including the authority and memory planning tests.
+```sh
+python3 -B compat/results/bootstrap-20270101/check.py --git
+```
 
-We also [changed one line inside Keruba](compat/results/bootstrap-20270101/full/x86_64/README.md).
-The x86-64 guest rebuilt the kernel offline. After it booted,
-`uname -v` printed the new label. Git restored the source in that
-guest and another build reproduced every byte of the original kernel.
-The restored kernel booted with its original name.
-
-[Check the records offline](compat/results/bootstrap-20270101/README.md#check-the-evidence-offline)
-or read the [first runs](compat/results/bootstrap-20270101/README.md#earlier-runs).
-
-[Replay the test](compat/bootstrap/README.md) with a prepared ext4
-disk containing Linux Git, Rust 1.100.1, a locked Cargo dependency
-cache and optionally Verus and Z3. The host supplies QEMU, copies
-the disk and extracts each kernel after shutdown. The guest fetches
-the source and runs the build. The Rust compiler is a trusted input.
+The [earlier cached runs](compat/results/bootstrap-20270101/README.md)
+and the [first bootstraps](compat/results/bootstrap-20270101/README.md#earlier-runs)
+remain available. The host supplies QEMU, a Linux control kernel
+and prepared ext4 disks with Git, Rust 1.100.1, Verus and Z3.
+The guest downloads the source and builds the kernel.
 
 Once you have the build disk, you can [open a shell on the rebuilt
 kernel](compat/bootstrap/README.md#work-in-the-rebuilt-kernel). It

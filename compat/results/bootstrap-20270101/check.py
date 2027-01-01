@@ -3,6 +3,7 @@
 """Check the 1 January 2027 bootstrap results using only the saved records."""
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -58,6 +59,7 @@ def compare(directory, commit, tree, control, machines, *, cold, git=False, tota
           sum(expected.values()), 'verified including repeats')
     require(all(set(group or {}).issubset(machines) for group in (totals, edits)),
             'follow-up references an unknown machine')
+    coverage = {}
     disks = None
     for arch, (kernel, cycle_digest) in machines.items():
         machine = directory / arch
@@ -92,8 +94,18 @@ def compare(directory, commit, tree, control, machines, *, cold, git=False, tota
             if disks is not None:
                 require(disks == (names, images), 'ext4 outputs differ between architectures')
             disks = names, images
+            serial = (machine / 'native/second.serial.txt').read_text()
+            passing = set(re.findall(r'^test ([\w:]+)(?: - should panic)? \.\.\. ok$', serial, re.M))
+            coverage[arch] = passing | set(names)
+            require(len(coverage[arch]) == count, 'duplicate test across runs or binaries')
             print(arch, passed, 'named passes plus', len(names), 'fixture tests,',
                   len(images), 'matching images, both binaries match')
+    if set(coverage) == {'aarch64', 'x86_64'}:
+        arm, x86 = coverage['aarch64'], coverage['x86_64']
+        require((len(arm & x86), len(arm - x86), len(x86 - arm)) == (577, 7, 15),
+                'unexpected architecture-specific coverage')
+        print(len(arm | x86), 'distinct test names,', len(arm & x86), 'shared,',
+              len(arm - x86), 'Arm only,', len(x86 - arm), 'x86-64 only')
 
 
 def check(here=HERE, *, git=False):
@@ -185,9 +197,15 @@ def check(here=HERE, *, git=False):
                     '8b57c160ddb351223e1794570e9cd138b9d778fe480dfddf5a3012f77c52eaba',
                     '150487de641484edf7f06ff54dfa477e58a07368fc2e53e2e7fcaf435af3e1b7',
                 ),
+                'x86_64': (
+                    592,
+                    '0820204d7658adff4dc2c6ac598dea12f51f96fa327244356791352f20cb2cb2',
+                    'e7632fda279c7f589281261735bb381a660fd18a7cd231d10c2f00d8d1975b20',
+                ),
             },
             edits={
                 'aarch64': '8bc8fddc0b4ac42496be29e314e0dc5947e0f66d3a3303a93dd5912ca55d6f4e',
+                'x86_64': '4ad7b8a8b1900352f9d90370ebd5408c4615486f4bc3502bca23650c142e507b',
             })
 
     if git:

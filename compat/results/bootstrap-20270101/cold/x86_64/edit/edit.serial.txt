@@ -1,0 +1,77 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# uname -v
+Keruba Linux personality
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cat /proc/version
+Linux version 6.12.121-keruba Keruba Linux personality
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true && rustc -V && cargo -V
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# p=kernel/linux/src/system.rs && sha256sum /work/kernel "$p"
+a45e60155077b74a18802e40bf9a5abe036a4fc834ee0d3bb3d5071e503937c2  /work/kernel
+777f0ddb3d51f79f20cbd2e3d04f90ab7d4b6f2fa7c803c0b6a3f8ff7bab0360  kernel/linux/src/system.rs
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# /bin/busybox sed -i '/^pub(crate) const UTS_VERSION:/s/Keruba Linux personality/Keruba rebuild 3d1315d28d049818/' "$p"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git --no-pager diff --no-color --unified=0 -- "$p"
+diff --git a/kernel/linux/src/system.rs b/kernel/linux/src/system.rs
+index 84bf5a2..51d0900 100644
+--- a/kernel/linux/src/system.rs
++++ b/kernel/linux/src/system.rs
+@@ -16 +16 @@ pub(crate) const UTS_RELEASE: &str = "6.12.121-keruba";
+-pub(crate) const UTS_VERSION: &str = "Keruba Linux personality";
++pub(crate) const UTS_VERSION: &str = "Keruba rebuild 3d1315d28d049818";
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# out=$(bash scripts/linux_build.sh --x86_64 --bootstrap) && echo "$out"
+   Compiling keruba-network v0.1.0 (/work/Keruba/kernel/linux-net)
+    Finished `release` profile [optimized] target(s) in 1m 24s
+/work/Keruba/target/linux/network,disk,large-root,server-root,bootstrap/x86_64/x86_64-unknown-none/release/keruba-linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cp "$out" /work/kernel && sync && sha256sum /work/kernel "$p"
+c7f38f8ce6c98ac9f9bb32c6c9fccb792325e11d6cd73aadbc8fa8515339e5f3  /work/kernel
+75edb47b3d08c0bca1088025eb0e312494ebf4acc6664d2d5562a5a676b24832  kernel/linux/src/system.rs
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+ M kernel/linux/src/system.rs
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

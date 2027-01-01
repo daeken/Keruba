@@ -41,13 +41,16 @@ successive Keruba builds. The second boot ran the 51 positive proof
 configurations in that checkout.
 
 The [empty-cache run](../compat/results/bootstrap-20270101/cold/README.md)
-at `e98c618` passed on AArch64. The guests used their own resolver and
-verified each of the eight downloaded crates. Both Keruba builds
-matched Linux. The second build passed all 52 proof configurations
-and 584 Rust tests. A [separate edit](../compat/results/bootstrap-20270101/cold/aarch64/edit/restore.serial.txt)
-changed the version, booted that code, and restored every byte of the
-original image. A saved [interactive workspace](../compat/bootstrap/README.md#work-in-the-rebuilt-kernel)
-kept a newly compiled Rust program across two offline Arm boots.
+at `e98c618` passed on AArch64 and x86-64. Each guest used DNS, cloned
+the pinned revision from GitHub and downloaded all eight locked crates.
+Both generations matched their Linux control byte for byte. The rebuilt
+kernels ran all 52 positive proof configurations. Arm passed 584 Rust
+tests and x86-64 passed 592. The four sets of eleven ext4 images matched.
+We [edited the source on Arm](../compat/results/bootstrap-20270101/cold/aarch64/edit/restore.serial.txt)
+and [on x86-64](../compat/results/bootstrap-20270101/cold/x86_64/edit/restore.serial.txt),
+booted both changes, restored the file with Git and recovered the
+original kernel bytes. The [interactive workspace](../compat/bootstrap/README.md#work-in-the-rebuilt-kernel)
+kept a new Rust program across offline reboots.
 
 A [one-line rebuild](../compat/results/bootstrap-20270101/full/x86_64/README.md)
 at `3f38da8` changed the version string in a disposable guest. We

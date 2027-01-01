@@ -1,0 +1,187 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd target/developer-tests
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export T="$PWD/x86_64-unknown-linux-gnu/debug/build/keruba-network/e557c89b76ec4b05/out/keruba_linux-e557c89b76ec4b05"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# sha256sum "$T"
+9ea84bde83cbdd24b83963058a42928549894fd05a1c9c7508add15f779d0046  /work/Keruba/target/developer-tests/x86_64-unknown-linux-gnu/debug/build/keruba-network/e557c89b76ec4b05/out/keruba_linux-e557c89b76ec4b05
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/fixtures && mkdir journal publication
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export RUST_MIN_STACK=100663296 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# "$T" --ignored --list
+ext4::checksum::tests::e2fsprogs_metadata_checksums: test
+ext4::journal::recovery::orphan::tests::interruption_during_orphan_cleanup: test
+ext4::journal::tests::checkpoint_images: test
+ext4::journal::tests::clean_internal_journals: test
+ext4::journal::tests::publication::recover_publication_and_exchange: test
+ext4::journal::tests::recover_checkpoint_can_be_interrupted_again: test
+ext4::journal::tests::recover_checks_before_checkpointing: test
+ext4::journal::tests::recover_every_write_prefix: test
+ext4::journal::tests::recover_linux_journal: test
+ext4::journal::tests::recover_multiple_descriptors_and_ordered_data: test
+ext4::journal::tests::replay::recover_committed_revokes_without_discarding_later_redo: test
+ext4::journal::tests::replay::recover_wrapped_transactions_through_sequence_rollover: test
+ext4::resize::tests::pinned_formatter_images_have_the_expected_reservations: test
+ext4::tests::e2fsprogs_image_round_trip: test
+vfs::disk::tests::mke2fs_fixture_survives_vfs_writeback: test
+
+15 tests, 0 benchmarks
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export KERUBA_EXT4_TEST_SOURCE=classic.img KERUBA_EXT4_TEST_OUTPUT=volume.img
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export KERUBA_EXT4_JOURNAL_SOURCE=clean.img KERUBA_EXT4_JOURNAL_OUTPUT=journal KERUBA_EXT4_PUBLISH_OUTPUT=publication
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export KERUBA_EXT4_JOURNAL_FORCED=forced.img KERUBA_EXT4_JOURNAL_IMAGES=clean.img:recovered.img
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export KERUBA_EXT4_ORPHAN=orphan.img KERUBA_EXT4_ORPHAN_RECOVERED=freed.img
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export KERUBA_EXT4_CHECKSUM_REQUIRE_VARIANTS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export KERUBA_EXT4_CHECKSUM_IMAGES=modern.img:seed.img:grouped.img:out-modern.img:out-seed.img:out-grouped.img
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export KERUBA_EXT4_RESIZE_IMAGES=modern.img:large.img:grouped.img:out-modern.img:out-grouped.img
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export KERUBA_EXT4_VFS_TEST_SOURCE=modern.img KERUBA_EXT4_VFS_TEST_OUTPUT=out-modern.img
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# "$T" --ignored --exact vfs::disk::tests::mke2fs_fixture_survives_vfs_writeback
+
+running 1 test
+test vfs::disk::tests::mke2fs_fixture_survives_vfs_writeback ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 321 filtered out; finished in 4.09s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export KERUBA_EXT4_VFS_TEST_SOURCE=seed.img KERUBA_EXT4_VFS_TEST_OUTPUT=out-seed.img
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# "$T" --ignored --exact vfs::disk::tests::mke2fs_fixture_survives_vfs_writeback
+
+running 1 test
+test vfs::disk::tests::mke2fs_fixture_survives_vfs_writeback ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 321 filtered out; finished in 5.42s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export KERUBA_EXT4_VFS_TEST_SOURCE=grouped.img KERUBA_EXT4_VFS_TEST_OUTPUT=out-grouped.img
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# "$T" --ignored --exact vfs::disk::tests::mke2fs_fixture_survives_vfs_writeback
+
+running 1 test
+test vfs::disk::tests::mke2fs_fixture_survives_vfs_writeback ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 321 filtered out; finished in 5.52s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export KERUBA_EXT4_VFS_TEST_SOURCE=modern.img KERUBA_EXT4_VFS_TEST_OUTPUT=repeat.img
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# "$T" --ignored --test-threads=1
+
+running 15 tests
+test ext4::checksum::tests::e2fsprogs_metadata_checksums ... ok
+test ext4::journal::recovery::orphan::tests::interruption_during_orphan_cleanup ... ok
+test ext4::journal::tests::checkpoint_images ... ok
+test ext4::journal::tests::clean_internal_journals ... ok
+test ext4::journal::tests::publication::recover_publication_and_exchange ... ok
+test ext4::journal::tests::recover_checkpoint_can_be_interrupted_again ... ok
+test ext4::journal::tests::recover_checks_before_checkpointing ... ok
+test ext4::journal::tests::recover_every_write_prefix ... ok
+test ext4::journal::tests::recover_linux_journal ... ok
+test ext4::journal::tests::recover_multiple_descriptors_and_ordered_data ... ok
+test ext4::journal::tests::replay::recover_committed_revokes_without_discarding_later_redo ... ok
+test ext4::journal::tests::replay::recover_wrapped_transactions_through_sequence_rollover ... ok
+test ext4::resize::tests::pinned_formatter_images_have_the_expected_reservations ... ok
+test ext4::tests::e2fsprogs_image_round_trip ... ok
+test vfs::disk::tests::mke2fs_fixture_survives_vfs_writeback ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 307 filtered out; finished in 43.44s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# sha256sum *.img journal/*.img publication/*.img
+498f793a7d943c3d27fbf9d315c6eea0f2519e074cc3012376099433b2272843  classic.img
+20c3fe1af0a097706c3db0b158bb14faa8732fd8d4c15110a95acd7d09186975  clean.img
+0d8f5455c59d70ce20f8d7a78078a6af863c1854fc8bdfbbcebdbc026dfe5829  forced.img
+42391060e181e0ee5ca5d35edc0ba10fde5ecb48f7dc72ab462b876a64ed210e  freed.img
+34815ccbeadabd7de43a41354ccc91bc22b7432e12ce73ac6089a390628e9973  grouped.img
+c94f4d7436d878270585bd19655707947545de7bfecd0c2b29a03fb00d2766a2  large.img
+9e421df471e77deebaed2f99b784ca25be742bdc23e2a2e8397d47fd321369ec  modern.img
+88aa421e49d5567126caa576b718c8ab7cb7c6781464aaeb20717e889e49dcff  orphan.img
+19cfa266c425ed7331eb9baf7e9ffca326940e5522dc650e162bef7acb61c19a  out-grouped.img
+8f9188396b46adfa3bb268b283eb19c9591d9a3ba621e5021ebd2373fe08b93e  out-modern.img
+f3d6db3811189de50d21842912f053208bac8ab660a771427052c70b454109e7  out-seed.img
+bff1eba49f3dba957913bb4754244604f96272fd3204864a11dcbf6f45f2def0  recovered.img
+8f9188396b46adfa3bb268b283eb19c9591d9a3ba621e5021ebd2373fe08b93e  repeat.img
+3663dcccef06550ff80eeaea85e64ea734863ff9f7460dd9ccd408931d0b3839  seed.img
+5c44bdb039254a08be57757c051eac60a177895cbc74a259725f2873236fcd48  volume.img
+67e2a4308cc8472be78f38373b1ac5c54b4970bfe5bc4fb74c93641a2e0a4a2a  journal/after-commit.img
+ea4079f349c8b12e595726bf3ce9a836eef385a578f6feacfc1dbc01a80bd512  journal/before-commit.img
+7a431e5b5964ef08e6130f601f0c835a993287ad560a172d64f982533678d95b  journal/mid-checkpoint.img
+9c9e99dc7c872ee2a57d4b82d816215e51d9e0e115eb22637e182045f2350917  publication/after-commit.img
+f62d27bf74d18dc3eb545df14a69bef645fa668941665d71369cb7fd357bb911  publication/before-commit.img
+3b6b5e86ce804bc9ef2b5e0b8d10d789b4ccd2bec85e50394b5c4f408a260f4f  publication/mid-checkpoint.img
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

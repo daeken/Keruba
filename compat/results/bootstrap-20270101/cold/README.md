@@ -41,38 +41,50 @@ The new [UDP batch proof](../../../../verification/datagram-batch/README.md)
 checks the iteration order, addresses and return count in the send loop.
 It does not cover DNS, the network stack or the whole kernel.
 
-## Rust tests on the rebuilt Arm kernel
+## Rust tests on the rebuilt kernels
 
-Linux and Keruba worked from copies of their own build disks.
-Both compiled the same test executables byte for byte. The
-[Linux](aarch64/native/linux.serial.txt) and
-[Keruba](aarch64/native/second.serial.txt) runs passed the same
-302 library tests and 267 kernel tests. The reviewer checked every
-name and outcome, including 15 tests set aside for real disk images.
+Each Linux and Keruba pair used copies of their own build disks.
+Their library and kernel test binaries matched byte for byte. Every
+test name and outcome matched as well.
 
-The first 569 passes came with an incomplete transcript. The terminal clipped
-the start of a command at 160 columns. The reviewer rejected that log. The rerun
-uses the same Rust test settings with the default output format.
-Both complete serial transcripts are saved here.
+| Machine | Default library | Default kernel | With disk fixtures | Total |
+| --- | ---: | ---: | ---: | ---: |
+| [Arm](aarch64/native/second.serial.txt) and [Linux](aarch64/native/linux.serial.txt) | 302 | 267 | [15](aarch64/ext4/second.serial.txt) | 584 |
+| [x86-64](x86_64/native/second.serial.txt) and [Linux](x86_64/native/linux.serial.txt) | 307 | 270 | [15](x86_64/ext4/second.serial.txt) | 592 |
 
-The [fixture run](aarch64/ext4/second.serial.txt) started from the
-[stopped test disks](aarch64/native/record.json) and supplied the
-ten missing images. The same test executable then passed exactly
-those 15 remaining tests, for **584 passes**. All eleven outputs
-matched [Linux](aarch64/ext4/linux.serial.txt). Five passed immediate
-filesystem checks. The other six record interrupted journal transactions for subsequent
-recovery tests.
+The two architectures share 577 test names. Seven are specific to
+Arm and 15 to x86-64. This gives **599 distinct names** across both,
+including the fixture tests. Differences include page-table layouts,
+x86-64 signal frames and the VirtIO PCI transport.
+
+The first Arm run passed 569 tests but the terminal clipped the
+command at 160 columns. The reviewer rejected that log. The rerun
+used the same Rust test settings and the default output format.
+
+The [Arm](aarch64/ext4/record.json) and [x86-64](x86_64/ext4/record.json)
+fixture runs started from the stopped test disks and supplied ten
+input images. The existing library binary then passed exactly the
+15 tests set aside in the first run. Every one of the eleven output
+images matched across all four guests. We compared the files directly
+as well as checking the hashes. Five passed immediate filesystem checks.
+Six captured interrupted journal transactions.
 
 ## Change a line, boot it, then undo it
 
-On a copy of the Arm build disk, Keruba
-[edited the version line](aarch64/edit/edit.serial.txt) and rebuilt
-the kernel. The [edited build](aarch64/edit/restore.serial.txt)
-reported `Keruba rebuild f5d3013e103ef2ca` through `uname -v` and
-`/proc/version`. It restored the tracked file with Git, recompiled
-and recovered the original 1,024,000 bytes. The
-[restored boot](aarch64/edit/boot.serial.txt) printed the original
-version and showed a clean Git checkout.
+On a private disk for each architecture, Keruba changed the version
+line in `kernel/linux/src/system.rs` and rebuilt offline. We booted
+the modified kernels, read the new labels from `uname -v` and
+`/proc/version`, then used Git inside each guest to restore the file.
+The next two builds recovered every byte of the original releases.
+Both original kernels booted with a clean checkout.
+
+| Source edit | Reported by the modified kernel | Restored release |
+| --- | --- | ---: |
+| [Arm](aarch64/edit/edit.serial.txt) | [`Keruba rebuild f5d3013e103ef2ca`](aarch64/edit/restore.serial.txt) | [1,024,000 bytes](aarch64/edit/boot.serial.txt) |
+| [x86-64](x86_64/edit/edit.serial.txt) | [`Keruba rebuild 3d1315d28d049818`](x86_64/edit/restore.serial.txt) | [1,253,016 bytes](x86_64/edit/boot.serial.txt) |
+
+The [full-history follow-up](../history/README.md) also ran the
+repository's Git checker inside a newly built kernel.
 
 ## Reproduce the comparison
 
