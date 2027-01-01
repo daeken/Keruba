@@ -1394,7 +1394,7 @@ fn tmpfs_heap_exceeds_the_legacy_arena_and_releases_its_bytes() {
     assert_eq!(fs.regular(file).unwrap()[total - PAGE..], block);
     assert_eq!(fs.blocks(file), Ok((total / 512) as u64));
     let occupied = fs.statfs(tmp).unwrap();
-    assert_eq!(empty.free - occupied.free, (total / PAGE) as u32);
+    assert_eq!(empty.free - occupied.free, (total / PAGE) as u64);
 
     fs.unlink(tmp, b"wide", false).unwrap();
     assert_eq!(fs.statfs(tmp).unwrap(), occupied);

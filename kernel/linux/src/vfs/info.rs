@@ -517,7 +517,7 @@ impl Vfs<'_> {
         #[cfg(not(keruba_dynamic_ram))]
         let ino_index = i;
         let metadata = Stat {
-            ino: (1 << 62) | (u64::from(generation) << 16) | ino_index as u64,
+            ino: PROC_STAT_INODE_BASE | (u64::from(generation) << 16) | ino_index as u64,
             mode,
             nlink: if dir { 2 } else { 1 },
             ctime: self.now,

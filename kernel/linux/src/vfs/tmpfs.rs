@@ -116,6 +116,7 @@ pub struct Mount {
     pub kind: Kind,
     pub flags: usize,
     pub pages: usize,
+    /// The dynamic profile uses zero for an unlimited mount.
     pub inodes: usize,
     #[cfg(keruba_dynamic_disk)]
     used_inodes: usize,
@@ -279,10 +280,7 @@ impl Vfs<'_> {
             .unwrap_or(MAX_INODES)
             .min(MAX_INODES);
         #[cfg(keruba_dynamic_disk)]
-        let inodes = options
-            .inodes
-            .filter(|&count| count != 0)
-            .unwrap_or(usize::MAX);
+        let inodes = options.inodes.unwrap_or(0);
         let (index, root) = self.vacant_inode()?;
         let id = self.next_tmpfs_id;
         if id > MAX_ID {
@@ -560,7 +558,7 @@ impl Vfs<'_> {
             (self.ram.len() - ram_bytes) / PAGE
         };
         #[cfg(keruba_dynamic_disk)]
-        let free_inodes = if m.inodes == usize::MAX {
+        let free_inodes = if m.inodes == 0 {
             0
         } else {
             m.inodes - used_inodes
@@ -575,6 +573,19 @@ impl Vfs<'_> {
         (free_inodes, (m.pages - used_pages).min(ram_free))
     }
 
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn check_tmpfs_new_link(&self, slot: Slot) -> Result<()> {
+        let mount = self.tmpfs[usize::from(slot.get()) - 1]
+            .as_ref()
+            .expect("live mount");
+        // Shmem accounts the inode once and each additional hard link as
+        // an inode allocation. The initial link of a tmpfile is included.
+        if mount.inodes != 0 && mount.used_inodes >= mount.inodes {
+            return Err(ENOSPC);
+        }
+        Ok(())
+    }
+
     pub(super) fn tmpfs_create_limit(&self, m: &Mount, mode: u32, len: usize) -> Result<()> {
         if matches!(mode & S_IFMT, S_IFCHR | S_IFBLK)
             && (m.kind != Kind::Devtmpfs || m.flags & MS_NODEV != 0)
@@ -582,7 +593,8 @@ impl Vfs<'_> {
             return Err(EOPNOTSUPP);
         }
         let (used_inodes, used_pages) = self.tmpfs_used(m.slot, None);
-        if used_inodes == m.inodes || len.div_ceil(PAGE) > m.pages - used_pages {
+        let quota_full = m.inodes != 0 && used_inodes >= m.inodes;
+        if quota_full || len.div_ceil(PAGE) > m.pages - used_pages {
             return Err(ENOSPC);
         }
         Ok(())
@@ -811,5 +823,129 @@ mod tests {
         assert_eq!(fs.write(attr, 0, b"1", false), Err(30));
         assert_eq!(fs.chmod(attr, 0o600), Err(30));
         assert_eq!(fs.mkdir(sys, b"read-only", 0o755, 0), Err(30));
+    }
+}
+
+#[cfg(all(test, keruba_dynamic_disk))]
+mod dynamic_tests {
+    use super::*;
+
+    fn mounted(options: &[u8]) -> (Vfs<'static>, Node) {
+        let mut fs = Vfs::new_disk_heap(|| (1 << 45, 1 << 44));
+        let mut disk = crate::ext4::tests::image(256);
+        let root = fs.mkdir(ROOT, b"disk", 0o755, 0).unwrap();
+        fs.mount_ext4(root, &mut disk, false).unwrap();
+        let covered = fs.mkdir(root, b"run", 0o755, 0).unwrap();
+        fs.mount_tmpfs(covered, b"tmpfs", 0, Options::parse(options).unwrap())
+            .unwrap();
+        let tmp = fs.chdir(root, b"run").unwrap();
+        (fs, tmp)
+    }
+
+    fn create(fs: &mut Vfs<'_>, dir: Node, name: &[u8]) -> Result<Node> {
+        fs.open(
+            dir,
+            name,
+            OpenOptions {
+                read: true,
+                write: true,
+                create: true,
+                exclusive: true,
+                mode: 0o600,
+                ..OpenOptions::default()
+            },
+        )
+    }
+
+    #[test]
+    fn inode_and_block_counts_use_the_full_statfs_abi_width() {
+        for data in [b"".as_slice(), b"nr_inodes=0"] {
+            let (mut fs, tmp) = mounted(data);
+            let stats = fs.statfs(tmp).unwrap();
+            assert_eq!((stats.files, stats.free_files), (0, 0));
+            assert_eq!(stats.blocks, 1 << 33);
+            assert_eq!(stats.free, 1 << 32);
+            assert_eq!(fs.statfs(ROOT).unwrap().blocks, 1 << 33);
+            let file = create(&mut fs, tmp, b"unlimited").unwrap();
+            fs.link(file, tmp, b"alias").unwrap();
+            assert_eq!(fs.statfs(tmp), Ok(stats));
+        }
+        let option = std::format!("nr_inodes={}", usize::MAX);
+        let (mut fs, tmp) = mounted(option.as_bytes());
+        let stats = fs.statfs(tmp).unwrap();
+        assert_eq!((stats.files, stats.free_files), (u64::MAX, u64::MAX - 1));
+        let file = create(&mut fs, tmp, b"wide").unwrap();
+        fs.link(file, tmp, b"alias").unwrap();
+        assert_eq!(fs.statfs(tmp).unwrap().free_files, u64::MAX - 3);
+    }
+
+    #[test]
+    fn tmpfs_quota_charges_additional_links_and_last_open_inode() {
+        let (mut fs, tmp) = mounted(b"nr_inodes=3");
+        let free = |fs: &Vfs<'_>| fs.statfs(tmp).unwrap().free_files;
+        assert_eq!(free(&fs), 2);
+        let file = create(&mut fs, tmp, b"file").unwrap();
+        assert_eq!(free(&fs), 1);
+        fs.link(file, tmp, b"alias").unwrap();
+        assert_eq!(free(&fs), 0);
+        assert_eq!(fs.link(file, tmp, b"alias"), Err(EEXIST));
+        assert_eq!(fs.link(file, tmp, b"extra"), Err(ENOSPC));
+        assert_eq!(create(&mut fs, tmp, b"other"), Err(ENOSPC));
+        fs.unlink(tmp, b"alias", false).unwrap();
+        assert_eq!(free(&fs), 1);
+
+        let temporary = fs
+            .tmpfile(
+                tmp,
+                OpenOptions {
+                    write: true,
+                    directory: true,
+                    mode: 0o600,
+                    ..OpenOptions::default()
+                },
+            )
+            .unwrap()
+            .node();
+        assert_eq!(free(&fs), 0);
+        fs.link(temporary, tmp, b"replacement").unwrap();
+        assert_eq!(free(&fs), 0);
+        fs.rename(tmp, b"file", tmp, b"replacement").unwrap();
+        assert_eq!(fs.stat(temporary).unwrap().nlink, 0);
+        assert_eq!(free(&fs), 0);
+        fs.release(temporary).unwrap();
+        assert_eq!(free(&fs), 1);
+        fs.unlink(tmp, b"replacement", false).unwrap();
+        assert_eq!(free(&fs), 1);
+        fs.release(file).unwrap();
+        assert_eq!(free(&fs), 2);
+    }
+
+    #[test]
+    fn tmpfs_link_counts_and_namespace_exceed_sixteen_bits() {
+        const COUNT: usize = u16::MAX as usize + 1;
+        let (mut fs, tmp) = mounted(b"");
+        let directory = fs.mkdir(tmp, b"dirs", 0o755, 0).unwrap();
+        let aliases = fs.mkdir(tmp, b"links", 0o755, 0).unwrap();
+        let file = create(&mut fs, aliases, b"file").unwrap();
+        for n in 0..COUNT {
+            let name = std::format!("n{n}");
+            fs.mkdir(directory, name.as_bytes(), 0o755, 0).unwrap();
+            fs.link(file, aliases, name.as_bytes()).unwrap();
+        }
+        assert_eq!(fs.stat(directory).unwrap().nlink, COUNT as u32 + 2);
+        assert_eq!(fs.stat(file).unwrap().nlink, COUNT as u32 + 1);
+        let wide = fs.lookup(directory, b"n65535", false).unwrap();
+        assert!(fs.stat(wide).unwrap().ino > u16::MAX.into());
+        assert_eq!(fs.statfs(tmp).unwrap().free_files, 0);
+
+        fs.rename(directory, b"n65535", tmp, b"moved").unwrap();
+        assert_eq!(fs.stat(directory).unwrap().nlink, COUNT as u32 + 1);
+        assert_eq!(fs.lookup(tmp, b"moved", false), Ok(wide));
+        fs.unlink(aliases, b"n65535", false).unwrap();
+        assert_eq!(fs.stat(file).unwrap().nlink, COUNT as u32);
+        fs.release(file).unwrap();
+        fs.umount_tmpfs(tmp).unwrap();
+        assert_eq!(fs.stat(file), Err(ENOENT));
+        assert_eq!(fs.stat(wide), Err(ENOENT));
     }
 }

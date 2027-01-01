@@ -16,18 +16,11 @@ impl Vfs<'_> {
                     tmpfs::Kind::Cgroup2 => 0x63677270,
                 },
                 id: u64::from(m.id()),
-                blocks: m.pages as u32,
-                free: free as u32,
-                available: free as u32,
-                #[cfg(keruba_dynamic_disk)]
-                files: if m.inodes == usize::MAX {
-                    0
-                } else {
-                    u32::try_from(m.inodes).unwrap_or(u32::MAX)
-                },
-                #[cfg(not(keruba_dynamic_disk))]
-                files: m.inodes as u32,
-                free_files: u32::try_from(free_files).unwrap_or(u32::MAX),
+                blocks: m.pages as FsCount,
+                free: free as FsCount,
+                available: free as FsCount,
+                files: m.inodes as FsCount,
+                free_files: free_files as FsCount,
                 readonly: m.readonly(),
                 flags: (m.flags & (MS_NOSUID | MS_NODEV | MS_NOEXEC)) as u64
                     | noatime
@@ -43,11 +36,11 @@ impl Vfs<'_> {
             return Ok(Some(FsStats {
                 magic: 0xef53,
                 id: volume.fsid(),
-                blocks: volume.data_blocks(),
-                free: space.free_blocks,
-                available: space.free_blocks.saturating_sub(reserve),
-                files: space.inodes,
-                free_files: space.free_inodes,
+                blocks: volume.data_blocks().into(),
+                free: space.free_blocks.into(),
+                available: space.free_blocks.saturating_sub(reserve).into(),
+                files: space.inodes.into(),
+                free_files: space.free_inodes.into(),
                 readonly: space.readonly,
                 flags: relatime(true),
             }));

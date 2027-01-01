@@ -6,11 +6,11 @@ use crate::layout::PAGE;
 pub struct FsStats {
     pub magic: u32,
     pub id: u64,
-    pub blocks: u32,
-    pub free: u32,
-    pub available: u32,
-    pub files: u32,
-    pub free_files: u32,
+    pub blocks: FsCount,
+    pub free: FsCount,
+    pub available: FsCount,
+    pub files: FsCount,
+    pub free_files: FsCount,
     pub readonly: bool,
     pub flags: u64,
 }
@@ -33,7 +33,7 @@ impl Vfs<'_> {
         #[cfg(keruba_dynamic_ram)]
         if let Some(memory) = self.heap_memory {
             let (total, free) = memory();
-            let blocks = |bytes| u32::try_from(bytes / PAGE as u64).unwrap_or(u32::MAX);
+            let blocks = |bytes| bytes / PAGE as u64;
             return Ok(FsStats {
                 magic: 0x01021994,
                 id: 1,
@@ -57,13 +57,13 @@ impl Vfs<'_> {
                 .iter()
                 .filter(|x| x.metadata.mode == 0)
                 .count();
-            (held, MAX_INODES as u32, free as u32)
+            (held, MAX_INODES as FsCount, free as FsCount)
         };
-        let free = ((self.ram.len() - held) / PAGE) as u32;
+        let free = ((self.ram.len() - held) / PAGE) as FsCount;
         Ok(FsStats {
             magic: 0x01021994,
             id: 1,
-            blocks: (self.ram.len() / PAGE) as u32,
+            blocks: (self.ram.len() / PAGE) as FsCount,
             free,
             available: free,
             files,

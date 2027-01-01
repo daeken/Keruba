@@ -43,13 +43,17 @@ fn namespace_grows_past_sixty_five_thousand_and_reuses_nodes_and_cookies() {
     let mut ram = std::vec![0; COUNT + PAGE];
     let mut fs = Vfs::new(&mut ram);
     let mut inode_numbers = std::collections::BTreeSet::new();
+    fs.last_inode_generation = u64::from(u32::MAX);
     // Reverse lexical order stresses the name index while increasing slots
     // independently, with real file contents in the arena.
     for i in (0..COUNT).rev() {
         let name = std::format!("file{i:06}");
         import(&mut fs, name.as_bytes(), b"x").unwrap();
         let file = fs.lookup(ROOT, name.as_bytes(), true).unwrap();
-        assert!(inode_numbers.insert(fs.stat(file).unwrap().ino));
+        let ino = fs.stat(file).unwrap().ino;
+        assert!(ino > u32::MAX.into());
+        assert!(ino < PROC_STAT_INODE_BASE);
+        assert!(inode_numbers.insert(ino));
         assert_eq!(fs.regular(file), Ok(&b"x"[..]));
     }
     assert_eq!(fs.stat(ROOT).unwrap().size, ((COUNT + 2) * 20) as u64);
@@ -62,6 +66,17 @@ fn namespace_grows_past_sixty_five_thousand_and_reuses_nodes_and_cookies() {
     let member = fs.lookup(proc, b"thread-self", true).unwrap();
     assert_eq!(fs.lookup(proc, b"12/task/13", true), Ok(member));
     let direct = fs.lookup(proc, b"13", true).unwrap();
+    assert!(fs.stat(direct).unwrap().ino >= PROC_STAT_INODE_BASE);
+    let anonymous = fs.memfd(b"large-namespace", 0).unwrap().node();
+    assert!(anonymous.index > u16::MAX.into());
+    let anon = fs.stat(anonymous).unwrap();
+    assert!(anon.ino > u32::MAX.into());
+    assert!(anon.ino < PROC_STAT_INODE_BASE);
+    assert!(inode_numbers.insert(anon.ino));
+    assert_eq!(anon.nlink, 0);
+    assert_eq!(fs.statfs(anonymous).unwrap().files, 0);
+    fs.release(anonymous).unwrap();
+    assert_eq!(fs.stat(anonymous), Err(ENOENT));
     let mut cookie = 2;
     while let Some(entry) = fs.next_dirent(proc, cookie).unwrap() {
         assert_ne!(entry.node, direct);
@@ -184,6 +199,17 @@ fn link_and_inode_number_overflow_leave_reservations_reusable() {
     assert_eq!(fs.link(node, ROOT, b"overflow"), Err(31));
     assert_eq!(fs.stat(node).unwrap().nlink, u32::MAX);
     assert_eq!(fs.lookup(ROOT, b"overflow", false), Err(ENOENT));
+
+    let parent = fs.mkdir(ROOT, b"parent", 0o755, 0).unwrap();
+    let child = fs.mkdir(ROOT, b"child", 0o755, 0).unwrap();
+    import(&mut fs, b"parent/file", b"").unwrap();
+    fs.inodes[parent.index].metadata.nlink = u32::MAX;
+    assert_eq!(fs.mkdir(parent, b"dir", 0o755, 0), Err(EMLINK));
+    assert_eq!(fs.rename(ROOT, b"child", parent, b"dir"), Err(EMLINK));
+    assert_eq!(fs.exchange(ROOT, b"child", parent, b"file"), Err(EMLINK));
+    assert_eq!(fs.stat(parent).unwrap().nlink, u32::MAX);
+    assert_eq!(fs.lookup(ROOT, b"child", false), Ok(child));
+    assert_eq!(fs.lookup(parent, b"dir", false), Err(ENOENT));
     assert_eq!(reserve(&mut Vec::<u64>::new(), usize::MAX), Err(ENOSPC));
 }
 

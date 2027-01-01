@@ -29,6 +29,10 @@ pub mod resolve;
 mod shared;
 mod space;
 pub use space::FsStats;
+#[cfg(keruba_dynamic_ram)]
+type FsCount = u64;
+#[cfg(not(keruba_dynamic_ram))]
+type FsCount = u32;
 #[cfg(not(keruba_dynamic_ram))]
 mod tables;
 #[cfg(feature = "disk")]
@@ -111,6 +115,9 @@ const _: () = assert!(MAX_INODES + info::SLOTS <= u16::MAX as usize);
 const PROC_INODE_BASE: usize = MAX_INODES;
 #[cfg(keruba_dynamic_ram)]
 const PROC_INODE_BASE: usize = 1 << (usize::BITS - 1);
+// Keep reported synthetic inode numbers disjoint from heap generations.
+const PROC_STAT_INODE_BASE: u64 = 1 << 62;
+const _: () = assert!(info::SLOTS <= 1 << 16);
 
 // A proc directory has only synthetic children in the dynamic RAM profile.
 #[cfg(not(keruba_dynamic_ram))]
@@ -1347,9 +1354,9 @@ impl<'a> Vfs<'a> {
         mut metadata: Stat,
         data: &[u8],
     ) -> Result<Node> {
-        #[cfg(keruba_dynamic_disk)]
+        #[cfg(keruba_dynamic_ram)]
         if metadata.mode & S_IFMT == S_IFDIR {
-            self.check_directory_link_growth(parent, 1)?;
+            self.check_dir_nlink(parent, 1)?;
         }
         #[cfg(feature = "disk")]
         let tmpfs = self.inode(parent)?.tmpfs;
@@ -1493,7 +1500,7 @@ impl<'a> Vfs<'a> {
             let generation = self
                 .last_inode_generation
                 .checked_add(1)
-                .filter(|&ino| ino < 1 << 62)
+                .filter(|&ino| ino < PROC_STAT_INODE_BASE)
                 .ok_or(EOVERFLOW)?;
             return self.inodes.reserve_slot(generation);
         }
@@ -1508,6 +1515,23 @@ impl<'a> Vfs<'a> {
                 Node::new(index as u16, self.inodes[index].generation + 1),
             ))
         }
+    }
+
+    #[cfg(keruba_dynamic_ram)]
+    fn check_dir_nlink(&self, node: Node, delta: i32) -> Result<()> {
+        if delta > 0
+            && self
+                .dir(node)?
+                .metadata
+                .nlink
+                .checked_add_signed(delta)
+                .is_none()
+        {
+            return Err(EMLINK);
+        }
+        #[cfg(keruba_dynamic_disk)]
+        self.check_directory_link_growth(node, delta)?;
+        Ok(())
     }
 
     fn touch_dir(&mut self, node: Node, link_delta: i32) {
@@ -1579,10 +1603,22 @@ impl<'a> Vfs<'a> {
         if self.cgroup_group(parent) {
             return Err(EPERM);
         }
+        #[cfg(keruba_dynamic_disk)]
+        let extra_link = if inode.metadata.nlink != 0 {
+            inode.tmpfs
+        } else {
+            None
+        };
         let slot = self.entry_slot(parent, &name)?;
+        #[cfg(keruba_dynamic_disk)]
+        if let Some(slot) = extra_link {
+            self.check_tmpfs_new_link(slot)?;
+        }
         #[cfg(feature = "disk")]
         self.reserve_entry(parent, slot, &name, 0)?;
         self.last_entry = self.last_entry.checked_add(1).ok_or(EOVERFLOW)?;
+        #[cfg(keruba_dynamic_disk)]
+        self.account_tmpfs(extra_link, (0, 0), (1, 0));
         self.inodes[old_index].linkable = false;
         let metadata = &mut self.inodes[old_index].metadata;
         metadata.nlink += 1;
@@ -1679,6 +1715,10 @@ impl<'a> Vfs<'a> {
         }
         #[cfg(not(keruba_dynamic_ram))]
         self.set_entry(index, None);
+        #[cfg(keruba_dynamic_disk)]
+        if !dir && self.inodes[entry_inode].metadata.nlink > 1 {
+            self.account_tmpfs(self.inodes[entry_inode].tmpfs, (1, 0), (0, 0));
+        }
         let metadata = &mut self.inodes[entry_inode].metadata;
         metadata.nlink = if dir { 0 } else { metadata.nlink - 1 };
         metadata.ctime = self.now;
@@ -1743,9 +1783,9 @@ impl<'a> Vfs<'a> {
 
         if dir {
             self.check_move(old.node, new_parent)?;
-            #[cfg(keruba_dynamic_disk)]
+            #[cfg(keruba_dynamic_ram)]
             if old_parent != new_parent && dest.is_none() {
-                self.check_directory_link_growth(new_parent, 1)?;
+                self.check_dir_nlink(new_parent, 1)?;
             }
         }
 
