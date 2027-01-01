@@ -75,14 +75,13 @@ class ProtocolTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
-    def test_only_default_keruba_has_the_shared_memory_exception(self):
-        for guest, profile in (("linux", "initramfs"), ("linux", "server"), ("keruba", "server")):
-            self.assertEqual(check.expected(guest, profile), check.EXPECTED)
-        limited = check.expected("keruba", "initramfs")
-        self.assertEqual(check.differences(check.EXPECTED, limited), {
-            "shared_anon": {"expected": 0, "observed": -95},
-        })
-        self.assertEqual(check.expected("linux", "initramfs")["shared_anon"], 0)
+    def test_shared_anonymous_fork_is_required_on_both_profiles(self):
+        for guest in ("linux", "keruba"):
+            for profile in ("initramfs", "server"):
+                self.assertEqual(check.expected(guest, profile), check.EXPECTED)
+                failed = {**check.EXPECTED, "shared_anon": -95}
+                self.assertEqual(check.differences(check.expected(guest, profile), failed),
+                                 {"shared_anon": {"expected": 0, "observed": -95}})
 
     def test_failed_reference_cannot_be_a_keruba_mismatch(self):
         baseline = {"guest": "linux", "differences": {}}

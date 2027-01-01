@@ -4,16 +4,29 @@ The ledger covers the default `image` kernel with a freestanding initramfs on
 one vCPU. It tests the same guest on pinned Linux 6.12.121 and Keruba on each
 native ABI. Run it independently of the release gates and Linux matrix.
 
-| ID | Observation | Linux | Expected Keruba | Owner | Retirement condition |
-| --- | --- | --- | --- | --- | --- |
-| `KD-001` | Query `RLIMIT_DATA` with `prlimit64`. | `0`, with an ordered soft/hard pair copied out on both calls. | `-95` (`EOPNOTSUPP`) | [Resource limits](../../kernel/linux/src/system/limits.rs) | Both default kernels return a valid pair through `prlimit64`. |
-| `KD-002` | Halve the `RLIMIT_STACK` soft limit, read it back, then restore and verify the original pair. | `0`, after both updates and readbacks. | `-1` (`EPERM`) from the first update | [Resource limits](../../kernel/linux/src/system/limits.rs) | Both default kernels pass the update and readback sequence. |
-| `KD-003` | Map one writable shared anonymous page, exchange a byte through `fork`, and unmap. | `0`, after a clean child exit and the parent observing the new byte. | `-95` (`EOPNOTSUPP`) from `mmap` | [Shared mappings](../../kernel/linux/src/vm.rs) | Both default kernels pass the fork and visibility checks. |
+All three original differences now have paired matches. The [first
+record](../results/known-differences-20261231/) at `1ff99ef` stays
+unchanged. Each later stage used the same probe and Linux kernels,
+with two boots per system on each architecture.
 
-The [accepted baseline](../results/known-differences-20261231/) used
-`1ff99ef` and QEMU 11.1.4 TCG. Each of its eight boots shut down cleanly. The
-[blocking I/O suite](../blocking/README.md) also covers the shared mapping on
-Server, where Linux and Keruba both support it.
+| ID | Probe | First Keruba outcome | First paired match |
+| --- | --- | --- | --- |
+| `KD-001` | Two `prlimit64(RLIMIT_DATA)` calls return the same ordered pair. | `EOPNOTSUPP` | [`0740458`](../results/known-differences-20270101/limits/) |
+| `KD-002` | Halve the soft stack limit, read it back, restore and recheck the original pair. | `EPERM` | [`0740458`](../results/known-differences-20270101/limits/) |
+| `KD-003` | Check a child's write to a shared anonymous page after fork and unmap it. | `EOPNOTSUPP` | [`d6b2b82`](../results/known-differences-20270101/shared/) |
+
+The retained transition reports say `review-needed`. Their original
+checker classified improvements as `unexpected-pass`. The replay tests
+check those verdicts, the input hashes and the serial bytes before
+applying the new expectations. All three case IDs stay in the probe.
+A repeat of a previous error now counts as a regression.
+
+The matches cover just these operations. [Finite data quotas and
+unbounded initial stacks](../thread-limits/README.md) are unsupported.
+Small kernels share up to 2 MiB of anonymous pages. Shared file
+mappings still require the large-root profile. The [blocking I/O
+suite](../blocking/README.md) checks fork visibility at one and four
+CPUs in the small and Server profiles.
 
 ## Run
 
@@ -30,12 +43,12 @@ python3 -B compat/known-differences/check.py --arch x86_64 --accel tcg \
   --out target/integration/known-differences-x86
 ```
 
-- Exit `0` means every Linux boot matched the reference result and every
-  Keruba boot reproduced each known difference. Use `--boots 1` for a quick
-  local run with one boot per kernel.
-- Exit `1` asks for review. `unexpected-pass` means every Keruba boot matched
-  Linux on that case. `changed-failure` means a different result or results
-  that disagreed across boots. The manifest lists every observed value.
+- Exit `0` means every boot met the current expectations. Use
+  `--boots 1` for one comparison per architecture.
+- Exit `1` asks for review. A `regression` is a failure on a retired
+  case. For an open difference, `unexpected-pass` means every Keruba boot
+  matched Linux. A `changed-failure` means an unrecognized error or
+  disagreement across boots.
 - Exit `2` means a reference or observation error. A broken capture, failed
   powerdown or changed input prevents acceptance.
 

@@ -248,7 +248,10 @@ and [x86-64](known-differences-20261231/x86_64/manifest.json) differed
 from Linux when reading the data limit, changing the soft stack limit
 and sharing an anonymous page across fork. Each case ran twice per
 kernel at one CPU. An unexpected match requires review, as does a change
-in the error. The Server profile already supports shared anonymous pages.
+in the error. The [two subsequent stages](known-differences-20270101/)
+preserve these review requests. The [limit probes](known-differences-20270101/limits/)
+matched at `0740458`. At `d6b2b82` [all three cases](known-differences-20270101/shared/)
+matched in all eight boots. The current runner requires those matches.
 
 ## Raw blocking calls
 
@@ -261,6 +264,11 @@ separate from the per-profile regression expectations. The [probe and
 commands](../blocking/README.md) cover restart after a signal, short
 transfers, zero-byte operations on pipes, timeout writeback, alternate
 signal stacks and usage queries.
+
+At `d6b2b82`, [all 34 cases](blocking-20270101.json) matched Linux in 32
+fresh boots. Both profiles ran on both architectures at one and four CPUs,
+twice per kernel. This includes the shared mapping on the default build.
+The guest binaries and Linux images matched the original archive.
 
 ## Linux Test Project
 

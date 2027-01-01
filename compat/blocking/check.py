@@ -104,7 +104,7 @@ class Suite:
     initramfs_keruba: dict[str, int] = field(default_factory=dict)
 
 
-BLOCKING = Suite(__doc__, HERE / "probe.c", SCHEMA, PREFIX, EXPECTED, {"shared_anon": -95})
+BLOCKING = Suite(__doc__, HERE / "probe.c", SCHEMA, PREFIX, EXPECTED)
 
 
 def parse_serial(raw, guest, *, suite=BLOCKING):

@@ -72,6 +72,11 @@ or outlives the main thread. Ubuntu's glibc picked up the requested
 192 KiB default in the new program and used it for a real worker.
 Keruba still caps the initial stack at 512 KiB.
 
+Forked processes can now [share anonymous memory](compat/known-differences/README.md)
+on the small kernel too. The small builds have a separate 2 MiB pool.
+The kernel keeps processes with shared writable pages from running at
+the same time. Shared files still need a large-root build.
+
 [Nine more glibc cases](compat/thread-exit/README.md)
 also passed on Linux and Keruba on both architectures at one and four CPUs.
 They cancel a blocked worker, run its cleanup handler, and exercise robust
@@ -365,9 +370,9 @@ We check Keruba in two different ways.
   after every boot.
   The [compatibility matrix](compat/linux-matrix.json) records exactly
   which behaviors have a comparison. A [separate check](compat/known-differences/README.md)
-  tracks known differences in the default build, including limits on the
-  stack and sharing memory between processes. It flags fixes as well as
-  changed failures for review.
+  tracks differences in the default build. All three original probes
+  now match Linux, including the stack-limit change and a shared
+  anonymous page across fork. The original failures stay available.
 - **Prove individual rules in the kernel.** For example, [Verus checks](verification/elf-load/README.md)
   that an accepted program segment fits in its address range and doesn't
   overlap an earlier segment. Whether the kernel reads the file correctly

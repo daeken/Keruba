@@ -1,0 +1,6 @@
+GAPS v1 BEGIN
+GAPS v1 CASE rlimit_data_query 0
+GAPS v1 CASE rlimit_stack_change 0
+GAPS v1 CASE shared_anon_fork 0
+GAPS v1 END
+[    1.234975] reboot: Power down

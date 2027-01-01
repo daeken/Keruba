@@ -1,0 +1,307 @@
+{
+  "schema": "keruba-known-differences/1",
+  "last_accepted_at": {
+    "date": "2026-12-31",
+    "revision": "1ff99ef06f60d3a1524ddeb072db69b319b83d67"
+  },
+  "tested_on_this_build": {
+    "utc": "2027-01-01T00:40:39+00:00",
+    "keruba_source": {
+      "git_revision": "07404583608d0fd112136545fd190d93d07d902d",
+      "build_inputs_sha256": "89f35c48e6eb7d58b2421c619f13152ffcb8e094ce517a91ac7d12ab61a07bd8",
+      "command": [
+        "$SOURCE/scripts/linux_build.sh"
+      ],
+      "features": [
+        "image"
+      ],
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+    },
+    "inputs": {
+      "linux": {
+        "path": "$ORACLE/6.12.121/out/Image",
+        "sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
+      },
+      "keruba": {
+        "path": "$RUN/keruba.Image",
+        "sha256": "599cbf3bbe1de7f07435587a1c38ad840a4dd2f65821cead9406d3afcb629b80"
+      },
+      "payload": {
+        "path": "$RUN/fixture/initramfs.cpio",
+        "sha256": "6ff324ec57163900426e86af0eda666747c70c47da8e86aaaa8e02ecc0dd6ddd"
+      },
+      "qemu": {
+        "path": "/opt/homebrew/Cellar/qemu/11.1.4/bin/qemu-system-aarch64",
+        "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+      },
+      "comparator": {
+        "path": "$SOURCE/compat/known-differences/check.py",
+        "sha256": "5c07c601ae997910c637eae27ca67834b144d9522d0ddb938a092e0c953e282e"
+      },
+      "paired_runner": {
+        "path": "$SOURCE/compat/blocking/check.py",
+        "sha256": "8861801b03ed428950ae2591ee3aa27b8667e0d09e274630b7e0e555778e5b94"
+      },
+      "probe": {
+        "path": "$SOURCE/compat/known-differences/probe.c",
+        "sha256": "cab02c791fd2b64e280d27f45ba4c1196c1ac48b0db84d928c9c99e50d6326d2"
+      },
+      "raw_call_header": {
+        "path": "$SOURCE/compat/smoke/raw-call.h",
+        "sha256": "2d7544f4c9b96885700aee279db6b8643802a44116eb2f602db870062447defc"
+      },
+      "guest_build": {
+        "path": "$RUN/fixture/build.json",
+        "sha256": "e1d48bc784fbf0283cc52833933673b607d4226cb0a19cf0891adb94107a6279"
+      }
+    }
+  },
+  "arch": "aarch64",
+  "profile": "initramfs",
+  "cpus": 1,
+  "boots_per_kernel": 2,
+  "timeout_seconds": 210.0,
+  "linux_version": "6.12.121",
+  "machine": "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=0",
+  "accelerator": "tcg,thread=single",
+  "qemu_version": "QEMU emulator version 11.1.4",
+  "boots": [
+    {
+      "name": "linux-1",
+      "guest": "linux",
+      "command": [
+        "/opt/homebrew/Cellar/qemu/11.1.4/bin/qemu-system-aarch64",
+        "-machine",
+        "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=0",
+        "-global",
+        "fw_cfg_mem.dma_enabled=off",
+        "-no-user-config",
+        "-cpu",
+        "cortex-a72",
+        "-accel",
+        "tcg,thread=single",
+        "-smp",
+        "1",
+        "-m",
+        "512M",
+        "-nodefaults",
+        "-nic",
+        "none",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$ORACLE/6.12.121/out/Image",
+        "-initrd",
+        "$RUN/fixture/initramfs.cpio",
+        "-append",
+        "console=ttyAMA0,115200n8 rdinit=/init panic=1 quiet"
+      ],
+      "qemu_status": 0,
+      "cases": {
+        "rlimit_data_query": 0,
+        "rlimit_stack_change": 0,
+        "shared_anon_fork": 0
+      },
+      "logs": {
+        "serial.log": "91f0f9cd2785005cc52bce883b316eb6d72d5f9a5a98eda53f1420f68cd7de71",
+        "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "linux-2",
+      "guest": "linux",
+      "command": [
+        "/opt/homebrew/Cellar/qemu/11.1.4/bin/qemu-system-aarch64",
+        "-machine",
+        "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=0",
+        "-global",
+        "fw_cfg_mem.dma_enabled=off",
+        "-no-user-config",
+        "-cpu",
+        "cortex-a72",
+        "-accel",
+        "tcg,thread=single",
+        "-smp",
+        "1",
+        "-m",
+        "512M",
+        "-nodefaults",
+        "-nic",
+        "none",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$ORACLE/6.12.121/out/Image",
+        "-initrd",
+        "$RUN/fixture/initramfs.cpio",
+        "-append",
+        "console=ttyAMA0,115200n8 rdinit=/init panic=1 quiet"
+      ],
+      "qemu_status": 0,
+      "cases": {
+        "rlimit_data_query": 0,
+        "rlimit_stack_change": 0,
+        "shared_anon_fork": 0
+      },
+      "logs": {
+        "serial.log": "8a972d1f9659f91cf32c33f9f9d3ed4c234ded8ddc1ee2e4121b4d721024896a",
+        "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "keruba-1",
+      "guest": "keruba",
+      "command": [
+        "/opt/homebrew/Cellar/qemu/11.1.4/bin/qemu-system-aarch64",
+        "-machine",
+        "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=0",
+        "-global",
+        "fw_cfg_mem.dma_enabled=off",
+        "-no-user-config",
+        "-cpu",
+        "cortex-a72",
+        "-accel",
+        "tcg,thread=single",
+        "-smp",
+        "1",
+        "-m",
+        "512M",
+        "-nodefaults",
+        "-nic",
+        "none",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$RUN/keruba.Image",
+        "-initrd",
+        "$RUN/fixture/initramfs.cpio",
+        "-append",
+        "console=ttyAMA0,115200n8 rdinit=/init panic=1"
+      ],
+      "qemu_status": 0,
+      "cases": {
+        "rlimit_data_query": 0,
+        "rlimit_stack_change": 0,
+        "shared_anon_fork": -95
+      },
+      "logs": {
+        "serial.log": "553edc4fe859b6abd01736b8436c85b227f2a4d616aa9380407ccd5efd3ff5c9",
+        "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "keruba-2",
+      "guest": "keruba",
+      "command": [
+        "/opt/homebrew/Cellar/qemu/11.1.4/bin/qemu-system-aarch64",
+        "-machine",
+        "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=0",
+        "-global",
+        "fw_cfg_mem.dma_enabled=off",
+        "-no-user-config",
+        "-cpu",
+        "cortex-a72",
+        "-accel",
+        "tcg,thread=single",
+        "-smp",
+        "1",
+        "-m",
+        "512M",
+        "-nodefaults",
+        "-nic",
+        "none",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$RUN/keruba.Image",
+        "-initrd",
+        "$RUN/fixture/initramfs.cpio",
+        "-append",
+        "console=ttyAMA0,115200n8 rdinit=/init panic=1"
+      ],
+      "qemu_status": 0,
+      "cases": {
+        "rlimit_data_query": 0,
+        "rlimit_stack_change": 0,
+        "shared_anon_fork": -95
+      },
+      "logs": {
+        "serial.log": "553edc4fe859b6abd01736b8436c85b227f2a4d616aa9380407ccd5efd3ff5c9",
+        "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  ],
+  "result": "review-needed",
+  "cases": {
+    "KD-001": {
+      "record": "rlimit_data_query",
+      "owner": "system/limits",
+      "retirement": "prlimit64(RLIMIT_DATA) returns success and an ordered soft/hard pair on both ABIs.",
+      "expected_linux": 0,
+      "expected_keruba": -95,
+      "observed_linux": [
+        0,
+        0
+      ],
+      "observed_keruba": [
+        0,
+        0
+      ],
+      "status": "unexpected-pass"
+    },
+    "KD-002": {
+      "record": "rlimit_stack_change",
+      "owner": "system/limits",
+      "retirement": "A reduced RLIMIT_STACK soft limit reads back correctly, and the original pair can be restored on both ABIs.",
+      "expected_linux": 0,
+      "expected_keruba": -1,
+      "observed_linux": [
+        0,
+        0
+      ],
+      "observed_keruba": [
+        0,
+        0
+      ],
+      "status": "unexpected-pass"
+    },
+    "KD-003": {
+      "record": "shared_anon_fork",
+      "owner": "vm/shared",
+      "retirement": "The default profile shares a writable anonymous page through fork on both ABIs.",
+      "expected_linux": 0,
+      "expected_keruba": -95,
+      "observed_linux": [
+        0,
+        0
+      ],
+      "observed_keruba": [
+        -95,
+        -95
+      ],
+      "status": "known-difference"
+    }
+  },
+  "changed_inputs": [],
+  "original_manifest_sha256": "cdafbbc62507eaed603829a0cf1b681019ba7bb1a60b807f6ae35f4c93e9ef69"
+}

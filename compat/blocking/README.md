@@ -50,8 +50,9 @@ check. The default deadline is 60 seconds per boot.
 - `getrusage` checks self, thread and child timeval fields. A real handler
   checks its stack location and the `SS_ONSTACK` state. Anonymous shared
   mappings check that the parent observes a child's write across fork.
-  Linux and Keruba Server must support the mapping. The default Keruba
-  profile must return `EOPNOTSUPP` for that case.
+  The [32-boot comparison](../results/blocking-20270101.json) matches
+  on both profiles. The former default-build `EOPNOTSUPP` now fails
+  this check.
 
 The output directory retains each full serial capture, QEMU stderr, command,
 exit status and parsed results. The manifest records input and log hashes.

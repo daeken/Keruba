@@ -1,0 +1,300 @@
+{
+  "schema": "keruba-known-differences/1",
+  "last_accepted_at": {
+    "date": "2026-12-31",
+    "revision": "1ff99ef06f60d3a1524ddeb072db69b319b83d67"
+  },
+  "tested_on_this_build": {
+    "utc": "2027-01-01T00:41:26+00:00",
+    "keruba_source": {
+      "git_revision": "07404583608d0fd112136545fd190d93d07d902d",
+      "build_inputs_sha256": "89f35c48e6eb7d58b2421c619f13152ffcb8e094ce517a91ac7d12ab61a07bd8",
+      "command": [
+        "$SOURCE/scripts/linux_build.sh",
+        "--x86_64"
+      ],
+      "features": [
+        "image"
+      ],
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+    },
+    "inputs": {
+      "linux": {
+        "path": "$ORACLE/x86_64/guestbin/bzImage",
+        "sha256": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15"
+      },
+      "keruba": {
+        "path": "$RUN/keruba.elf",
+        "sha256": "f8280d7809f190f2420dacdcb4027f0e0bfa9ca35a270864a310c0332d9bc964"
+      },
+      "payload": {
+        "path": "$RUN/fixture/initramfs.cpio",
+        "sha256": "941b697fc97c082e7f5ffe0db1b0cd4e070fde8421772614ba469f538ff7fa8e"
+      },
+      "qemu": {
+        "path": "/opt/homebrew/Cellar/qemu/11.1.4/bin/qemu-system-x86_64",
+        "sha256": "b333f1df65c746ee63425d1fee34ec5d27bd5ef8478bfe5d354e0f67a4ba221b"
+      },
+      "comparator": {
+        "path": "$SOURCE/compat/known-differences/check.py",
+        "sha256": "5c07c601ae997910c637eae27ca67834b144d9522d0ddb938a092e0c953e282e"
+      },
+      "paired_runner": {
+        "path": "$SOURCE/compat/blocking/check.py",
+        "sha256": "8861801b03ed428950ae2591ee3aa27b8667e0d09e274630b7e0e555778e5b94"
+      },
+      "probe": {
+        "path": "$SOURCE/compat/known-differences/probe.c",
+        "sha256": "cab02c791fd2b64e280d27f45ba4c1196c1ac48b0db84d928c9c99e50d6326d2"
+      },
+      "raw_call_header": {
+        "path": "$SOURCE/compat/x86_64/smoke/raw-call.h",
+        "sha256": "ef55f9668686849678f5f30d9e86063187f31e42d7fa2b1467b4a29044fccf92"
+      },
+      "guest_build": {
+        "path": "$RUN/fixture/build.json",
+        "sha256": "093016ce5d9595ab27c98fa5b28946b33566d91e9981745242c4bb4268a54f50"
+      }
+    }
+  },
+  "arch": "x86_64",
+  "profile": "initramfs",
+  "cpus": 1,
+  "boots_per_kernel": 2,
+  "timeout_seconds": 210.0,
+  "linux_version": "6.12.121",
+  "machine": "pc-q35-9.2",
+  "accelerator": "tcg",
+  "qemu_version": "QEMU emulator version 11.1.4",
+  "boots": [
+    {
+      "name": "linux-1",
+      "guest": "linux",
+      "command": [
+        "/opt/homebrew/Cellar/qemu/11.1.4/bin/qemu-system-x86_64",
+        "-machine",
+        "pc-q35-9.2",
+        "-accel",
+        "tcg",
+        "-cpu",
+        "qemu64",
+        "-smp",
+        "1",
+        "-m",
+        "512M",
+        "-no-user-config",
+        "-nodefaults",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$ORACLE/x86_64/guestbin/bzImage",
+        "-nic",
+        "none",
+        "-initrd",
+        "$RUN/fixture/initramfs.cpio",
+        "-append",
+        "console=ttyS0,115200 rdinit=/init quiet panic=-1"
+      ],
+      "qemu_status": 0,
+      "cases": {
+        "rlimit_data_query": 0,
+        "rlimit_stack_change": 0,
+        "shared_anon_fork": 0
+      },
+      "logs": {
+        "serial.log": "580415989406df5991f4e59a59b5e2aa620dfbb004b721d7312b9e907f133f70",
+        "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "linux-2",
+      "guest": "linux",
+      "command": [
+        "/opt/homebrew/Cellar/qemu/11.1.4/bin/qemu-system-x86_64",
+        "-machine",
+        "pc-q35-9.2",
+        "-accel",
+        "tcg",
+        "-cpu",
+        "qemu64",
+        "-smp",
+        "1",
+        "-m",
+        "512M",
+        "-no-user-config",
+        "-nodefaults",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$ORACLE/x86_64/guestbin/bzImage",
+        "-nic",
+        "none",
+        "-initrd",
+        "$RUN/fixture/initramfs.cpio",
+        "-append",
+        "console=ttyS0,115200 rdinit=/init quiet panic=-1"
+      ],
+      "qemu_status": 0,
+      "cases": {
+        "rlimit_data_query": 0,
+        "rlimit_stack_change": 0,
+        "shared_anon_fork": 0
+      },
+      "logs": {
+        "serial.log": "ee37a2a862647500a6b0e59ac183dd86fbd63df7afcd15085707df572197b670",
+        "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "keruba-1",
+      "guest": "keruba",
+      "command": [
+        "/opt/homebrew/Cellar/qemu/11.1.4/bin/qemu-system-x86_64",
+        "-machine",
+        "pc-q35-9.2",
+        "-accel",
+        "tcg",
+        "-cpu",
+        "qemu64",
+        "-smp",
+        "1",
+        "-m",
+        "512M",
+        "-no-user-config",
+        "-nodefaults",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$RUN/keruba.elf",
+        "-nic",
+        "none",
+        "-initrd",
+        "$RUN/fixture/initramfs.cpio",
+        "-append",
+        "console=ttyS0,115200 rdinit=/init quiet panic=-1"
+      ],
+      "qemu_status": 0,
+      "cases": {
+        "rlimit_data_query": 0,
+        "rlimit_stack_change": 0,
+        "shared_anon_fork": -95
+      },
+      "logs": {
+        "serial.log": "7b875b71f9a00e1747aa91b54b987d37895367ffc4024c59f9d6e670485e600d",
+        "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "keruba-2",
+      "guest": "keruba",
+      "command": [
+        "/opt/homebrew/Cellar/qemu/11.1.4/bin/qemu-system-x86_64",
+        "-machine",
+        "pc-q35-9.2",
+        "-accel",
+        "tcg",
+        "-cpu",
+        "qemu64",
+        "-smp",
+        "1",
+        "-m",
+        "512M",
+        "-no-user-config",
+        "-nodefaults",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$RUN/keruba.elf",
+        "-nic",
+        "none",
+        "-initrd",
+        "$RUN/fixture/initramfs.cpio",
+        "-append",
+        "console=ttyS0,115200 rdinit=/init quiet panic=-1"
+      ],
+      "qemu_status": 0,
+      "cases": {
+        "rlimit_data_query": 0,
+        "rlimit_stack_change": 0,
+        "shared_anon_fork": -95
+      },
+      "logs": {
+        "serial.log": "7b875b71f9a00e1747aa91b54b987d37895367ffc4024c59f9d6e670485e600d",
+        "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  ],
+  "result": "review-needed",
+  "cases": {
+    "KD-001": {
+      "record": "rlimit_data_query",
+      "owner": "system/limits",
+      "retirement": "prlimit64(RLIMIT_DATA) returns success and an ordered soft/hard pair on both ABIs.",
+      "expected_linux": 0,
+      "expected_keruba": -95,
+      "observed_linux": [
+        0,
+        0
+      ],
+      "observed_keruba": [
+        0,
+        0
+      ],
+      "status": "unexpected-pass"
+    },
+    "KD-002": {
+      "record": "rlimit_stack_change",
+      "owner": "system/limits",
+      "retirement": "A reduced RLIMIT_STACK soft limit reads back correctly, and the original pair can be restored on both ABIs.",
+      "expected_linux": 0,
+      "expected_keruba": -1,
+      "observed_linux": [
+        0,
+        0
+      ],
+      "observed_keruba": [
+        0,
+        0
+      ],
+      "status": "unexpected-pass"
+    },
+    "KD-003": {
+      "record": "shared_anon_fork",
+      "owner": "vm/shared",
+      "retirement": "The default profile shares a writable anonymous page through fork on both ABIs.",
+      "expected_linux": 0,
+      "expected_keruba": -95,
+      "observed_linux": [
+        0,
+        0
+      ],
+      "observed_keruba": [
+        -95,
+        -95
+      ],
+      "status": "known-difference"
+    }
+  },
+  "changed_inputs": [],
+  "original_manifest_sha256": "8c4bebeabebabc3ea4ff87aec8409fa070888fbe0aae62dec692a82d9295aadd"
+}

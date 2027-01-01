@@ -23,7 +23,24 @@ class ClassificationTests(unittest.TestCase):
         self.case = CASES[0]
 
     def classify(self):
-        return classify(self.linux + self.keruba)
+        return classify(self.linux + self.keruba, retired=())
+
+    def test_retired_cases_must_continue_to_match_on_every_boot(self):
+        for boot in self.keruba:
+            boot["cases"] = self.linux[0]["cases"].copy()
+        matching = classify(self.linux + self.keruba)
+        self.assertEqual(outcome(matching, []), ("accepted", 0))
+        self.assertEqual(set(matching), set(CHECK["RETIRED"]))
+        for case in CASES:
+            with self.subTest(case=case.id):
+                self.assertEqual(matching[case.id]["status"], "match")
+                for regression in (case.keruba, -38):
+                    self.keruba[-1]["cases"][case.record] = regression
+                    current = classify(self.linux + self.keruba)
+                    self.assertEqual(current[case.id]["status"], "regression")
+                    self.assertEqual(outcome(current, []), ("review-needed", 1))
+                self.keruba[-1]["cases"][case.record] = case.linux
+        self.assertEqual(outcome(classify(self.linux + self.keruba[:1]), []), ("observation-error", 2))
 
     def test_expected_differences_are_accepted(self):
         cases = self.classify()
@@ -61,6 +78,54 @@ class ClassificationTests(unittest.TestCase):
 
 
 class BaselineTests(unittest.TestCase):
+    def test_paired_transitions_replay_the_original_probe_and_current_expectations(self):
+        results = HERE.parent / "results"
+        digest = CHECK["digest"]
+        stages = (("limits", "07404583608d0fd112136545fd190d93d07d902d", {"KD-001", "KD-002"}),
+                  ("shared", CHECK["LAST_ACCEPTED"]["revision"], CHECK["RETIRED"]))
+        for arch in ("aarch64", "x86_64"):
+            first = results / "known-differences-20261231" / arch
+            original = json.loads((first / "manifest.json").read_bytes())["tested_on_this_build"]
+            for stage, revision, passed in stages:
+                with self.subTest(arch=arch, stage=stage):
+                    directory = results / "known-differences-20270101" / stage / arch
+                    manifest = json.loads((directory / "manifest.json").read_bytes())
+                    self.assertEqual(manifest["arch"], arch)
+                    self.assertEqual(manifest["profile"], "initramfs")
+                    self.assertEqual(manifest["cpus"], 1)
+                    self.assertEqual(manifest["last_accepted_at"], CHECK["ORIGINAL"])
+                    self.assertEqual(manifest["result"], "review-needed")
+                    self.assertFalse(manifest["changed_inputs"])
+                    self.assertRegex(manifest["original_manifest_sha256"], r"^[0-9a-f]{64}$")
+                    self.assertNotRegex(json.dumps(manifest), r"/(?:Users|Volumes|home)/")
+                    build = manifest["tested_on_this_build"]
+                    self.assertEqual(build["keruba_source"]["git_revision"], revision)
+                    for key, before in original["inputs"].items():
+                        if key != "keruba":
+                            self.assertEqual(build["inputs"][key]["sha256"], before["sha256"])
+                    self.assertEqual(digest(directory / "fixture/build.json"),
+                                     original["inputs"]["guest_build"]["sha256"])
+                    boots = manifest["boots"]
+                    self.assertEqual([b["name"] for b in boots],
+                                     ["linux-1", "linux-2", "keruba-1", "keruba-2"])
+                    for boot in boots:
+                        evidence = directory / boot["name"]
+                        self.assertEqual(boot["qemu_status"], 0)
+                        self.assertEqual(boot["guest"], boot["name"].split("-")[0])
+                        for log in ("serial.log", "qemu-stderr.log"):
+                            self.assertEqual(digest(evidence / log), boot["logs"][log])
+                        self.assertEqual((evidence / "qemu-stderr.log").read_bytes(), b"")
+                        cases = CHECK["PAIRED"]["parse_serial"]((evidence / "serial.log").read_bytes(),
+                                                               boot["guest"], suite=CHECK["SUITE"])
+                        self.assertEqual(cases, boot["cases"])
+                    self.assertEqual(manifest["cases"], classify(boots, retired=()))
+                    expected = {case.id: "unexpected-pass" if case.id in passed else "known-difference"
+                                for case in CASES}
+                    self.assertEqual({key: value["status"] for key, value in manifest["cases"].items()},
+                                     expected)
+                    self.assertEqual(outcome(classify(boots, retired=passed), []), ("accepted", 0))
+                    self.assertEqual(outcome(classify(boots), [])[1], 0 if stage == "shared" else 1)
+
     def test_retained_boots_match_their_recorded_observations(self):
         root = HERE.parent / "results/known-differences-20261231"
         for arch in ("aarch64", "x86_64"):
@@ -69,8 +134,11 @@ class BaselineTests(unittest.TestCase):
                 manifest = json.loads((directory / "manifest.json").read_text())
                 self.assertEqual(manifest["arch"], arch)
                 self.assertEqual(manifest["result"], "accepted")
-                self.assertEqual(manifest["last_accepted_at"], CHECK["LAST_ACCEPTED"])
-                self.assertEqual(manifest["cases"], classify(manifest["boots"]))
+                self.assertEqual(manifest["last_accepted_at"], CHECK["ORIGINAL"])
+                self.assertEqual(manifest["cases"], classify(manifest["boots"], retired=()))
+                current = classify(manifest["boots"])
+                self.assertEqual({entry["status"] for entry in current.values()}, {"regression"})
+                self.assertEqual(outcome(current, []), ("review-needed", 1))
                 self.assertEqual(manifest["changed_inputs"], [])
                 self.assertEqual(manifest["cpus"], 1)
                 self.assertEqual(manifest["profile"], "initramfs")

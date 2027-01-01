@@ -22,8 +22,12 @@ digest = PAIRED["digest"]
 write_json = PAIRED["write_json"]
 
 PROFILE = "initramfs"
-SCHEMA = "keruba-known-differences/1"
-LAST_ACCEPTED = {"date": "2026-12-31", "revision": "1ff99ef06f60d3a1524ddeb072db69b319b83d67"}
+SCHEMA = "keruba-known-differences/2"
+ORIGINAL = {"date": "2026-12-31", "revision": "1ff99ef06f60d3a1524ddeb072db69b319b83d67"}
+LAST_ACCEPTED = {"date": "2027-01-01", "revision": "d6b2b82d9c8506de1df241c78c5eed928808f52a"}
+# Keep the original outcomes replayable. New differences stay open until
+# a paired run on each ABI has been reviewed and its ID added here.
+RETIRED = frozenset({"KD-001", "KD-002", "KD-003"})
 BUILD = ROOT / "scripts/linux_build.sh"
 BUILD_INPUTS = (".cargo", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "kernel", "crates",
                 "scripts/linux_build.sh", "scripts/rust_tools.py")
@@ -51,7 +55,7 @@ SUITE = PAIRED["Suite"](__doc__, HERE / "probe.c", SCHEMA, b"GAPS v1 ",
                         {case.record: case.linux for case in DIFFERENCES})
 
 
-def classify(boots):
+def classify(boots, *, retired=RETIRED):
     groups = {guest: [boot.get("cases", {}) for boot in boots if boot["guest"] == guest]
               for guest in ("linux", "keruba")}
     results = {}
@@ -60,8 +64,10 @@ def classify(boots):
         keruba = [record.get(case.record) for record in groups["keruba"]]
         if set(linux) != {case.linux}:
             status = "reference-error"
-        elif not keruba or None in keruba:
+        elif not keruba or None in keruba or len(keruba) != len(linux):
             status = "observation-error"
+        elif case.id in retired:
+            status = "match" if set(keruba) == {case.linux} else "regression"
         elif set(keruba) == {case.keruba}:
             status = "known-difference"
         elif set(keruba) == {case.linux}:
@@ -69,7 +75,8 @@ def classify(boots):
         else:
             status = "changed-failure"
         results[case.id] = {"record": case.record, "owner": case.owner, "retirement": case.retirement,
-                            "expected_linux": case.linux, "expected_keruba": case.keruba,
+                            "expected_linux": case.linux,
+                            "expected_keruba": case.linux if case.id in retired else case.keruba,
                             "observed_linux": linux, "observed_keruba": keruba, "status": status}
     return results
 
@@ -80,7 +87,7 @@ def outcome(cases, changed_inputs):
         return "observation-error", 2
     if "reference-error" in statuses:
         return "reference-error", 2
-    if statuses != {"known-difference"}:
+    if not statuses or statuses - {"known-difference", "match"}:
         return "review-needed", 1
     return "accepted", 0
 

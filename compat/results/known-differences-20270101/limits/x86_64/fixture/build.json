@@ -1,0 +1,13 @@
+{
+  "arch": "x86_64",
+  "profile": "initramfs",
+  "payload": "initramfs.cpio",
+  "payload_sha256": "941b697fc97c082e7f5ffe0db1b0cd4e070fde8421772614ba469f538ff7fa8e",
+  "init_sha256": "26ddcee3d6226a24d5b9152192a028ef2aa1bb313cbef48732db28f4c02c60b7",
+  "sources": {
+    "compat/x86_64/smoke/guest-start.S": "cfbc1829664c4a256a2dca35dd6dfa1841f170e511676489a49731cb389469e2",
+    "compat/known-differences/probe.c": "cab02c791fd2b64e280d27f45ba4c1196c1ac48b0db84d928c9c99e50d6326d2"
+  },
+  "clang": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "linker": "LLD 23.1.5 (https://github.com/rust-lang/llvm-project.git 0a5579eb649d3634a9c30ac873300cc2944fa070) (compatible with GNU linkers)"
+}

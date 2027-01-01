@@ -1,0 +1,9 @@
+Keruba x86_64 / PVH 0x1580
+Keruba initrd 0x5ffd5000..0x5ffd7600, 16384 frames
+Keruba CPL3 /init entry=0x401000 sp=0x3feffea0
+GAPS v1 BEGIN
+GAPS v1 CASE rlimit_data_query 0
+GAPS v1 CASE rlimit_stack_change 0
+GAPS v1 CASE shared_anon_fork -95
+GAPS v1 END
+Keruba power down
