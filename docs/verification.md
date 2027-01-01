@@ -132,6 +132,7 @@ the same Rust bodies as the corresponding images.
 | [Private descriptor copies](../verification/file-copy/README.md) | Count every alias, preserve descriptor flags and prove that cancelling a new copy restores the original counts |
 | [Shared VM exec](../verification/resource-lifetime/README.md#replacing-one-shared-vm-owner-at-exec) | Transfer the prepared image to one owner and preserve every peer and its old VM |
 | [Thread membership](../verification/thread-members/README.md) | Exact live slots, last-thread exit, group wait cancellation before sibling retirement and promotion at exec |
+| [CPU timers](../verification/cpu-timers/README.md) | Initial tick, remaining duration and one periodic or one-shot expiration at a supplied sample, including saturation and overflow |
 | [Futex arguments](../verification/futex-wake/README.md#preparing-and-applying-a-request) | Check read order and errors for six commands and apply the prepared result to the task table under the VM and clock contracts |
 | [Futex wait](../verification/futex-wake/README.md) | Compare a copied word, allocate a fresh sequence, set the deadline, preserve an existing result and consume or cancel the wait |
 | [Futex wake](../verification/futex-wake/README.md) | At both task limits, expire waits against one clock sample, complete the oldest matching waits and count distinct successes up to the requested limit |

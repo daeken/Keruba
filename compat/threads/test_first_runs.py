@@ -139,7 +139,12 @@ class InitialComparisonTests(unittest.TestCase):
             '03': (0, 'line=190 result=-1 setitimer(ITIMER_VIRTUAL, &repeating, NULL)'),
         })
 
-    def check_failures(self, current, old, failures):
+    def test_before_arm_permission_classification(self):
+        self.check_failures(record.FAULT, record.ITIMER, {
+            case: (1, 'line=74 result=1 observed') for case in ('01', '02')
+        }, matching_arches=('x86_64',))
+
+    def check_failures(self, current, old, failures, *, matching_arches=()):
         # The same probe disks ran against the earlier suite's Keruba images.
         inputs = {arch: dict(pins, keruba_sha256=old.inputs[arch]['keruba_sha256'])
                   for arch, pins in current.inputs.items()}
@@ -148,23 +153,24 @@ class InitialComparisonTests(unittest.TestCase):
         self.assertEqual(report['schema'], f'keruba-pthread-{current.name}-initial/1')
         self.assertEqual(report['keruba_revision'], old.revision)
         self.assertEqual(report['cases'], dict(suite.cases))
-        observations = []
-        for case, (name, *steps) in checker(suite)['CASES'].items():
-            prefix = f'KERUBA-PTHREAD {case} '
-            observations.append(f'{prefix}BEGIN {name}')
-            count = failures[case][0] if case in failures else len(steps)
-            observations.extend(f'{prefix}STEP {i:02d} {step}' for i, step in enumerate(steps[:count], 1))
-            if case in failures:
-                observations.extend(f'{prefix}FAIL {line}' for line in failures[case][1:])
-            else:
-                observations.append(f'{prefix}PASS {name}')
-        expected = [int(case in failures) for case in suite.cases]
         boots = report['boots']
         paths = set()
         for key, arch, cpus, system in record.profiles():
             if system != 'keruba':
                 continue
             with self.subTest(key=key):
+                failures_here = {} if arch in matching_arches else failures
+                observations = []
+                for case, (name, *steps) in checker(suite)['CASES'].items():
+                    prefix = f'KERUBA-PTHREAD {case} '
+                    observations.append(f'{prefix}BEGIN {name}')
+                    count = failures_here[case][0] if case in failures_here else len(steps)
+                    observations.extend(f'{prefix}STEP {i:02d} {step}' for i, step in enumerate(steps[:count], 1))
+                    if case in failures_here:
+                        observations.extend(f'{prefix}FAIL {line}' for line in failures_here[case][1:])
+                    else:
+                        observations.append(f'{prefix}PASS {name}')
+                expected = [int(case in failures_here) for case in suite.cases]
                 row = boots[key]
                 record.check_launch(row['launch'], arch, cpus, system, suite=suite)
                 self.assertIs(type(row['qemu_status']), int)
@@ -201,6 +207,7 @@ class InitialComparisonTests(unittest.TestCase):
             (record.CLONE3, 'e106a854282b0e958846475707193fb56320ed6c'),
             (record.ATFORK, 'e106a854282b0e958846475707193fb56320ed6c'),
             (record.CAPACITY, 'e849168f56ea87ebb4df5b3f03563fc35910c818'),
+            (record.FAULT, 'af60b419038e2d29429b8b52102c8168fd760747'),
             (record.ITIMER, '3f5626e2749dce42b5b809f371406fa620746836'),
             (record.POLICY, '10aebf8692d440c9e692b5b1f1e2a59b0b092ac9'),
             (record.NICE, 'e849168f56ea87ebb4df5b3f03563fc35910c818'),

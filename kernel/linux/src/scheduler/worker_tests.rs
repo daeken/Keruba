@@ -664,6 +664,49 @@ mod paired {
     }
 
     #[test]
+    fn classify_the_second_siblings_trap_before_the_first_unmaps_the_page() {
+        let mut arena = [0; 4096];
+        for local in [0, 1] {
+            for first in [0, 1] {
+                for mapped in [false, true] {
+                    let mut k = siblings(&mut arena);
+                    k.tasks[local].affinity = 1;
+                    k.tasks[1 - local].affinity = 8;
+                    // Task one requests munmap while task two reports a
+                    // write to a read-only page (or a hole in the control).
+                    assert_eq!(k.vm_call(226, [USER, 4096, 1, 0, 0, 0]), Ok(0));
+                    if !mapped {
+                        assert_eq!(k.vm_call(215, [USER, 4096, 0, 0, 0, 0]), Ok(0));
+                    }
+                    let addr = USER + 17;
+                    assert_eq!(k.memory.mapped(k.space(), addr), mapped);
+                    load(&mut k.tasks[0], (215, 11), USER);
+                    let len = if cfg!(keruba_x86) { 2 } else { 1 };
+                    k.tasks[0].ctx_mut().regs.x[len] = 4096;
+                    let frame = &mut k.tasks[1].ctx_mut().regs;
+                    frame.far = addr;
+                    if cfg!(keruba_x86) {
+                        frame.esr = 14;
+                        frame.x[16] = if mapped { 7 } else { 6 };
+                    } else {
+                        frame.esr = (0x24 << 26) | (1 << 6) | if mapped { 15 } else { 7 };
+                    }
+                    run(&mut k, first);
+                    assert_eq!(k.tasks[0].ctx().regs.x[0], 0);
+                    assert!(!k.memory.mapped(k.space(), addr));
+                    assert_eq!(k.tasks[0].signals.pending(), 0);
+                    assert_eq!(k.process().dispositions.shared.pending(), 0);
+                    k.current = 1;
+                    let expected = SignalInfo::fault(11, if mapped { 2 } else { 1 }, addr);
+                    assert_eq!(k.take_matching_signal(1 << 10), Some(expected));
+                    assert_eq!(k.pending_signals(), 0);
+                    finish(&mut k);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_surviving_thread_gets_its_trap_after_peer_exit() {
         let mut arena = [0; 4096];
         let mut k = siblings(&mut arena);

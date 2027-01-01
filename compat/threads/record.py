@@ -708,6 +708,30 @@ ITIMER = Suite(
     linux_x86=SYNC.linux_x86, init_may_run=True,
 )
 
+FAULT = Suite(
+    name='fault', result=HERE.parent / 'results/thread-fault-20270101',
+    revision='af60b419038e2d29429b8b52102c8168fd760747',
+    cases=case_map('fault-readonly', 'fault-none'),
+    inputs=input_map({
+        'aarch64': {
+            **ITIMER.inputs['aarch64'],
+            'disk_sha256': '2bfabe8ff180f1366ef0063f75f968e05da94825ac0f265eb9e0116591313633',
+            'pthread_sha256': '02565e86debb0caf9c64c544032ffab3e013960ce0118147dc89f64b0f466ec5',
+            'keruba_sha256': '7035456bebaccd0d98fe479648269624dd655334584b6d6a1cdff66d7ca851dc',
+        },
+        'x86_64': {
+            **ITIMER.inputs['x86_64'],
+            'disk_sha256': 'c9fe515367e2512d0cd3f261946e2f1d9328cdd870ad11cacd0d5d0747c6554f',
+            'pthread_sha256': '1ab7ea5991eaf1d742d872df9d3d2a47a07b5e7f56399853dcd7381eed5b9fcc',
+            'keruba_sha256': '5e6bcbe5ec0bff86d34075b3009b55970fbf99dff9488c47efd1941e85ef418c',
+        },
+    }),
+    payload_sha='50fe700c39e8f641812f988e0e7441542e534f30adf1e438e096494bab42aa2d',
+    capture_prefix='fault1', capture_candidate='keruba', disk='fault1/{deb}/root.img',
+    binary='fault1/pthread-{deb}', kernel='faultPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -733,7 +757,7 @@ PLACED_WAKE = Suite(
 SUITES = MappingProxyType({
     suite.name: suite for suite in (
         NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES,
-        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS, CLONE3, ATFORK, CAPACITY, NICE, POLICY, ITIMER,
+        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS, CLONE3, ATFORK, CAPACITY, NICE, POLICY, ITIMER, FAULT,
     )
 })
 

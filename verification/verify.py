@@ -19,7 +19,7 @@ LINKED = ("frame-window", "retirement", "text-leaf", "shared-cache", "shared-bud
           "elf-load", "exec-stack", "heap", "file-tail", "sparse-bitmap",
           "frame-ids", "space", "geometry",
           "range", "virtqueue", "handoff", "exchange", "selection", "resource-lifetime", "file-copy",
-          "thread-members", "futex-wake", "ext4-record",
+          "thread-members", "cpu-timers", "futex-wake", "ext4-record",
           "block-range", "journal-plan", "journal-order", "journal-replay", "ext4-groups", "ext4-search", "ext4-packing",
           "ext4-window", "ext4-length")
 
