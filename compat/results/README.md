@@ -259,6 +259,12 @@ four-CPU x86-64 alarm. Run
 `python3 -B -m unittest compat.threads.test_affinity` to check both the
 failures and the eight passing boots.
 
+The [private descriptor table archive](thread-files-20270101/files.json)
+records [six glibc cases](../thread-files/README.md) at `0fc3407`.
+All eight boots agreed on descriptor flags, file offsets, fork and
+thread inheritance, and the last pipe writer. Recheck them with
+`python3 -B compat/threads/record.py review --suite files`.
+
 The [descriptor release archive](thread-release-20270101/release.json)
 adds [four glibc cases](../thread-release/README.md) at `da5086c`.
 Linux and Keruba agreed on EOF, child status and the soft file limit

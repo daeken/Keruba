@@ -23,6 +23,7 @@ GLIBC = {
     'affinity': 'threads',
     'limits': 'threads',
     'release': 'threads',
+    'files': 'threads',
 }
 
 

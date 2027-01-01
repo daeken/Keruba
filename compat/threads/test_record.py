@@ -238,5 +238,22 @@ class ReleaseRecordTests(unittest.TestCase):
                         record.check_boot(changed, b'', 0, arch, 4, 'keruba', suite=suite)
 
 
+class FilesRecordTests(unittest.TestCase):
+    def test_private_tables_after_unshare_and_clone(self):
+        suite = record.FILES
+        self.assertEqual(record.review(suite.result, suite=suite), 8)
+        self.assertEqual(len(suite.cases), 6)
+        self.assertEqual(suite.revision, '0fc340791928e34f7ef04017bbf2ca2f177bcff6')
+        for short, arch in record.ARCHES.items():
+            raw = (suite.result / f'files/keruba-{short}4.serial.bin').read_bytes()
+            for case in suite.cases:
+                with self.subTest(arch=arch, case=case):
+                    step = f'KERUBA-PTHREAD {case} STEP 01 '.encode()
+                    self.assertEqual(raw.count(step), 1)
+                    changed = raw.replace(step, step + b'unexpected table ', 1)
+                    with self.assertRaisesRegex(ValueError, 'payload changed'):
+                        record.check_boot(changed, b'', 0, arch, 4, 'keruba', suite=suite)
+
+
 if __name__ == '__main__':
     unittest.main()

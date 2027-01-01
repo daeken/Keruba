@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 69 cases on 1 and 4 CPUs | 69 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 75 cases on 1 and 4 CPUs | 75 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -79,8 +79,8 @@ rounds the mapping to whole pages.
 
 [Four pipe tests](compat/thread-release/README.md) show when the last
 writer closes on exit and `exec`. A thread can start with a private
-descriptor table or split off later with `unshare(CLONE_FILES)` or
-`close_range`. Closing a file in a private table leaves the other
+[descriptor table](compat/thread-files/README.md) or split off later
+with `unshare(CLONE_FILES)` or `close_range`. Closing a file in a private table leaves the other
 threads' descriptors open. They still share file offsets and one
 limit on open files, even after the original thread exits.
 [The teardown proof](verification/resource-lifetime/README.md#detaching-a-thread)

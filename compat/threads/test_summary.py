@@ -137,6 +137,32 @@ class SummaryTests(unittest.TestCase):
                 self.assertEqual(summary.validate(report), {'arch': report['inputs']['arch'], 'native_boots': 32,
                                                            'server_boots': 32, 'glibc_cases': 48, 'musl_cases': 6})
 
+    def test_v8_requires_private_tables_and_preserves_the_v6_timer_contract(self):
+        for arch in ('aarch64', 'x86_64'):
+            report = make_report(arch)
+            report['schema'] = 'keruba-thread-gate/8'
+            for name in ('cpu', 'affinity', 'limits', 'release', 'files'):
+                suite = gate.SUITES[name]
+                report['native'][name] = native_row(suite.cases, suite.payload_sha)
+            with self.assertRaisesRegex(ValueError, 'firmware timer'):
+                summary.validate(report)
+            for workload in report['server'].values():
+                for row in workload.values():
+                    for boot in row['boots']:
+                        boot['masked_timer'] = 'fwupd-refresh.timer'
+            self.assertEqual(summary.validate(report), {'arch': arch, 'native_boots': 52,
+                                                        'server_boots': 32, 'glibc_cases': 75, 'musl_cases': 6})
+            row = report['native'].pop('files')
+            with self.assertRaises(ValueError):
+                summary.validate(report)
+            report['native']['files'] = native_row(suite.cases, gate.SUITES['release'].payload_sha)
+            with self.assertRaises(ValueError):
+                summary.validate(report)
+            report['native']['files'] = row
+            report['schema'] = 'keruba-thread-gate/7'
+            with self.assertRaises(ValueError):
+                summary.validate(report)
+
     def test_v7_requires_release_and_preserves_the_v6_timer_contract(self):
         for arch in ('aarch64', 'x86_64'):
             report = make_report(arch)

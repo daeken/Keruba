@@ -18,13 +18,15 @@ V4_SUITES = (*V3_SUITES, 'cpu')
 V5_SUITES = (*V4_SUITES, 'affinity')
 V6_SUITES = (*V5_SUITES, 'limits')
 V7_SUITES = (*V6_SUITES, 'release')
-# Freeze the suite list and counts for every accepted generation.
+V8_SUITES = (*V7_SUITES, 'files')
+# Pin each generation's suite list, boot and case counts and timer setting.
 COVERAGE = {
-    'keruba-thread-gate/3': (V3_SUITES, 32, 48),
-    'keruba-thread-gate/4': (V4_SUITES, 36, 53),
-    'keruba-thread-gate/5': (V5_SUITES, 40, 59),
-    'keruba-thread-gate/6': (V6_SUITES, 44, 65),
-    'keruba-thread-gate/7': (V7_SUITES, 48, 69),
+    'keruba-thread-gate/3': (V3_SUITES, 32, 48, False),
+    'keruba-thread-gate/4': (V4_SUITES, 36, 53, False),
+    'keruba-thread-gate/5': (V5_SUITES, 40, 59, False),
+    'keruba-thread-gate/6': (V6_SUITES, 44, 65, True),
+    'keruba-thread-gate/7': (V7_SUITES, 48, 69, True),
+    'keruba-thread-gate/8': (V8_SUITES, 52, 75, True),
 }
 SHA256 = re.compile(r'[0-9a-f]{64}')
 require = gate.require
@@ -205,7 +207,7 @@ def validate(report):
         fields(report, ('schema', 'inputs', 'native', 'server'), 'thread gate summary')
         schema = report['schema']
         require(isinstance(schema, str) and schema in COVERAGE, 'unsupported thread gate schema')
-        suites, expected_boots, expected_glibc = COVERAGE[schema]
+        suites, expected_boots, expected_glibc, mask_timer = COVERAGE[schema]
         inputs = report['inputs']
         fields(inputs, ('arch', 'accel', 'kernels', 'qemu_sha256'), 'thread gate inputs')
         arch = inputs['arch']
@@ -223,8 +225,7 @@ def validate(report):
         musl_cases = len(native['musl']['cases'])
         require((native_boots, glibc_cases, musl_cases) == (expected_boots, expected_glibc, 6),
                 'wrong native gate coverage')
-        server_boots = check_server(report['server'], inputs,
-                                    mask_fwupd_timer=report['schema'] in ('keruba-thread-gate/6', 'keruba-thread-gate/7'))
+        server_boots = check_server(report['server'], inputs, mask_fwupd_timer=mask_timer)
         require(server_boots == 32, 'wrong Server gate coverage')
     except (KeyError, IndexError, TypeError) as exc:
         raise ValueError(f'malformed thread gate summary: {exc}') from exc

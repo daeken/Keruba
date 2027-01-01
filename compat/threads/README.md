@@ -1,6 +1,6 @@
 # Thread compatibility
 
-The eleven native suites cover 69 cases on glibc. This page describes the
+The twelve native suites cover 75 cases on glibc. This page describes the
 first 13. The others check [cancellation and robust mutexes](../thread-exit/README.md),
 [synchronization](../thread-sync/README.md), [process and signal behavior](../thread-process/README.md),
 [direct futex requeue and shared memfd operations](../thread-requeue/README.md),
@@ -8,13 +8,14 @@ first 13. The others check [cancellation and robust mutexes](../thread-exit/READ
 [I/O priorities](../thread-ioprio/README.md),
 [CPU clocks and preemption](../thread-cpu/README.md),
 [affinity and migration](../thread-affinity/README.md),
-[process limits across thread exit and exec](../thread-limits/README.md) and
-[when pipes close across thread exit and exec](../thread-release/README.md).
+[process limits across thread exit and exec](../thread-limits/README.md),
+[when pipes close across thread exit and exec](../thread-release/README.md)
+and [private descriptor tables](../thread-files/README.md).
 Each has a separate [paired boot record](../results/README.md#threads-on-ubuntu).
-Replay all eleven archives from the repository root with Python 3.11 or newer.
+Replay all twelve archives from the repository root with Python 3.11 or newer.
 
 ```sh
-for suite in native exit sync process requeue procfs ioprio cpu affinity limits release; do
+for suite in native exit sync process requeue procfs ioprio cpu affinity limits release files; do
     python3 -B compat/threads/record.py review --suite "$suite" || exit 1
 done
 ```
@@ -46,12 +47,12 @@ commands below for a new build.
 
 [The runner](gate.py) compares a single Server kernel with Linux
 6.12.121 at **one and four CPUs on the same architecture**. Run it once
-on AArch64 TCG and once on x86-64 KVM. It runs all eleven glibc suites
+on AArch64 TCG and once on x86-64 KVM. It runs all twelve glibc suites
 and [Alpine musl](../alpine/threads/README.md). On Ubuntu Server it
 checks Python threads, a threaded SQLite service, [service recovery](../ubuntu/service.md),
 [SQLite recovery after a worker exits the process](#recover-a-sqlite-log-after-the-writer-exits)
 and two starts of [systemd-tmpfiles-clean](../ubuntu/cleanup_check.py).
-Each complete run boots **48 native and 32 Server guests per architecture**.
+Each complete run boots **52 native and 32 Server guests per architecture**.
 The two services that write application data and the SQLite recovery
 test each reboot their private disks under the opposite kernel.
 
@@ -61,7 +62,7 @@ offline Server boots on both kernels. It checks the timer state inside
 each guest, including the reboots. Versions 3 through 5 ran with the
 usual timer settings and their saved reports must match that setup.
 
-1. [Build the twelve fixtures](fixtures.md) and transfer them to the
+1. [Build the thirteen fixtures](fixtures.md) and transfer them to the
    QEMU host. Leave the originals read-only.
 2. Retain a [paired Ubuntu Server cloud run](../ubuntu/cloud.md) including
    its pristine disk, exact Linux image and QEMU executable. Use those
@@ -114,8 +115,9 @@ the disks, rerun e2fsck and compare the complete serial and input streams.
 Version 3 reports have 32 native boots and 32 Server boots. Version 4
 adds four native boots for the CPU clock probe. Version 5 adds another
 four for thread affinity. Version 6 adds four for process limits.
-Version 7 adds four for descriptor release. The
-checker enforces each version's case list.
+Version 7 adds four for descriptor release. Version 8 adds four for
+private file tables through `unshare` and `clone`. The checker enforces
+each version's case list and firmware timer setting.
 
 ### Checking shutdown
 
