@@ -335,6 +335,16 @@ disk byte for byte. We verified journal recovery on a separate copy.
 using RAM-backed copies of the same inputs succeeded. The cause of the
 original timeouts remains open.
 
+The first Server candidate with paired user execution enabled by
+default at `f57ec50` passed the version 18 comparison on
+[AArch64 TCG](thread-gate-f57ec50/aarch64.json) and
+[x86-64 KVM](thread-gate-f57ec50/x86_64.json). Each run covered 100
+native and 32 offline Server boots. A separate review of the same
+captures produced identical reports. This candidate could pair
+siblings only when all tasks had ordinary scheduling weight. The
+[compression experiment](thread-compression-20270101/README.md)
+shows why correct results alone cannot establish simultaneous execution.
+
 Version 18 at `e849168` [passed on AArch64 under TCG](thread-gate-e849168/aarch64.json)
 with 100 native and 32 offline Server boots. The 145 glibc and six musl
 cases include [a full descriptor table during clone](../thread-capacity/README.md).
