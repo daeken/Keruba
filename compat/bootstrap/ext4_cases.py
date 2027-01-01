@@ -12,7 +12,7 @@ import subprocess
 
 from cycle import debugfs
 from fixture import digest
-from native import ROLES, check_record
+from native import ROLES, checked_run
 from review import HASH, GUEST_RELEASE, normalize, require, review
 from run import boot, check_exit, clean_fs, copy_disk, dialogue, machine, outputs, transcript
 
@@ -97,12 +97,13 @@ def inspect(text, role, source, lib, inputs):
     return names, {name: files[name] for name in CLEAN + CRASH}
 
 
-def prepare(fixture, old, folder, kernel, lib):
+def prepare(fixture, old, folder, kernel, lib, expected):
     """Inject only the fixed data files into a byte-checked copy, without mounting it."""
+    original = digest(old)
+    require(expected is None or original == expected, 'unexpected native test disk')
     folder.mkdir()
     disk = folder / 'prep.img'
     copy_disk(old, disk)
-    original = digest(old)
     require(digest(disk) == original, 'copy changed')
     debugfs(disk, 'dump ' + lib['path'] + ' copied.elf', cwd=folder)
     require(digest(folder / 'copied.elf') == lib['sha256'], 'unexpected library test binary')
@@ -126,11 +127,11 @@ def check_clean(report, name):
             lines[-1].startswith(name + ': '), 'failed ext4 check for ' + name)
 
 
-def capture(folder, runs, source, lib, accel):
+def capture(folder, runs, source, lib, accel, disks):
     folder.mkdir()
     arch = source['arch']
-    record = dict(schema=1, arch=arch, commit=source['commit'], tree=source['tree'],
-                  accel=accel, runs={})
+    record = dict(schema=2 if disks is not None else 1, arch=arch, accel=accel,
+                  commit=source['commit'], tree=source['tree'], runs={})
     for role in ROLES:
         base = runs[role]
         run = base / 'guest'
@@ -144,6 +145,8 @@ def capture(folder, runs, source, lib, accel):
         argv = actual['argv']
         require(digest(Path(argv[argv.index('-kernel') + 1])) == info['kernel'], 'wrong kernel')
         row = record['runs'][role] = dict(info, launch=normalize(actual, arch), checks={})
+        if disks is not None:
+            row['disk_after'] = digest(run / 'root.img')
         for key, path in [('serial', run / 'serial.log'), ('e2fsck', run / 'e2fsck.log'),
                           ('prepare', base / 'prepare.e2fsck.txt')]:
             saved = folder / f'{role}.{key}.txt'
@@ -169,13 +172,21 @@ def capture(folder, runs, source, lib, accel):
                 require(filecmp.cmp(dest, runs['linux'] / 'readback' / name, shallow=False),
                         f'{name} does not match Linux')
     (folder / 'record.json').write_text(json.dumps(record, sort_keys=True, indent=2) + '\n')
-    return check(folder, source, lib)
+    return check(folder, source, lib, disks=disks)
 
 
-def check(folder, source, lib):
+def inputs_for(native):
+    # The original quiet and named formats recorded only the starting disk.
+    if native['schema'] < 3:
+        return None
+    return {role: native['runs'][role]['disk_after'] for role in ROLES}
+
+
+def check(folder, source, lib, *, disks=None):
     record = json.loads((folder / 'record.json').read_text())
     arch = source['arch']
-    require(record['schema'] == 1 and set(record['runs']) == set(ROLES) and
+    require(type(record['schema']) is int and record['schema'] == (1 if disks is None else 2) and
+            set(record['runs']) == set(ROLES) and
             all(record[k] == source[k] for k in ('arch', 'commit', 'tree')), 'wrong source')
     results = {}
     for role in ROLES:
@@ -184,6 +195,10 @@ def check(folder, source, lib):
         require(row['kernel'] == kernel and row['lib'] == lib and
                 HASH.fullmatch(row['base']) and HASH.fullmatch(row['prepared']) and
                 row['base'] != row['prepared'], 'wrong media')
+        if disks is not None:
+            require(row['base'] == disks[role], 'wrong native test disk')
+            require(HASH.fullmatch(row.get('disk_after', '')) and
+                    row['disk_after'] not in (row['base'], row['prepared']), 'invalid output disk')
         expected = machine(f'qemu-system-{arch}', '/boot/kernel', Path('/root.img'), False,
                            arch, record['accel'])
         require(row['launch'] == dict(argv=expected, lines=dialogue(commands(lib))), 'wrong VM or commands')
@@ -254,9 +269,11 @@ def main(args):
         return path if args.review else path / 'evidence'
     source = review(evidence(args.cycle), args.commit, args.tree, args.sha256)
     arch = source.setdefault('arch', 'x86_64')
-    lib = check_record(evidence(args.native), source)['lib']
+    native = checked_run(evidence(args.native), source)
+    lib = native['runs']['second']['tests']['lib']
+    disks = inputs_for(native)
     if args.review:
-        names, images = check(args.output, source, lib)
+        names, images = check(args.output, source, lib, disks=disks)
     else:
         require(args.linux and args.inputs, 'supply --linux and --inputs for a live run')
         accel = args.accel or source.get('accel', 'kvm')
@@ -269,10 +286,10 @@ def main(args):
             require(digest(kernel) == (source['runs'][role]['input'] if linux else source['kernel']),
                     'unexpected kernel')
             old = args.native / role / 'root.img'
-            disk = prepare(args.inputs, old, folder, kernel, lib)
+            disk = prepare(args.inputs, old, folder, kernel, lib, disks[role] if disks else None)
             boot(args.qemu or f'qemu-system-{arch}', kernel, disk, folder / 'guest', commands(lib),
                  network=False, linux=linux, arch=arch, accel=accel, timeout=args.timeout)
-        names, images = capture(evidence(args.output), runs, source, lib, accel)
+        names, images = capture(evidence(args.output), runs, source, lib, accel, disks)
     print(arch, len(names), 'opt-in tests passed,', len(images), 'matching images')
 
 
@@ -287,7 +304,7 @@ if __name__ == '__main__':
     cli.add_argument('--review', action='store_true', help='use the three compact evidence directories')
     cli.add_argument('--linux', type=Path)
     cli.add_argument('--inputs', type=Path)
-    cli.add_argument('--accel', choices=('kvm', 'tcg'))
+    cli.add_argument('--accel', choices=('kvm', 'hvf', 'tcg'))
     cli.add_argument('--qemu')
     cli.add_argument('--timeout', type=int, default=7200)
     os.environ['LC_ALL'] = 'C'

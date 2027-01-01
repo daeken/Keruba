@@ -116,13 +116,13 @@ def capture(folder, runs, source, accel):
     """Collect the two stopped VMs and compare the full test binaries."""
     folder.mkdir()
     arch = source['arch']
-    record = dict(schema=2, arch=arch, accel=accel, commit=source['commit'], tree=source['tree'],
+    record = dict(schema=3, arch=arch, accel=accel, commit=source['commit'], tree=source['tree'],
                   runs={})
     for role in ROLES:
         run = runs[role]
         original = source['runs'][role]
         row = dict(kernel=original['input'] if role == 'linux' else source['kernel'],
-                   disk=original['disk_after'])
+                   disk=original['disk_after'], disk_after=digest(run / 'root.img'))
         launch = json.loads((run / 'launch.json').read_text())
         argv = launch['argv']
         require(digest(Path(argv[argv.index('-kernel') + 1])) == row['kernel'],
@@ -147,12 +147,13 @@ def capture(folder, runs, source, accel):
     return check_record(folder, source)
 
 
-def check_record(folder, source, *, require_names=False):
+def checked_run(folder, source, *, require_names=False, require_disks=False):
     record = json.loads((folder / 'record.json').read_text())
     arch = source['arch']
-    named = record['schema'] == 2
+    named = record['schema'] in (2, 3)
     require(type(record['schema']) is int and (named or (record['schema'] == 1 and not require_names)),
             'expected named test evidence')
+    require(not require_disks or record['schema'] == 3, 'missing stopped test disk hashes')
     require(set(record['runs']) == set(ROLES)
             and all(record[k] == source[k] for k in ('arch', 'commit', 'tree')),
             'test record does not match bootstrap')
@@ -162,6 +163,9 @@ def check_record(folder, source, *, require_names=False):
         kernel = original['input'] if role == 'linux' else source['kernel']
         require(row['kernel'] == kernel and row['disk'] == original['disk_after'],
                 'wrong test inputs')
+        if record['schema'] == 3:
+            require(re.fullmatch('[0-9a-f]{64}', row.get('disk_after', '')) and
+                    row['disk_after'] != row['disk'], 'invalid stopped test disk')
         expected = machine(f'qemu-system-{arch}', '/boot/kernel', Path('/root.img'), False,
                            arch, record['accel'])
         require(row['launch'] == dict(argv=expected, lines=dialogue(commands(arch, named=named))),
@@ -178,7 +182,12 @@ def check_record(folder, source, *, require_names=False):
                     and re.fullmatch('[0-9a-f]{64}', saved['sha256']), 'invalid test record')
     stats = record['runs']['second']['tests']
     require(stats == record['runs']['linux']['tests'], 'test results or executables differ')
-    return stats
+    return record
+
+
+def check_record(folder, source, *, require_names=False):
+    record = checked_run(folder, source, require_names=require_names)
+    return record['runs']['second']['tests']
 
 
 def main(args):

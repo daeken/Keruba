@@ -532,6 +532,18 @@ class NativeTests(unittest.TestCase):
             file.write_text(text)
             row['serial'] = fixture.digest(file)
         self.check(self.record)
+        with self.assertRaisesRegex(ValueError, 'missing stopped test disk'):
+            native.checked_run(self.folder, self.source, require_disks=True)
+        self.record['schema'] = 3
+        for role, row in self.record['runs'].items():
+            row['disk_after'] = row['disk']
+        with self.assertRaisesRegex(ValueError, 'invalid stopped test disk'):
+            self.check(self.record)
+        for role, row in self.record['runs'].items():
+            row['disk_after'] = ('a' if role == 'linux' else 'b') * 64
+        self.check(self.record)
+        self.assertEqual(native.checked_run(self.folder, self.source, require_disks=True),
+                         self.record)
         file = self.folder / 'second.serial.txt'
         text = file.read_text().replace('test lib::case0 ... ok', 'test lib::replacement ... ok')
         file.write_text(text)

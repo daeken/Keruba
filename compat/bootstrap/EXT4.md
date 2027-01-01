@@ -38,6 +38,15 @@ the disposable copies and put the e2fsprogs utilities on `PATH`.
 To compare outputs across architectures, reuse the exact same input
 images on both hosts.
 
+Before adding any files, the runner checks each stopped native test
+disk against its SHA-256. The Linux disk must match the Linux record
+and the Keruba disk must match the Keruba record. It checks the copy
+again and records both the prepared disk and the disk after shutdown.
+The offline reviewer follows these hashes from the release build to
+the fixture tests. Older native runs did not save the last disk hash.
+For those records it can still check the executable and the image
+results, but cannot verify that disk handoff.
+
 Each guest checks the hash of its test executable. It first prepares
 three images with the VFS test, then runs the full list of ignored
 cases and reports image hashes. The three setup calls repeat an

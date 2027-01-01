@@ -78,6 +78,36 @@ class FixtureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'failed ext4'):
             self.check()
 
+    def test_each_fixture_disk_must_follow_the_matching_native_run(self):
+        self.record['schema'] = 2
+        for role, row in self.record['runs'].items():
+            row['disk_after'] = ('7' if role == 'linux' else '8') * 64
+        native_run = {'schema': 3, 'runs': {
+            role: {'disk_after': row['base']} for role, row in self.record['runs'].items()}}
+        bases = cases.inputs_for(native_run)
+
+        def review(disks):
+            (self.folder / 'record.json').write_text(json.dumps(self.record))
+            return cases.check(self.folder, self.source, self.lib, disks=disks)
+
+        self.assertEqual(len(review(bases)[0]), 15)
+        with self.assertRaisesRegex(ValueError, 'wrong native test disk'):
+            review({'linux': bases['second'], 'second': bases['linux']})
+        with self.assertRaisesRegex(ValueError, 'wrong source'):
+            review(None)
+        row = self.record['runs']['second']
+        row['disk_after'] = row['prepared']
+        with self.assertRaisesRegex(ValueError, 'invalid output disk'):
+            review(bases)
+
+    def test_unexpected_disk_is_rejected_before_copying_or_applying_fixtures(self):
+        disk = self.folder / 'input'
+        disk.write_bytes(b'different test disk')
+        dest = self.folder / 'private'
+        with self.assertRaisesRegex(ValueError, 'unexpected native test disk'):
+            cases.prepare(self.folder, disk, dest, None, self.lib, '0' * 64)
+        self.assertFalse(dest.exists())
+
     def test_recovery_requires_the_same_crash_images_on_both_machines(self):
         _, images = self.check()
         self.assertEqual(cases.check_recovery(SAVED / 'recovery', self.source, images), 14)
