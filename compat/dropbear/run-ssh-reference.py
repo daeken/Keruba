@@ -5,7 +5,6 @@
 import argparse
 import base64
 from contextlib import contextmanager, nullcontext
-import ctypes
 from dataclasses import dataclass
 import hashlib
 import json
@@ -127,6 +126,10 @@ class Interrupted(RunError):
 def disable_core_dumps():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     if sys.platform == "linux":
+        # Only live Linux sessions need ctypes. Offline reviewers also
+        # import this file to reproduce the QEMU arguments inside Keruba.
+        import ctypes
+
         # Linux may pipe dumps despite RLIMIT_CORE. Protect this process as
         # well. A normal exec can reset dumpability in child programs.
         pr_set_dumpable = 4

@@ -44,6 +44,13 @@ class TranscriptTests(unittest.TestCase):
                     'qemu-system-aarch64', '/boot/kernel', Path('/root.img'),
                     stage != 'boot', 'aarch64', 'hvf'))
 
+    def test_reviewing_saved_arm_boot_does_not_require_host_ffi(self):
+        # Reconstruct the command inside a guest with no usable Python ctypes.
+        with patch.dict(sys.modules, {'_ctypes': None, 'ctypes': None}):
+            argv = run.machine('qemu-system-aarch64', '/boot/kernel', Path('/root.img'),
+                               False, 'aarch64', 'hvf')
+        self.assertEqual(argv, FIRST['stages']['boot']['launch']['argv'])
+
     def test_build_requires_the_revision_toolchain_release_and_clean_exit(self):
         text = (ARM / 'first.serial.txt').read_text()
         for before, after in (
