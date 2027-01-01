@@ -561,11 +561,11 @@
       "id": "M4-SPARSE-BITMAP",
       "profiles": ["linux"],
       "call_sites": [
-        {"path": "kernel/linux/src/sparse.rs", "anchor": "bitmap::contains::<WORDS, START, END>"},
-        {"path": "kernel/linux/src/sparse.rs", "anchor": "bitmap::insert::<WORDS, START, END>"},
-        {"path": "kernel/linux/src/sparse.rs", "anchor": "bitmap::remove::<WORDS, START, END>"}
+        {"path": "kernel/linux/src/sparse.rs", "anchor": "bitmap::contains::<WORDS, START, BITMAP_END>"},
+        {"path": "kernel/linux/src/sparse.rs", "anchor": "bitmap::insert::<WORDS, START, BITMAP_END>"},
+        {"path": "kernel/linux/src/sparse.rs", "anchor": "bitmap::remove::<WORDS, START, BITMAP_END>"}
       ],
-      "use": "A private bitmap tracks untouched PROT_NONE pages. The proof covers one lookup, insertion or removal.",
+      "use": "A private bitmap tracks untouched PROT_NONE pages. The proof covers one lookup, insertion or removal within the bitmap. Translating low x86-64 addresses into the extended bitmap remains a caller obligation.",
       "scope": "kernel/linux/src/sparse/bitmap.rs, containing-page selection and single-page edits",
       "status": "verified",
       "claim": "For the supplied bitmap over an aligned whole-word arena of 4 KiB pages, select the containing page for each in-range byte. Lookup reports that page's occupancy. Vacant insertion sets it and removal clears it and returns the old state. Other pages are unchanged. Lookup and removal outside the arena return false without mutation. VM composition, fork and bulk clearing remain caller obligations.",
@@ -1287,14 +1287,14 @@
       "id": "M4-EXT4-GROUPS",
       "profiles": ["disk"],
       "call_sites": [
-        {"path": "kernel/linux/src/ext4/groups.rs", "anchor": "Geometry::new(blocks, per_group, get32(sb, 0), ipg)"},
+        {"path": "kernel/linux/src/ext4/groups.rs", "anchor": "Geometry::new(blocks, per_group, inodes, ipg)"},
         {"path": "kernel/linux/src/ext4/groups.rs", "anchor": "let span = self.shape.block_range(n)"},
         {"path": "kernel/linux/src/ext4/groups.rs", "anchor": "let (n, slot) = self.shape.inode_location(ino)"},
         {"path": "kernel/linux/src/ext4/groups.rs", "anchor": "let block_slot = groups.shape.block_slot(n)"},
         {"path": "kernel/linux/src/ext4/groups.rs", "anchor": "let inode_slot = groups.shape.inode_slot(n)"}
       ],
-      "use": "Mount and recovery compute group boundaries. The limit is sixteen on Server and four on other disk builds.",
-      "scope": "kernel/linux/src/ext4/groups/geometry.rs, up to sixteen ext4 block groups and 131072 inodes",
+      "use": "Mount and recovery compute group boundaries. Dynamic disks accept up to 512 groups. The fixed profiles enforce smaller limits.",
+      "scope": "kernel/linux/src/ext4/groups/geometry.rs, up to 512 ext4 block groups and 16,777,216 inodes",
       "status": "verified",
       "claim": "The shared geometry decision admits exactly the supported volume counts and group widths with the required alignment and inode total. The group count is the ceiling of the block count divided by the group width. Block intervals cover the volume through the short final group, each bitmap slice fits and is disjoint from its peers, and lookup maps valid one-based inode numbers to the corresponding group and slot. Decoding metadata, the calling code, bitmap contents, allocation and device I/O remain outside this claim.",
       "check": "python3 -B verification/ext4-groups/verify.py",
@@ -1319,12 +1319,12 @@
       "id": "M4-JOURNAL-REPLAY",
       "profiles": ["disk"],
       "call_sites": [
-        {"path": "kernel/linux/src/ext4/journal/recovery.rs", "anchor": "locations::stage(&mut self.pending[home], logical, escaped)"},
-        {"path": "kernel/linux/src/ext4/journal/recovery.rs", "anchor": "locations::revoke(&mut self.pending[home])"},
+        {"path": "kernel/linux/src/ext4/journal/recovery.rs", "anchor": "locations::stage(self.pending(home)?, logical, escaped)"},
+        {"path": "kernel/linux/src/ext4/journal/recovery.rs", "anchor": "locations::revoke(self.pending(home)?)"},
         {"path": "kernel/linux/src/ext4/journal/recovery.rs", "anchor": "locations::commit(slot, pending)"},
-        {"path": "kernel/linux/src/ext4/journal/recovery.rs", "anchor": "locations::decode(self.locations[home as usize])"}
+        {"path": "kernel/linux/src/ext4/journal/recovery.rs", "anchor": "locations::decode(location)"}
       ],
-      "use": "Recovery stages changes by home block. The proof covers committed and pending locations for one block.",
+      "use": "Recovery stages changes by home block. The proof covers committed and pending locations for one block. Finding or allocating an entry in the sparse index is outside this proof.",
       "scope": "kernel/linux/src/ext4/journal/recovery/locations.rs, pending and committed locations for a single home block",
       "status": "verified",
       "claim": "For a valid committed slot and nonzero 15-bit journal offsets, staging a descriptor preserves its offset and escape flag unless this transaction revoked the home block. A revoke dominates earlier and subsequent descriptors until commit. Commit leaves an absent update alone, clears a revoked mapping or installs the latest descriptor, and resets pending state. A later transaction can replace a revoked mapping. The parser, home address choice, log validity, initial state, materialization and device ordering remain outside the claim.",
