@@ -4,6 +4,7 @@
 import argparse
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -188,7 +189,16 @@ def boot_case(case, pristine, command, timeout, requests):
     launch_case(case, command, timeout, requests, before)
 
 
-def launch_case(case, command, timeout, requests, before):
+def sync_copy(disk):
+    # A hash check can read the host's cache. Complete the private copy
+    # before the guest's first flush has to wait for it too.
+    with disk.open('r+b') as stream:
+        os.fsync(stream.fileno())
+
+
+def launch_case(case, command, timeout, requests, before, *, sync=True):
+    if sync:
+        sync_copy(case / 'root.img')
     write_json(case / 'launch.json', {'argv': command, 'before': before})
     (case / 'stdin.bin').write_bytes(b''.join(data for _, data in requests))
     try:

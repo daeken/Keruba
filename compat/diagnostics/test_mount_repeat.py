@@ -341,6 +341,25 @@ class MountRepeat(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'short preboot wait'):
                         M['review_copy'](dict(result, end=2000099, elapsed_ns=1999999), plan, before, after)
 
+    def test_only_explicit_sync_flushes_the_disk_in_a_diagnostic(self):
+        _, row = next(iter(M['cases']().items()))
+        command, data = plan(row, M['workload'](row))
+        for prep in (None, dict(mode='sync'), dict(mode='wait', requested_ms=1)):
+            with self.subTest(prep=prep), TemporaryDirectory() as tmp:
+                case = Path(tmp)
+                disk = case / 'root.img'
+                disk.write_bytes(b'copy')
+                stats = iter(([1, 0, 0, 0], [2, 0, 0, 0]))
+                record = M['Recorder'](row, 'backing', False, prep)
+                with (patch.dict(M['Recorder'].launch.__globals__,
+                                 device_for=lambda *_: (None, 'ext4', 'raid10'),
+                                 counters=lambda _: next(stats)),
+                      patch('os.fsync') as flushed,
+                      patch.dict(CHECK['SMOKE'], boot=lambda *args, **kwargs: (b'', b'', 0))):
+                    record.launch(case, command, 30, [(b'', data)], row['disk_before_sha256'])
+                self.assertTrue((case / 'launch.json').exists())
+                self.assertEqual(flushed.call_count, int(prep == {'mode': 'sync'}))
+
     def test_sync_failure_stops_before_launch(self):
         name, row = next(iter(M['cases']().items()))
         command, data = plan(row, M['workload'](row))

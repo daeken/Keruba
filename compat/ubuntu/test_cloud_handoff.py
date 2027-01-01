@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 import json
+import os
 from pathlib import Path
 import runpy
 import tempfile
@@ -118,6 +119,49 @@ class CloudHandoff(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'post-shutdown disk digest changed'):
                     HANDOFF['check'](out, root, 'qemu', review=True)
                 self.assertEqual(len(launches), 4)
+
+    def test_sync_only_the_verified_private_copy_before_qemu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            source = path / 'source'
+            source.write_bytes(b'original')
+            before = CLOUD['sha'](source)
+            case = path / 'new'
+            disk = case / 'root.img'
+            order = []
+
+            def sync(fd):
+                self.assertTrue(os.path.samestat(disk.stat(), os.fstat(fd)))
+                self.assertFalse(os.path.samestat(source.stat(), os.fstat(fd)))
+                self.assertEqual(CLOUD['sha'](disk), before)
+                self.assertFalse((case / 'launch.json').exists())
+                order.append('fsync')
+
+            def boot(command, timeout, directory, drive):
+                self.assertEqual(directory, case)
+                self.assertTrue((case / 'launch.json').exists())
+                order.append('qemu')
+                return b'', b'', 0
+
+            with patch('os.fsync', side_effect=sync), patch.dict(CHECK['SMOKE'], boot=boot):
+                HANDOFF['boot_case'](case, source, before, ['qemu'], 10, [])
+            self.assertEqual(order, ['fsync', 'qemu'])
+            self.assertEqual(CLOUD['sha'](source), before)
+
+    def test_sync_error_stops_before_writing_a_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            source, case = path / 'source', path / 'case'
+            source.write_bytes(b'original')
+            before = CLOUD['sha'](source)
+            boot = Mock(side_effect=AssertionError('must not start QEMU'))
+            with (patch('os.fsync', side_effect=OSError('host copy failed')),
+                  patch.dict(CHECK['SMOKE'], boot=boot),
+                  self.assertRaisesRegex(OSError, 'host copy failed')):
+                HANDOFF['boot_case'](case, source, before, ['qemu'], 10, [])
+            boot.assert_not_called()
+            self.assertEqual(list(case.iterdir()), [case / 'root.img'])
+            self.assertEqual(CLOUD['sha'](source), before)
 
     def test_rejects_alias_or_wrong_copy_before_launch(self):
         with tempfile.TemporaryDirectory() as tmp:

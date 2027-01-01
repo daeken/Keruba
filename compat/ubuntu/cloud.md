@@ -144,6 +144,23 @@ Cache the [pinned Linux 6.12.121 Arm image](../m4/README.md#reproduce).
 Use a new results directory for each run. The default comparison keeps
 one pristine disk and four private boot disks.
 
+The output directory determines where QEMU writes those disks. For
+a checkout on a removable drive, choose a new path on a reliable
+internal volume in place of `target/ubuntu-server-check` in **both**
+commands below. Keep the source image and logs on reliable storage too.
+A successful sync cannot protect a running VM from a later disconnect.
+If a drive disappears, keep the interrupted images and use a new
+directory for the next run. Recover journals only on copies.
+
+For ordinary Server tests the [launcher](cloud_check.py) calls
+`fsync` on the new private copy before starting QEMU. The copy and
+hash check can finish while the host still has data to write. Waiting
+for the copy here keeps that work out of the guest's first disk flush.
+If the host reports a sync error the test stops before recording a
+launch. No kernel deadline changes. The
+[diagnostic runner](../diagnostics/mount_repeat.py) controls preparation
+separately so it can compare the same guest with and without this step.
+
 ```sh
 python3 -B compat/ubuntu/cloud_check.py target/ubuntu-server-check --disk target/ubuntu-server.img --python
 python3 -B compat/ubuntu/cloud_check.py target/ubuntu-server-check --review

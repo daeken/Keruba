@@ -127,7 +127,14 @@ when Keruba marked the filesystem as mounted and updated its checksum.
 when we ran them one at a time from fresh copies on that array.
 In [four more boots with disk timings](compat/results/thread-mount-rejected-20270101/README.md#timing-the-virtual-disk),
 one flush per boot took 2–5 seconds. None reached the 30-second timeout.
-The cause of the earlier failures remains open.
+
+In [five pairs of boots](compat/results/thread-mount-rejected-20270101/README.md#preparing-the-private-disk-before-launch),
+waiting for the host to finish writing the new disk copy kept all 1,174
+guest flushes under a second. When we paused for about the same time
+instead, each boot had a slow flush. The [Server test runner](compat/ubuntu/cloud.md)
+now calls `fsync` on each private copy before launch. A host error
+stops the test. The guest timeout is unchanged and the cause of the
+earlier failures remains open.
 
 On the laptop, [macOS recorded the external volume disappearing](compat/results/thread-mount-rejected-20270101/README.md#when-the-volume-disappeared)
 while two Keruba guests and a Linux control saw I/O errors.

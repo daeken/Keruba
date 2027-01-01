@@ -38,6 +38,14 @@ each virtual disk completed one flush in the 2–5 second interval. All
 other flushes took less than a second. The device reported no failed
 requests. We do not have these measurements for the original failures.
 
+We compared [syncing a new host copy with pausing before launch](../compat/results/thread-mount-rejected-20270101/README.md#preparing-the-private-disk-before-launch).
+Five synced disks had zero guest flushes lasting a second or more out
+of 1,174. Each of the five pause controls had one, among 1,165 flushes.
+The [Server launcher](../compat/ubuntu/cloud_check.py) now syncs the
+new private copy before writing a launch record. A host error stops
+the test before QEMU starts. The diagnostic runner can still select
+the original behavior for comparison. No guest deadline changed.
+
 We also [checked copies of the interrupted disks](../compat/results/thread-mount-rejected-20270101/README.md#what-survived-on-the-external-drive).
 The retained base matched the published hash. Journal recovery was
 sufficient for both Keruba copies. The Linux copy still had incorrect
