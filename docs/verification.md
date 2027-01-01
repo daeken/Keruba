@@ -57,7 +57,7 @@ put that directory on `PATH` or set `VERUS` to its `verus` executable:
 VERUS=/absolute/path/to/verus python3 verification/verify.py
 ```
 
-For kernel development, add `--linked` to run only the 30 suites for
+For kernel development, add `--linked` to run only the 31 suites for
 code linked into images, including their native tests and negative
 controls. The full command runs these first, then the standalone proofs
 and the compiler attribution tests.
@@ -126,6 +126,7 @@ the same Rust bodies as the corresponding images.
 | [SMP mailboxes](../verification/exchange/README.md) | Exclusive transfer of one cell permission, correct initialization and exact values at publication and claim, conditional on the raw atomic and cell adapters |
 | [Scheduler decisions](../verification/selection/README.md) | First eligible slot, selection within 16 decisions by default or 32 on Server for every continuously eligible slot, local peer preference and permitted free CPU selection |
 | [Resource lifetimes](../verification/resource-lifetime/README.md) | One generation-tagged entry, its owner scan, publication, sharing, last-owner release, reuse and exclusion of stale keys |
+| [Thread membership](../verification/thread-members/README.md) | Exact live slots, last-thread exit, promotion at exec and comparison with a supplied group projection |
 | [Futex wait](../verification/futex-wake/README.md) | Compare a copied word, allocate a fresh sequence, set the deadline, preserve an existing result and consume or cancel the wait |
 | [Futex wake](../verification/futex-wake/README.md) | At both task limits, expire waits against one clock sample, complete the oldest matching waits and count distinct successes up to the requested limit |
 | [Futex requeue](../verification/futex-wake/README.md#moving-waiters-between-queues) | Complete and move ordered prefixes, count same-key moves, preserve wait metadata and reject sequence exhaustion before waking |

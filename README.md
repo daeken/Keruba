@@ -357,7 +357,7 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **37 verified
+The [proof inventory](docs/progress.md#proof-status) records **38 verified
 claims, 3 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
@@ -374,8 +374,10 @@ and applying the store before waking a thread remain open.
 
 A process tracks the exact slots occupied by its threads. When a worker
 replaces the program with `exec`, it takes the leader's slot and releases
-its old one. Shutdown checks that every process has the right set of
-threads, even if two different sets have the same count.
+its old one. The [membership proof](verification/thread-members/README.md)
+checks this move and shows that only the last live thread can leave the
+group empty. At shutdown the kernel compares each set with the live task
+table, catching wrong slots even when the count is right.
 
 The kernel also counts which threads still hold
 each address space and file table. The [reference-count proof](verification/resource-lifetime/README.md)

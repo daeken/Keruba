@@ -102,6 +102,13 @@ obligations are tracked in `PO-M4-SPARSE`.
 
 ## Thread ownership and waiting
 
+The [process table](../kernel/linux/src/process/group.rs) records each live
+thread's slot. The [membership proof](../verification/thread-members/README.md)
+covers updates, the last member test, moving a survivor at exec and the
+comparison with a supplied list. It assumes that the caller identifies the
+group correctly and that the supplied list stays accurate while siblings
+retire. The actual cleanup loop and PID reservation remain open.
+
 Both architectures and all image profiles use the same entry operations in
 [resource pools](../kernel/linux/src/resources.rs) for address spaces and
 descriptor tables. The [entry proof](../verification/resource-lifetime/README.md)

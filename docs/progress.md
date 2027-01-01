@@ -659,12 +659,20 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **37 verified claims,
+The [inventory](../verification/inventory.json) has **38 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- The [thread membership suite](../verification/thread-members/README.md)
+  verified 40 items, rejected 16 altered implementations and passed 34
+  hosted process tests. It checks the exact live slots after publication,
+  withdrawal and promotion. A separate composition assumes a stable group
+  and shows that retiring every sibling preserves the caller until it
+  takes the leader's slot. Selecting the right live tasks in the kernel
+  remains open. The annotated code produced byte-identical RAM and Server
+  images to `43a679c` on both architectures.
 - The [resource lifetime suite](../verification/resource-lifetime/README.md)
   verified 16 items, rejected 14 altered implementations and ran seven
   hosted pool tests. For each slot, the proof checks that adding the

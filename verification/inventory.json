@@ -743,6 +743,24 @@
       "depends_on": ["TOOL-VERUS"]
     },
     {
+      "id": "M4-THREAD-MEMBERS",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/process/group.rs", "anchor": "process.members.join(slot)"},
+        {"path": "kernel/linux/src/process/threads.rs", "anchor": "process.members.join(slot)"},
+        {"path": "kernel/linux/src/process/threads.rs", "anchor": "self.process().members.sole(self.current)"},
+        {"path": "kernel/linux/src/process.rs", "anchor": "process.members.retire(i)"},
+        {"path": "kernel/linux/src/process/threads.rs", "anchor": ".become_leader(self.current, group.slot)"},
+        {"path": "kernel/linux/src/process/group.rs", "anchor": "process.members.matches(&active)"}
+      ],
+      "use": "Publication, thread exit and exec update the set of live slots. The shutdown check compares it with the supplied group projection. Caller identity, projection and serialization are trusted.",
+      "scope": "kernel/linux/src/process/members.rs, membership updates and comparison against a supplied live task slice of at most 32 slots",
+      "status": "verified",
+      "claim": "A fresh process starts with one owner. Joining or withdrawing one slot preserves every other owner. The last live thread is precisely the one whose withdrawal leaves the word empty. Moving a sole survivor to the original leader slot preserves exact ownership. The scan accepts exactly matching projections, rejecting stray high bits and oversized slices. A composition over a stable supplied projection retires all siblings without withdrawing the last member and ends with just the original leader slot occupied.",
+      "check": "python3 -B verification/thread-members/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-FUTEX-WAIT",
       "profiles": ["linux"],
       "call_sites": [
@@ -821,6 +839,7 @@
         "M4-MAILBOX-OWNERSHIP",
         "M4-SCHEDULER-SELECTION",
         "M4-RESOURCE-LIFETIME",
+        "M4-THREAD-MEMBERS",
         "M4-FUTEX-WAIT",
         "M4-FUTEX-WAKE",
         "M4-FUTEX-REQUEUE",

@@ -51,7 +51,7 @@ impl Process {
             pid,
             ppid,
             parent_tid: ppid,
-            members: Members::EMPTY,
+            members: Members::vacant(),
             departed: procfs::Usage::EMPTY,
             children: procfs::Usage::EMPTY,
             pgid: pid,
