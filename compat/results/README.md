@@ -432,6 +432,13 @@ The CPU clock suite was added after this run.
 
 ## Threads on Ubuntu
 
+All three [CPU interval timer checks](../thread-itimer/README.md)
+[first failed](thread-itimer-20270101/initial.json) at `10aebf8`.
+At `3f5626e`, both Linux and Keruba [passed all three cases](thread-itimer-20270101/itimer.json)
+on Arm and x86-64 at one and four CPUs. A worker used the CPU time its
+sibling had budgeted. Fork preserved the timers in the parent and
+left them off in the child.
+
 The [normal scheduling policy checks](../thread-policy/README.md)
 [first failed](thread-policy-20270101/initial.json) at `e7c85ad` on
 both architectures with one and four CPUs. At `10aebf8`, Keruba and

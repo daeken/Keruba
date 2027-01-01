@@ -23,3 +23,17 @@ program output. Use `--cases` when running only part of the fixture.
 python3 -B compat/thread-itimer/check.py linux/serial.bin keruba/serial.bin
 python3 -B -m unittest discover -s compat/thread-itimer
 ```
+
+## Recorded boots
+
+The [first four Keruba runs](../results/thread-itimer-20270101/initial.json)
+at `10aebf8` stopped at the first `setitimer` in each case. Linux and
+[Keruba at `3f5626e`](../results/thread-itimer-20270101/itimer.json)
+then matched on both architectures at one and four CPUs. Replay the
+eight successful boots and the original four failures from the project
+root with
+
+```sh
+python3 -B compat/threads/record.py review --suite itimer
+python3 -B -m unittest compat.threads.test_first_runs
+```

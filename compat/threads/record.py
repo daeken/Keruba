@@ -684,6 +684,30 @@ POLICY = Suite(
     linux_x86=SYNC.linux_x86, init_may_run=True,
 )
 
+ITIMER = Suite(
+    name='itimer', result=HERE.parent / 'results/thread-itimer-20270101',
+    revision='3f5626e2749dce42b5b809f371406fa620746836',
+    cases=case_map('itimer-virtual', 'itimer-prof', 'itimer-fork'),
+    inputs=input_map({
+        'aarch64': {
+            **POLICY.inputs['aarch64'],
+            'disk_sha256': 'c2b1851f50d602b25837d1d91b677cf2bff0f3f426ae1bbd43465760c7155f7e',
+            'pthread_sha256': 'bb472c5b003e31d0411737ec542506151ed6ac658e5be7c9596f6b5ff9904379',
+            'keruba_sha256': '0dd7ab2b096adcb8c574614d2fedbd85793b60c3a3b5d45d88c65b7f21d2926e',
+        },
+        'x86_64': {
+            **POLICY.inputs['x86_64'],
+            'disk_sha256': '29dff1749acf178aa788c14a7ef4c0fac53b330f526b2c2e7743696f13e7ae6f',
+            'pthread_sha256': '25468a56c27589a687655b54e1e0657db121cd4aa8b7450a9d44c746e8805551',
+            'keruba_sha256': 'c3775369703c8ecc13a7b3926129fc7f06721fc03b614dbb536f8af5530ca01a',
+        },
+    }),
+    payload_sha='0facb0e8c0460aa05f0bcbbc94153029da4f932d5eaef3c581c38eb9256e92a7',
+    capture_prefix='it1', capture_candidate='keruba', disk='it1/{deb}/root.img',
+    binary='it1/pthread-{deb}', kernel='timerPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -709,7 +733,7 @@ PLACED_WAKE = Suite(
 SUITES = MappingProxyType({
     suite.name: suite for suite in (
         NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES,
-        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS, CLONE3, ATFORK, CAPACITY, NICE, POLICY,
+        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS, CLONE3, ATFORK, CAPACITY, NICE, POLICY, ITIMER,
     )
 })
 
