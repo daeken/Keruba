@@ -83,6 +83,13 @@ disk, fetched the same revision and built it again. Both generations
 matched a native Linux build byte for byte. We booted each second
 generation offline and used it to compile and run a new Rust program.
 
+A [second Arm run](compat/results/bootstrap-20270101/cold/README.md)
+started without a Cargo cache or a GitHub entry in the hosts file.
+Both generations resolved the servers, downloaded all eight locked
+crates and reproduced the 1,024,000-byte Linux build. The rebuilt
+kernel matched all 52 positive proof configurations at `e98c618`
+and passed all 584 Rust tests, including the 15 ext4 cases.
+
 | [Rebuilds at `4f701da`](compat/results/bootstrap-20270101/README.md) | Matching release bytes | Proofs matched Linux | Rust tests passed |
 | --- | ---: | ---: | ---: |
 | [AArch64 on Apple silicon](compat/results/bootstrap-20270101/aarch64/cycle/boot.serial.txt) | 1,011,712 | 51 / 51 | [575 / 575](compat/results/bootstrap-20270101/aarch64/ext4/README.md) |

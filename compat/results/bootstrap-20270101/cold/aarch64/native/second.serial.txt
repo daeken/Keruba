@@ -1,0 +1,666 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba EL0 /sbin/init entry=0x400640 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export RUST_MIN_STACK=8388608 KERUBA_X86_TEST=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true && rustc -V && cargo -V
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_TARGET_DIR=/work/Keruba/target/developer-tests
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd kernel/linux-net
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cargo test --offline --locked --target aarch64-unknown-linux-gnu --features bootstrap --lib --bin keruba-linux --no-run
+   Compiling heapless v0.9.4
+   Compiling byteorder v1.5.1
+   Compiling hash32 v0.3.1
+   Compiling stable_deref_trait v1.2.1
+   Compiling smoltcp v0.14.0
+   Compiling bitflags v1.3.2
+   Compiling cfg-if v1.0.5
+   Compiling keruba-network v0.1.0 (/work/Keruba/kernel/linux-net)
+   Compiling managed v0.8.0
+    Finished `test` profile [unoptimized] target(s) in 1m 21s
+  Executable unittests ../linux/src/lib.rs (/work/Keruba/target/developer-tests/aarch64-unknown-linux-gnu/debug/build/keruba-network/a1a0b14d90c974e0/out/keruba_linux-a1a0b14d90c974e0)
+  Executable unittests ../linux/src/main.rs (/work/Keruba/target/developer-tests/aarch64-unknown-linux-gnu/debug/build/keruba-network/9485c0abe22804a3/out/keruba_linux-9485c0abe22804a3)
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export RUST_MIN_STACK=100663296
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cargo test --offline --locked --target aarch64-unknown-linux-gnu --features bootstrap --lib --bin keruba-linux -- --test-threads=1 --color never
+    Finished `test` profile [unoptimized] target(s) in 0.11s
+     Running unittests ../linux/src/lib.rs (/work/Keruba/target/developer-tests/aarch64-unknown-linux-gnu/debug/build/keruba-network/a1a0b14d90c974e0/out/keruba_linux-a1a0b14d90c974e0)
+
+running 317 tests
+test elf::tests::adjacent_pages_fit_up_to_the_segment_limit ... ok
+test elf::tests::direct_dynamic_image_still_requires_entry_and_dynamic_table ... ok
+test elf::tests::fixed_dynamic_executable_requires_bounded_dynamic_and_interp_headers ... ok
+test elf::tests::fixed_dynamic_executable_uses_its_link_addresses ... ok
+test elf::tests::fixture_and_valid_plan ... ok
+test elf::tests::gnu_sframe_is_bounded_file_metadata ... ok
+test elf::tests::instruction_alignment_and_machine_follow_the_target ... ok
+test elf::tests::pie_and_interpreter_use_separate_biases ... ok
+test elf::tests::rejects_dynamic_stack_and_overlap ... ok
+test elf::tests::rejects_malformed_elf_interpreter_and_wrapped_loads ... ok
+test elf::tests::rejects_unsafe_mapping_and_truncation ... ok
+test elf::tests::rejects_unspecified_allocatable_relocations ... ok
+test elf::tests::static_glibc_resolves_its_own_native_ifuncs ... ok
+test elf::tests::tls_maps_only_the_initialized_part_of_the_thread_template ... ok
+test elf::tests::unaligned_load_checks_the_page_prefix_and_the_last_file_byte ... ok
+test ext4::checksum::tests::bitmap_checksums_cover_only_the_configured_per_group_bytes ... ok
+test ext4::checksum::tests::crc32c_carries_the_running_state_without_a_final_complement ... ok
+test ext4::checksum::tests::descriptor_checksums_bind_the_logical_group_number ... ok
+test ext4::checksum::tests::e2fsprogs_metadata_checksums ... ignored, requires KERUBA_EXT4_CHECKSUM_IMAGES
+test ext4::checksum::tests::index_hashes_the_occupied_entries_and_actual_tail_only ... ok
+test ext4::checksum::tests::inode_checksum_width_and_leaf_tails_are_independent ... ok
+test ext4::checksum::tests::seed_and_bitmap_lengths_come_from_the_verified_superblock ... ok
+test ext4::extents::length::tests::every_nonzero_record_length_round_trips ... ok
+test ext4::extents::length::tests::zero_and_the_initialized_unwritten_boundary ... ok
+test ext4::extents::tests::initialized_and_unwritten_runs_round_trip_at_the_encoding_boundary ... ok
+test ext4::free_search::tests::allocation_stops_at_the_full_bitmap_capacity ... ok
+test ext4::free_search::tests::exhaustion_ignores_clear_bits_after_the_last_physical_block ... ok
+test ext4::free_search::tests::scans_forward_then_wraps_without_claiming_reserved_blocks ... ok
+test ext4::groups::geometry::tests::admits_exactly_the_supported_geometry_limits ... ok
+test ext4::groups::geometry::tests::rejects_inconsistent_counts_alignment_and_excess_groups ... ok
+test ext4::groups::geometry::tests::short_final_group_keeps_the_full_bitmap_slot ... ok
+test ext4::index::tests::index_covers_all_leaves_even_when_logical_order_differs ... ok
+test ext4::install_data::tests::contiguous_replacement_batches_reads_and_matches_scalar_staging ... ok
+test ext4::install_data::tests::read_fault_at_either_edge_of_a_group_stops_before_installation ... ok
+test ext4::install_data::tests::sparse_replacement_splits_at_physical_gaps_and_logical_holes ... ok
+test ext4::journal::capacity_tests::journal_length_stays_bounded_on_a_large_volume ... ok
+test ext4::journal::commit::tests::journal_runs_split_at_escapes_and_home_gaps_and_stop_on_error ... ok
+test ext4::journal::commit::tests::ordered_data_precedes_the_log_barriers_and_redo_home_write ... ok
+test ext4::journal::commit::tests::publication_stops_at_each_failed_device_operation ... ok
+test ext4::journal::plan::tests::capacity_counts_the_superblock_every_descriptor_and_both_trailers ... ok
+test ext4::journal::plan::tests::descriptor_payload_pairs_are_contiguous_to_the_commit ... ok
+test ext4::journal::plan::tests::first_uuid_and_descriptor_checksum_do_not_overlap_tags ... ok
+test ext4::journal::recovery::locations::tests::a_revoke_wins_within_its_commit_and_a_later_commit_can_write_again ... ok
+test ext4::journal::recovery::locations::tests::materializes_the_last_descriptor_and_preserves_its_escape_bit ... ok
+test ext4::journal::recovery::orphan::tests::interruption_during_orphan_cleanup ... ignored, requires a Linux ext4 image with a legacy orphan chain and its recovered copy
+test ext4::journal::recovery::tests::published_redo_retains_home_blocks_above_the_u16_range ... ok
+test ext4::journal::recovery::tests::replay_commits_revokes_and_later_writes_per_home_block ... ok
+test ext4::journal::tests::checkpoint_images ... ignored, requires KERUBA_EXT4_JOURNAL_SOURCE and empty KERUBA_EXT4_JOURNAL_OUTPUT
+test ext4::journal::tests::clean_internal_journals ... ignored, requires clean mke2fs or Linux journal images
+test ext4::journal::tests::publication::recover_publication_and_exchange ... ignored, requires KERUBA_EXT4_JOURNAL_SOURCE and empty KERUBA_EXT4_PUBLISH_OUTPUT
+test ext4::journal::tests::recover_checkpoint_can_be_interrupted_again ... ignored, requires a fresh KERUBA_EXT4_JOURNAL_SOURCE boot image
+test ext4::journal::tests::recover_checks_before_checkpointing ... ignored, requires a fresh KERUBA_EXT4_JOURNAL_SOURCE boot image
+test ext4::journal::tests::recover_every_write_prefix ... ignored, requires a fresh KERUBA_EXT4_JOURNAL_SOURCE boot image
+test ext4::journal::tests::recover_linux_journal ... ignored, requires Linux KERUBA_EXT4_JOURNAL_FORCED images
+test ext4::journal::tests::recover_multiple_descriptors_and_ordered_data ... ignored, requires a fresh KERUBA_EXT4_JOURNAL_SOURCE boot image
+test ext4::journal::tests::replay::recover_committed_revokes_without_discarding_later_redo ... ignored, requires a fresh KERUBA_EXT4_JOURNAL_SOURCE boot image
+test ext4::journal::tests::replay::recover_wrapped_transactions_through_sequence_rollover ... ignored, requires a fresh KERUBA_EXT4_JOURNAL_SOURCE boot image
+test ext4::journal::tests::super_checksum_zeroes_only_its_own_word ... ok
+test ext4::range::tests::full_volume_failed_zeroout_plan_leaves_the_reservation_unchanged ... ok
+test ext4::range::tests::full_volume_write_can_split_an_in_file_reservation ... ok
+test ext4::range::tests::insufficient_space_fails_before_any_blocks_are_written ... ok
+test ext4::range::tests::malformed_range_fails_before_staged_state_or_media_changes ... ok
+test ext4::range::tests::partial_write_initializes_unwritten_extent_from_zero ... ok
+test ext4::range::tests::range_edits_allocate_and_reclaim_an_extent_leaf ... ok
+test ext4::range::tests::range_write_only_overwrites_changed_pages_and_keeps_inode_tail ... ok
+test ext4::range::tests::sparse_range_at_limit_and_truncate_scrub_both_eof_tails ... ok
+test ext4::range::window::tests::clips_a_cross_page_edit_in_both_coordinate_spaces ... ok
+test ext4::range::window::tests::disjoint_and_zero_length_edits_return_no_slices ... ok
+test ext4::range::window::tests::earlier_eof_and_uninitialized_pages_bound_the_preserved_prefix ... ok
+test ext4::range::window::tests::edit_admission_handles_empty_exact_limit_and_overflow ... ok
+test ext4::reserve::tests::keep_size_reservations_survive_growth_with_a_sparse_gap ... ok
+test ext4::reserve::tests::punch_releases_whole_pages_and_only_zeros_initialized_edges ... ok
+test ext4::reserve::tests::reserve_enospc_leaves_extent_metadata_and_the_old_eof_tail_intact ... ok
+test ext4::reserve::tests::validates_linux_modes_and_range_boundaries ... ok
+test ext4::reserve::tests::zero_range_uses_unwritten_full_pages_and_allocates_a_partial_hole ... ok
+test ext4::resize::tests::checks_every_backup_pointer_padding_sector_count_and_claim ... ok
+test ext4::resize::tests::claim_refusal_propagates_before_reading_the_refused_block ... ok
+test ext4::resize::tests::claims_all_five_sparse_super_copies_on_a_server_disk ... ok
+test ext4::resize::tests::claims_dind_and_every_reserved_block_even_when_the_table_wraps ... ok
+test ext4::resize::tests::claims_only_primary_and_sparse_backup_reservations_plus_dind ... ok
+test ext4::resize::tests::pinned_formatter_images_have_the_expected_reservations ... ignored, requires KERUBA_EXT4_RESIZE_IMAGES with paths to real formatter images
+test ext4::resize::tests::refuses_invalid_inode_fields_and_noncanonical_indirect_lists ... ok
+test ext4::resize::tests::rejects_out_of_order_overlapping_or_out_of_device_backups ... ok
+test ext4::tests::a_short_inode_tail_grows_only_to_hold_a_changed_timestamp ... ok
+test ext4::tests::block_exhaustion_keeps_old_data_and_can_be_retried ... ok
+test ext4::tests::checks_bitmap_geometry_and_rejects_metadata_aliases ... ok
+test ext4::tests::dirty_state_orders_writes_and_refuses_failed_mounts ... ok
+test ext4::tests::e2fsprogs_image_round_trip ... ignored, requires KERUBA_EXT4_TEST_SOURCE and a fresh KERUBA_EXT4_TEST_OUTPUT path
+test ext4::tests::invalid_timestamps_are_rejected_before_changing_inode_bytes ... ok
+test ext4::tests::materialized_zero_blocks_round_trip_and_can_be_punched ... ok
+test ext4::tests::regular_reads_batch_full_blocks_between_sparse_and_partial_blocks ... ok
+test ext4::tests::sparse_data_and_index_blocks_are_reclaimed_on_shrink ... ok
+test ext4::tests::symlink_boundary_and_inode_exhaustion ... ok
+test ext4::tests::timestamp_encoding_handles_signed_seconds_and_all_epoch_bits ... ok
+test ext4::tests::timestamp_words_survive_a_metadata_update_and_reopen ... ok
+test ext4::tests::validation_batches_only_occupied_inode_table_pages_and_checks_later_inodes ... ok
+test ext4::xattr::tests::accepts_the_exact_inline_capacity_and_keeps_failed_edits_retryable ... ok
+test ext4::xattr::tests::create_replace_and_remove_report_linux_errors ... ok
+test ext4::xattr::tests::lists_multiple_names_and_leaves_a_short_destination_untouched ... ok
+test ext4::xattr::tests::preserves_raw_ibody_records_and_uses_offsets_relative_to_the_first_entry ... ok
+test ext4::xattr::tests::rejects_bad_layouts_and_unsupported_external_values_or_namespaces ... ok
+test ext4::xattr::tests::server_root_keeps_inline_acls_distinct_and_byte_exact ... ok
+test ext4::xattr::tests::server_root_never_aliases_other_namespaces_to_user_names ... ok
+test ext4::xattr::tests::server_root_round_trips_linux_journal_access_acl_and_creation_time ... ok
+test fd::copy_tests::cancellation_refuses_bound_or_stale_input_before_changing_a_single_count ... ok
+test fd::copy_tests::cancelling_one_of_two_preparations_releases_only_its_own_aliases ... ok
+test fd::copy_tests::duplicate_overflow_is_atomic_and_the_last_increment_fits ... ok
+test fd::copy_tests::every_alias_contributes_once_and_no_lock_identity_transfers ... ok
+test fd::copy_tests::late_missing_or_unowned_description_cannot_retain_earlier_entries ... ok
+test fd::copy_tests::publication_preserves_the_prepared_counts_and_flags ... ok
+test fd::copy_tests::the_widest_table_can_alias_one_description ... ok
+test fd::event::tests::counter_shares_state_and_interest_until_the_last_description_reference ... ok
+test fd::event::tests::edge_triggered_pipe_wakes_on_new_input_and_peer_close ... ok
+test fd::event::tests::level_triggered_delivery_rotates_and_nested_graph_is_bounded ... ok
+test fd::event::tests::signal_and_timer_descriptions_share_state_across_fork_and_restart_clean_on_reuse ... ok
+test fd::event::timer::tests::periodic_expirations_survive_gettime_and_accumulate_without_polling ... ok
+test fd::event::timer::tests::realtime_absolute_cancellation_and_relative_time_have_distinct_domains ... ok
+test fd::inotify::tests::duplicate_and_fork_share_queue_until_the_last_description_closes ... ok
+test fd::kmsg::tests::overwritten_records_signal_loss_once_before_resuming ... ok
+test fd::kmsg::tests::whole_records_have_monotonic_cursors_and_separate_reader_positions ... ok
+test fd::mount_context::tests::duplicated_and_forked_context_pins_its_superblock_until_last_close ... ok
+test fd::mount_poll::tests::hostname_and_mount_events_have_independent_sequences ... ok
+test fd::mount_poll::tests::mount_events_are_shared_by_duplicates_and_independent_across_opens ... ok
+test fd::mount_poll::tests::outer_epoll_consumes_proc_priority_but_keeps_the_inner_read_notification ... ok
+test fd::record_lock::tests::changing_a_lock_splits_and_coalesces_ranges_without_touching_other_owners ... ok
+test fd::record_lock::tests::close_fork_replacement_and_cloexec_follow_process_inode_ownership ... ok
+test fd::record_lock::tests::description_locks_survive_dup_fork_and_other_closes_until_the_last_reference ... ok
+test fd::record_lock::tests::exhaustion_rejects_an_unrepresentable_split_without_losing_the_lock ... ok
+test fd::record_lock::tests::locks_follow_table_generation_while_each_range_reports_a_pid ... ok
+test fd::record_lock::tests::process_and_description_locks_conflict_even_on_the_same_descriptor ... ok
+test fd::record_lock::tests::relative_ranges_check_negative_lengths_infinity_and_overflow ... ok
+test fd::record_lock::tests::separate_processes_share_reads_and_report_an_exact_write_conflict ... ok
+test fd::scm::tests::full_receiver_cannot_install_a_right_and_queue_release_still_closes_it ... ok
+test fd::scm::tests::passed_fd_survives_sender_close_and_shares_the_open_description ... ok
+test fd::tests::allocation_failures_are_atomic_and_dup_replace ... ok
+test fd::tests::check_install_detects_global_description_exhaustion ... ok
+test fd::tests::descriptors_share_flags_offset_and_final_file_reference ... ok
+test fd::tests::fifo_wrap_atomic_write_and_peer_close ... ok
+test fd::tests::flock_uses_the_description_across_fork_dup_conversion_and_close ... ok
+test fd::tests::nofile_limits_allocations_without_invalidating_existing_descriptors ... ok
+test fd::tests::opened_link_tracks_its_own_renames_and_survives_replacement ... ok
+test fd::tests::pipe_lifetime_fork_dup_and_eof ... ok
+test fd::tests::pipe_packet_flags_are_per_open_description ... ok
+test fd::tests::pipe_packet_mode_changes_preserve_the_kind_of_buffered_data ... ok
+test fd::tests::pipe_packet_reads_stop_at_boundaries_and_discard_short_reads ... ok
+test fd::tests::pipe_packet_writes_preserve_atomicity_at_capacity_and_wrap ... ok
+test fd::tests::pipe_pool_exhaustion_does_not_allocate_descriptors ... ok
+test fd::tests::reopened_link_pins_removed_ancestors_until_the_last_description_closes ... ok
+test fd::tests::socket_last_close_reported_once ... ok
+test fdt::tests::a_bank_must_be_available ... ok
+test fdt::tests::accepts_pinned_cpu_counts_in_any_order ... ok
+test fdt::tests::disk_root_needs_explicit_unique_kernel_arguments ... ok
+test fdt::tests::generic_armv8_cpu_is_specific_to_the_developer_machine ... ok
+test fdt::tests::rejects_duplicate_holey_or_out_of_range_affinities ... ok
+test fdt::tests::rejects_duplicate_topology_property ... ok
+test fdt::tests::rejects_overlap_and_bad_tokens ... ok
+test fdt::tests::rejects_reserved_and_truncation ... ok
+test fdt::tests::rejects_unusable_topology_properties ... ok
+test fdt::tests::valid_tree ... ok
+test layout::tests::arm_bootstrap_admits_only_disk_root_with_the_full_ram_and_low_fdt ... ok
+test layout::tests::boot_inputs_cannot_cover_the_supplemental_bank ... ok
+test layout::tests::cache_indices_end_at_each_banks_last_page ... ok
+test layout::tests::disk_boot_retains_the_whole_input_reservation ... ok
+test layout::tests::overlapping_loader_inputs_disable_the_optional_cache_without_rejecting_boot ... ok
+test layout::tests::pool_never_clips_boot_inputs ... ok
+test newc::tests::consumer_rejection_and_bad_hex ... ok
+test newc::tests::invalid_paths_links_and_truncation ... ok
+test newc::tests::symlink_character_device_and_malformed_padding ... ok
+test newc::tests::valid_archive_and_root ... ok
+test pty::tests::final_close_retains_slave_and_prevents_stale_reuse ... ok
+test pty::tests::fionread_counts_echo_and_completed_canonical_bytes ... ok
+test pty::tests::line_kill_waits_for_space_and_then_echoes_the_entire_erase ... ok
+test pty::tests::lock_nodes_echo_canonical_and_output ... ok
+test pty::tests::overlong_record_is_truncated_without_blocking_delimiter ... ok
+test pty::tests::queue_wrap_full_slots_and_poll ... ok
+test pty::tests::raw_bytes_and_signal_only_on_committed_echo ... ok
+test pty::tests::separate_slave_ofds_and_partial_output_are_accounted ... ok
+test pty::tests::user_replacement_is_never_unlinked ... ok
+test pvh::tests::no_module_requires_explicit_disk_root ... ok
+test pvh::tests::server_reserves_firmware_space_and_requires_disk_root ... ok
+test signal::tests::a_process_signal_waits_for_one_eligible_thread_and_a_directed_signal_stays_local ... ok
+test signal::tests::alternate_frame_fits_below_the_current_or_initial_stack_pointer ... ok
+test signal::tests::alternate_stack_is_inherited_by_value_and_cleared_on_exec ... ok
+test signal::tests::bad_context_and_privileged_return_rejected ... ok
+test signal::tests::fault_signal_priority_and_fault_address ... ok
+test signal::tests::frame_layout_handler_and_roundtrip ... ok
+test signal::tests::ignored_signal_can_be_waited_for_when_blocked ... ok
+test signal::tests::masks_pending_priority_and_handler_state ... ok
+test signal::tests::realtime_queue_fork_exec_and_ignored ... ok
+test signal::tests::selective_wait_and_discard ... ok
+test tty::console_and_pty_use_separate_rates ... ok
+test tty::tests::canonical_edit_echo_and_partial_reads ... ok
+test tty::tests::capacity_preserves_delimiter_and_flush ... ok
+test tty::tests::eof_and_signal ... ok
+test tty::tests::mode_changes_preserve_buffered_input ... ok
+test tty::tests::overlong_single_line_still_accepts_delimiter_and_edits ... ok
+test tty::tests::queued_counts_completed_lines_and_not_eof ... ok
+test tty::tests::raw_mode_and_translations ... ok
+test tty::tests::serial_bursts_preserve_partial_lines_across_wraps ... ok
+test tty::tests::serial_flow_honors_ixoff_and_flushes ... ok
+test tty::tests::serial_flow_waits_for_a_complete_record_and_resumes_once ... ok
+test tty::tests::termios2_round_trips_standard_and_explicit_rates ... ok
+test tty::tests::word_erase_and_literal_signal_character ... ok
+test vfs::cgroup::tests::groups_publish_managed_files_with_the_expected_permissions ... ok
+test vfs::cgroup::tests::quota_failure_rolls_back_the_directory_and_all_its_controls ... ok
+test vfs::cgroup::tests::removal_detaches_only_empty_groups_and_never_retargets_an_open_control ... ok
+test vfs::disk::batch::tests::batched_reads_split_at_staged_blocks_and_propagate_media_errors ... ok
+test vfs::disk::batch::tests::failed_staging_does_not_publish_and_overwrites_are_coalesced ... ok
+test vfs::disk::batch::tests::shared_writeback_batches_prior_reads_and_compares_duplicates_to_staged_bytes ... ok
+test vfs::disk::batch::tests::staging_retains_high_home_keys_and_their_ordered_bits ... ok
+test vfs::disk::cache::packing::tests::empty_and_final_extents_skip_rotation ... ok
+test vfs::disk::cache::packing::tests::extent_positions_match_the_rotated_bytes ... ok
+test vfs::disk::cache::packing::tests::mapping_positions_near_the_integer_limit_does_not_overflow ... ok
+test vfs::disk::cache::tests::cache_keeps_pinned_and_dirty_files_until_they_can_be_evicted ... ok
+test vfs::disk::cache::tests::cache_reloads_clean_files_and_sparse_holes_after_eviction ... ok
+test vfs::disk::cache::tests::cold_metadata_and_truncate_to_zero_sync_without_loading_contents ... ok
+test vfs::disk::cache::tests::growth_packs_around_pinned_files_and_preserves_sparse_offsets ... ok
+test vfs::disk::cache::tests::resident_index_tracks_disk_import_cache_eviction_and_direct_writes ... ok
+test vfs::disk::devices::sysfs::tests::topology_is_read_only_until_unmounted_and_failure_removes_the_cover ... ok
+test vfs::disk::dir::tests::deleted_entry_is_ignored_and_invalid_record_lengths_fail ... ok
+test vfs::disk::dir::tests::stream_rejects_invalid_records_when_they_are_reached ... ok
+test vfs::disk::dir::tests::streaming_consumes_each_entry_once_at_both_block_limits ... ok
+test vfs::disk::dir::tests::variable_records_never_cross_a_block_and_fill_the_tail ... ok
+test vfs::disk::import::tests::server_directory_checks_all_names_and_high_slots ... ok
+test vfs::disk::range::shared::tests::clean_resident_mapping_stages_requested_pages_without_syncing_other_files ... ok
+test vfs::disk::range::shared::tests::header_mapping_survives_live_growth_and_persists_all_changed_pages ... ok
+test vfs::disk::range::shared::tests::mapped_inode_survives_last_link_and_last_open_description ... ok
+test vfs::disk::range::shared::tests::stage_keeps_the_open_unlinked_file_and_publishes_dirty_data_before_releasing_it ... ok
+test vfs::disk::range::shared::tests::writable_admission_materializes_only_the_requested_holes_and_reservations ... ok
+test vfs::disk::range::tests::empty_file_retains_reserved_blocks_through_growth_last_link_and_sync ... ok
+test vfs::disk::range::tests::exhausted_disk_converts_a_reservation_but_rejects_extra_pages ... ok
+test vfs::disk::range::tests::failed_range_staging_keeps_bytes_and_placement_until_retry ... ok
+test vfs::disk::range::tests::held_chain_limit_is_checked_before_unlink_and_closing_reuses_a_slot ... ok
+test vfs::disk::range::tests::large_file_crosses_cache_boundary_and_returns_to_ram ... ok
+test vfs::disk::range::tests::open_direct_file_survives_unlink_sync_write_and_final_close ... ok
+test vfs::disk::range::tests::resident_open_file_can_gain_reservations_and_sparse_ranges_after_unlink ... ok
+test vfs::disk::range::tests::unnamed_files_keep_identity_through_sync_link_and_remount ... ok
+test vfs::disk::record::tests::invalid_sizes_and_alignment_are_refused ... ok
+test vfs::disk::record::tests::packed_and_final_forms_have_the_correct_next_offset ... ok
+test vfs::disk::remount::tests::a_childs_writer_blocks_remount_until_last_close_and_reads_survive ... ok
+test vfs::disk::remount::tests::a_failed_begin_cannot_enable_writes ... ok
+test vfs::disk::remount::tests::an_unlinked_open_inode_blocks_the_readonly_transition ... ok
+test vfs::disk::tests::allocated_inode_missing_from_the_namespace_blocks_a_writable_mount ... ok
+test vfs::disk::tests::bootstrap_stages_a_large_cached_output_and_recovers_it ... ok
+test vfs::disk::tests::directory_growth_reserves_packed_records_and_rename_can_reuse_source_space ... ok
+test vfs::disk::tests::final_unlink_keeps_the_open_node_and_defers_inode_number_reuse ... ok
+test vfs::disk::tests::fragmented_final_blocks_reserve_extent_leaves_before_writeback ... ok
+test vfs::disk::tests::full_disk_short_writes_and_truncate_reclaim_blocks ... ok
+test vfs::disk::tests::inode_capacity_and_immediate_reuse_match_statfs ... ok
+test vfs::disk::tests::malformed_directory_rolls_back_partially_imported_cache ... ok
+test vfs::disk::tests::mke2fs_fixture_survives_vfs_writeback ... ignored, requires KERUBA_EXT4_VFS_TEST_SOURCE and a new KERUBA_EXT4_VFS_TEST_OUTPUT path
+test vfs::disk::tests::mount_boundaries_busy_references_and_readonly_mutations ... ok
+test vfs::disk::tests::multiblock_directory_can_retry_and_reopen_with_the_same_links ... ok
+test vfs::disk::tests::nested_names_links_and_rename_survive_remount ... ok
+test vfs::disk::tests::network_root_devices_and_pty_slaves_stay_off_disk ... ok
+test vfs::disk::tests::rename_can_reuse_blocks_only_after_the_last_link_and_reference ... ok
+test vfs::disk::tests::server_root_preserves_foreign_metadata_during_guest_edits ... ok
+test vfs::disk::tests::sparse_writes_budget_extent_leaves_and_stop_at_the_last_fitting_page ... ok
+test vfs::disk::tests::sparse_zero_blocks_inodes_and_metadata_round_trip ... ok
+test vfs::disk::tests::staged_directory_stream_rejects_an_early_or_late_end_without_publishing ... ok
+test vfs::disk::tests::staging_enospc_does_not_publish_and_can_be_retried ... ok
+test vfs::disk::tests::tmpfs_covers_nonempty_ext4_without_changing_its_writeback ... ok
+test vfs::disk::tests::tmpfs_enforces_file_data_and_inode_limits ... ok
+test vfs::disk::tests::unlinked_file_reserves_space_through_sync_and_final_close ... ok
+test vfs::disk::tests::write_and_flush_errors_poison_the_mount_and_leave_the_disk_dirty ... ok
+test vfs::info::control::tests::remount_invalidates_controls_and_does_not_alias_a_task ... ok
+test vfs::info::control::tests::uts_controls_are_read_only_and_keep_profile_order ... ok
+test vfs::info::tests::a_numbered_process_directory_stays_gone_after_task_slot_reuse ... ok
+test vfs::info::tests::a_proc_fd_never_aliases_a_replacement_pid ... ok
+test vfs::info::tests::command_line_is_an_owned_bounded_line ... ok
+test vfs::info::tests::oom_score_adjustment_is_writable_only_for_live_nodes_on_rw_proc ... ok
+test vfs::info::tests::proc_nodes_preserve_read_only_operations_and_ram_slots ... ok
+test vfs::info::tests::remount_with_lower_and_higher_worker_slots_preserves_no_stale_aliases ... ok
+test vfs::info::tests::thread_directories_have_independent_parents_and_invalidate_on_reuse ... ok
+test vfs::inotify::tests::ephemeral_file_changes_deliver_named_events_and_shared_move_cookies ... ok
+test vfs::inotify::tests::one_shot_watch_is_retired_without_affecting_other_instances ... ok
+test vfs::inotify::tests::queue_merges_adjacent_duplicates_and_places_one_overflow_record ... ok
+test vfs::memfd::tests::credentials_memfd_is_anonymous_ram_with_shared_inode_seals ... ok
+test vfs::memfd::tests::seals_and_creation_flags_reject_unsupported_requests ... ok
+test vfs::namespace::tests::cookies_resume_after_a_slot_is_reused_by_another_directory ... ok
+test vfs::pages::tests::arena_bound_covers_one_partial_word_per_inode ... ok
+test vfs::pages::tests::word_relocation_preserves_neighbors_and_clears_released_storage ... ok
+test vfs::resident::tests::records_growth_shrink_and_discard_including_empty_reserved_files ... ok
+test vfs::resident::tests::skips_empty_words_and_groups_in_slot_order ... ok
+test vfs::resolve::tests::beneath_and_in_root_scope_dotdot_and_absolute_links ... ok
+test vfs::resolve::tests::mount_checks_apply_when_entering_and_leaving_a_mount ... ok
+test vfs::resolve::tests::ordinary_and_proc_magic_links_follow_different_rules ... ok
+test vfs::tests::archive_entries_keep_bytes_types_and_ownership_without_requiring_parent_order ... ok
+test vfs::tests::archive_entry_names_cannot_escape_or_traverse_a_symlink ... ok
+test vfs::tests::arena_failed_growth_does_not_move_or_change_the_file ... ok
+test vfs::tests::arena_oversized_write_moves_to_the_largest_gap_and_zeroes_the_hole ... ok
+test vfs::tests::arena_truncate_releases_a_nonempty_files_tail ... ok
+test vfs::tests::entry_identity_exhaustion_leaves_namespace_and_link_counts_intact ... ok
+test vfs::tests::exchange_moves_a_nonempty_directory_and_rejects_cycles_in_both_directions ... ok
+test vfs::tests::exchange_updates_only_the_moving_aliases_and_keeps_their_parent_pins ... ok
+test vfs::tests::file_extents_move_without_corrupting_other_inodes_and_reuse_freed_ram ... ok
+test vfs::tests::file_offset_append_resize_and_failed_truncate_preserve_bytes ... ok
+test vfs::tests::gap_selection_uses_physical_order_and_prefers_the_first_largest_tie ... ok
+test vfs::tests::getcwd_and_directory_cookies_handle_renames_and_unlinked_current_directory ... ok
+test vfs::tests::hard_links_and_open_file_references_outlive_unlink ... ok
+test vfs::tests::open_flags_handle_symlinks_missing_entries_and_truncation ... ok
+test vfs::tests::proc_reopen_applies_open_flags_to_the_retained_inode_only ... ok
+test vfs::tests::ram_directory_size_and_block_counts_follow_names_and_links ... ok
+test vfs::tests::rename_updates_directory_parents_and_replaced_file_stays_open ... ok
+test vfs::tests::root_access_metadata_and_timestamps_follow_files_and_symlinks ... ok
+test vfs::tests::sparse_pages_are_counted_across_truncate_seek_and_reclaim ... ok
+test vfs::tests::traversal_handles_dirfd_relative_symlinks_and_dot_components ... ok
+test vfs::tests::unnamed_file_acquires_a_first_name_only_once_and_has_a_private_proc_identity ... ok
+test vfs::tmpfs::allocate::tests::allocation_grows_eof_and_counts_unwritten_pages ... ok
+test vfs::tmpfs::allocate::tests::invalid_allocations_leave_size_and_quota_unchanged ... ok
+test vfs::tmpfs::allocate::tests::keep_size_reserves_ahead_without_extending_and_truncation_releases_it ... ok
+test vfs::tmpfs::allocate::tests::separate_mounts_compete_for_the_same_ram_arena ... ok
+test vfs::tmpfs::tests::bounded_slots_recycle_without_reusing_a_mount_identity ... ok
+test vfs::tmpfs::tests::detached_tmpfs_is_private_until_attach_and_reclaimed_after_final_reference ... ok
+test vfs::tmpfs::tests::mounts_have_separate_quotas_flags_and_open_references ... ok
+test vfs::tmpfs::tests::nested_mounts_reveal_covered_entries_and_pin_the_parent_mount ... ok
+test vfs::tmpfs::tests::typed_mounts_can_be_populated_then_sealed_readonly ... ok
+
+test result: ok. 302 passed; 0 failed; 15 ignored; 0 measured; 0 filtered out; finished in 19.24s
+
+     Running unittests ../linux/src/main.rs (/work/Keruba/target/developer-tests/aarch64-unknown-linux-gnu/debug/build/keruba-network/9485c0abe22804a3/out/keruba_linux-9485c0abe22804a3)
+
+running 267 tests
+test blocking::tests::interrupted_result_preserves_pc_and_every_non_result_slot_on_both_abis ... ok
+test blocking::tests::offset_sentinel_decodes_to_ordinary_vectors_but_leaves_the_native_call_intact ... ok
+test blocking::tests::restart_policy_uses_the_decoded_operation_for_every_transfer_and_wait ... ok
+test blocking::tests::restart_preserves_every_unrelated_word_on_both_abis ... ok
+test cgroup::tests::a_zero_member_request_moves_the_writer ... ok
+test cgroup::tests::process_lists_exclude_exited_tasks_and_support_partial_reads ... ok
+test disk::cache::tests::conflicting_indices_evict_and_rebinding_a_store_forgets_its_contents ... ok
+test disk::cache::tests::failed_sequential_reads_never_publish_partial_data ... ok
+test disk::cache::tests::failed_transfer_drops_the_previous_copy_and_does_not_publish_the_new_one ... ok
+test disk::cache::tests::repeated_reads_hit_and_writes_and_barriers_always_reach_the_device ... ok
+test disk::cache::tests::sequential_reads_batch_only_misses_and_keep_cached_writes_coherent ... ok
+test disk::cache::tests::sequential_writes_update_hits_and_invalidate_after_partial_media_failure ... ok
+test disk::cache::tests::stopping_a_cached_disk_preserves_the_first_timeout_and_refuses_success ... ok
+test exec::proc_auxv_is_only_the_vector_written_after_envp ... ok
+test exec_stack::tests::every_soft_limit_and_the_two_sides_of_the_staged_tail ... ok
+test exec_stack::tests::limit_update_checks_order_cap_and_permission_before_narrowing ... ok
+test futex::arguments::tests::compare_requeue_checks_destination_before_source_and_never_reads_a_private_destination ... ok
+test futex::arguments::tests::signed_wake_count_and_private_range_are_checked_without_user_reads ... ok
+test futex::arguments::tests::wait_register_widths_mask_and_clock_reach_the_enrollment_request ... ok
+test futex::arguments::tests::wake_operation_decodes_two_signed_fields_and_compares_the_original_word ... ok
+test futex::arguments::tests::wake_operation_finishes_the_store_before_decoding_the_comparison ... ok
+test futex::enrollment::tests::a_result_already_published_wins_even_if_the_clock_changes_before_resume ... ok
+test futex::enrollment::tests::a_retry_never_extends_a_relative_deadline_or_observes_the_realtime_offset ... ok
+test futex::enrollment::tests::cancellation_reports_an_untimed_wait_and_clears_the_slot ... ok
+test futex::enrollment::tests::mismatch_timeout_and_exhaustion_never_consume_a_slot_or_wrap ... ok
+test futex::owner::list::tests::broken_successor_still_releases_current_and_skips_pending ... ok
+test futex::owner::list::tests::disabled_and_incomplete_headers_stop_before_the_first_lock ... ok
+test futex::owner::list::tests::every_link_counts_toward_the_limit_even_if_it_is_pending ... ok
+test futex::owner::list::tests::failed_store_stops_before_wake_successor_and_pending ... ok
+test futex::owner::list::tests::pending_node_is_skipped_by_address_and_uses_its_own_tag_last ... ok
+test futex::owner::tests::abandoned_word_is_stored_in_the_retiring_slot_before_shared_wake ... ok
+test futex::owner::tests::abandonment_preserves_waiters_and_never_steals_a_different_owner ... ok
+test futex::owner::tests::failed_access_has_no_following_effect_even_for_pending_unlock ... ok
+test futex::owner::tests::last_tid_is_usable_but_the_next_cursor_is_exhausted ... ok
+test futex::owner::tests::no_store_for_foreign_owner_or_completed_pending_unlock ... ok
+test futex::requeue::same_key_counts_once_and_exhaustion_cannot_publish_a_partial_wake ... ok
+test futex::requeue::transfers_append_in_source_order_after_existing_destination_waiters ... ok
+test futex::requeue::zero_wakes_only_moves_live_waiters_and_retains_deadline_and_restart_policy ... ok
+test futex::selection::tests::overlapping_masks_skip_completed_and_choose_the_first_slot_on_a_tie ... ok
+test futex::selection::tests::wake_batch_expires_before_selecting_and_counts_only_new_completions ... ok
+test futex::tests::wait_alignment_masks_and_clocks ... ok
+test futex::typed::tests::single_word_widths_and_clocks_follow_the_typed_abi ... ok
+test io::events::pid::tests::pidfd_info_marks_only_fields_with_current_data ... ok
+test io::select::tests::end_of_word_and_count_per_set ... ok
+test io::select::tests::multiple_words_and_partial_last_word ... ok
+test memory::arm_bootstrap_leaf::tests::bootstrap_descriptors_preserve_bank_addresses_and_all_tags ... ok
+test memory::handoff::local_tests::observed_idle_releases_exactly_one_local_slot_before_worker_acceptance ... ok
+test memory::handoff::local_tests::run_pair_preserves_both_frames_and_both_timing_records ... ok
+test memory::handoff::local_tests::stale_or_misdirected_local_entry_cannot_run ... ok
+test memory::handoff::local_tests::wrong_idle_readback_stops_run_pair_with_worker_reply_unread ... ok
+test memory::handoff::local_tests::wrong_table_at_trap_or_after_withdrawal_keeps_both_reservations ... ok
+test memory::handoff::tests::a_pair_shares_one_live_root_and_requires_a_quiet_dispatcher ... ok
+test memory::handoff::tests::both_exact_withdrawals_precede_access_even_if_the_worker_finished_first ... ok
+test memory::handoff::tests::every_online_set_excludes_exactly_the_reserved_workers_until_return ... ok
+test memory::handoff::tests::exclusivity_and_completion_are_bound_to_the_exact_dispatch ... ok
+test memory::handoff::tests::mismatched_saved_metadata_never_releases_the_root_or_installs_registers ... ok
+test memory::handoff::tests::no_wrap_or_offline_issue ... ok
+test memory::handoff::tests::only_independent_spaces_with_no_mutable_alias_can_overlap ... ok
+test memory::handoff::tests::rejected_issue_and_out_of_order_returns_preserve_noncopy_contexts ... ok
+test memory::handoff::tests::shared_runs_block_new_admission_until_their_own_receipt ... ok
+test memory::handoff::tests::the_actual_paired_context_changes_registers_only_after_both_receipts ... ok
+test memory::platform::cycle_tests::both_trap_kinds_return_the_exact_ticket_and_fresh_frame_after_idle ... ok
+test memory::platform::cycle_tests::failed_user_switch_keeps_the_exchange_held_without_entry ... ok
+test memory::platform::cycle_tests::failed_withdrawal_never_returns_the_saved_frame ... ok
+test memory::platform::cycle_tests::misdirected_or_idle_work_never_installs_a_table ... ok
+test memory::platform::exchange::tests::a_single_caller_wins_each_phase ... ok
+test memory::platform::exchange::tests::abandoned_work_cannot_be_reissued ... ok
+test memory::platform::exchange::tests::two_threads_round_trip_every_word ... ok
+test memory::server_leaf::tests::every_private_frame_round_trips_and_excludes_the_workspace ... ok
+test memory::shared::anonymous_tests::anonymous_shared_pages_survive_fork_and_scrub_on_last_unmap ... ok
+test memory::shared::anonymous_tests::futex_identity_survives_aliasing_but_not_recycling_an_anonymous_page ... ok
+test memory::shared::anonymous_tests::shared_anonymous_fixed_replacement_preflights_capacity_and_permissions ... ok
+test memory::shared::anonymous_tests::sparse_and_shared_pages_reject_partial_permission_changes_and_replace_cleanly ... ok
+test memory::shared::budget::tests::both_limits_are_exact_even_for_extreme_counts ... ok
+test memory::shared::budget::tests::full_pool_can_reuse_pages_and_readers_do_not_charge_writeback ... ok
+test memory::shared::disk::writeback_tests::a_failed_disk_batch_defers_resident_writeback_and_all_pin_releases ... ok
+test memory::shared::disk::writeback_tests::failed_writeback_stops_and_keeps_unmapped_bytes_and_inode_pins_for_retry ... ok
+test memory::shared::disk::writeback_tests::refused_pins_scrub_staged_pages_and_leave_the_old_alias_for_retry ... ok
+test memory::shared::disk::writeback_tests::writeback_submits_one_ordered_batch_per_selected_file ... ok
+test memory::shared::tests::a_late_read_error_scrubs_only_unpublished_frames_before_fixed_replacement ... ok
+test memory::shared::tests::alias_plan_tracks_discontiguous_pages_and_new_writer_permissions ... ok
+test memory::shared::tests::anonymous_and_file_aliases_reuse_only_free_slots_and_sync_only_files ... ok
+test memory::shared::tests::executable_span_shares_only_the_file_prefix_and_preserves_eof_faults ... ok
+test memory::shared::tests::failed_private_remainder_releases_new_and_reused_snapshot_pins ... ok
+test memory::shared::tests::fixed_replacements_clean_up_only_superseded_pages ... ok
+test memory::shared::tests::full_snapshot_store_shares_a_library_prefix_and_keeps_the_rest_private ... ok
+test memory::shared::tests::immutable_text_keeps_exact_contents_permissions_and_fork_references ... ok
+test memory::shared::tests::journal_rotation_reserves_each_file_once_and_rejects_later_single_file_overflow ... ok
+test memory::shared::tests::loader_can_replace_a_reservation_with_shared_text_and_a_private_tail ... ok
+test memory::shared::tests::memfd_aliases_share_offsets_and_retain_the_inode_after_close ... ok
+test memory::shared::tests::memfd_write_seals_distinguish_inherited_rights_and_new_readers ... ok
+test memory::shared::tests::mixed_copy_observes_per_fork_permissions_and_last_file_alias_removal ... ok
+test memory::shared::tests::mixed_copy_visits_all_four_page_kinds_before_touching_bytes ... ok
+test memory::shared::tests::optional_file_cache_stays_disjoint_from_text_and_preserves_writeback_budget ... ok
+test memory::shared::tests::plan_counts_each_file_offset_once_across_overlapping_aliases ... ok
+test memory::shared::tests::read_only_file_authority_applies_to_every_mixed_page_before_a_copy_or_protect ... ok
+test memory::shared::tests::shared_tail_and_aliases_keep_one_pinned_page_until_the_last_exit ... ok
+test memory::shared::tests::snapshot_capacity_failure_returns_pins_and_preserves_the_old_mapping ... ok
+test memory::sparse::tests::address_selection_covers_every_bitmap_word_and_both_arena_edges ... ok
+test memory::sparse::tests::addresses_outside_the_arena_leave_the_bitmap_unchanged ... ok
+test memory::sparse::tests::inserting_the_same_page_twice_is_rejected - should panic ... ok
+test memory::sparse::tests::removal_reports_previous_occupancy_and_preserves_every_other_page ... ok
+test memory::tests::access_checks_alias_kind_direction_and_exact_address_space ... ok
+test memory::tests::access_rejects_inactive_wrong_space_and_out_of_range_records ... ok
+test memory::tests::access_walk_uses_real_authority_and_only_the_pages_in_range ... ok
+test memory::tests::control_and_frame_grants_are_independently_required ... ok
+test memory::tests::developer_mappings_keep_the_supervisor_gap_and_recycle_directory_slots ... ok
+test memory::tests::disjoint_frame_replacement_and_exclusive_scrub ... ok
+test memory::tests::duplicate_exhaustion_leaves_the_active_root_and_all_ledgers_intact ... ok
+test memory::tests::exact_receipt_must_match_before_any_reuse ... ok
+test memory::tests::failed_maps_do_not_consume_a_frame_or_publish_a_prefix ... ok
+test memory::tests::failed_scrub_cannot_publish_reuse ... ok
+test memory::tests::file_tail_survives_fork_and_can_be_protected_replaced_and_unmapped ... ok
+test memory::tests::fixed_replacement_retires_executable_effects_only_after_preflight ... ok
+test memory::tests::fork_preserves_hidden_data_without_usable_aliases ... ok
+test memory::tests::hidden_text_retains_its_class_through_fork_and_remapping ... ok
+test memory::tests::interpreter_relro_is_read_only_and_does_not_cross_the_device_hole ... ok
+test memory::tests::map_exhaustion_does_not_attach_a_region_or_publish_a_prefix ... ok
+test memory::tests::migration_retires_the_local_root_and_blocks_edits_until_collection ... ok
+test memory::tests::mixed_protection_change_preflights_every_class_and_id ... ok
+test memory::tests::multi_region_exhaustion_and_recovery ... ok
+test memory::tests::no_access_anonymous_reservation_survives_fork_and_replacement ... ok
+test memory::tests::partial_range_error_has_no_copy_and_no_permission_change ... ok
+test memory::tests::protect_reserves_new_and_existing_page_identities_together ... ok
+test memory::tests::protect_reserves_only_changed_revisions_before_any_withdrawal ... ok
+test memory::tests::replacement_at_identity_exhaustion_keeps_the_original_principal ... ok
+test memory::tests::sibling_registers_follow_a_shared_root_between_cpus ... ok
+test memory::tests::space_reserves_both_identities_without_leaving_a_slot_on_exhaustion ... ok
+test memory::tests::sparse_activation_preflights_region_capacity_before_changing_the_first_page ... ok
+test memory::tests::sparse_partial_replacement_preserves_holes_and_fork_snapshots ... ok
+test memory::tests::sparse_whole_window_and_fragmented_reservations_do_not_need_leaf_tables ... ok
+test memory::tests::string_prefix_stops_at_the_count_or_nul_before_an_unmapped_page ... ok
+test memory::tests::unaligned_range_checks_every_page_and_excludes_the_end_page ... ok
+test memory::tests::user_pool_bytes_track_private_pages_across_fork_and_exit ... ok
+test memory::tests::zero_length_uses_no_active_root_and_top_byte_is_the_last_accessible_one ... ok
+test memory::user_leaf::tests::all_frames_and_permissions_match_the_platform_and_round_trip ... ok
+test memory::user_leaf::tests::invalid_flags_and_non_pool_addresses_are_not_leaf_entries ... ok
+test memory::user_leaf::tests::profile_frames_round_trip_in_both_banks_only ... ok
+test mount::propagation::tests::recursive_and_single_changes_keep_groups_independent ... ok
+test net::tests::bind_checks_local_addresses_port_collisions_and_transport_namespaces ... ok
+test net::tests::client::blocking_connect_retries_until_completed_and_reports_refused ... ok
+test net::tests::client::blocking_retry_cannot_start_a_new_connection_after_slot_reuse ... ok
+test net::tests::client::no_route_and_silent_neighbor_report_distinct_errors ... ok
+test net::tests::client::nonblocking_failure_latches_one_so_error ... ok
+test net::tests::client::routed_nonblocking_stream_transfers_data_then_reports_fin ... ok
+test net::tests::datagram::connected_datagram_defaults_to_its_peer_and_filters_replies ... ok
+test net::tests::datagram::connected_datagram_shutdown_is_separate_from_the_stream_state ... ok
+test net::tests::datagram::datagram_errors_track_the_sender_and_clear_on_close ... ok
+test net::tests::datagrams_preserve_packet_boundaries_peer_addresses_and_readiness ... ok
+test net::tests::listen_hands_off_connections_without_changing_the_listener_identity ... ok
+test priority::tests::a_masked_or_unknown_winner_cannot_commit_a_proposal ... ok
+test priority::tests::earned_and_paid_credits_match_saturating_arithmetic_at_both_bounds ... ok
+test priority::tests::every_runnable_weight_gets_a_share_and_sleep_earns_no_credit ... ok
+test priority::tests::io_classes_validate_levels_and_do_not_change_cpu_weight ... ok
+test priority::tests::preview_leaves_saturated_and_inactive_credits_unchanged_until_commit ... ok
+test priority::tests::priorities_are_inherited_and_group_queries_return_the_best ... ok
+test priority::tests::raw_io_queries_are_per_thread_but_group_and_user_queries_include_nice_defaults ... ok
+test process::members::tests::a_mismatched_projection_has_no_effect ... ok
+test process::members::tests::both_walks_cover_sparse_and_full_groups_including_slot_31 ... ok
+test process::members::tests::owner_check_accounts_for_inactive_slots_and_machine_width ... ok
+test process::members::tests::publication_and_withdrawal_cover_every_pair_of_task_slots ... ok
+test process::wait::tests::waitid_returns_child_info_while_wait4_reports_encoded_status ... ok
+test process::wait::tests::waitid_uses_distinct_selector_and_event_masks ... ok
+test procfs::mounts::tests::nested_mountinfo_matches_statx_and_supports_short_reads ... ok
+test procfs::mounts::tests::proc_mount_reports_selected_flags ... ok
+test procfs::mounts::tests::short_reads_can_split_octal_escapes ... ok
+test procfs::mounts::tests::singleton_peer_groups_only_appear_in_mountinfo ... ok
+test procfs::oom::tests::child_inherits_score_and_floor_as_independent_state ... ok
+test procfs::oom::tests::write_accepts_both_bounds_and_keeps_the_score_on_errors ... ok
+test procfs::tests::boot_id_preserves_random_bits_and_marks_uuid_variant_and_version ... ok
+test procfs::tests::cmdline_prefix_is_nul_separated_and_never_includes_environment ... ok
+test procfs::tests::command_sample_observes_rewrites_without_following_user_pointers ... ok
+test procfs::tests::cpu_stat_sums_before_rounding_and_emits_only_online_rows ... ok
+test procfs::tests::cpuinfo_lists_processors_and_supports_partial_reads ... ok
+test procfs::tests::meminfo_uses_kib_and_can_be_read_in_chunks ... ok
+test procfs::tests::remote_task_rss_and_user_time_are_reported_without_a_local_context ... ok
+test procfs::tests::renaming_a_task_keeps_argv_and_clears_the_old_suffix ... ok
+test procfs::tests::stat_uses_100hz_ticks_and_reports_live_stopped_and_zombie ... ok
+test procfs::tests::status_reports_contiguous_and_sparse_cpu_affinity ... ok
+test procfs::tests::uts_controls_render_uname_values_with_newlines_and_byte_offsets ... ok
+test recipient::tests::a_recycled_slot_or_replaced_vm_cannot_receive_an_old_context ... ok
+test recipient::tests::a_second_return_cannot_overwrite_either_destination ... ok
+test recipient::tests::both_parts_move_together_only_for_a_selected_owner ... ok
+test resources::tests::every_reference_up_to_the_limit_keeps_the_slot_live ... ok
+test resources::tests::exhausted_generations_never_wrap ... ok
+test resources::tests::invalid_retirement_cannot_release_either_half ... ok
+test resources::tests::last_reference_returns_the_value_and_reuse_rejects_the_old_key ... ok
+test resources::tests::owner_scan_checks_the_payload_and_reference_limit ... ok
+test resources::tests::owner_scan_rejects_stale_extra_missing_and_retired_keys ... ok
+test resources::tests::private_files_can_bind_their_lock_owner_only_once ... ok
+test resources::tests::retirement_keeps_the_three_last_owner_decisions_independent ... ok
+test resources::tests::selected_count_requires_a_live_key_and_unanimous_generations_for_only_its_slot ... ok
+test resources::tests::sharing_at_the_limit_is_rejected - should panic ... ok
+test resources::tests::stale_release_cannot_take_the_replacement - should panic ... ok
+test scheduler::selection::tests::a_changed_winner_never_inherits_an_earlier_placement ... ok
+test scheduler::selection::tests::a_retry_may_use_the_dispatcher_but_user_entry_must_respect_affinity ... ok
+test scheduler::selection::tests::an_urgent_service_turn_or_changed_identity_prevents_paired_entry ... ok
+test scheduler::selection::tests::every_mask_pair_selects_an_allowed_cpu_with_and_without_a_local_peer ... ok
+test scheduler::selection::tests::one_continuously_eligible_slot_can_win_on_the_last_decision ... ok
+test scheduler::selection::tests::pair_selection_tries_both_cpu_assignments_for_exactly_the_two_winners ... ok
+test scheduler::selection::tests::readiness_masks_and_every_cursor_select_the_first_in_rotation ... ok
+test scheduler::tests::a_worker_only_charges_an_interval_once_its_measurements_arrive ... ok
+test scheduler::tests::migrating_work_and_idle_time_belong_to_the_respective_cpus ... ok
+test socket::datagram::batch::tests::an_address_failure_after_one_valid_entry_returns_partial_progress ... ok
+test socket::datagram::batch::tests::batch_stops_at_the_first_error_and_preserves_only_completed_progress ... ok
+test socket::datagram::batch::tests::batch_uses_the_low_u32_count_and_caps_calls_at_1024 ... ok
+test socket::datagram::batch::tests::lp64_message_address_uses_the_linux_stride_and_result_offset ... ok
+test socket::datagram::batch::tests::message_address_rejects_overflow_at_each_operation ... ok
+test socket::datagram::tests::datagram_error_control_records_fit_the_linux_lp64_header ... ok
+test socket::local::tests::timestamps_and_credentials_share_aligned_control_space ... ok
+test socket::tests::malformed_sockaddrs_do_not_decode_as_ipv4 ... ok
+test socket::tests::native_ipv4_sockaddr_preserves_family_byte_order_and_network_fields ... ok
+test sysfs::openat2::tests::validates_open_how_before_path_lookup ... ok
+test sysfs::tests::getdents64_records_round_up_and_terminate_names ... ok
+test sysfs::tests::lp64_stat_serializes_exact_widths_offsets_and_padding ... ok
+test sysfs::tests::open_modes_preserve_persistent_flags_and_isolate_path_descriptors ... ok
+test sysfs::tests::proc_descriptor_records_resume_after_the_current_fd ... ok
+test sysfs::tests::statfs_has_lp64_word_order_and_zeroed_padding ... ok
+test sysfs::tests::statx_reports_mount_identity_and_the_root_attribute_independently ... ok
+test sysfs::tests::statx_reports_only_present_fields_and_serializes_separate_device_numbers ... ok
+test sysfs::tests::tmpfile_requires_a_directory_and_write_access_and_preserves_getfl_bits ... ok
+test sysfs::tests::utimensat_distinguishes_sentinels_and_rejects_out_of_range_nanoseconds ... ok
+test system::caps::tests::ambient_is_bounded_by_both_permitted_and_inheritable ... ok
+test system::caps::tests::capset_is_atomic_and_exec_honors_the_ceiling ... ok
+test system::caps::tests::two_word_capability_abi_keeps_each_set_in_its_lane ... ok
+test system::itimer::tests::itimer_deadline_uses_the_first_tick_once_and_keeps_the_phase ... ok
+test system::itimer::tests::itimer_overflow_never_aliases_an_early_expiration ... ok
+test system::limits::tests::fixed_limits_report_supported_bounds_and_refuse_unenforced_limits ... ok
+test system::local::tests::close_range_is_inclusive_and_bounded_even_for_uint_max ... ok
+test system::policy::only_normal_updates_with_zero_priority_are_supported ... ok
+test system::tests::hostname_copy_clears_the_tail_and_observes_linux_limits ... ok
+test system::tests::periodic_alarm_skips_missed_intervals_and_preserves_their_phase ... ok
+test system::tests::root_identity_accepts_only_current_ids_or_the_unchanged_sentinel ... ok
+test system::tests::setting_realtime_preserves_uptime_and_rejects_overflow ... ok
+test system::tests::sysinfo_uses_linux_alignment_and_load_scale ... ok
+test system::tests::time_abi_checks_signed_seconds_and_distinct_subsecond_units ... ok
+test system::tests::uname_advertises_linux_with_the_keruba_release_suffix ... ok
+test system::tests::uname_pads_and_terminates_fields_individually ... ok
+test unix::tests::closing_with_unread_stream_data_reports_reset_then_eof ... ok
+test unix::tests::datagram_preserves_packet_source_credentials_and_zero_length ... ok
+test unix::tests::datagram_timestamps_survive_peek_and_follow_the_receiving_socket ... ok
+test unix::tests::exhausted_table_rolls_back_pair_and_listener_close_releases_pending_child ... ok
+test unix::tests::listener_backlog_preserves_accept_order_and_connection_credentials ... ok
+test unix::tests::ordinary_read_discards_a_queued_right_and_peek_preserves_it ... ok
+test unix::tests::pathname_identity_follows_rename_and_unlink_detaches_the_socket ... ok
+test unix::tests::queued_unix_socket_edges_reject_cycles_and_release_on_close ... ok
+test unix::tests::reuseaddr_round_trips_without_allowing_duplicate_names ... ok
+test unix::tests::seqpacket_discards_the_unread_tail_and_does_not_reconnect_reused_slots ... ok
+test unix::tests::sockaddr_retains_abstract_nuls_and_normalizes_path_terminator ... ok
+test unix::tests::stream_credentials_follow_each_writer_and_stop_at_sender_boundary ... ok
+test unix::tests::stream_recovers_space_wraps_and_drains_after_half_close ... ok
+test virtio::block::tests::a_chain_and_its_completion_can_cross_the_ring_and_index_boundaries ... ok
+test virtio::block::tests::both_directions_accept_the_exact_profile_bound_and_reject_oversized_requests ... ok
+test virtio::block::tests::capacity_validation_covers_the_entire_transfer ... ok
+test virtio::block::tests::completions_require_exact_index_identity_extent_and_status ... ok
+test virtio::block::tests::configuration_reconstructs_both_capacity_words_and_requires_512_byte_sectors ... ok
+test virtio::block::tests::durability_barrier_has_a_separate_bounded_wait ... ok
+test virtio::block::tests::read_write_and_flush_publish_exact_dma_extents ... ok
+test virtio::block::tests::report_records_the_unanswered_chunk_and_its_own_deadline ... ok
+test virtio::block::tests::validated_chunks_advance_to_the_exact_capacity_without_wrapping ... ok
+test virtio::tests::counter_exhaustion_preserves_the_last_outstanding_head ... ok
+test virtio::tests::receive_cursor_reserves_each_head_then_reuses_only_after_retirement ... ok
+test virtio::tests::receive_header_checks_length_direction_and_no_merge ... ok
+test virtio::tests::single_request_rejects_duplicate_head_and_handles_the_16_bit_wrap ... ok
+test virtio::tests::split_ring_publishes_direction_extent_and_only_the_index_releases_a_head ... ok
+test vm::heap::tests::one_byte_on_either_side_of_each_break_changes_the_page_set ... ok
+test vm::heap::tests::rounded_end_matches_checked_arithmetic_at_both_overflow_steps ... ok
+
+test result: ok. 267 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.78s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# changes=$(git status --porcelain) && echo "$changes" && test -z "$changes"
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

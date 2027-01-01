@@ -1,0 +1,481 @@
+Verus 0.2026.12.06.d8ac11a d8ac11accc6e2977d3f2b528d81cca437b47f18f
+Z3 version 4.16.0 - 64 bit
+Verus check 1/52 frame-window
+verification results:: 89 verified, 0 errors
+Verus passed frame-window 3.85s
+Verus check 2/52 retirement
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/server.rs:162:5
+    |
+162 |     fn server_round_trip(i: usize, p: Perm) -> (ok: bool)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+   --> verification/retirement/server.rs:162:5
+    |
+162 |     fn server_round_trip(i: usize, p: Perm) -> (ok: bool)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+    |
+   ::: verification/retirement/server.rs:194:5
+    |
+194 |       readback_with_record!(server_readback_and_record, encode, decode, 65536);
+    |       ------------------------------------------------------------------------ in this macro invocation
+
+note: function body check finished in 2 seconds
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+    |
+   ::: verification/retirement/server.rs:194:5
+    |
+194 |       readback_with_record!(server_readback_and_record, encode, decode, 65536);
+    |       ------------------------------------------------------------------------ in this macro invocation
+
+verification results:: 97 verified, 0 errors
+Verus passed retirement 14.72s
+Verus check 3/52 retirement/two-banks
+verification results:: 74 verified, 0 errors
+Verus passed retirement/two-banks 7.67s
+Verus check 4/52 text-leaf
+verification results:: 34 verified, 0 errors
+Verus passed text-leaf 2.67s
+Verus check 5/52 shared-cache
+verification results:: 26 verified, 0 errors
+Verus passed shared-cache 1.81s
+Verus check 6/52 shared-budget
+verification results:: 6 verified, 0 errors
+Verus passed shared-budget 2.42s
+Verus check 7/52 x86-leaf
+verification results:: 35 verified, 0 errors
+Verus passed x86-leaf 3.30s
+Verus check 8/52 x86-banks
+verification results:: 70 verified, 0 errors
+Verus passed x86-banks 6.29s
+Verus check 9/52 x86-banks/server
+verification results:: 70 verified, 0 errors
+Verus passed x86-banks/server 6.14s
+Verus check 10/52 x86-banks/bootstrap
+verification results:: 70 verified, 0 errors
+Verus passed x86-banks/bootstrap 6.64s
+Verus check 11/52 arm-bootstrap
+verification results:: 52 verified, 0 errors
+Verus passed arm-bootstrap 4.82s
+Verus check 12/52 elf-load
+verification results:: 19 verified, 0 errors
+Verus passed elf-load 2.84s
+Verus check 13/52 exec-stack
+verification results:: 19 verified, 0 errors
+Verus passed exec-stack 2.34s
+Verus check 14/52 heap
+verification results:: 6 verified, 0 errors
+Verus passed heap 1.57s
+Verus check 15/52 file-tail
+verification results:: 45 verified, 0 errors
+Verus passed file-tail 3.10s
+Verus check 16/52 sparse-bitmap
+verification results:: 13 verified, 0 errors
+Verus passed sparse-bitmap 2.32s
+Verus check 17/52 frame-ids
+verification results:: 47 verified, 0 errors
+Verus passed frame-ids 5.04s
+Verus check 18/52 frame-ids/bootstrap
+verification results:: 47 verified, 0 errors
+Verus passed frame-ids/bootstrap 4.05s
+Verus check 19/52 space
+verification results:: 76 verified, 0 errors
+Verus passed space 4.22s
+Verus check 20/52 space/bootstrap
+verification results:: 76 verified, 0 errors
+Verus passed space/bootstrap 3.57s
+Verus check 21/52 geometry
+verification results:: 27 verified, 0 errors
+Verus passed geometry 2.32s
+Verus check 22/52 range
+verification results:: 17 verified, 0 errors
+Verus passed range 1.97s
+Verus check 23/52 range/bootstrap
+verification results:: 17 verified, 0 errors
+Verus passed range/bootstrap 2.03s
+Verus check 24/52 virtqueue
+verification results:: 12 verified, 0 errors
+Verus passed virtqueue 2.12s
+Verus check 25/52 handoff
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/proof.rs:338:5
+    |
+338 | /     fn pair_cycle<C>(
+339 | |         s: &mut Outstanding<C>, worker: Choice, local: Choice, count: usize, sharing: Sharing,
+340 | |         sent: u64, context: C, attempt: Ticket, reply: Ticket, slot: usize,
+341 | |     ) -> (out: Option<C>)
+    | |________________________^
+
+note: function body check finished in 5 seconds
+   --> verification/handoff/proof.rs:338:5
+    |
+338 | /     fn pair_cycle<C>(
+339 | |         s: &mut Outstanding<C>, worker: Choice, local: Choice, count: usize, sharing: Sharing,
+340 | |         sent: u64, context: C, attempt: Ticket, reply: Ticket, slot: usize,
+341 | |     ) -> (out: Option<C>)
+    | |________________________^
+
+note: while loop has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/proof.rs:639:9
+    |
+639 |         while cpu < count
+    |         ^^^^^^^^^^^^^^^^^
+
+note: while loop finished in 2 seconds
+   --> verification/handoff/proof.rs:639:9
+    |
+639 |         while cpu < count
+    |         ^^^^^^^^^^^^^^^^^
+
+verification results:: 87 verified, 0 errors
+Verus passed handoff 19.93s
+Verus check 26/52 exchange
+verification results:: 28 verified, 0 errors
+Verus passed exchange 4.01s
+Verus check 27/52 selection
+verification results:: 56 verified, 0 errors
+Verus passed selection 5.56s
+Verus check 28/52 selection/server
+verification results:: 56 verified, 0 errors
+Verus passed selection/server 7.01s
+Verus check 29/52 priority
+verification results:: 23 verified, 0 errors
+Verus passed priority 3.75s
+Verus check 30/52 priority/server
+verification results:: 23 verified, 0 errors
+Verus passed priority/server 3.50s
+Verus check 31/52 resource-lifetime
+verification results:: 34 verified, 0 errors
+Verus passed resource-lifetime 4.93s
+Verus check 32/52 resource-lifetime/server
+verification results:: 34 verified, 0 errors
+Verus passed resource-lifetime/server 4.67s
+Verus check 33/52 file-copy
+verification results:: 21 verified, 0 errors
+Verus passed file-copy 3.04s
+Verus check 34/52 file-copy/server
+verification results:: 21 verified, 0 errors
+Verus passed file-copy/server 2.81s
+Verus check 35/52 thread-members
+verification results:: 45 verified, 0 errors
+Verus passed thread-members 3.42s
+Verus check 36/52 cpu-timers
+verification results:: 6 verified, 0 errors
+Verus passed cpu-timers 2.17s
+Verus check 37/52 futex-wake
+verification results:: 136 verified, 0 errors
+Verus passed futex-wake 10.58s
+Verus check 38/52 futex-wake/server
+verification results:: 136 verified, 0 errors
+Verus passed futex-wake/server 8.97s
+Verus check 39/52 ext4-record
+verification results:: 2 verified, 0 errors
+Verus passed ext4-record 1.98s
+Verus check 40/52 block-range
+verification results:: 11 verified, 0 errors
+Verus passed block-range 1.81s
+Verus check 41/52 journal-plan
+verification results:: 17 verified, 0 errors
+Verus passed journal-plan 2.07s
+Verus check 42/52 journal-order
+verification results:: 10 verified, 0 errors
+Verus passed journal-order 2.69s
+Verus check 43/52 journal-replay
+verification results:: 15 verified, 0 errors
+Verus passed journal-replay 2.63s
+Verus check 44/52 ext4-groups
+verification results:: 36 verified, 0 errors
+Verus passed ext4-groups 3.12s
+Verus check 45/52 ext4-search
+verification results:: 7 verified, 0 errors
+Verus passed ext4-search 2.89s
+Verus check 46/52 ext4-packing
+verification results:: 6 verified, 0 errors
+Verus passed ext4-packing 2.37s
+Verus check 47/52 ext4-window
+verification results:: 7 verified, 0 errors
+Verus passed ext4-window 3.22s
+Verus check 48/52 ext4-length
+verification results:: 7 verified, 0 errors
+Verus passed ext4-length 2.00s
+Verus check 49/52 datagram-batch
+verification results:: 8 verified, 0 errors
+Verus passed datagram-batch 2.42s
+Verus check 50/52 checked-byte-end
+verification results:: 1 verified, 0 errors
+Verus passed checked-byte-end 2.08s
+Verus check 51/52 authority
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:2752:5
+     |
+2752 | /     fn begin_revoke(
+2753 | |         &mut self,
+2754 | |         ctx: &AuthCtx,
+2755 | |         revoker: Handle,
+2756 | |         target: Handle,
+2757 | |         disposition: Disposition,
+2758 | |     ) -> (r: Result<Ticket, Error>)
+     | |__________________________________^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:2752:5
+     |
+2752 | /     fn begin_revoke(
+2753 | |         &mut self,
+2754 | |         ctx: &AuthCtx,
+2755 | |         revoker: Handle,
+2756 | |         target: Handle,
+2757 | |         disposition: Disposition,
+2758 | |     ) -> (r: Result<Ticket, Error>)
+     | |__________________________________^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:5770:7
+     |
+5770 | proof fn frame_preserves_inv(old: &Core, new: &Core)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 70 seconds
+    --> crates/authority/src/lib.rs:5770:7
+     |
+5770 | proof fn frame_preserves_inv(old: &Core, new: &Core)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:7110:17
+     |
+7110 |   broadcast proof fn finalize_preserves_inv(
+     |  _________________^
+7111 | |     old: &Core,
+7112 | |     new: &Core,
+7113 | |     ticket: Ticket,
+7114 | |     completion: Completion,
+7115 | | )
+     | |_^
+
+note: function body check finished in 13 seconds
+    --> crates/authority/src/lib.rs:7110:17
+     |
+7110 |   broadcast proof fn finalize_preserves_inv(
+     |  _________________^
+7111 | |     old: &Core,
+7112 | |     new: &Core,
+7113 | |     ticket: Ticket,
+7114 | |     completion: Completion,
+7115 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:3055:5
+     |
+3055 |     fn attenuate(&mut self, ctx: &AuthCtx, parent: Handle, rights: Rights, scope: Scope) -> (r: Result<Handle, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:3055:5
+     |
+3055 |     fn attenuate(&mut self, ctx: &AuthCtx, parent: Handle, rights: Rights, scope: Scope) -> (r: Result<Handle, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:3161:5
+     |
+3161 | /     fn delegate(
+3162 | |         &mut self,
+3163 | |         ctx: &AuthCtx,
+3164 | |         parent: Handle,
+...    |
+3168 | |         scope: Scope,
+3169 | |     ) -> (r: Result<Handle, Error>)
+     | |__________________________________^
+
+note: function body check finished in 3 seconds
+    --> crates/authority/src/lib.rs:3161:5
+     |
+3161 | /     fn delegate(
+3162 | |         &mut self,
+3163 | |         ctx: &AuthCtx,
+3164 | |         parent: Handle,
+...    |
+3168 | |         scope: Scope,
+3169 | |     ) -> (r: Result<Handle, Error>)
+     | |__________________________________^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:4035:7
+     |
+4035 | proof fn install_ledger_record(old: &Core, new: &Core, idx: int, g: Grant)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:4035:7
+     |
+4035 | proof fn install_ledger_record(old: &Core, new: &Core, idx: int, g: Grant)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:6662:7
+     |
+6662 |   proof fn install_keeps_cut_ledger(
+     |  _______^
+6663 | |     old: &Core,
+6664 | |     new: &Core,
+6665 | |     idx: int,
+6666 | |     g: Grant,
+6667 | |     r_old: RetirementRecord,
+6668 | | )
+     | |_^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:6662:7
+     |
+6662 |   proof fn install_keeps_cut_ledger(
+     |  _______^
+6663 | |     old: &Core,
+6664 | |     new: &Core,
+6665 | |     idx: int,
+6666 | |     g: Grant,
+6667 | |     r_old: RetirementRecord,
+6668 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:4223:17
+     |
+4223 | broadcast proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:4223:17
+     |
+4223 | broadcast proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:4602:17
+     |
+4602 |   broadcast proof fn exec_install_preserves_inv(
+     |  _________________^
+4603 | |     old: &Core,
+4604 | |     new: &Core,
+4605 | |     h: Handle,
+...    |
+4609 | |     scope: Scope,
+4610 | | )
+     | |_^
+
+note: function body check finished in 3 seconds
+    --> crates/authority/src/lib.rs:4602:17
+     |
+4602 |   broadcast proof fn exec_install_preserves_inv(
+     |  _________________^
+4603 | |     old: &Core,
+4604 | |     new: &Core,
+4605 | |     h: Handle,
+...    |
+4609 | |     scope: Scope,
+4610 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:7824:7
+     |
+7824 | proof fn revoke_ledger(old: &Core, new: &Core, ctx: &AuthCtx, target: Handle, ticket: Ticket)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:7824:7
+     |
+7824 | proof fn revoke_ledger(old: &Core, new: &Core, ctx: &AuthCtx, target: Handle, ticket: Ticket)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8182:1
+     |
+8182 | pub fn successful_scenario() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 6 seconds
+    --> crates/authority/src/lib.rs:8182:1
+     |
+8182 | pub fn successful_scenario() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8307:1
+     |
+8307 | pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 382 seconds
+    --> crates/authority/src/lib.rs:8307:1
+     |
+8307 | pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8593:1
+     |
+8593 | pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 7 seconds
+    --> crates/authority/src/lib.rs:8593:1
+     |
+8593 | pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8785:1
+     |
+8785 | pub fn revoke_witness_old_ticket_while_occupied() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 6 seconds
+    --> crates/authority/src/lib.rs:8785:1
+     |
+8785 | pub fn revoke_witness_old_ticket_while_occupied() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+verification results:: 217 verified, 0 errors
+Verus passed authority 623.57s
+Verus check 52/52 memory-plan
+verification results:: 60 verified, 0 errors
+Verus passed memory-plan 3.48s
+Verus complete 52 checks

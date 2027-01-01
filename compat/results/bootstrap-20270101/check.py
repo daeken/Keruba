@@ -25,13 +25,16 @@ MACHINES = {
 }
 
 
-def compare(directory, commit, tree, control, machines, *, cold, edits=None):
+def compare(directory, commit, tree, control, machines, *, cold, totals=None, edits=None):
     """Check a complete chain at a single public revision against native Linux."""
     proof = directory / 'linux-verus.txt'
     require(digest(proof) == control, 'changed Linux proof control')
     expected = proof_results(proof.read_text(), 'all', commit)
     print(commit[:7], 'cold' if cold else 'cached', len(expected), 'configurations,',
           sum(expected.values()), 'verified including repeats')
+    require(all(set(group or {}).issubset(machines) for group in (totals, edits)),
+            'follow-up references an unknown machine')
+    disks = None
     for arch, (kernel, cycle_digest) in machines.items():
         machine = directory / arch
         require(digest(machine / 'cycle/record.json') == cycle_digest, 'cycle record changed')
@@ -45,6 +48,22 @@ def compare(directory, commit, tree, control, machines, *, cold, edits=None):
             require(digest(machine / 'edit/record.json') == edits[arch], 'rebuild record changed')
             result = edit.check(machine / 'edit', source)
             print(arch, edit.label(result['token']), 'booted, restored and booted the original bytes')
+        if totals and arch in totals:
+            count, native_hash, ext4_hash = totals[arch]
+            require(digest(machine / 'native/record.json') == native_hash and
+                    digest(machine / 'ext4/record.json') == ext4_hash, 'test records changed')
+            report = native.checked_run(machine / 'native', source, require_names=True, require_disks=True)
+            tests = report['runs']['second']['tests']
+            names, images = ext4_cases.check(machine / 'ext4', source, tests['lib'],
+                                             disks=ext4_cases.inputs_for(report))
+            passed = sum(t['passed'] for t in tests.values())
+            require(len(names) == sum(t['ignored'] for t in tests.values()) == 15 and
+                    passed + len(names) == count, 'unexpected test coverage')
+            if disks is not None:
+                require(disks == (names, images), 'ext4 outputs differ between architectures')
+            disks = names, images
+            print(arch, passed, 'named passes plus', len(names), 'fixture tests,',
+                  len(images), 'matching images, both binaries match')
 
 
 def check(here=HERE):
@@ -101,6 +120,26 @@ def check(here=HERE):
                 ),
             }, cold=False,
             edits={'x86_64': '282b01256dfe553faa4abac201be1230493987d848c708023fa25644be08ab8c'})
+
+    compare(here / 'cold',
+            'e98c618c523ce6a0142e4c22cc13b94c0eefd1c3',
+            '65c40e2589c0eeb5c89ceb254d186116703b1b11',
+            'c34c07d050eb8ff7f934ed54290abadc3bc05da1a9c4c1ea9a8a00d6dc2bf2c4', {
+                'aarch64': (
+                    'f4e618af31a88fadd6353eed47d9048b380a1f3d77560c3790f961e3b142ef5b',
+                    '0e599e3105884cbbce05013840ccafb232f85e0ba3cfe7613a1ed30e4241aa67',
+                ),
+            }, cold=True,
+            totals={
+                'aarch64': (
+                    584,
+                    '8b57c160ddb351223e1794570e9cd138b9d778fe480dfddf5a3012f77c52eaba',
+                    '150487de641484edf7f06ff54dfa477e58a07368fc2e53e2e7fcaf435af3e1b7',
+                ),
+            },
+            edits={
+                'aarch64': '8bc8fddc0b4ac42496be29e314e0dc5947e0f66d3a3303a93dd5912ca55d6f4e',
+            })
 
 
 if __name__ == '__main__':

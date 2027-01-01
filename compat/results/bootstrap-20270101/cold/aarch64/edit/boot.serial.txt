@@ -1,0 +1,44 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba EL0 /sbin/init entry=0x400640 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# uname -v
+Keruba Linux personality
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cat /proc/version
+Linux version 6.12.121-keruba Keruba Linux personality
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true && rustc -V && cargo -V
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# p=kernel/linux/src/system.rs && sha256sum /work/kernel "$p"
+f4e618af31a88fadd6353eed47d9048b380a1f3d77560c3790f961e3b142ef5b  /work/kernel
+777f0ddb3d51f79f20cbd2e3d04f90ab7d4b6f2fa7c803c0b6a3f8ff7bab0360  kernel/linux/src/system.rs
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

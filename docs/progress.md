@@ -34,6 +34,15 @@ caught an incorrect test expectation before we changed Keruba.
 
 ## Building inside Keruba
 
+The [empty-cache run](../compat/results/bootstrap-20270101/cold/README.md)
+at `e98c618` passed on AArch64. The guests used their own resolver and
+verified each of the eight downloaded crates. Both Keruba builds
+matched Linux. The second build passed all 52 proof configurations
+and 584 Rust tests. A [separate edit](../compat/results/bootstrap-20270101/cold/aarch64/edit/restore.serial.txt)
+changed the version, booted that code, and restored every byte of the
+original image. A saved [interactive workspace](../compat/bootstrap/README.md#work-in-the-rebuilt-kernel)
+kept a newly compiled Rust program across two offline Arm boots.
+
 A [one-line rebuild](../compat/results/bootstrap-20270101/full/x86_64/README.md)
 at `3f38da8` changed the version string in a disposable guest. We
 picked the label after building the reference. The modified kernel

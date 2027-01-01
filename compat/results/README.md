@@ -6,6 +6,8 @@
 GitHub checkout and end with a newly built kernel running Rust and Verus.
 The records include the Linux control, guest transcripts, test binaries'
 hashes and an offline checker.
+The [empty-cache records](bootstrap-20270101/cold/README.md) include
+the locked Cargo downloads, per-test comparisons and a version edit.
 
 ## What other programs wait for
 
