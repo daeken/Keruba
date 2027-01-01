@@ -112,6 +112,22 @@ a condition broadcast that first timed out at `09fd064`. All six passed
 after adding `FUTEX_REQUEUE` at `b23135c`. These are separate kernel
 revisions, each with retained Linux controls.
 
+## Returning a thread from a worker CPU
+
+At `b0f351d` the two hosted ABI configurations across six profiles passed
+4,577 checks with 120 existing ignores. Clippy passed all twelve with
+warnings treated as errors. These counts include repeated configurations.
+
+The [scheduler tests](../kernel/linux/src/scheduler/worker_tests.rs) use
+the RAM syscall fixture and software worker mailboxes. Two siblings
+borrow the same root on three workers while retaining their own TLS.
+Independent processes return out of order. Over three fork and reap
+cycles, each child uses the same CPU, task slot and VM slot with a
+fresh identity. The test checks an old return is refused. Shutdown collects
+outstanding workers and refuses to release a live task's keys early.
+[Separate tests](../kernel/linux/src/recipient.rs) exercise every identity
+field and both occupied destinations without needing a guest.
+
 ## Linux Test Project
 
 **31 December 2026 UTC.** We ran [82 commands](../compat/ltp/README.md)

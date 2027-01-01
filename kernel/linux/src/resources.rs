@@ -17,6 +17,12 @@ pub(crate) struct Key<T> {
     kind: PhantomData<fn() -> T>,
 }
 impl<T> Key<T> {
+    /// The scheduler records this pair only while a worker holds the VM.
+    /// There is no conversion from a recorded identity back into a key.
+    pub fn identity(self) -> (usize, u64) {
+        (self.slot, self.generation)
+    }
+
     pub const NONE: Self = Self {
         slot: TASKS,
         generation: 0,

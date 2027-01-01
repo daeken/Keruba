@@ -1,6 +1,7 @@
 //! CPU 0 is the sole scheduler and syscall dispatcher. Each dispatch
 //! consumes one process context and ends in an IRQ or synchronous exception.
 //! Worker completions are collected before selecting more runnable tasks.
+use crate::recipient::Recipient;
 use crate::{
     Call, Kernel, RESUME, RETRY, State, TASKS, Task,
     memory::{self, FileFault, MAX_CPUS, Slice},
@@ -114,15 +115,64 @@ impl Stats {
     }
 }
 
+impl Task {
+    fn recipient(&self, slot: usize) -> Option<Recipient> {
+        if self.state != State::Live {
+            return None;
+        }
+        let (vm, generation) = self.mm.identity();
+        Some(Recipient {
+            cpu: self.last_cpu,
+            task: slot,
+            tid: self.tid,
+            leader: self.group.slot,
+            pid: self.group.pid,
+            vm,
+            generation,
+        })
+    }
+}
+
 impl Kernel<'_> {
+    /// CPU 0 owns both slots until the selected thread and its root leave
+    /// together. Keep the recipient with the context in the reservation.
+    fn dispatch_worker(&mut self, cpu: usize, i: usize) -> bool {
+        let task = &mut self.tasks[i];
+        let mm = task.mm;
+        let (owner, thread, root) = Recipient::take(
+            task.recipient(i),
+            &mut task.context,
+            &mut self.spaces[mm].space,
+        )
+        .expect("worker requires a live context and its root");
+        assert_eq!(owner.cpu, cpu);
+        let ctx = thread.pair(root);
+        task.remote_pages = ctx.space.pages();
+        let (sent, serial) = self.memory.assign(owner, ctx, self.spaces.refs(mm));
+        assert!(self.stats.cores[cpu].dispatched.replace(sent).is_none());
+        if serial {
+            self.memory.await_trap(cpu, i);
+            #[cfg(feature = "diagnostics")]
+            crate::diagnostics::waited(sent);
+        }
+        serial
+    }
+
     fn collect(&mut self, cpu: usize) -> Option<(usize, Slice)> {
-        let (i, context, slice) = self.memory.collect(cpu)?;
+        let (owner, context, slice) = self.memory.collect(cpu)?;
+        let i = owner.task;
         let t = &mut self.tasks[i];
-        assert_eq!(t.state, State::Live);
-        assert_eq!(t.last_cpu, cpu);
-        let (thread, space) = context.split();
-        assert!(self.spaces[t.mm].space.replace(space).is_none());
-        assert!(t.context.replace(thread).is_none());
+        assert!(
+            owner
+                .restore(
+                    t.recipient(i),
+                    &mut t.context,
+                    &mut self.spaces[t.mm].space,
+                    context.split(),
+                )
+                .is_ok(),
+            "worker returned to a changed context or address space"
+        );
         t.remote_pages = memory::PageStats::EMPTY;
         self.stats.returned(cpu, t.tid, slice);
         Some((i, slice))
@@ -228,22 +278,13 @@ impl Kernel<'_> {
             let Some(cpu) = selection::choose_cpu(&self.tasks, i, free) else {
                 continue;
             };
-            let task = &mut self.tasks[i];
-            self.stats.enter(task, cpu);
+            self.stats.enter(&mut self.tasks[i], cpu);
             if cpu != 0 {
-                let mm = task.mm;
-                let root = self.spaces[mm].space.take().expect("root on worker");
-                let ctx = task.context.take().unwrap().pair(root);
-                task.remote_pages = ctx.space.pages();
+                let mm = self.tasks[i].mm;
                 // Siblings may run on any allowed CPU, one at a time.
                 // A remote slice must return its entire root before CPU 0
                 // can touch it or a mutable file alias through another task.
-                let (sent, serial) = self.memory.assign(cpu, i, ctx, self.spaces.refs(mm));
-                assert!(self.stats.cores[cpu].dispatched.replace(sent).is_none());
-                if serial {
-                    self.memory.await_trap(cpu, i);
-                    #[cfg(feature = "diagnostics")]
-                    crate::diagnostics::waited(sent);
+                if self.dispatch_worker(cpu, i) {
                     let (owner, slice) = self.collect(cpu).expect("returned worker");
                     assert_eq!(owner, i);
                     self.memory.activate(self.spaces[mm].space());
@@ -255,6 +296,7 @@ impl Kernel<'_> {
                 self.tick.arm_quantum()
             }
             let start = memory::nanos();
+            let task = &mut self.tasks[i];
             let space = self.spaces[task.mm].space();
             let irq = self.memory.enter(i, task.ctx_mut(), space);
             let end = memory::nanos();
@@ -409,6 +451,10 @@ impl Kernel<'_> {
         crate::diagnostics::finish(self, i, result, diagnostic_start);
     }
 }
+
+#[cfg(all(test, not(any(feature = "disk", keruba_network))))]
+#[path = "scheduler/worker_tests.rs"]
+mod worker_tests;
 
 #[cfg(test)]
 mod tests {

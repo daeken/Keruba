@@ -146,6 +146,20 @@ principal, exact space generation and dispatch sequence. The same record
 owns the dispatched context and its dispatch time. No other CPU can
 receive that task or space until return.
 
+A matching ticket recovers the borrowed context. CPU 0 also keeps a
+[record of its recipient](../kernel/linux/src/recipient.rs) alongside
+that context. The record stays out of the mailbox. It includes the
+worker CPU, task slot, TID, process leader slot, PID, VM pool slot and
+pool generation. This generation identifies a live VM object. The
+translation root has a separate generation in the ticket.
+
+The [scheduler](../kernel/linux/src/scheduler.rs) takes the continuation
+and root together. On return it compares the record with the live task
+and checks that both slots are still empty before installing either
+value. A mismatch stops the kernel. This is an internal invariant
+failure, with no recovery or retry path. Shutdown also checks for
+outstanding reservations before releasing the first task.
+
 An address space referenced by multiple threads runs one thread at a
 time. For a shared address space or one with mutable shared mappings,
 CPU 0 waits for a secondary's slice to return before further dispatch

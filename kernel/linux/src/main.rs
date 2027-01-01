@@ -24,6 +24,7 @@ mod priority;
 mod process;
 use process::{GroupId, Process, Processes};
 mod procfs;
+mod recipient;
 mod resources;
 mod scheduler;
 #[cfg(keruba_network)]

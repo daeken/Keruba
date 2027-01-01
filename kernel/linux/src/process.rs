@@ -422,7 +422,11 @@ impl Kernel<'_> {
     /// Called only after every worker has returned its root. No thread will
     /// run again, so no user writes, futex wakes or child notifications are
     /// needed. Keep proc names available until all descriptions have closed.
-    fn drain_tasks(&mut self) {
+    pub(crate) fn drain_tasks(&mut self) {
+        assert!(
+            (1..memory::MAX_CPUS).all(|cpu| !self.memory.busy(cpu)),
+            "outstanding worker"
+        );
         self.assert_task_ownership();
         for i in 0..self.tasks.len() {
             if self.tasks[i].active() {

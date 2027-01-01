@@ -50,6 +50,9 @@ runs as root. The test machines have 512 MiB of RAM. Keruba has room for
 threads draw from this same pool. CPU 0 handles system calls and devices.
 Processes with separate address spaces can run in parallel. Threads
 sharing an address space run one at a time and can move between CPUs.
+[Before putting the registers back](docs/smp.md#ownership-and-ordering),
+the scheduler checks that the same thread, process and address space
+still own both slots. This matters because slots can be reused.
 Booting directly on physical hardware is untested.
 
 The first [13 pthread tests](compat/threads/README.md) use Ubuntu's own glibc.

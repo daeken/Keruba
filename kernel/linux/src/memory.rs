@@ -51,6 +51,7 @@ mod text_leaf;
 #[cfg_attr(not(keruba_x86), path = "user_leaf.rs")]
 mod user_leaf;
 
+use crate::recipient::Recipient;
 use authority::Authority;
 use core::ops::Range;
 pub(crate) use file_tail::FileFault;
@@ -265,7 +266,7 @@ pub struct Memory {
     retired: u64,
     last: Option<Effect>,
     cpus: usize,
-    runs: Outstanding<Context>,
+    runs: Outstanding<(Recipient, Context)>,
 }
 
 struct CopyPages<'a> {
@@ -432,14 +433,10 @@ impl Memory {
         assert_eq!(self.runs.task(cpu), Some(task));
         platform::await_trap(cpu);
     }
-    pub fn assign(
-        &mut self,
-        cpu: usize,
-        task: usize,
-        context: Context,
-        owners: usize,
-    ) -> (u64, bool) {
+    pub fn assign(&mut self, owner: Recipient, context: Context, owners: usize) -> (u64, bool) {
         self.authorize(&context.space);
+        let cpu = owner.cpu;
+        let task = owner.task;
         let request = context.request(cpu, task);
         let slot = request.slot;
         // CPU 0 must give up its own translations before another CPU can
@@ -452,7 +449,10 @@ impl Memory {
         let table = self.mmu.user_table(slot);
         let regs = context.regs;
         let sent = nanos();
-        let Ok(ticket) = self.runs.issue(request, self.cpus, sent, sharing, context) else {
+        let Ok(ticket) = self
+            .runs
+            .issue(request, self.cpus, sent, sharing, (owner, context))
+        else {
             panic!("exclusive execution reservation");
         };
         #[cfg(feature = "diagnostics")]
@@ -467,7 +467,7 @@ impl Memory {
         platform::post(ticket, table, regs);
         (sent, self.runs.must_wait())
     }
-    pub fn collect(&mut self, cpu: usize) -> Option<(usize, Context, Slice)> {
+    pub fn collect(&mut self, cpu: usize) -> Option<(Recipient, Context, Slice)> {
         platform::healthy();
         let sent = self.runs.sent(cpu)?;
         let Some((ticket, regs, slice)) = platform::complete(cpu) else {
@@ -477,10 +477,12 @@ impl Memory {
             );
             return None;
         };
-        let mut ctx = self
+        let (owner, mut ctx) = self
             .runs
             .accept(cpu, ticket)
             .expect("unmatched execution receipt");
+        assert_eq!(ticket.cpu, owner.cpu);
+        assert_eq!(ticket.task, owner.task);
         assert_eq!(ticket.principal, ctx.principal);
         assert_eq!(ticket.slot, ctx.binding.slot);
         assert_eq!(ticket.generation, ctx.binding.generation);
@@ -488,7 +490,7 @@ impl Memory {
         ctx.regs = regs;
         #[cfg(feature = "diagnostics")]
         crate::diagnostics::collected(cpu, sent, slice.released);
-        Some((ticket.task, ctx, slice))
+        Some((owner, ctx, slice))
     }
     pub fn park(&mut self) {
         self.no_flights();

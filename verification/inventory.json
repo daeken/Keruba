@@ -689,7 +689,7 @@
       "id": "M4-EXECUTION-RESERVATIONS",
       "profiles": ["linux"],
       "call_sites": [
-        {"path": "kernel/linux/src/memory.rs", "anchor": "self.runs.issue("},
+        {"path": "kernel/linux/src/memory.rs", "anchor": ".issue(request, self.cpus, sent, sharing,"},
         {"path": "kernel/linux/src/memory.rs", "anchor": ".accept(cpu, ticket)"},
         {"path": "kernel/linux/src/memory.rs", "anchor": "self.runs.may_access(space.key.slot)"}
       ],
