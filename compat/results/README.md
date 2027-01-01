@@ -432,6 +432,13 @@ The CPU clock suite was added after this run.
 
 ## Threads on Ubuntu
 
+In the [first permission checks](thread-fault-20270101/initial.json)
+at `3f5626e`, the Arm signal handler received the right address but
+the wrong reason for both faults. x86-64 already matched Linux.
+After the [Arm change](../thread-fault/README.md) at `af60b41`,
+[all eight boots](thread-fault-20270101/fault.json) reported that the
+mapping existed and the requested access was forbidden.
+
 All three [CPU interval timer checks](../thread-itimer/README.md)
 [first failed](thread-itimer-20270101/initial.json) at `10aebf8`.
 At `3f5626e`, both Linux and Keruba [passed all three cases](thread-itimer-20270101/itimer.json)

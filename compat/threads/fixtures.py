@@ -39,6 +39,7 @@ GLIBC = {
     'nice': 'threads',
     'policy': 'threads',
     'itimer': 'threads',
+    'fault': 'threads',
 }
 
 

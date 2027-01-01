@@ -28,3 +28,16 @@ with
 python3 -B compat/thread-fault/check.py path/to/serial.bin
 python3 -B -m unittest discover -s compat/thread-fault
 ```
+
+## Recorded boots
+
+At `3f5626e` [both x86-64 runs passed](../results/thread-fault-20270101/initial.json).
+Arm reported the right address but returned `SEGV_MAPERR` for both
+mappings on one and four CPUs. After the Arm change at `af60b41`,
+[all eight Linux and Keruba boots passed](../results/thread-fault-20270101/fault.json)
+on those same disks. Replay both records with
+
+```sh
+python3 -B compat/threads/record.py review --suite fault
+python3 -B -m unittest compat.threads.test_first_runs
+```
