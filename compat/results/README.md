@@ -396,6 +396,12 @@ The CPU clock suite was added after this run.
 
 ## Threads on Ubuntu
 
+At `e106a85` all five [glibc fork cases](../thread-atfork/README.md)
+matched Linux 6.12.121 on their first run. The [eight boot records](thread-atfork-20270101/atfork.json)
+cover AArch64 and x86-64 with one and four CPUs. The leader stayed live
+while a worker forked and ran a new program. The other cases check
+handler order, a mutex handoff, an inherited file and pending signals.
+
 At `2ed9379` the [first eight-case comparison](thread-clone3-20270101/initial.json)
 recorded `ENOSYS` on all 24 direct calls to create a waitable `clone3`
 child. Both glibc spawn cases passed in all four boots. At `e106a85`

@@ -1,0 +1,49 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready x86_64 01,02,03,04,05
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN atfork-order
+KERUBA-PTHREAD 01 STEP 01 prepare ran in reverse registration order and parent and child handlers ran in registration order
+KERUBA-PTHREAD 01 PASS atfork-order
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN atfork-mutex
+KERUBA-PTHREAD 02 STEP 01 prepare acquired the live peer's released mutex and the child handler saw the committed value
+KERUBA-PTHREAD 02 STEP 02 the parent handler released the mutex for reuse
+KERUBA-PTHREAD 02 PASS atfork-mutex
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN atfork-snapshot
+KERUBA-PTHREAD 03 STEP 01 the child saw the prepare value and its write stayed private from the parent's value
+KERUBA-PTHREAD 03 STEP 02 parent and child both saw writes through the inherited file descriptor
+KERUBA-PTHREAD 03 PASS atfork-snapshot
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN atfork-worker-exec
+KERUBA-PTHREAD 04 STEP 01 atfork callbacks observed the forking worker's TLS with the leader still live
+KERUBA-PTHREAD 04 STEP 02 the child exec used fresh TLS and sent its report through the inherited pipe
+KERUBA-PTHREAD 04 PASS atfork-worker-exec
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN atfork-signals
+KERUBA-PTHREAD 05 STEP 01 the child inherited the prepare handler's signal mask with neither pending signal
+KERUBA-PTHREAD 05 STEP 02 the parent restored its mask and retained the thread-directed and process-directed pending signals
+KERUBA-PTHREAD 05 PASS atfork-signals
+
+K-THREADS end 05 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1483 timer=13
+Keruba SMP cpu=1 runs=105 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=90 overlap_ns=1668
+Keruba power down

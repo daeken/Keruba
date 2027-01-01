@@ -118,6 +118,7 @@ class InitialComparisonTests(unittest.TestCase):
             (record.FDSHARE, '761deca296a148d2368499f97b9f030b97f9c5b9'),
             (record.LOCKS, '761deca296a148d2368499f97b9f030b97f9c5b9'),
             (record.CLONE3, 'e106a854282b0e958846475707193fb56320ed6c'),
+            (record.ATFORK, 'e106a854282b0e958846475707193fb56320ed6c'),
         ]:
             with self.subTest(suite=suite.name):
                 self.assertEqual(suite.revision, rev)

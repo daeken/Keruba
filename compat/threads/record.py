@@ -587,6 +587,31 @@ CLONE3 = Suite(
     linux_x86=SYNC.linux_x86, init_may_run=True,
 )
 
+ATFORK = Suite(
+    name='atfork', result=HERE.parent / 'results/thread-atfork-20270101',
+    revision='e106a854282b0e958846475707193fb56320ed6c',
+    cases=case_map('atfork-order', 'atfork-mutex', 'atfork-snapshot',
+                   'atfork-worker-exec', 'atfork-signals'),
+    inputs=input_map({
+        'aarch64': {
+            **CLONE3.inputs['aarch64'],
+            'disk_sha256': '53b0087cdd137007c7dd3bcb5ae08420dd8083ef25e1d4ec6f3eca52c129b388',
+            'pthread_sha256': 'd967b69bc9238daf36c609b8b5862ba43df4fbb518ddd3848ade1d9c8380b34c',
+            'keruba_sha256': '4d027f4475070a79c2fcac2391f69b451bd23bf7f5addb51f8244de40ace0322',
+        },
+        'x86_64': {
+            **CLONE3.inputs['x86_64'],
+            'disk_sha256': '6f43dcbedb2bb40328f567e9ce5ff47f879e556255522f008fba8a9da0d6e3ab',
+            'pthread_sha256': '9af2be21acc365274b177c8052a60f975246e57ad464fe47b15d77e0c747f2ea',
+            'keruba_sha256': 'ae02b698d4bdf6a439afcb8ca5eb429e3c01fe66579e8a090eb143284058b1ba',
+        },
+    }),
+    payload_sha='1035de91f87e93bdd5ff9f9f12ca2ba7fab58628b8eadbf30e3f0e1311e6c8e0',
+    capture_prefix='af2', capture_candidate='keruba', disk='af2/{deb}/root.img',
+    binary='af2/pthread-{deb}', kernel='childPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -612,7 +637,7 @@ PLACED_WAKE = Suite(
 SUITES = MappingProxyType({
     suite.name: suite for suite in (
         NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES,
-        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS, CLONE3,
+        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS, FDSHARE, LOCKS, CLONE3, ATFORK,
     )
 })
 

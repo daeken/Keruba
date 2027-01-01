@@ -34,6 +34,7 @@ GLIBC = {
     'fdshare': 'threads',
     'locks': 'threads',
     'clone3': 'threads',
+    'atfork': 'threads',
 }
 
 

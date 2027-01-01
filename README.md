@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 136 cases on 1 and 4 CPUs | 136 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 141 cases on 1 and 4 CPUs | 141 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -88,6 +88,12 @@ turns in the same memory. The parent can keep working and use
 to a new address space. [Six glibc tests](compat/thread-vm/README.md)
 matched Linux on both architectures, including a child waking its
 parent on a private futex.
+
+[Five glibc fork cases](compat/thread-atfork/README.md) run while another
+thread is still alive. One worker forks and runs a new program. The
+child sees the worker's thread-local value at fork, then a fresh value
+after `exec`. Other cases check callback order, a mutex handoff, shared
+file writes and which signals the child inherits.
 
 The newer `clone3` interface can also create a [child the parent can wait
 for](compat/thread-clone3/README.md). It can return both a PID and a file descriptor that refers to the
