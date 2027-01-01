@@ -1,18 +1,19 @@
 # Thread compatibility
 
-The nine native suites cover 59 cases on glibc. This page describes the
+The ten native suites cover 65 cases on glibc. This page describes the
 first 13. The others check [cancellation and robust mutexes](../thread-exit/README.md),
 [synchronization](../thread-sync/README.md), [process and signal behavior](../thread-process/README.md),
 [direct futex requeue and shared memfd operations](../thread-requeue/README.md),
 [per-thread procfs views](../thread-proc/README.md),
 [I/O priorities](../thread-ioprio/README.md),
-[CPU clocks and preemption](../thread-cpu/README.md) and
-[affinity and migration](../thread-affinity/README.md).
+[CPU clocks and preemption](../thread-cpu/README.md),
+[affinity and migration](../thread-affinity/README.md) and
+[process limits across thread exit and exec](../thread-limits/README.md).
 Each has a separate [paired boot record](../results/README.md#threads-on-ubuntu).
-Replay all nine archives from the repository root with Python 3.11 or newer.
+Replay all ten archives from the repository root with Python 3.11 or newer.
 
 ```sh
-for suite in native exit sync process requeue procfs ioprio cpu affinity; do
+for suite in native exit sync process requeue procfs ioprio cpu affinity limits; do
     python3 -B compat/threads/record.py review --suite "$suite" || exit 1
 done
 ```
@@ -44,16 +45,16 @@ commands below for a new build.
 
 [The runner](gate.py) compares a single Server kernel with Linux
 6.12.121 at **one and four CPUs on the same architecture**. Run it once
-on AArch64 TCG and once on x86-64 KVM. It runs all nine glibc suites
+on AArch64 TCG and once on x86-64 KVM. It runs all ten glibc suites
 and [Alpine musl](../alpine/threads/README.md). On Ubuntu Server it
 checks Python threads, a threaded SQLite service, [service recovery](../ubuntu/service.md),
 [SQLite recovery after a worker exits the process](#recover-a-sqlite-log-after-the-writer-exits)
 and two starts of [systemd-tmpfiles-clean](../ubuntu/cleanup_check.py).
-Each complete run boots **40 native and 32 Server guests per architecture**.
+Each complete run boots **44 native and 32 Server guests per architecture**.
 The two services that write application data and the SQLite recovery
 test each reboot their private disks under the opposite kernel.
 
-1. [Build the ten fixtures](fixtures.md) and transfer them to the
+1. [Build the eleven fixtures](fixtures.md) and transfer them to the
    QEMU host. Leave the originals read-only.
 2. Retain a [paired Ubuntu Server cloud run](../ubuntu/cloud.md) including
    its pristine disk, exact Linux image and QEMU executable. Use those
@@ -103,7 +104,8 @@ Use `gate.py --review` on the original captures to independently read
 the disks, rerun e2fsck and compare the complete serial and input streams.
 Version 3 reports have 32 native boots and 32 Server boots. Version 4
 adds four native boots for the CPU clock probe. Version 5 adds another
-four for thread affinity. The checker enforces each version's case list.
+four for thread affinity. Version 6 adds four for process limits. The
+checker enforces each version's case list.
 
 ### Checking shutdown
 

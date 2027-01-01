@@ -20,7 +20,7 @@ class FixtureTests(unittest.TestCase):
         self.stderr = self.enterContext(redirect_stderr(io.StringIO()))
 
     def test_builds_matching_architecture_in_order_and_publishes_final_images(self):
-        names = ('native', 'exit', 'sync', 'process', 'requeue', 'procfs', 'ioprio', 'cpu', 'affinity', 'musl')
+        names = ('native', 'exit', 'sync', 'process', 'requeue', 'procfs', 'ioprio', 'cpu', 'affinity', 'limits', 'musl')
         builders = ('thread-exit', 'thread-sync', 'thread-process', 'thread-requeue', 'thread-proc')
         for arch, deb in (('aarch64', 'arm64'), ('x86_64', 'amd64')):
             with self.subTest(arch=arch):
@@ -78,6 +78,9 @@ class FixtureTests(unittest.TestCase):
                     ('threads/build.py', [deb, '--out', str(staging / 'affinity'), '--probe', 'affinity', *deb_options]),
                     ('threads/base.py', ['create', arch, str(staging / 'affinity' / deb),
                                          '--binary', str(staging / 'affinity' / f'pthread-{deb}')]),
+                    ('threads/build.py', [deb, '--out', str(staging / 'limits'), '--probe', 'limits', *deb_options]),
+                    ('threads/base.py', ['create', arch, str(staging / 'limits' / deb),
+                                         '--binary', str(staging / 'limits' / f'pthread-{deb}')]),
                     ('alpine/threads/build.py', [arch, str(staging / 'musl'), *musl_options]),
                 ])
                 self.assertEqual(sorted(path.name for path in output.iterdir()),

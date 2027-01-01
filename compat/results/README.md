@@ -171,6 +171,12 @@ four-CPU x86-64 alarm. Run
 `python3 -B -m unittest compat.threads.test_affinity` to check both the
 failures and the eight passing boots.
 
+The [limit archive](thread-limits-20270101/limits.json) adds
+[six glibc cases](../thread-limits/README.md) at `7ca4d76`. The
+[three earlier boots](thread-limits-20270101/initial.json) retain the
+data, stack and file limit failures. Check all eleven captures with
+`python3 -B -m unittest compat.threads.test_limits`.
+
 The [CPU clock archive](thread-cpu-20261231/cpu.json) adds
 [five cases](../thread-cpu/README.md) at `f0e96a6`. The
 [earlier kernel](thread-cpu-20261231/initial.json) passed the CPU-bound

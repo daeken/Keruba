@@ -1,0 +1,89 @@
+{
+  "boots": {
+    "0740458-aarch64": {
+      "arch": "aarch64",
+      "cases": [
+        "01",
+        "02",
+        "03",
+        "04",
+        "05",
+        "06"
+      ],
+      "cpus": 4,
+      "disk_sha256": "49f7a9980355afcbe299e98faeffc2c404521e1bb6a58f07250c1baf94743db5",
+      "exits": [
+        0,
+        0,
+        0,
+        0,
+        1,
+        1
+      ],
+      "kernel_sha256": "69356423f611141ac87531ab45917722b035c55af91fcd5f4745696b5571d888",
+      "keruba_revision": "07404583608d0fd112136545fd190d93d07d902d",
+      "qemu_sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522",
+      "serial_sha256": "ed272325a89e0277069beab117f28c526b13c0e2d48a0e56059a6eef88590aa9",
+      "status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "system": "keruba"
+    },
+    "0740458-x86_64": {
+      "arch": "x86_64",
+      "cases": [
+        "01",
+        "02",
+        "03",
+        "04",
+        "05",
+        "06"
+      ],
+      "cpus": 4,
+      "disk_sha256": "b4df420ee9871b97f04ad17e89f133cfb0d8c3a1616c50ba6f110f727991db23",
+      "exits": [
+        0,
+        0,
+        0,
+        0,
+        1,
+        1
+      ],
+      "kernel_sha256": "905510ef105f52cc3e2c23a57617f14ecc3ba01692b945e0f6646d9987ffa62c",
+      "keruba_revision": "07404583608d0fd112136545fd190d93d07d902d",
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "serial_sha256": "30334176320a6de1d992e28f709e868cc061367b4622a9e34924856c1ed59082",
+      "status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "system": "keruba"
+    },
+    "5e3a5b3-x86_64": {
+      "arch": "x86_64",
+      "cases": [
+        "01",
+        "02",
+        "03",
+        "04",
+        "05",
+        "06"
+      ],
+      "cpus": 4,
+      "disk_sha256": "b4df420ee9871b97f04ad17e89f133cfb0d8c3a1616c50ba6f110f727991db23",
+      "exits": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "kernel_sha256": "74ad2c7ee0679301c6e022129b7e0fcf1cd4c2dacee8406ad0a508a5e994701b",
+      "keruba_revision": "5e3a5b3a6b9539970876553de9c4530c0492e496",
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "serial_sha256": "5c53ad73b18a90c05cf7618f574ecc0ea0d580227d9724eab611825da6c41fa3",
+      "status": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "system": "keruba"
+    }
+  },
+  "schema": "keruba-pthread-limits-initial/1"
+}

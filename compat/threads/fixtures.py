@@ -21,6 +21,7 @@ GLIBC = {
     'ioprio': 'threads',
     'cpu': 'threads',
     'affinity': 'threads',
+    'limits': 'threads',
 }
 
 

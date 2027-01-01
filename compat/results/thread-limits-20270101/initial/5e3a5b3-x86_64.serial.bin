@@ -1,0 +1,48 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready x86_64 01,02,03,04,05,06
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN limits-self
+KERUBA-PTHREAD 01 FAIL line=82 value=95 getrlimit(RLIMIT_DATA, &data)
+
+K-THREADS end 01 1
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN limits-siblings
+KERUBA-PTHREAD 02 FAIL line=50 value=1 setrlimit(RLIMIT_STACK, &p)
+
+K-THREADS end 02 1
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN limits-fork
+KERUBA-PTHREAD 03 FAIL line=50 value=1 setrlimit(RLIMIT_STACK, &p)
+
+K-THREADS end 03 1
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN limits-exec
+KERUBA-PTHREAD 04 FAIL line=50 value=1 setrlimit(RLIMIT_STACK, &p)
+KERUBA-PTHREAD 04 FAIL line=76 value=256 status
+
+K-THREADS end 04 1
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN limits-leader
+KERUBA-PTHREAD 05 FAIL line=50 value=1 setrlimit(RLIMIT_STACK, &p)
+KERUBA-PTHREAD 05 FAIL line=76 value=256 status
+
+K-THREADS end 05 1
+K-THREADS start 06
+KERUBA-PTHREAD 06 BEGIN limits-wait
+KERUBA-PTHREAD 06 FAIL line=50 value=1 setrlimit(RLIMIT_STACK, &p)
+KERUBA-PTHREAD 06 FAIL line=258 value=1 info.si_status
+
+K-THREADS end 06 1
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1434 timer=13
+Keruba SMP cpu=1 runs=71 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=58 overlap_ns=1816
+Keruba power down

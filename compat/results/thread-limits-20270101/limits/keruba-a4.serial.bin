@@ -1,0 +1,45 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready aarch64 01,02,03,04,05,06
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN limits-self
+KERUBA-PTHREAD 01 PASS limits-self
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN limits-siblings
+KERUBA-PTHREAD 02 PASS limits-siblings
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN limits-fork
+KERUBA-PTHREAD 03 PASS limits-fork
+
+K-THREADS end 03 0
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN limits-exec
+KERUBA-PTHREAD 04 PASS limits-exec
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN limits-leader
+KERUBA-PTHREAD 05 PASS limits-leader
+
+K-THREADS end 05 0
+K-THREADS start 06
+KERUBA-PTHREAD 06 BEGIN limits-wait
+KERUBA-PTHREAD 06 PASS limits-wait
+
+K-THREADS end 06 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1649 timer=83
+Keruba SMP cpu=1 runs=64 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=62 overlap_ns=756000
+Keruba power down

@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 59 cases on 1 and 4 CPUs | 59 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 65 cases on 1 and 4 CPUs | 65 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -65,6 +65,12 @@ They cover thread-local storage, shared descriptors, mutexes, condition
 variables, timeouts, signals, and starting a new program from a worker.
 One case creates and joins 128 workers in groups of four. Another has
 the main thread exit while a worker stays alive.
+
+[Six process-limit tests](compat/thread-limits/README.md) follow what
+happens when a worker changes the stack limit, starts another program
+or outlives the main thread. Ubuntu's glibc picked up the requested
+192 KiB default in the new program and used it for a real worker.
+Keruba still caps the initial stack at 512 KiB.
 
 [Nine more glibc cases](compat/thread-exit/README.md)
 also passed on Linux and Keruba on both architectures at one and four CPUs.

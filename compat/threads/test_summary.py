@@ -123,6 +123,24 @@ class SummaryTests(unittest.TestCase):
                 self.assertEqual(summary.validate(report), {'arch': report['inputs']['arch'], 'native_boots': 32,
                                                            'server_boots': 32, 'glibc_cases': 48, 'musl_cases': 6})
 
+    def test_v6_requires_all_limit_cases_and_the_current_payload(self):
+        report = deepcopy(self.report)
+        report['schema'] = 'keruba-thread-gate/6'
+        for name in ('cpu', 'affinity', 'limits'):
+            with self.assertRaises(ValueError):
+                summary.validate(report)
+            suite = gate.SUITES[name]
+            report['native'][name] = native_row(suite.cases, suite.payload_sha)
+        self.assertEqual(summary.validate(report), {'arch': 'x86_64', 'native_boots': 44,
+                                                    'server_boots': 32, 'glibc_cases': 65, 'musl_cases': 6})
+        report['schema'] = 'keruba-thread-gate/5'
+        with self.assertRaises(ValueError):
+            summary.validate(report)
+        report['schema'] = 'keruba-thread-gate/6'
+        report['native']['limits'] = native_row(suite.cases, gate.SUITES['affinity'].payload_sha)
+        with self.assertRaises(ValueError):
+            summary.validate(report)
+
     def test_v5_checks_the_complete_affinity_suite(self):
         report = deepcopy(self.report)
         report['schema'] = 'keruba-thread-gate/5'

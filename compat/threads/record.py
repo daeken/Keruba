@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Retain or replay the native pthread baselines from 2026-12-31."""
+"""Retain or replay individual native pthread baselines."""
 import argparse
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -270,8 +270,32 @@ AFFINITY = Suite(
     binary='aff0/pthread-{deb}', kernel='schedPin-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
+LIMITS = Suite(
+    name='limits', result=HERE.parent / 'results/thread-limits-20270101',
+    revision='7ca4d76dadac9734c6ab06ac782bd5e96954d7f8',
+    cases=case_map('limits-self', 'limits-siblings', 'limits-fork',
+                   'limits-exec', 'limits-leader', 'limits-wait'),
+    inputs=input_map({
+        'aarch64': {
+            **SYNC.inputs['aarch64'],
+            'disk_sha256': '49f7a9980355afcbe299e98faeffc2c404521e1bb6a58f07250c1baf94743db5',
+            'pthread_sha256': '0e8855a3581b9f439b3cdc4e43e5b9cfcad5c3c5bed0f2068d2322d935f8214a',
+            'keruba_sha256': 'b9884f74e0ba1c20f108ba1787db4ef7855d4968260db606cf778d7592905b1b',
+        },
+        'x86_64': {
+            **SYNC.inputs['x86_64'],
+            'disk_sha256': 'b4df420ee9871b97f04ad17e89f133cfb0d8c3a1616c50ba6f110f727991db23',
+            'pthread_sha256': '852e517c8b45f9abc090bef0d85a7973293f711455510be9262df7182414a333',
+            'keruba_sha256': '7053aa1e95f1a75e7e98679e80adf6695b8fb038b7bd9521708d7eec3af98886',
+        },
+    }),
+    payload_sha='7a0921b2d88832ffd866ec775ddf325ea5a58d9d06f46ac1244cc8ff1078d14c',
+    capture_prefix='li1', capture_candidate='nflPin', disk='lim0/{deb}/root.img',
+    binary='lim0/pthread-{deb}', kernel='nflPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
 SUITES = MappingProxyType({
-    suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY)
+    suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS)
 })
 
 

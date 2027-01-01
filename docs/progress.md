@@ -108,8 +108,8 @@ address spaces can execute in parallel. These runs cover the native C
 probe. The earlier BusyBox archive, distribution comparisons and
 scheduling proofs have their own scopes.
 
-Later [glibc comparisons](../compat/threads/README.md) cover 59 cases
-across eight suites, including cancellation, owner death, worker exec,
+Later [glibc comparisons](../compat/threads/README.md) cover 65 cases
+across ten suites, including cancellation, owner death, worker exec,
 thread-directed signals, requeue, two aliases of the same memfd
 and [per-thread I/O priorities](../compat/thread-ioprio/README.md).
 [Per-thread proc entries](../compat/thread-proc/README.md) expose task
@@ -123,6 +123,18 @@ At `f0e96a6` all five passed on each ABI at one and four CPUs.
 a condition broadcast that first timed out at `09fd064`. All six passed
 after adding `FUTEX_REQUEUE` at `b23135c`. These are separate kernel
 revisions, each with retained Linux controls.
+
+## Stack size and process limits
+
+At `5e3a5b3` the [six glibc limit cases](../compat/thread-limits/README.md)
+all failed on x86-64. The first change at `0740458` let processes query
+`RLIMIT_DATA` and share a mutable `RLIMIT_STACK` across threads. The
+four-CPU reruns on both ABIs passed the first four cases and failed
+the last two with `ESRCH`. At `7ca4d76` the live descriptor table and
+the retired process expose the correct file limit until reaping.
+All six cases passed on Linux and Keruba on each ABI at one and four
+CPUs. The hosted tests also cover a failed exec with oversized arguments
+and immediate reuse of a retired descriptor slot.
 
 ## Returning a thread from a worker CPU
 
