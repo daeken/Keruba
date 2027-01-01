@@ -1,0 +1,46 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba EL0 /sbin/init entry=0x400640 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cat /proc/version
+Linux version 6.12.121-keruba Keruba Linux personality
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git --version
+git version 2.53.0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# rustc -V
+rustc 1.100.1 (20ddd0171 2026-11-25)
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# echo 'fn main(){println!("Hello from Rust on {}!", std::env::consts::ARCH)}' >/work/hello.rs
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# rustc /work/hello.rs -o /work/hello && /work/hello
+Hello from Rust on aarch64!
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --no-progress --full && git rev-parse HEAD 'HEAD^{tree}'
+867a47b3c26980306c6b478e94d2d7314b748a89
+192eaa55421e03f631bb224f01a8bd295cc487d4
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# changes=$(git status --porcelain) && test -z "$changes"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

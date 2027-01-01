@@ -72,23 +72,27 @@ pthreads at two, three and four CPUs. The one-CPU controls showed none.
 
 ## Building inside Keruba
 
-**Keruba can build itself on x86-64.** It cloned this repository from
-GitHub over HTTPS, verified the Git objects and built a release kernel.
-We booted the result on another empty work disk and it did the same
-thing again. Both kernels matched Linux's build byte for byte. The
-[second kernel](compat/results/bootstrap-20270101/first/boot.serial.txt)
-then compiled and ran a new Rust program offline.
+**Keruba can build itself on Arm and x86-64.** On each architecture
+it cloned this repository from GitHub over HTTPS, checked the Git
+objects and built a release kernel. That kernel booted on a fresh
+disk, fetched the same revision and built it again. Both generations
+matched a native Linux build byte for byte. We booted each second
+generation offline and used it to compile and run a new Rust program.
 
-The [first run](compat/results/bootstrap-20270101/first/README.md)
-used a prepared ext4 disk with stock Linux Git, Rust 1.100.1 and a Cargo
-dependency cache. The host provided QEMU, copied the disk and extracted
-each kernel after shutdown. The checkout and compilation ran in Keruba.
+| First self-hosting runs | Matching release bytes | Offline result |
+| --- | ---: | --- |
+| [AArch64 on Apple silicon](compat/results/bootstrap-20270101/arm-first/README.md) | 1,011,712 | [Hello from Rust on aarch64!](compat/results/bootstrap-20270101/arm-first/boot.serial.txt) |
+| [x86-64 on KVM](compat/results/bootstrap-20270101/first/README.md) | 1,235,432 | [Hello from Rust on x86_64!](compat/results/bootstrap-20270101/first/boot.serial.txt) |
+
+[Replay the test](compat/bootstrap/README.md) with a prepared ext4
+disk containing Linux Git, Rust 1.100.1, a locked Cargo dependency
+cache and optionally Verus and Z3. The host supplies QEMU, copies
+the disk and extracts each kernel after shutdown. The guest fetches
+the source and runs the build. The Rust compiler is a trusted input.
 
 Build the developer kernel with `bash scripts/linux_build.sh --x86_64 --bootstrap`
 for q35 or `bash scripts/linux_build.sh --bootstrap` for AArch64 virt.
 Both use 3 GiB of RAM, a larger mmap area and an expanded file cache.
-The Arm guest has run Ubuntu's Git and the native Rust tools on Apple
-silicon and fetched GitHub's current commit ID over HTTPS.
 Only this profile enables outbound TCP over the QEMU user network. The VM
 still needs explicit permission to reach GitHub. The standard test launchers
 keep their network restrictions.

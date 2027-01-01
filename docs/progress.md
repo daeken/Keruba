@@ -34,7 +34,15 @@ caught an incorrect test expectation before we changed Keruba.
 
 ## Building inside Keruba
 
-The [first uninterrupted runs](../compat/results/bootstrap-20270101/first/README.md)
+The [Arm chain](../compat/results/bootstrap-20270101/arm-first/README.md)
+at `867a47b` matched Linux on both native rebuilds, then booted the
+second kernel offline and ran a new Rust executable. The macOS seed
+had different bytes from the Linux and Keruba builds. The
+[replay procedure](../compat/bootstrap/README.md) now uses a Linux
+guest as the seed on both architectures and checks both release output
+and copied kernel after every build.
+
+The [first uninterrupted x86-64 runs](../compat/results/bootstrap-20270101/first/README.md)
 built `d421afa` in two successive x86-64 Keruba guests and in a Linux
 control. All 1,235,432 bytes matched. The second guest-built kernel booted
 with outbound networking disabled, compiled a Rust program and ran it.

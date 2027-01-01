@@ -1,0 +1,674 @@
+{
+  "github": "140.82.114.4",
+  "image": "404aace56a6976ec48b4aefb8a1e0b1a21e25fa753c4c799c27a9045740eb2fe",
+  "lock": "669a5ea62db60207251a2f3691269eb369895ee7f333854819950d7641b6dc2f",
+  "packages": [
+    {
+      "architecture": "arm64",
+      "name": "base-files",
+      "sha256": "8d9fa0c46c4b3a58c5689a3671976571d8c2a9b2815f539eec25c5bb79d288e2",
+      "version": "14ubuntu6.3"
+    },
+    {
+      "architecture": "arm64",
+      "name": "bash",
+      "sha256": "bf058fc612017a7d9b7b6b03c1ed0c21544e700005e6d429f5ac63183d5fbd26",
+      "version": "5.3-2ubuntu1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "binutils",
+      "sha256": "2b356894ee892c1117d19c236aa5078b920c3cfabd6b8987f26bea1149af9c91",
+      "version": "2.46-3ubuntu2.2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "binutils-aarch64-linux-gnu",
+      "sha256": "76ba111a6dbcfb317bf275852b55b896e86149a09203ea83fd734e2b273aa1dc",
+      "version": "2.46-3ubuntu2.2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "binutils-common",
+      "sha256": "11d042dedf407ac41ab56891866347dc0f968b8424a006e35316d09eb426b87b",
+      "version": "2.46-3ubuntu2.2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "busybox-static",
+      "sha256": "fcf50794faf920455895d7ef103d1c54b9ebf7f18d2e52982dbf3903b7769592",
+      "version": "1:1.37.0-7ubuntu1"
+    },
+    {
+      "architecture": "all",
+      "name": "ca-certificates",
+      "sha256": "58af3bdb701e0f75da14635ac1442629c4f8ec4183e63995a005f9b365186a6a",
+      "version": "20261130ubuntu0.26.04.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "cpp",
+      "sha256": "f02270e4ffc715801a591f3be361ecbc80a8bcca7bfa9cfd76161d553bbe1aef",
+      "version": "4:15.2.0-5ubuntu1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "cpp-15",
+      "sha256": "e42a9af99852ed156b42800c4a61fd0b7d68e30982d935ad3f2833ed9a9fb7fc",
+      "version": "15.2.0-16ubuntu1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "cpp-15-aarch64-linux-gnu",
+      "sha256": "57e316dfd840b2483a7e9db8af05f240712afa0f15f2d0f3a4426723c11646a7",
+      "version": "15.2.0-16ubuntu1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "cpp-aarch64-linux-gnu",
+      "sha256": "dab86f1d376b6c25552f967e90349d1366886ea34f9cd6b9f874917e3e4fad6f",
+      "version": "4:15.2.0-5ubuntu1"
+    },
+    {
+      "architecture": "all",
+      "name": "debconf",
+      "sha256": "025984be5dc70b32e02c8a668fdcceba674173bbda4a3e7ff93fac800dcdd122",
+      "version": "1.5.92"
+    },
+    {
+      "architecture": "arm64",
+      "name": "debianutils",
+      "sha256": "68b0f34dc9dda7143286a505e48661fb180332d5396e632724377be6267f1da5",
+      "version": "5.23.2build1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "gcc",
+      "sha256": "dde3a5ce12ecee04b40220d80335123f0070bb154f51b75338e08b69588318bb",
+      "version": "4:15.2.0-5ubuntu1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "gcc-15",
+      "sha256": "772d57b952842e600fd7823b2aa217394d78b70756406a6b0e89297eb8d03fe8",
+      "version": "15.2.0-16ubuntu1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "gcc-15-aarch64-linux-gnu",
+      "sha256": "e3483ce05b22e201393a40a8cea4414144dc73f45ca902dcc026123f76312d6a",
+      "version": "15.2.0-16ubuntu1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "gcc-15-base",
+      "sha256": "d49ef1f45b0b2c9437265502bef20a2b22895a8dafce02194c2acbed2f5c51eb",
+      "version": "15.2.0-16ubuntu1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "gcc-16-base",
+      "sha256": "b9495ace2905ca7bd32f47256a45b4c65b9183d5ddb5c112d7c2de669c88ddfc",
+      "version": "16-20260322-1ubuntu1.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "gcc-aarch64-linux-gnu",
+      "sha256": "5d6a8f17d87333843ff5f180fb6dda171441068bdda002b047a2c3ae73c15607",
+      "version": "4:15.2.0-5ubuntu1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "git",
+      "sha256": "967e06d01cb68da1d89be3eddc3f69dd99317829a95d4f5157342b6284821acf",
+      "version": "1:2.53.0-1ubuntu1.2"
+    },
+    {
+      "architecture": "all",
+      "name": "git-man",
+      "sha256": "fbd230a75142e397bfb6582a4fd225372fc5235d286bae70a4d8fc9ce58e8593",
+      "version": "1:2.53.0-1ubuntu1.2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libasan8",
+      "sha256": "b82c1b4e0c5131c2937f133592af96ef4bd33fd9859ba6c15bebc1a6a2d928f4",
+      "version": "16-20260322-1ubuntu1.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libatomic1",
+      "sha256": "b1fd6dbc45a328e5254f337993c1a8cf2f7ae82807e29bd735fccb8820f903dc",
+      "version": "16-20260322-1ubuntu1.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libbinutils",
+      "sha256": "faadc5b594854302b761ddab9fe520ae8b7518b2d27774fbdaa792b7e3972023",
+      "version": "2.46-3ubuntu2.2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libbrotli1",
+      "sha256": "931d83bd98aa3c44ba4ff4304e7a6855c0a74bd3772220d0fd7a73cd8496a012",
+      "version": "1.2.0-3ubuntu0.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libbz2-1.0",
+      "sha256": "42c8e4182e850a49f6fe1e10013ca13931513a037875f768a505db77305aa30e",
+      "version": "1.0.8-6ubuntu0.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libc-dev-bin",
+      "sha256": "05846672e24968f7b280f7e67c8df1730264c4d4c9bbdddb3976456ee2e470b8",
+      "version": "2.43-2ubuntu2.9"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libc-gconv-modules-extra",
+      "sha256": "356aa85087bc340b980ba9c638951aba93d39c14d6ddc9f3749ec36f68857fc1",
+      "version": "2.43-2ubuntu2.9"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libc6",
+      "sha256": "5377ebc8c8e8c70497d5becdae2544019caa44d37a95f0c1211d064fceb9408d",
+      "version": "2.43-2ubuntu2.9"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libc6-dev",
+      "sha256": "048f9e20b23b77efb3a21352e51363df44de7eabd2d92b6b5e635ae30b9c8901",
+      "version": "2.43-2ubuntu2.9"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libcc1-0",
+      "sha256": "c52befeb809b0717a6dff087021735658b57d283f0e482d4d5c9d509c578d182",
+      "version": "16-20260322-1ubuntu1.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libcom-err2",
+      "sha256": "18260b3a2bfcd02b8833cd36ff47e509bb71a46d1352e937c9a1479823da5e15",
+      "version": "1.47.2-3ubuntu4"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libcrypt1",
+      "sha256": "2089ed01d404addd4f376d972ff36c50a7db6d532145fdfb14b2cf82a3dd9bf7",
+      "version": "1:4.5.1-1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libctf-nobfd0",
+      "sha256": "171ff4e00123bd6c305568c98a887921e953074b8f0fe6d4973f75e0305c79c1",
+      "version": "2.46-3ubuntu2.2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libctf0",
+      "sha256": "dfe29453e2a9152a28111048d3a5661a247eaaa2b128763d59f76049ae3e783c",
+      "version": "2.46-3ubuntu2.2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libcurl3t64-gnutls",
+      "sha256": "00b2e51dc207c501a40a3976e742154637884311745a94e03d33fd9e35db3635",
+      "version": "8.18.0-1ubuntu2.9"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libdb5.3t64",
+      "sha256": "899b09f03294cc5fb6341aad80f704fb3144180ee908bcf8ee84f470b524ebe9",
+      "version": "5.3.28+dfsg2-10ubuntu1"
+    },
+    {
+      "architecture": "all",
+      "name": "liberror-perl",
+      "sha256": "0547ee4390def44d907d41ccda18869a65087c5c4b72ff994f41bfd176e4115c",
+      "version": "0.17030-1ubuntu0.26.04.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libexpat1",
+      "sha256": "5c0ba4b2d2df128a0a95ad246a787717ff30f237fdeb941fe2eb56c575a25782",
+      "version": "2.7.4-1ubuntu0.6"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libffi8",
+      "sha256": "cfab73343f076b79df0f4a9d5430319fdb6153760d3e8c2964c448b49edad084",
+      "version": "3.5.2-4"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libgcc-15-dev",
+      "sha256": "d088c97ff459ab243eb369666dfc43b92f278556e45d72c2def4d7657d728fe4",
+      "version": "15.2.0-16ubuntu1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libgcc-s1",
+      "sha256": "505ee200990d91bf4b2f51c14e27b7e2e72279d9928115e4cc9a7c34540eca36",
+      "version": "16-20260322-1ubuntu1.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libgdbm-compat4t64",
+      "sha256": "a957fee7b87417eb5fd08c935116f7d1456b7ae18bb09ab0ef2de1c9f1e4ccd8",
+      "version": "1.26-1build1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libgdbm6t64",
+      "sha256": "b7a3d04d3a4d66bbe0ee08a97dbd0a41494b1baa8eedcafbe269fada53e3781c",
+      "version": "1.26-1build1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libgmp10",
+      "sha256": "d7e393a6f350c62c4ca009a61e176824d2b97ceab211797eacde06d98eeb6749",
+      "version": "2:6.3.0+dfsg-5ubuntu2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libgnutls30t64",
+      "sha256": "0460daa7a06ecd4f9869e21189a768a295d27fa69ddd6826d1f3e06e10a4db99",
+      "version": "3.8.12-2ubuntu1.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libgomp1",
+      "sha256": "82089cc8e3042a8d1231db8fce6b5df16817401c5b2158c75230eba8bf0ca079",
+      "version": "16-20260322-1ubuntu1.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libgprofng0",
+      "sha256": "7261327ed1e5e84627e6cdb4b34ccb038c33e1040954c67e6cf6d0dc248787b6",
+      "version": "2.46-3ubuntu2.2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libgssapi-krb5-2",
+      "sha256": "0f1582a4ffb12e00c85adf0bd4d447453b9cda1f3d57fe6c23e36a7d6a005aae",
+      "version": "1.22.1-2ubuntu4.4"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libhogweed6t64",
+      "sha256": "d6b297d01eb4a37a5f5277f8285221567c54537c20d730fc5f5c4bde72ffd2ce",
+      "version": "3.10.2-1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libhwasan0",
+      "sha256": "b1fc16491e4d7cd21de1e84a29662a7b49cecc64856dae432d2ac210d32bec06",
+      "version": "16-20260322-1ubuntu1.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libidn2-0",
+      "sha256": "8c0daa227474b787790f62fd15c9ad05890e22a66c2eaeabee12b4ccdb5102c6",
+      "version": "2.3.8-4build1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libisl23",
+      "sha256": "7330868538614d28d452624846a30c8f253322b32de3630a4674dd7852fa5aa4",
+      "version": "0.27-1build1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libitm1",
+      "sha256": "7e7902c242187689869099cbf021e09fc7f7b4a34ece83b0349c43df27c12cae",
+      "version": "16-20260322-1ubuntu1.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libjansson4",
+      "sha256": "ac36a808bb47c2f21337c131b5ae2510ced2efdcfe8a471073d335f4e9ad5098",
+      "version": "2.14-2build4"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libk5crypto3",
+      "sha256": "de88d5d2e6bf584befb8be91e6911984cfce0b0dbc5237d2c3739fa94fee4158",
+      "version": "1.22.1-2ubuntu4.4"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libkeyutils1",
+      "sha256": "0c0b4da672ca8e3e9ce972e3482a06f4cff5b4ebe774d2d04b2ad50d07bb566b",
+      "version": "1.6.3-6ubuntu3"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libkrb5-3",
+      "sha256": "74a867b93445706e3462a003e9281ecfc1f12767ae43ed351fddf12b9aaf3b45",
+      "version": "1.22.1-2ubuntu4.4"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libkrb5support0",
+      "sha256": "e351fece8336c48ac54bf3ca11d7adde500466a46e85313cddaecf0c022bdd99",
+      "version": "1.22.1-2ubuntu4.4"
+    },
+    {
+      "architecture": "all",
+      "name": "libldap-common",
+      "sha256": "704cf2c9f4958609b0c5317207049cac715f9361c161c9013d3e8a50c6d8fbdc",
+      "version": "2.6.13+dfsg-0ubuntu0.26.04.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libldap2",
+      "sha256": "78729564122a1eff473b30aad3a6486bf9212e3260d80ae1c72c3ad5265fdec6",
+      "version": "2.6.13+dfsg-0ubuntu0.26.04.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "liblsan0",
+      "sha256": "af9f1e41991bc81425742c6a3369bfc388a73cdd68a7f8c8383d69f8f2b8878d",
+      "version": "16-20260322-1ubuntu1.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "liblzma5",
+      "sha256": "3c36c4f4844e20891739a66ab67fdb33c58313c7bc6e8423a575fc1a17448921",
+      "version": "5.8.3-1ubuntu0.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libmpc3",
+      "sha256": "514b0bd679855353b1b72cba66f3fe880e53ce40ebbd98b7f04d812b79a07358",
+      "version": "1.3.1-3"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libmpfr6",
+      "sha256": "cfe352c39da9744f0c06666a788d6a6f624e97cc279d84a18c2f7f9f9b72f6bc",
+      "version": "4.2.2-3"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libncursesw6",
+      "sha256": "65515d2ede026103196fc5c394752f19dd8dd92205cb2f10612c84ee3d348b93",
+      "version": "6.6+20251231-1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libnettle8t64",
+      "sha256": "922ad03de441c26ca6e2a437545b7afdec5cfb6aeb123ee51b6b6a4e5b5a0975",
+      "version": "3.10.2-1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libnghttp2-14",
+      "sha256": "4e11e7df68c6b18884fa7ba24866a186aa156deb33efbb39e690db08ab713c4d",
+      "version": "1.68.0-2ubuntu0.3"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libp11-kit0",
+      "sha256": "0776f4755a37442e4e4c7f2e0c8fbe4bea021ad9652fe5702d0cc003cf9f5683",
+      "version": "0.26.2-2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libpcre2-8-0",
+      "sha256": "ea8b1bcdd9b045227f3a1252d1dc1ff1579cf5a32abb7d03988c74d5fcfa5df4",
+      "version": "10.46-1ubuntu0.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libperl5.40",
+      "sha256": "8b5aac2b5fb788dc500a32d11eed72488dae55f6b9fe024adadd34c4fa2bb007",
+      "version": "5.40.1-7ubuntu0.7"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libpsl5t64",
+      "sha256": "1ba472a3fffd896653cbabb67813fa481e76e0ab0b459e3e69f294ed56a1c075",
+      "version": "0.21.2-1.1build2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libpython3-stdlib",
+      "sha256": "d675904f1d9c9da994640eaa7fdb7f7e43a009794dde080e4317d3c274da0cb8",
+      "version": "3.14.3-0ubuntu2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libpython3.14-minimal",
+      "sha256": "5a768157fdc4f84f13e8443f982cb0cf1f8e7a6511d5b90bee6d818bf84d186e",
+      "version": "3.14.4-1ubuntu0.2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libpython3.14-stdlib",
+      "sha256": "79ad42938b30a927754410bbd438e457530b1fdd1c7fc04921073fbc1ed96a4a",
+      "version": "3.14.4-1ubuntu0.2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libreadline8t64",
+      "sha256": "743fbc80917aba8d9361e6305eeea92b08935f4403c6b4feb7ef3e195d1bf90f",
+      "version": "8.3-4"
+    },
+    {
+      "architecture": "arm64",
+      "name": "librtmp1",
+      "sha256": "a86935b5ca9454a51360b8995944ee09c89804088eaf91ef9f18a4ba64b7d540",
+      "version": "2.4+20151223.gitfa8646d.1-3"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libsasl2-2",
+      "sha256": "b8ebb21e28867b70b6fb03941c1087c478036478299f4dfcf63990be7d6b4fff",
+      "version": "2.1.28+dfsg1-9ubuntu3.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libsasl2-modules-db",
+      "sha256": "9b376e8659851c7ad67f2f4b463f0bca4ad94c3fcc79f11e5dd36e175d210ae7",
+      "version": "2.1.28+dfsg1-9ubuntu3.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libsframe3",
+      "sha256": "6867b618e151bc997e92f98d5cf46d6c7407d49503a92c006a3c605a7bcc5f83",
+      "version": "2.46-3ubuntu2.2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libsqlite3-0",
+      "sha256": "d48734b2ea924615842e0bbe7e34468cd9343a6ee95f1a3d3561836982866d61",
+      "version": "3.46.1-9ubuntu0.7"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libssh2-1t64",
+      "sha256": "4d6ea3c94ae7190320879de7ab24e698c9f28e6d90d59ff06f1a4796ddd1f70d",
+      "version": "1.11.1-1ubuntu0.26.04.4"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libssl3t64",
+      "sha256": "a15e699eef754efe85d392265476ea586f856491d57a038e6940f76a98b779f2",
+      "version": "3.5.5-1ubuntu3.8"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libstdc++6",
+      "sha256": "a18bb1a404217af4aad0d9868c43cc8093ffa71c1ab960634aae71ae70968da9",
+      "version": "16-20260322-1ubuntu1.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libtasn1-6",
+      "sha256": "63d38a74ad15cc88fec21f408cdabf857d5c5a9d83887a21915c24b428fa6576",
+      "version": "4.21.0-2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libtinfo6",
+      "sha256": "9da3b65c7d025c0e8d08d438f35e70aadbc40596e6ae191d8b4399f263b62805",
+      "version": "6.6+20251231-1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libtsan2",
+      "sha256": "e4ef76f4093fe7f3a3f1f1945ae4d9e1185cf356f4f007d05e84d2f7ecd09219",
+      "version": "16-20260322-1ubuntu1.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libubsan1",
+      "sha256": "358f335cb98f15374fcd2d61667c4dcaa89b04ff691c7976fe97e37880ec183c",
+      "version": "16-20260322-1ubuntu1.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libunistring5",
+      "sha256": "1a73d3d7690e26f926d7af025b44d6d57c2dd1e0abb35c0d5b1b11f4b9b7f4da",
+      "version": "1.3-2build1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libuuid1",
+      "sha256": "5f31a6a805503ab489d77424accdc46a654483aed3749bae62a2bbe788fdf4b1",
+      "version": "2.41.3-3ubuntu2.4"
+    },
+    {
+      "architecture": "arm64",
+      "name": "libzstd1",
+      "sha256": "f68e38fd07f89f5b93a148a7231d717b1a7b4b1512968a2ecfac3722de8b5e41",
+      "version": "1.5.7+dfsg-3ubuntu0.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "linux-libc-dev",
+      "sha256": "a57fbb484eaac0268cf896b4584cd696a5bd989ec6f75bdc6f41144c3bbe8d71",
+      "version": "7.0.0-56.56"
+    },
+    {
+      "architecture": "arm64",
+      "name": "mawk",
+      "sha256": "6d3c64d608d038104bfb00188a98216a75d74ce59222900a77f33fef7b48ccad",
+      "version": "1.3.4.20260129-1"
+    },
+    {
+      "architecture": "all",
+      "name": "media-types",
+      "sha256": "f3412d08032210541d25c4e00fa492ce527af245ac9bec2e543d81a59b4426aa",
+      "version": "14.0.0build1"
+    },
+    {
+      "architecture": "all",
+      "name": "netbase",
+      "sha256": "f008e39aada379d64166153d5e37ccc4f18b3e334babb9e32c4da9b4396ee733",
+      "version": "6.5build1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "openssl",
+      "sha256": "56ead5ac1566cefd47fd415162757b4b6dc94d88740cf4e32c725b28dfbb4862",
+      "version": "3.5.5-1ubuntu3.8"
+    },
+    {
+      "architecture": "arm64",
+      "name": "openssl-provider-legacy",
+      "sha256": "981481a9ac527213be9960c3c372cd628dd530f69307677d2fbd6037f88d62a1",
+      "version": "3.5.5-1ubuntu3.8"
+    },
+    {
+      "architecture": "arm64",
+      "name": "perl",
+      "sha256": "51c12e0ea3fe206f73d62b5193f64b92642fdb0e9676c584c7428b25373a137e",
+      "version": "5.40.1-7ubuntu0.7"
+    },
+    {
+      "architecture": "arm64",
+      "name": "perl-base",
+      "sha256": "88de07b7f6ea021451cb0df212089de52d61e93c4abcbcfc44f72e37981d620a",
+      "version": "5.40.1-7ubuntu0.7"
+    },
+    {
+      "architecture": "all",
+      "name": "perl-modules-5.40",
+      "sha256": "cc4de851220b7224ab61cc4c25a5fc6b59f3626a3af159e168a66c044d33ca50",
+      "version": "5.40.1-7ubuntu0.7"
+    },
+    {
+      "architecture": "arm64",
+      "name": "python3",
+      "sha256": "c08b2786194b9a11929622e082cbd2168d044a3c95c6574455424b6ac3bb0724",
+      "version": "3.14.3-0ubuntu2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "python3-minimal",
+      "sha256": "3592b8b0d736c92121b071812b1e8a4f6e0ee5985f57a3f7dc6535aa6d9cb9ad",
+      "version": "3.14.3-0ubuntu2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "python3.14",
+      "sha256": "40579af78f129a4c62500386bde043d504ac54ac2073483f2872758bbd602fae",
+      "version": "3.14.4-1ubuntu0.2"
+    },
+    {
+      "architecture": "arm64",
+      "name": "python3.14-minimal",
+      "sha256": "79e2f816f32eeeeee464b27e35701810d33dc7394d61a31bfd0ace14013642ec",
+      "version": "3.14.4-1ubuntu0.2"
+    },
+    {
+      "architecture": "all",
+      "name": "readline-common",
+      "sha256": "53cdc5a963bbdda938f8996496a5e78bcf484e6e41a2ef2c0f8cf566808f71f5",
+      "version": "8.3-4"
+    },
+    {
+      "architecture": "arm64",
+      "name": "rpcsvc-proto",
+      "sha256": "1d9b9424baee119a4c654e5c9d4a35638468996c74a6b493d07ad44693bf6f33",
+      "version": "1.4.3-1build1"
+    },
+    {
+      "architecture": "all",
+      "name": "tzdata",
+      "sha256": "4310a039863c3dbc4924c4c9521abe7810f8b73b41c166ff421fa09b4c123afa",
+      "version": "2026f-0ubuntu0.26.04.1"
+    },
+    {
+      "architecture": "arm64",
+      "name": "zlib1g",
+      "sha256": "b9b5ce1528ac7f885c8ff7dc2314c89c2ba5dd973c2a793dc4cf5d02d74b3810",
+      "version": "1:1.3.dfsg+really1.3.1-1ubuntu3.2"
+    }
+  ],
+  "rust": {
+    "cargo-1.100.1-aarch64-unknown-linux-gnu": "c1996df187de68a3b637a211424ad17988c78eed483199067333081f38989ee9",
+    "llvm-tools-1.100.1-aarch64-unknown-linux-gnu": "9d5ffafd47bbdc409ec6e8ae7c8ed12f9b056da495d4af9d1d0ebd9f7e6ca9fa",
+    "rust-std-1.100.1-aarch64-unknown-linux-gnu": "0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26",
+    "rust-std-1.100.1-aarch64-unknown-none-softfloat": "fe4af234bffaa6b6169de26dee95bd2a9fd46d4e10379d3032d3413da3286b73",
+    "rustc-1.100.1-aarch64-unknown-linux-gnu": "1c195c642704e29d908f784e4df6b3fd90bc792f8ac8a1b222b1dfa36c8f9e40"
+  },
+  "scripts": {
+    "build.sh": "cd0e076a4e5fb665e38a5f487a58c64b760bf698e68fcb940e998dfc38b36b39",
+    "console.sh": "f3460023c14704e8a190a791927ff51891cfa13034faebdf0bdca175cc03c8f3"
+  },
+  "ubuntu": {
+    "keyring": "80a36b0a6de2f69f49d2df75ef473ccde121e9e190b9ea01d20a4f63778d5c31",
+    "suites": [
+      "resolute",
+      "resolute-updates",
+      "resolute-security"
+    ]
+  }
+}

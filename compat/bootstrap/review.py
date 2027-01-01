@@ -1,0 +1,186 @@
+# SPDX-License-Identifier: MIT
+"""Review a compact Keruba bootstrap record without starting any VMs."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+
+from arm_image import RUST_COMPONENTS
+from fixture import HERE, PIN, digest
+from image import TARGET
+from prove import RESULT, cases
+from run import ACCELS, check_exit, clean_fs, dialogue, machine
+
+COMMIT = re.compile(r'[0-9a-f]{40}')
+HASH = re.compile(r'[0-9a-f]{64}')
+REMOTE = 'https://github.com/daeken/Keruba.git'
+BUILD = '/work/Keruba/target/linux/network,disk,large-root,server-root,bootstrap/'
+TARGETS = {'x86_64': BUILD + f'x86_64/{TARGET}/release/keruba-linux',
+           'aarch64': BUILD + 'Image'}
+STAGES = ('linux', 'first', 'second', 'boot')
+SAMPLE = """echo 'fn main(){println!("Hello from Rust on {}!", std::env::consts::ARCH)}' >/work/hello.rs"""
+GUEST_RELEASE = 'Linux keruba 6.12.121-keruba Keruba Linux personality {} GNU/Linux'
+
+
+def require(value, message):
+    if not value:
+        raise ValueError(message)
+
+
+def commands(stage, revision, proofs):
+    if stage != 'boot':
+        return ['bash /opt/build.sh ' + revision]
+    steps = ['uname -a', 'cat /proc/version', 'git --version', 'rustc -V', SAMPLE,
+             'rustc /work/hello.rs -o /work/hello && /work/hello',
+             "cd /work/Keruba && git fsck --no-progress --full && git rev-parse HEAD 'HEAD^{tree}'"]
+    if proofs != 'none':
+        steps.append('python3 -B compat/bootstrap/prove.py' + (' --full' if proofs == 'all' else ''))
+    steps.append('changes=$(git status --porcelain) && test -z "$changes"')
+    return steps
+
+
+def normalize(launch, arch):
+    """Replace only the three host filenames, retaining all QEMU settings."""
+    argv = launch['argv'].copy()
+    argv[0] = f'qemu-system-{arch}'
+    argv[argv.index('-kernel') + 1] = '/boot/kernel'
+    disk = argv.index('-blockdev') + 1
+    spec = json.loads(argv[disk])
+    spec['file']['filename'] = '/root.img'
+    argv[disk] = json.dumps(spec)
+    return {'argv': argv, 'lines': launch['lines']}
+
+
+def proof_results(serial, mode):
+    expected = [] if mode == 'none' else list(cases(mode == 'all'))
+    rows = {}
+    lines = serial.splitlines()
+    checks = [line for line in lines if line.startswith('Verus check ')]
+    require(checks == [f'Verus check {i}/{len(expected)} {label}'
+                       for i, label in enumerate(expected, 1)], 'proof list mismatch')
+    require(len(RESULT.findall(serial)) == len(checks), 'unexpected solver result count')
+    if expected:
+        require(f'Verus complete {len(expected)} checks' in lines, 'incomplete proof run')
+        require('Verus 0.2026.12.06.d8ac11a d8ac11accc6e2977d3f2b528d81cca437b47f18f' in lines,
+                'unexpected verifier')
+        require('Z3 version 4.16.0 - 64 bit' in lines, 'unexpected solver')
+    previous = 0
+    for check, label in zip(checks, expected, strict=True):
+        at = serial.index('\n' + check + '\n', previous)
+        stop = re.search(r'^Verus passed ' + re.escape(label) + r' [0-9]+\.[0-9]+s$',
+                         serial[at:], re.MULTILINE)
+        require(stop, f'missing completion of {label}')
+        previous = at + stop.end()
+        verdicts = RESULT.findall(serial[at:previous])
+        require(len(verdicts) == 1 and verdicts[0][1] == '0' and int(verdicts[0][0]) > 0,
+                f'failed verification of {label}')
+        rows[label] = int(verdicts[0][0])
+    return rows
+
+
+def check_serial(text, stage, commit, tree, kernel, proofs, arch):
+    linux = stage == 'linux'
+    steps = commands(stage, commit, proofs)
+    check_exit(text, steps, linux, arch)
+    lines = text.splitlines()
+    echoed = [s.removeprefix('builder# ') for s in lines if s.startswith('builder# ')]
+    require(echoed == dialogue(steps), 'guest commands differ from the launch record')
+    if linux:
+        require(any(re.fullmatch(rf'Linux \S+ 6\.12\.121 .* {arch} GNU/Linux', s)
+                    for s in lines), 'unexpected Linux control')
+    else:
+        require(GUEST_RELEASE.format(arch) in lines and
+                'Keruba root /dev/vda ext4 read_only=false, 507904 frames' in lines,
+                'wrong developer kernel')
+    require(text.count('\n' + commit + '\n' + tree + '\n') == 1, 'checkout differs')
+    require(any(line.startswith('git version ') for line in lines), 'missing Git')
+    require(any(line.startswith('rustc 1.100.1 ') for line in lines), 'wrong compiler')
+    if stage == 'boot':
+        require(f'Hello from Rust on {arch}!' in lines, 'compiled program did not run')
+        return proof_results(text, proofs)
+    require(any(line.startswith('cargo 1.100.1 ') for line in lines), 'wrong Cargo')
+    require(f'host: {arch}-unknown-linux-gnu' in lines, 'wrong target host')
+    marks = [
+        '== fresh checkout ==', REMOTE, commit, tree, '== building Keruba ==',
+        '   Compiling keruba-network v0.1.0 (/work/Keruba/kernel/linux-net)',
+        kernel + '  /work/kernel', '== clean build complete ==', 'Guest status 0',
+    ]
+    require([line for line in lines if line in marks] == marks, 'missing or reordered build evidence')
+    require(any('Finished ' in line and 'release' in line and '[optimized]' in line for line in lines),
+            'no release build')
+    return {}
+
+
+def check_tools(tools, arch, proofs):
+    require(HASH.fullmatch(tools['image']), 'missing base disk hash')
+    require(digest(HERE.parents[1] / 'kernel/linux-net/Cargo.lock') == tools['lock'],
+            'different Cargo lock')
+    asset = 'arm64-linux' if arch == 'aarch64' else 'x86-linux'
+    verus = json.loads(PIN.read_text())['verus']['assets_sha256'][asset]
+    require(proofs == 'none' or tools.get('verus') == verus, 'missing verifier pin')
+    if arch == 'aarch64':
+        require(tools['rust'] == RUST_COMPONENTS, 'unexpected Arm toolchain')
+        require(all(p['architecture'] in ('all', 'arm64') for p in tools['packages']),
+                'unexpected Ubuntu architecture')
+        scripts = tools['scripts']
+    else:
+        require(not any(p.startswith('work/') for p in (*tools['files'], *tools['symlinks'])),
+                'base disk lists files under /work')
+        scripts = {k[4:]: v for k, v in tools['files'].items() if k.startswith('opt/')}
+    for name in ('build.sh', 'console.sh'):
+        require(digest(HERE / name) == scripts.get(name), f'base image uses a different {name}')
+
+
+def review(directory, commit, tree, expected_hash=None):
+    record = json.loads((directory / 'record.json').read_text())
+    require(COMMIT.fullmatch(commit) and COMMIT.fullmatch(tree) and
+            (commit, tree) == (record['commit'], record['tree']), 'wrong source revision')
+    kernel = record['kernel']
+    require(HASH.fullmatch(kernel) and (expected_hash is None or kernel == expected_hash),
+            'kernel does not match the supplied reference')
+    require(type(record['bytes']) is int and record['bytes'] > 0, 'empty output')
+    require(set(record['runs']) == set(STAGES) and record['schema'] == 1, 'incomplete record')
+    proofs = record['proofs']
+    require(proofs in ('none', 'memory', 'all'), 'unknown proof mode')
+    require(digest(directory / 'tools.json') == record['manifest'], 'tools manifest changed')
+    tools = json.loads((directory / 'tools.json').read_text())
+    arch, accel = record.get('arch', 'x86_64'), record.get('accel', 'kvm')
+    require(arch in ACCELS and accel in ACCELS[arch], 'unexpected machine')
+    check_tools(tools, arch, proofs)
+    for stage in STAGES:
+        row = record['runs'][stage]
+        require(HASH.fullmatch(row['input']), 'invalid boot input')
+        if stage == 'linux':
+            require(row['input'] != kernel, 'Linux control must be independent')
+        else:
+            require(row['input'] == kernel, f'{stage} booted a different kernel')
+        root = tools['image'] if stage != 'boot' else record['runs']['second']['disk_after']
+        require(row['disk_before'] == root and HASH.fullmatch(row['disk_after']),
+                f'wrong initial media for {stage}')
+        if stage != 'boot':
+            require(row['output'] == row['target'] == kernel and row['bytes'] == record['bytes'],
+                    'different compiler output')
+        expected = dict(argv=machine(f'qemu-system-{arch}', '/boot/kernel', Path('/root.img'),
+                                     stage != 'boot', arch, accel),
+                        lines=dialogue(commands(stage, commit, proofs)))
+        require(row['launch'] == expected, f'unexpected {stage} machine or commands')
+        for name in ('serial', 'e2fsck'):
+            require(digest(directory / f'{stage}.{name}.txt') == row[name], f'{stage} {name} changed')
+        require(clean_fs((directory / f'{stage}.e2fsck.txt').read_text()), f'{stage} ext4 errors')
+        results = check_serial((directory / f'{stage}.serial.txt').read_text(), stage, commit, tree,
+                               kernel, proofs, arch)
+        require(row['verified'] == results, 'solver counts changed')
+    return record
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('commit')
+    parser.add_argument('tree')
+    parser.add_argument('--sha256')
+    args = parser.parse_args()
+    result = review(args.directory, args.commit, args.tree, args.sha256)
+    print('Reviewed', result['commit'], result['kernel'], result['bytes'], 'bytes,',
+          len(result['runs']['boot']['verified']), 'proof runs')

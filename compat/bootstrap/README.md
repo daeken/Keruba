@@ -1,0 +1,132 @@
+# Build Keruba inside Keruba
+
+The acceptance test starts with a developer disk that has a compiler,
+Git and an empty `/work`. A Linux guest and two successive Keruba guests
+each fetch [the public repository](https://github.com/daeken/Keruba)
+and build the same pinned revision. The last kernel boots with outbound
+networking disabled and runs a Rust program and the selected proofs.
+
+| Boot | Kernel supplied to QEMU | Starting disk | Required result |
+| --- | --- | --- | --- |
+| Linux control | Linux 6.12.121 | Fresh copy | Release kernel from GitHub |
+| First | Linux guest's build | Fresh copy | Same kernel bytes |
+| Second | First Keruba guest's build | Fresh copy | Same kernel bytes |
+| Offline | Second Keruba guest's build | Copy of second checkout and tools | New Rust executable, verified Git objects, clean tree and requested proofs |
+
+QEMU and the host handle power, storage and launching each kernel. Git,
+Cargo, rustc, the linker, and on Arm the image converter, run in the guest.
+The two architectures produce different formats. Compare the raw Arm
+Image with the Arm control and the x86-64 PVH ELF with the x86-64 control.
+
+## Select the public source
+
+From a clean checkout of a **trusted, published** revision with the
+developer profile and proof runner, use the following shell variables.
+
+```sh
+commit=$(git rev-parse HEAD)
+tree=$(git rev-parse 'HEAD^{tree}')
+cargo fetch --locked --manifest-path kernel/linux-net/Cargo.toml
+registry=${CARGO_HOME:-"$HOME/.cargo"}/registry
+```
+
+Run the image assembler on Linux. Use a private working directory with
+room for the 2 GiB base, four disposable copies, the extracted tools
+and the package cache. The runner uses copy-on-write where available.
+It needs Python 3.11+, `e2fsck`, `debugfs` and QEMU. Run it as an
+ordinary user with access to hardware virtualization. Use trusted input
+tools and fresh filenames. Everyone in the developer guest is root.
+
+The assembler copies only the public registry index entries and checked
+crate archives named by [Cargo.lock](../../kernel/linux-net/Cargo.lock).
+The image contains no Keruba source, SSH key or Git credentials. Git
+uses the public HTTPS URL and checks the certificate. The assembler
+records the IPv4 address it resolved for GitHub. Rebuild the image if
+that address goes stale. The guest must have a current clock.
+
+### x86-64
+
+Use a Debian-family x86-64 host with GCC, binutils, Git, Bash,
+Python, glibc development files, CA certificates, e2fsprogs and a
+trusted static BusyBox with init, shell, mount and poweroff applets.
+Install Rust 1.100.1 with the `x86_64-unknown-none` target.
+Use the [pinned Verus release](../../verification/toolchain.lock.json)
+and its x86 Linux ZIP for the proof steps.
+
+```sh
+rustup target add --toolchain 1.100.1 x86_64-unknown-none
+python3 -B compat/bootstrap/image.py dev.img \
+  --rust "$(rustc +1.100.1 --print sysroot)" --registry "$registry" \
+  --busybox "$BUSYBOX_STATIC" --verus-zip "$VERUS_X86_ZIP"
+python3 -B compat/bootstrap/cycle.py "$LINUX_BZIMAGE" dev.img run-x86 \
+  "$commit" "$tree" --arch x86_64 --accel kvm --outbound --proofs all
+```
+
+### AArch64
+
+The [Arm assembler](ARM.md) downloads native Rust, the bare-metal
+target, LLVM tools and signed Ubuntu Ports packages. It can run on
+an x86-64 Ubuntu host. Use the Arm Linux ZIP from the same verifier
+release. To run on a Mac, copy both the finished image and its
+`.json` sidecar to a local APFS directory. Install the QEMU and
+e2fsprogs utilities on the Mac and put them on `PATH`.
+
+```sh
+python3 -B compat/bootstrap/arm_image.py arm-dev.img \
+  --work arm-cache --registry "$registry" --verus-zip "$VERUS_ARM_ZIP"
+python3 -B compat/bootstrap/cycle.py "$LINUX_IMAGE" arm-dev.img run-arm \
+  "$commit" "$tree" --arch aarch64 --accel hvf --outbound --proofs all
+```
+
+Use a Linux Image with the virt machine's PL011 and VirtIO devices
+built in. The Mac runs the guest with Apple's Hypervisor.framework.
+The control uses native Linux tools in the same VM as the two rebuilds.
+A macOS cross-build can have different bytes.
+
+## What counts as a pass
+
+1. The host verifies the base image hash, empty work directory, build
+   scripts and tool manifest. `--outbound` enables QEMU user networking
+   for the three builds. No ports are forwarded. This gives guests
+   outbound access beyond GitHub, so use trusted revisions and disks.
+2. [The guest script](build.sh) makes a shallow HTTPS clone, fetches
+   the requested commit if main moved, checks the object graph, prints
+   the commit and tree and rejects pre-existing build output. It runs
+   [the regular build](../../scripts/linux_build.sh) with `--bootstrap`
+   and locked offline Cargo dependencies. The checkout must remain clean.
+3. After each shutdown the host checks all five passes of read-only
+   `e2fsck`. It checks the persisted Git HEAD and origin and extracts
+   both the actual release output and the copy in `/work/kernel`.
+   It compares the full bytes with one another and with Linux's result.
+   Pass `--reference FILE` for an additional independent comparison.
+4. The last boot runs offline. It must compile and run a new Rust
+   program, recheck the source, finish the requested proofs and power
+   off cleanly. A command failure, timeout or missing result fails the run.
+
+The default `--proofs memory` covers the shared user range, frame ID
+and copy checks plus the Arm and x86-64 page descriptor proofs.
+`--proofs all` runs every positive case selected by
+[prove.py](prove.py), including repeated configurations, standalone
+arithmetic, authority and memory planning. Use `--proofs none` with
+a disk made without `--verus-zip` for a build-only test. The final boot
+still compiles and runs the sample program.
+
+## Review a saved run
+
+Each run directory keeps the disks, unedited serial captures and launch
+commands. Its `evidence/` subdirectory keeps a smaller record with stable
+filenames, the manifest, serial text, filesystem reports and content
+hashes. Supply the expected commit, tree and kernel SHA-256 separately.
+
+```sh
+python3 -B compat/bootstrap/review.py run-arm/evidence \
+  "$commit" "$tree" --sha256 "$EXPECTED_SHA256"
+```
+
+The reviewer checks internal consistency and the supplied identities.
+A transcript alone cannot authenticate the machine that produced it.
+Full reproduction requires rerunning the guests. The compiler, initial
+Linux kernel, verifier binaries, solver, VM and host are trusted inputs.
+The proofs cover [recorded contracts](../../verification/profiles.md).
+The [host gate](../../docs/verification.md) also runs native tests and
+checks that intentionally incorrect variants fail verification.
