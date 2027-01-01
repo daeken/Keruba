@@ -67,6 +67,13 @@ timeout and two reported I/O errors per machine are expected here.
 
 ## Existing workloads after the thread changes
 
+The [failed Linux controls](arm-controls-20270101.json) at `d6b2b82`
+preserve both BusyBox transcripts, the input and log hashes, and the
+original and replayed diagnostics. All 21 batch cases matched in both
+Linux boots. The changed Ctrl-C echo order and a timer notice in a
+separate shell check each failed an exact terminal comparison. No
+paired result was available for that BusyBox run.
+
 At `f0e96a6`, the [Arm comparison](thread-regression-f0e96a6/arm64.json)
 passed all 45 network and SMP checks. The [x86-64 comparison](thread-regression-f0e96a6/x86_64.json)
 passed all 34 checks under KVM, including 500 immediate interrupts per

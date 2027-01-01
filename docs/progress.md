@@ -116,6 +116,14 @@ reported a Python resource warning in a host test. Closing that test's
 SQLite connection explicitly removed the warning in all six service
 tests.
 
+A fresh Arm comparison after the restart passed SSH and SMP. Two
+[one-CPU Linux controls](../compat/results/arm-controls-20270101.json)
+failed. Ctrl-C appeared after a newline at transcript byte 87 in
+BusyBox boot 1. An interrupt timing notice split the console exchange
+at serial byte 18,692 in metadata boot 2. The first failure blocked
+the paired comparison. The runner now identifies the guest and reports
+the first differing byte. Both saved errors still fail on replay.
+
 ## Scheduled maintenance during the service workload
 
 A [four-CPU Arm guest](../compat/results/thread-maintenance-20270101.json)

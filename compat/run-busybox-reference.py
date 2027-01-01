@@ -511,6 +511,18 @@ def archive_expectation_format(built, initial):
     raise RunError("archive manifest corpus differs from this runner")
 
 
+def transcript_difference(expected, actual):
+    """Locate a raw byte difference without changing either observation."""
+    try:
+        left, right = bytes.fromhex(expected), bytes.fromhex(actual)
+    except (TypeError, ValueError):
+        return "invalid transcript encoding"
+    limit = min(len(left), len(right))
+    offset = next((i for i in range(limit) if left[i] != right[i]), limit)
+    return (f"byte {offset}, expected {left[offset:offset + 24]!r}, "
+            f"observed {right[offset:offset + 24]!r}")
+
+
 def compare(expected, actual, allow_deferred_policy=False):
     policy = []
     failed = []
@@ -544,7 +556,10 @@ def compare(expected, actual, allow_deferred_policy=False):
         failed.append("interactive: fields")
     for field, value in expected["interactive"].items():
         if actual["interactive"].get(field) != value:
-            failed.append(f"interactive: {field}")
+            detail = f"interactive: {field}"
+            if field == "transcript_hex":
+                detail += " at " + transcript_difference(value, actual["interactive"].get(field))
+            failed.append(detail)
     if failed:
         raise RunError("behavior mismatch in " + "; ".join(failed))
     return policy
@@ -766,13 +781,13 @@ def finish_evidence(out, manifest, boot, evidence):
     record_json(out / "manifest.json", manifest)
 
 
-def record_failure(evidence, error):
+def record_failure(evidence, error, *, reference=False):
     if isinstance(error, ObservationTimeout):
         evidence["result"] = "timeout"
     elif isinstance(error, (ObservationError, OSError)):
         evidence["result"] = "harness-error"
     else:
-        evidence["result"] = "mismatch"
+        evidence["result"] = "reference-error" if reference else "mismatch"
     evidence["detail"] = str(error)
 
 
@@ -840,8 +855,8 @@ def linux(args):
                 compare(baseline, actual)
             evidence["result"] = "pass"
         except (RunError, OSError) as error:
-            record_failure(evidence, error)
-            failures.append(f"{boot.name}: {error}")
+            record_failure(evidence, error, reference=True)
+            failures.append(f"Linux reference {boot.name}: {error}")
         finally:
             finish_evidence(out, manifest, boot, evidence)
     if failures:

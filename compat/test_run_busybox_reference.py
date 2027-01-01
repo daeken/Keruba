@@ -94,6 +94,18 @@ class MetadataTests(unittest.TestCase):
             with self.subTest(wrong=wrong), self.assertRaises(ValueError):
                 CPIO["check_init"]("keruba", raw.replace(b"/bin/busybox", wrong))
 
+    def test_linux_notice_after_metadata_is_labeled_and_still_rejected(self):
+        body = b"\r\n" + METADATA["EXPECTED"]
+        notice = b"[    5.092122] hrtimer: interrupt took 17864000 ns\r\n"
+        raw = body + notice + METADATA["FINISH"] + b"Keruba power down\n"
+        for guest, outcome in (("linux", "reference-error"), ("keruba", "mismatch")):
+            record = {"name": f"{guest}-2"}
+            with self.subTest(guest=guest), self.assertRaisesRegex(ValueError, f"{guest}-2 {outcome}"):
+                CPIO["check_guest_output"](record, guest, METADATA["check"], raw)
+            self.assertEqual(record["result"], outcome)
+            self.assertIn(f"serial byte {len(body)}", record["detail"])
+            self.assertIn("hrtimer: interrupt took 17864000 ns", record["detail"])
+
     def test_metadata_still_requires_unique_markers_and_final_status(self):
         transcript = METADATA["EXPECTED"]
         status = METADATA["FINISH"]
@@ -229,6 +241,31 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(observed["interactive"]["status"], ["exit", 7])
         with self.assertRaisesRegex(RUN_ERROR, "interactive: transcript_hex"):
             COMPARE(EXPECTED, observed)
+
+    def test_reference_transcript_error_has_a_byte_offset_and_remains_a_failure(self):
+        original = RUNNER["INTERACTIVE_EXPECTED"]
+        offset = original.index(b"^C\r\n")
+        changed = original.replace(b"^C\r\n", b"\r\n^C", 1)
+        actual = deepcopy(EXPECTED)
+        actual["interactive"]["transcript_hex"] = changed.hex()
+        with self.assertRaises(RUN_ERROR) as caught:
+            COMPARE(EXPECTED, actual)
+        for reference, state in ((True, "reference-error"), (False, "mismatch")):
+            record = {}
+            RUNNER["record_failure"](record, caught.exception, reference=reference)
+            self.assertEqual(record["result"], state)
+            self.assertIn(f"byte {offset}, expected {original[offset:offset + 24]!r}", record["detail"])
+            self.assertIn(f"observed {changed[offset:offset + 24]!r}", record["detail"])
+            for name, result in (("ObservationTimeout", "timeout"), ("ObservationError", "harness-error")):
+                RUNNER["record_failure"](record, RUNNER[name]("stopped"), reference=reference)
+                self.assertEqual(record["result"], result)
+
+    def test_truncated_and_malformed_transcript_diagnostics(self):
+        difference = RUNNER["transcript_difference"]
+        self.assertIn("byte 1, expected b'B', observed b''", difference("4142", "41"))
+        self.assertIn("byte 1, expected b'', observed b'B'", difference("41", "4142"))
+        self.assertIn("invalid", difference("41", None))
+        self.assertIn("invalid", difference("41", "01zz"))
 
     def test_interactive_line_endings_are_not_normalized(self):
         raw = frames_for_observation(EXPECTED).replace(b"HELLO\r\n", b"HELLO\n", 1)

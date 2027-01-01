@@ -90,6 +90,17 @@ def check_init(guest, raw, *, expected=INIT_EXPECTED):
     check_poweroff(guest, raw, raw.split(observed, 1)[1])
 
 
+def check_guest_output(entry, guest, validate, raw):
+    """Keep the first failed boot and separate a bad reference from a mismatch."""
+    try:
+        validate(guest, raw)
+    except (M4.RunError, ValueError) as error:
+        outcome = "reference-error" if guest == "linux" else "mismatch"
+        entry.update(result=outcome, detail=str(error))
+        raise ValueError(f"{entry['name']} {outcome}: {error}") from error
+    entry["result"] = "pass"
+
+
 def compare(args, out, record, login):
     linux = args.linux_image.resolve()
     busybox = args.busybox.resolve()
@@ -153,8 +164,7 @@ def compare(args, out, record, login):
                 raise ValueError(f"QEMU exit {status}, stderr {err[:128]!r}")
             M4.require_digest(archive, record["archive_sha256"])
             M4.require_digest(image, entry["kernel_sha256"])
-            validate(guest, raw)
-            entry["result"] = "pass"
+            check_guest_output(entry, guest, validate, raw)
 
 
 def main(*, metadata=None):

@@ -169,6 +169,13 @@ between records. It retains that line in the log and records the line
 number and text in `linux_notices` for independent review. Split frames,
 duplicate notices, other unframed text and changes to interactive bytes
 still fail. The Keruba parser requires every batch line to be framed.
+A Linux comparison failure carries the label `reference-error`. A
+Keruba difference carries `mismatch`. Both stop the comparison. For a
+transcript difference the runner reports the first differing byte
+(counting from zero) and a short excerpt from each side. The
+[failed Arm controls](../results/arm-controls-20270101.json) include
+an example of each Linux terminal error and the original results.
+
 The runner retains the full boot and powerdown logs and compares program
 output separately. The deadline is 30 seconds and the serial log limit
 is 1 MiB.

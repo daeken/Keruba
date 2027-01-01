@@ -1,0 +1,107 @@
+{
+  "schema": "keruba-linux-control-errors-v1",
+  "revision": "d6b2b82d9c8506de1df241c78c5eed928808f52a",
+  "arch": "aarch64",
+  "cpus": 1,
+  "result": "failed",
+  "paired": "skipped (blocked by linux)",
+  "qemu": {
+    "version": "QEMU emulator version 11.1.4",
+    "sha256": "bc1a2abefbf006430f8aac798aaaf66e64e1c4888e8778ccbcd817267a736522"
+  },
+  "linux": {
+    "release": "6.12.121",
+    "commit": "9d1a0a88d90ae4f45ec1a123b0a20ffd35ae54e4",
+    "image_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+    "config_sha256": "5829d0ac95989bfdd7850b9d77cabc2f80e23b0ec710bc8f19a7c6f910c32c85"
+  },
+  "busybox": {
+    "runner_sha256": "93e85d4b1c97b7cb9570a7cfd4ee57aa8b122e6d17bbc58154a6a10d3b7560d2",
+    "interrupt_pause_ns": 100000000,
+    "archive": {
+      "sha256": "f6abcc3dc6269c92adf03026dd194238d1f52fe1415688e00fe9cd5a3e275a3b",
+      "manifest_sha256": "3a50cbbbbbabf64aedd9d5b1326aacbc7fa1a8ba45a1892bbdd639bcd8037bf6"
+    },
+    "boots": [
+      {
+        "run": "boot-1",
+        "qemu_status": 0,
+        "result": "mismatch",
+        "logs": {
+          "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "result.json": "ff98c6b224f5e60869d2a6f28fe0bb62aeb66dc902514715caaacdaab2608635",
+          "serial-input.json": "334bfbf478d9ddcdbb8d7bdb0c09392c9c99548340ba277b7ddbec965fdade27",
+          "serial-timing.json": "cca70275938a0ac0176a3e585b825c72e1eb43498eb1b85696338a5f4a496ba5",
+          "serial.log": "6ad3eb1b809e8d122cb86abcf6cdd095c1335f15b26e99c59e38c6c2d8ace04d"
+        },
+        "matching_cases": 21,
+        "interactive": {
+          "transcript_hex": "6b657275626124207072696e7466202748454c4c4f5c6e270d0a48454c4c4f0d0a6b657275626124207072696e7466202752454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650d0a52454144590d0a0d0a5e436b657275626124207072696e74662027414c4956455c6e273b202f62696e2f62757379626f782066616c73653b206563686f20243f0d0a414c4956450d0a310d0a6b657275626124206578697420370d0a0d0a",
+          "status": [
+            "exit",
+            7
+          ]
+        },
+        "pause_ns": 100463708,
+        "original_detail": "behavior mismatch in interactive: transcript_hex",
+        "replay": {
+          "result": "reference-error",
+          "detail": "behavior mismatch in interactive: transcript_hex at byte 87, expected b\"^C\\r\\nkeruba$ printf 'ALIV\", observed b\"\\r\\n^Ckeruba$ printf 'ALIV\""
+        },
+        "expected": {
+          "transcript_hex": "6b657275626124207072696e7466202748454c4c4f5c6e270d0a48454c4c4f0d0a6b657275626124207072696e7466202752454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650d0a52454144590d0a5e430d0a6b657275626124207072696e74662027414c4956455c6e273b202f62696e2f62757379626f782066616c73653b206563686f20243f0d0a414c4956450d0a310d0a6b657275626124206578697420370d0a0d0a",
+          "status": [
+            "exit",
+            7
+          ]
+        }
+      },
+      {
+        "run": "boot-2",
+        "qemu_status": 0,
+        "result": "pass",
+        "logs": {
+          "qemu-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "result.json": "4ef5c713ab0b0d2d570725c2d156b416298657c48368452a9fb10ce3d71fb684",
+          "serial-input.json": "334bfbf478d9ddcdbb8d7bdb0c09392c9c99548340ba277b7ddbec965fdade27",
+          "serial-timing.json": "5137f11515fa61ff66df7a2a27640d45ec8907d67d31ba1609af7575bd987dad",
+          "serial.log": "d67f23af7fefa71d5d0d86926158ae56654505d58803f548a99b3f50e702143d"
+        },
+        "matching_cases": 21,
+        "interactive": {
+          "transcript_hex": "6b657275626124207072696e7466202748454c4c4f5c6e270d0a48454c4c4f0d0a6b657275626124207072696e7466202752454144595c6e273b207768696c65203a3b20646f203a3b20646f6e650d0a52454144590d0a5e430d0a6b657275626124207072696e74662027414c4956455c6e273b202f62696e2f62757379626f782066616c73653b206563686f20243f0d0a414c4956450d0a310d0a6b657275626124206578697420370d0a0d0a",
+          "status": [
+            "exit",
+            7
+          ]
+        },
+        "pause_ns": 100484584
+      }
+    ]
+  },
+  "metadata": {
+    "launcher_sha256": "55b9899b9e420b5400ffff35b67080f977216d2e8856ff4b6595175e6ccd5273",
+    "archive_sha256": "fa436bcdfc4f21df4a513703fdd8189281572309a770a3f8bd74a285ccd30112",
+    "busybox_sha256": "825568c0ad3370d917553f5979e24086cefaf1db43fa8af362433cd10188bbf5",
+    "inittab_sha256": "ebce60aee4a78060503c09ed640beb8f58f38fd42e2bddab323b05d25e6965b1",
+    "profile_sha256": "f0add46e63e3389542492bd1e307dcf0585aaca4ce1e16cd4044c1fe248fd232",
+    "boots": [
+      {
+        "name": "linux-1",
+        "qemu_status": 0,
+        "serial_sha256": "95ec242c2eb22fc8c7db5f804133cd901d5359557349c95366c6f0525d2bb21c",
+        "result": "pass",
+        "replay": "pass"
+      },
+      {
+        "name": "linux-2",
+        "qemu_status": 0,
+        "serial_sha256": "039411a72ccdb62742254f2ed055fe10aaa45fa081a97fddab04a7fd45ae3cee",
+        "result": "reference-error",
+        "detail": "unexpected shell output or child status after metadata at serial byte 18692, expected b'keruba$ printf \\'META_%s=%s\\\\n\\' EXIT \"$?\"\\r\\nMETA_EXIT=0\\r\\nke', observed b'[    5.092122] hrtimer: interrupt took 17864000 ns\\r\\nkeru'",
+        "original_detail": "unexpected shell output or child status after metadata",
+        "replay": "linux-2 reference-error: unexpected shell output or child status after metadata at serial byte 18692, expected b'keruba$ printf \\'META_%s=%s\\\\n\\' EXIT \"$?\"\\r\\nMETA_EXIT=0\\r\\nke', observed b'[    5.092122] hrtimer: interrupt took 17864000 ns\\r\\nkeru'"
+      }
+    ]
+  }
+}

@@ -141,7 +141,12 @@ def check(guest, raw):
         raise ValueError(f"metadata transcript differs: {raw[start:start + len(EXPECTED)]!r}")
     tail = raw[start + len(EXPECTED):]
     if not tail.startswith(FINISH):
-        raise ValueError("unexpected shell output or child status after metadata")
+        offset = next((i for i, (a, b) in enumerate(zip(FINISH, tail)) if a != b), len(tail))
+        raise ValueError(
+            f"unexpected shell output or child status after metadata at serial byte "
+            f"{start + len(EXPECTED) + offset}, expected {FINISH[offset:offset + 56]!r}, "
+            f"observed {tail[offset:offset + 56]!r}"
+        )
     check_poweroff(guest, raw, tail[len(FINISH):])
 
 
