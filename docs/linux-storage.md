@@ -262,8 +262,15 @@ case, independent permissions, reuse and coexistence with file mappings.
 
 [The handoff test](../compat/ubuntu/shared_disk.py) writes an ext4 file,
 unmounts, powers off and boots the other kernel to check all 12,325
-bytes. Both kernel orders passed at one and four CPUs on 31 December
-2026 UTC. Each of the eight disks also passed `e2fsck -fn`.
+bytes. The writer also creates 513 names of 255 bytes each for that
+file in a separate directory. After the handoff, opening every name must
+return the original inode, 514 links and the original size.
+
+[Both orders passed](../compat/results/ext4-shared-2ed9379/README.md)
+on AArch64 TCG and x86-64 KVM with one and four CPUs. All 16 disk
+copies in the expanded test passed `e2fsck -fn`. Earlier runs hit
+the stack guard during directory writeback, before the hard links
+were added to the test.
 
 ```sh
 python3 -B compat/ubuntu/shared_disk.py target/ubuntu-shared-disk

@@ -1,0 +1,10 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba initrd 0x5ffd5000..0x5ffd7800, 32768 frames
+Keruba vda sectors=32768 read_only=false
+Keruba CPL3 /init entry=0x201000 sp=0x3feffe80
+EXT4-SHARED-STAGE mount-rw
+EXT4-SHARED-STAGE aliases-and-io
+EXT4-SHARED-STAGE private-and-fork
+EXT4-SHARED-STAGE grow-with-mapped-header
+EXT4-SHARED-STAGE sendfile-close-unlink
+Keruba kernel trap vector=8 error=0x0 rip=0x4029613b cr2=0x43696288

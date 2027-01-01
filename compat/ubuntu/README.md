@@ -198,3 +198,43 @@ python3 -B compat/ubuntu/shared_probe.py target/ubuntu-shared
 
 All four boots passed on 31 December 2026 UTC. See the
 [Arm memory layout](../../docs/linux-initramfs.md) for the mapping limits.
+
+## Hand off a file with shared ext4 mappings
+
+The [ext4 probe](shared_disk.c) runs directly from an initramfs. It checks
+that independent shared mappings, a forked child, and ordinary file I/O
+see the same bytes. It also checks private copies, file growth with live
+mappings, `sendfile`, and mapping lifetime after close and unlink. The
+writer syncs and unmounts the filesystem. The other kernel boots with a
+copy of that disk and checks all 12,325 bytes and the exact file length.
+The writer also creates 513 hard links with 255-byte names in one
+directory. The reader opens each one and checks its inode, length and
+link count against the original file.
+There are eight boots per architecture, covering both handoff directions
+at one and four CPUs. Every disk must pass `e2fsck -fn`.
+The [saved comparison](../results/ext4-shared-2ed9379/README.md)
+includes the first failed boots and the successful repeats.
+
+```sh
+python3 -B compat/ubuntu/shared_disk.py target/shared-ext4-arm
+python3 -B compat/ubuntu/shared_disk.py --x86_64 --accel kvm target/shared-ext4-x86
+python3 -B compat/ubuntu/shared_disk.py --review target/shared-ext4-x86
+```
+
+Use the pinned [AArch64 reference](../m4/README.md#reproduce) or the
+[x86-64 disk-test reference](../x86_64/README.md), and an architecture-matched
+QEMU. On macOS select `--accel tcg` for x86-64. The default Keruba build
+uses `--network --large-root`. Use `--kernel`, `--linux-image` and `--qemu`
+to supply existing artifacts. The x86-64 profile uses host e2fsprogs by
+default on Linux. Use `--native-tools` on either architecture to select
+local e2fsprogs from `PATH`. The other default is the pinned offline
+ext4 container. The probe requires a journaled ext4 data disk and can
+copy one supplied with `--disk`.
+
+To compile the archive on one host and boot on another, run
+`python3 -B compat/ubuntu/shared_disk.py --build-initramfs target/shared-probe`
+with Clang and Rust's linker installed. Add `--x86_64` when building
+for x86-64. Copy `target/shared-probe/probe.cpio` and supply its path
+with `--initramfs` on the test host. Use `--review` with the captured
+directory to recheck the launch commands, disk handoffs, serial output
+and exit statuses and rerun e2fsck. Review also accepts `--native-tools`.

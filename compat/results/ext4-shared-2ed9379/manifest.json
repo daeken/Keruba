@@ -1,0 +1,532 @@
+{
+  "consoles_sha256": "2e9c15a986c2f72fcc8d825f1f97e5276b72ef09ca00b1704e182939abe20186",
+  "initial": [
+    {
+      "case": "1cpu-keruba-to-linux-write",
+      "elf_sha256": "725e423bda90f622a9932cd4595bc38a0852c7b04ae5913f2c9a3f6e78fc6ea7",
+      "fault_address": "0x434a3ac0",
+      "input_run": "arm64-v1",
+      "kernel_sha256": "9535d5a3cc321be1d9b98b78d2127deca4ca026d1477ceaf6bfb96c134b05701",
+      "pc": "0x40104780",
+      "qemu_status": 0,
+      "revision": "d05b12698b36991c96181a16d750766e1dfe9466",
+      "serial": "initial/arm64-d05b126.serial.bin",
+      "serial_sha256": "13d36dd676042151a4ea463f81f1345f02ddb1acbd85a974643680e1fd336f67",
+      "stack_bottom": "0x434a4000",
+      "stderr_bytes": 0,
+      "write_directory": "0x40104760"
+    },
+    {
+      "case": "1cpu-keruba-to-linux-write",
+      "elf_sha256": "67eb588ec768ef612d98d0276adc3c70a07d953f72f97e3da47b94bc27e96cac",
+      "fault_address": "0x434a3ac0",
+      "input_run": "arm64-v1",
+      "kernel_sha256": "eae95f7f3e65e1c474f59cb87acb1d14e9f61bc39fa04eb25db6338efc33481a",
+      "pc": "0x40104790",
+      "qemu_status": 0,
+      "revision": "80cf0d994f9d487bf95303ca25d532a94265eed5",
+      "serial": "initial/arm64-80cf0d9.serial.bin",
+      "serial_sha256": "058bd21bf0092626ac33f8fcc5717fddaeb5a6af1760fffddebb76756aa2d52d",
+      "stack_bottom": "0x434a4000",
+      "stderr_bytes": 0,
+      "write_directory": "0x40104770"
+    },
+    {
+      "case": "1cpu-keruba-to-linux-write",
+      "elf_sha256": "99e55a704a67fdd4518c62547e5dd5220d3d4eb35298cb7f9bea0444d216128f",
+      "fault_address": "0x434a39b0",
+      "input_run": "arm64-v1",
+      "kernel_sha256": "67483f990daab795989e1bdfc634d711b6a010e9087e64f89975896470fa5fec",
+      "pc": "0x401050e0",
+      "qemu_status": 0,
+      "revision": "761deca296a148d2368499f97b9f030b97f9c5b9",
+      "serial": "initial/arm64-761deca.serial.bin",
+      "serial_sha256": "0158ea509adc996e5d3abf8f3b4e1bb4450f1ec990b64c49c112fbfa510b58cc",
+      "stack_bottom": "0x434a4000",
+      "stderr_bytes": 0,
+      "write_directory": "0x401050c0"
+    },
+    {
+      "case": "1cpu-keruba-to-linux-write",
+      "elf_sha256": "04708e6715295745d23e5c8e93b2b34ccf0fe79840683b03bcbd0c62fc28c7e2",
+      "fault_address": "0x43696288",
+      "input_run": "x86_64-v1",
+      "kernel_sha256": "04708e6715295745d23e5c8e93b2b34ccf0fe79840683b03bcbd0c62fc28c7e2",
+      "pc": "0x4029611b",
+      "qemu_status": 0,
+      "revision": "d05b12698b36991c96181a16d750766e1dfe9466",
+      "serial": "initial/x86_64-d05b126.serial.bin",
+      "serial_sha256": "a2061fe3c86a8939cd3676ccbef54a3e98bdee0ee0e32f8fd34e3bb426210c59",
+      "stack_bottom": "0x43697000",
+      "stderr_bytes": 0,
+      "write_directory": "0x40296100"
+    },
+    {
+      "case": "1cpu-keruba-to-linux-write",
+      "elf_sha256": "d92d5c7d333565ae8ecd8581ec104527354652364a433097b51faef815701ff7",
+      "fault_address": "0x43696288",
+      "input_run": "x86_64-v1",
+      "kernel_sha256": "d92d5c7d333565ae8ecd8581ec104527354652364a433097b51faef815701ff7",
+      "pc": "0x4029613b",
+      "qemu_status": 0,
+      "revision": "80cf0d994f9d487bf95303ca25d532a94265eed5",
+      "serial": "initial/x86_64-80cf0d9.serial.bin",
+      "serial_sha256": "a17e2d46ee534244789469cc5a91cc57b2492032450c536866cab472d4c0f647",
+      "stack_bottom": "0x43697000",
+      "stderr_bytes": 0,
+      "write_directory": "0x40296120"
+    },
+    {
+      "case": "1cpu-keruba-to-linux-write",
+      "elf_sha256": "9c7284d7a00788caafcc1317a2ca09aadec610223c23b12717a5c6cb8020ed83",
+      "fault_address": "0x43697158",
+      "input_run": "x86_64-v1",
+      "kernel_sha256": "9c7284d7a00788caafcc1317a2ca09aadec610223c23b12717a5c6cb8020ed83",
+      "pc": "0x40296c2b",
+      "qemu_status": 0,
+      "revision": "761deca296a148d2368499f97b9f030b97f9c5b9",
+      "serial": "initial/x86_64-761deca.serial.bin",
+      "serial_sha256": "ea2e52084e27ffaf52d4e03642907ee2eeb30cb07ea3393a2f9763293a98bb57",
+      "stack_bottom": "0x43698000",
+      "stderr_bytes": 0,
+      "write_directory": "0x40296c10"
+    }
+  ],
+  "kernel_revision": "2ed9379ed54b77ce0f84171e11c6b138d827828a",
+  "probe_sha256": {
+    "v1": "28023845820721b0f6a83980bb40d6a2b7a3afe8ccdb4af409cdd1eead7f776d",
+    "v2": "fc1c100bb1db764cf2de6fc5ddbdef22ed1682fc756fd17be9c7a7e37545fd4e"
+  },
+  "profile": [
+    "network",
+    "disk",
+    "large-root"
+  ],
+  "results": {
+    "arm64-v1": {
+      "accel": "tcg",
+      "boots": [
+        {
+          "after_sha256": "de04c44f37be0b62481a3d59742f4ad4501c0a4ba9883bbe4f041470069178cf",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "1cpu-keruba-to-linux-write",
+          "cpus": 1,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "write",
+          "serial_sha256": "1bfb676cba9b5a58655d733a5a175822acf894afc020ced5a344408c50030ffc",
+          "system": "keruba"
+        },
+        {
+          "after_sha256": "d59d8e6d322bcc2b5be9b4accf5dceb8e599a30828f35a5a2b5e6bce2f087970",
+          "before_sha256": "de04c44f37be0b62481a3d59742f4ad4501c0a4ba9883bbe4f041470069178cf",
+          "case": "1cpu-keruba-to-linux-read",
+          "cpus": 1,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "read",
+          "serial_sha256": "686320f49a61222d9e78c6582a311a7aa6e3ddd057bfe15e9fee1e0f5b85f4f2",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "3af171d384ba62bf09749ded6624f47a416962bc6869212e5692b84f752a9ad8",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "1cpu-linux-to-keruba-write",
+          "cpus": 1,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "write",
+          "serial_sha256": "b12270d05e45c1ba1ca2885ebe81ca07dcdef29ac31e2938b59f66940d269c76",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "3af171d384ba62bf09749ded6624f47a416962bc6869212e5692b84f752a9ad8",
+          "before_sha256": "3af171d384ba62bf09749ded6624f47a416962bc6869212e5692b84f752a9ad8",
+          "case": "1cpu-linux-to-keruba-read",
+          "cpus": 1,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "read",
+          "serial_sha256": "396e07bd58dc262d76e4094192283c7d555b432431901a93b2622f792c4e8555",
+          "system": "keruba"
+        },
+        {
+          "after_sha256": "4c74fa3fda286fab6757b125573007bb978416a5f16d2685ad84e8194604719d",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "4cpu-keruba-to-linux-write",
+          "cpus": 4,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "write",
+          "serial_sha256": "223a6c6c373da7d3f5ef25489126dfd4ee1d09ff9d77c427af597ccc32c55a4b",
+          "system": "keruba"
+        },
+        {
+          "after_sha256": "2a246a2aaf543cca51fdc7ab47598a08cc7aa9e7e64a2edca692435fc9acc9b6",
+          "before_sha256": "4c74fa3fda286fab6757b125573007bb978416a5f16d2685ad84e8194604719d",
+          "case": "4cpu-keruba-to-linux-read",
+          "cpus": 4,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "read",
+          "serial_sha256": "bfd24671913033d331f39591761be2c4a9927b953858c54c31ebe8484d8db411",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "791b382509fa74129eb6135cac010312a05e09bfec449bf96c1804daafecd820",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "4cpu-linux-to-keruba-write",
+          "cpus": 4,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "write",
+          "serial_sha256": "373dc8d77e8e13ac83180c59dbae177161312d1b7fe8c382ad8d641892d86981",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "791b382509fa74129eb6135cac010312a05e09bfec449bf96c1804daafecd820",
+          "before_sha256": "791b382509fa74129eb6135cac010312a05e09bfec449bf96c1804daafecd820",
+          "case": "4cpu-linux-to-keruba-read",
+          "cpus": 4,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "read",
+          "serial_sha256": "15115239c643b14c9eb3b021b7c6e5b63c4d6f999b78841716fa9cf4d17c6b20",
+          "system": "keruba"
+        }
+      ],
+      "cpus": [
+        1,
+        4
+      ],
+      "initramfs_sha256": "1590d7964841d8b17377eb6d3e2b83af8203f92ec0788fac4e28cdc0b3fb852b",
+      "kernels": {
+        "keruba": "aff339cda6345df8bb4c7048de540fbef6970fa4ab30e7f4f7ce0e63ddf52259",
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
+      },
+      "partial": false,
+      "pristine_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+      "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+      "schema": "keruba-arm64-ext4-shared/1"
+    },
+    "arm64-v2": {
+      "accel": "tcg",
+      "boots": [
+        {
+          "after_sha256": "bb3c69c7250cdf54b80fae1f9af2820d1cab1cabc2f7606a0d5ae3037dec615b",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "1cpu-keruba-to-linux-write",
+          "cpus": 1,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1090/4096 blocks",
+          "e2fsck_sha256": "77faa2d7964fe7ba631b9a19ca723ea0760ecbaa436656c032da312cfe01cc95",
+          "phase": "write",
+          "serial_sha256": "21f8471f95738b9cf3d5409f56bf98a33f5ccc62e5a32e53b6ff74ddfe952dcd",
+          "system": "keruba"
+        },
+        {
+          "after_sha256": "a282a42d8e39cffa343cc7471ea27f7db9a11a21df24a964890888885d157063",
+          "before_sha256": "bb3c69c7250cdf54b80fae1f9af2820d1cab1cabc2f7606a0d5ae3037dec615b",
+          "case": "1cpu-keruba-to-linux-read",
+          "cpus": 1,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1090/4096 blocks",
+          "e2fsck_sha256": "77faa2d7964fe7ba631b9a19ca723ea0760ecbaa436656c032da312cfe01cc95",
+          "phase": "read",
+          "serial_sha256": "299e38e725cb6fc756423b4ea28859e8c4f7e62361999171e65abd5e6c5bb66e",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "6ca2d0141462f4c045d793e71f3dbfea8302330b6862e6639854d680aa7dae08",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "1cpu-linux-to-keruba-write",
+          "cpus": 1,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1104/4096 blocks",
+          "e2fsck_sha256": "bcd00d38a80bf938d43f8f964088ccc7bca2acd98b985c5b1982b6804137a47f",
+          "phase": "write",
+          "serial_sha256": "d57fe40e3a74dbba68d69a67e4325387ce4e0200efe6fb633a7a230ae9b2b0ee",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "971748eda2d4b0ed0ef98b72ab266fac756a2feed5817606b9ebe9b77d2ed42f",
+          "before_sha256": "6ca2d0141462f4c045d793e71f3dbfea8302330b6862e6639854d680aa7dae08",
+          "case": "1cpu-linux-to-keruba-read",
+          "cpus": 1,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1104/4096 blocks",
+          "e2fsck_sha256": "bcd00d38a80bf938d43f8f964088ccc7bca2acd98b985c5b1982b6804137a47f",
+          "phase": "read",
+          "serial_sha256": "73942b453cbcea2230af4e295325e23d21b403675ebae363f4f569d8e3385ef1",
+          "system": "keruba"
+        },
+        {
+          "after_sha256": "826696e5c54e0e831e1eded9fcd8a9e5fd7f7962a74ba56c2a2592c39c2709bb",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "4cpu-keruba-to-linux-write",
+          "cpus": 4,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1090/4096 blocks",
+          "e2fsck_sha256": "77faa2d7964fe7ba631b9a19ca723ea0760ecbaa436656c032da312cfe01cc95",
+          "phase": "write",
+          "serial_sha256": "cd9597578958a3b0dfd5b4ae281b8607d458bc4d8b6e79125b5248481a0e7767",
+          "system": "keruba"
+        },
+        {
+          "after_sha256": "77e179086a008161c519b93ad762c40f4475794c27b43ef599a16094ff95df51",
+          "before_sha256": "826696e5c54e0e831e1eded9fcd8a9e5fd7f7962a74ba56c2a2592c39c2709bb",
+          "case": "4cpu-keruba-to-linux-read",
+          "cpus": 4,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1090/4096 blocks",
+          "e2fsck_sha256": "77faa2d7964fe7ba631b9a19ca723ea0760ecbaa436656c032da312cfe01cc95",
+          "phase": "read",
+          "serial_sha256": "d2cd0ea2f10fc485f7a34b8685f53f3cefe6ef47d4cb171d1f9b94b1592cdafd",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "4903f3674e7f4f380dce4f862e1e337d7702adec1fd3d52dd4d83982fc71b092",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "4cpu-linux-to-keruba-write",
+          "cpus": 4,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1104/4096 blocks",
+          "e2fsck_sha256": "bcd00d38a80bf938d43f8f964088ccc7bca2acd98b985c5b1982b6804137a47f",
+          "phase": "write",
+          "serial_sha256": "3d8dbe76e3260207dc549017edfae1dc65dc4881071624f7455be6c6f4cb0229",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "067c060535cd24f3e1897eb0da5b9042a2f5735b0b7cea6d5d6acc943bb53c51",
+          "before_sha256": "4903f3674e7f4f380dce4f862e1e337d7702adec1fd3d52dd4d83982fc71b092",
+          "case": "4cpu-linux-to-keruba-read",
+          "cpus": 4,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1104/4096 blocks",
+          "e2fsck_sha256": "bcd00d38a80bf938d43f8f964088ccc7bca2acd98b985c5b1982b6804137a47f",
+          "phase": "read",
+          "serial_sha256": "6008df130dbd278e8380a65d45a6438959f4279cfe3aea021996710db984a0d3",
+          "system": "keruba"
+        }
+      ],
+      "cpus": [
+        1,
+        4
+      ],
+      "initramfs_sha256": "0f5a31651a33dc891bc0b37ff81ae46fd1028296727c1bd87d0458142448afb1",
+      "kernels": {
+        "keruba": "aff339cda6345df8bb4c7048de540fbef6970fa4ab30e7f4f7ce0e63ddf52259",
+        "linux": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
+      },
+      "partial": false,
+      "pristine_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+      "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+      "schema": "keruba-arm64-ext4-shared/2"
+    },
+    "x86_64-v1": {
+      "accel": "kvm",
+      "boots": [
+        {
+          "after_sha256": "10d49ec22d66851e5dc07628d945c872c5d9dd3373f66b7e529d4d957e391f32",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "1cpu-keruba-to-linux-write",
+          "cpus": 1,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "write",
+          "serial_sha256": "37325fbec2fb804489ca256435149dc82c60b582d3b24c32f3e225cbdad3ca33",
+          "system": "keruba"
+        },
+        {
+          "after_sha256": "d4c71c0840c186e5a05c604f44f19ae70bbadead0a55cda9519f34ffb4c8cbf1",
+          "before_sha256": "10d49ec22d66851e5dc07628d945c872c5d9dd3373f66b7e529d4d957e391f32",
+          "case": "1cpu-keruba-to-linux-read",
+          "cpus": 1,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "read",
+          "serial_sha256": "b7ddb2d2c0430753f328f48430cf6a80e852c894a1cff8ecbd034a9661ca7fbb",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "2027b4a1b59e5ff066be74942557099864a2245d6e9bf1b3ed5d3060a360e972",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "1cpu-linux-to-keruba-write",
+          "cpus": 1,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "write",
+          "serial_sha256": "4505bb3e6f4ade86c2c8a829fec5590c2be7c700ec4a48d12c2923e1e31981d9",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "2027b4a1b59e5ff066be74942557099864a2245d6e9bf1b3ed5d3060a360e972",
+          "before_sha256": "2027b4a1b59e5ff066be74942557099864a2245d6e9bf1b3ed5d3060a360e972",
+          "case": "1cpu-linux-to-keruba-read",
+          "cpus": 1,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "read",
+          "serial_sha256": "8f062488ffa45c12968f57f9da03334b43d63de88f42e64011a574f5a3753b28",
+          "system": "keruba"
+        },
+        {
+          "after_sha256": "486a6b027d5c508ec5a339cadf2288d95e24fe296410ee4772c993e25da0fd94",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "4cpu-keruba-to-linux-write",
+          "cpus": 4,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "write",
+          "serial_sha256": "25b1b2d01356bc2b8dc7585bae93915cca5e6fe8d66803e54974b63b51aa3343",
+          "system": "keruba"
+        },
+        {
+          "after_sha256": "7794765cfe144f2c3fe4c752dbd5680e167d9aaa7bcd6b3d21e376c637016365",
+          "before_sha256": "486a6b027d5c508ec5a339cadf2288d95e24fe296410ee4772c993e25da0fd94",
+          "case": "4cpu-keruba-to-linux-read",
+          "cpus": 4,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "read",
+          "serial_sha256": "61ceb6e1130be6bce9dc73dab277e1c399b49c11df5b93ee88f5d28de9921e81",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "f16d21b59ac81c36950880c04378c0029a10b3bc4cb84bc798387cef153446bb",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "4cpu-linux-to-keruba-write",
+          "cpus": 4,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "write",
+          "serial_sha256": "922e8afe10534d43d37b7f6896d51c4dd6316529d558e9cbdb934cdfe6fa870d",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "f16d21b59ac81c36950880c04378c0029a10b3bc4cb84bc798387cef153446bb",
+          "before_sha256": "f16d21b59ac81c36950880c04378c0029a10b3bc4cb84bc798387cef153446bb",
+          "case": "4cpu-linux-to-keruba-read",
+          "cpus": 4,
+          "e2fsck": "./image: 12/256 files (16.7% non-contiguous), 1055/4096 blocks",
+          "e2fsck_sha256": "1ac5104e13ba9efefd8a78f6bcdb5901fe7f890c4b99f63f8bb58f28b6b9ab12",
+          "phase": "read",
+          "serial_sha256": "c7e0c02663017f54295060cc58a8f1ef1b1fc21cb873e191a6d62d8ea08b9e5b",
+          "system": "keruba"
+        }
+      ],
+      "cpus": [
+        1,
+        4
+      ],
+      "initramfs_sha256": "cf2a61adf9b40bf1dd70054d9831bf6efb30f96738a1efbc6f067b3ea41e984a",
+      "kernels": {
+        "keruba": "c6623a8b89a35d5ad7376f27a53ac3df13c7e555fa93e4c34c7ca0237dcffa4f",
+        "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15"
+      },
+      "partial": false,
+      "pristine_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "schema": "keruba-x86_64-ext4-shared/1"
+    },
+    "x86_64-v2": {
+      "accel": "kvm",
+      "boots": [
+        {
+          "after_sha256": "0f9c509886e425fd2c3a357e553bbd571d88841b58a04ce596210ce0f6001870",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "1cpu-keruba-to-linux-write",
+          "cpus": 1,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1090/4096 blocks",
+          "e2fsck_sha256": "77faa2d7964fe7ba631b9a19ca723ea0760ecbaa436656c032da312cfe01cc95",
+          "phase": "write",
+          "serial_sha256": "ce795b1013a70a8b8f7444afdd54d8a804ae1c55dd46edb3b29c341bd809dbe1",
+          "system": "keruba"
+        },
+        {
+          "after_sha256": "aac26d4efa9fd685436aa11b4119cf202d3ea4b235bafc6380dd4bdcabd26466",
+          "before_sha256": "0f9c509886e425fd2c3a357e553bbd571d88841b58a04ce596210ce0f6001870",
+          "case": "1cpu-keruba-to-linux-read",
+          "cpus": 1,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1090/4096 blocks",
+          "e2fsck_sha256": "77faa2d7964fe7ba631b9a19ca723ea0760ecbaa436656c032da312cfe01cc95",
+          "phase": "read",
+          "serial_sha256": "2341224a60a3dea3b546f3f17e4c1457450f9e7ae0f16b77537f98241c6c61ed",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "dd56b1b6add6fe58ed738f3271a27b5bef3a63f2836e90919d5b67cc5e2645a1",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "1cpu-linux-to-keruba-write",
+          "cpus": 1,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1104/4096 blocks",
+          "e2fsck_sha256": "bcd00d38a80bf938d43f8f964088ccc7bca2acd98b985c5b1982b6804137a47f",
+          "phase": "write",
+          "serial_sha256": "e3231d4e8ddef5929f448bde6f8c68b0682e4e0ab42c060e9cfcd19023b99b11",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "816b5f7e022d46009025b05006d97470fbb0da9eab95de3c0e2d2d27085482aa",
+          "before_sha256": "dd56b1b6add6fe58ed738f3271a27b5bef3a63f2836e90919d5b67cc5e2645a1",
+          "case": "1cpu-linux-to-keruba-read",
+          "cpus": 1,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1104/4096 blocks",
+          "e2fsck_sha256": "bcd00d38a80bf938d43f8f964088ccc7bca2acd98b985c5b1982b6804137a47f",
+          "phase": "read",
+          "serial_sha256": "0fd446da68a498a33a79890a59e8e469c4cc20d02823df6ad415127b3ded6e91",
+          "system": "keruba"
+        },
+        {
+          "after_sha256": "54e779480b60d76e7edf0250931d33f0221396028ae11c64882143b8f4d9d703",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "4cpu-keruba-to-linux-write",
+          "cpus": 4,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1090/4096 blocks",
+          "e2fsck_sha256": "77faa2d7964fe7ba631b9a19ca723ea0760ecbaa436656c032da312cfe01cc95",
+          "phase": "write",
+          "serial_sha256": "b4e7a55daadcc4c20c6033a6c1b5a82308b071d900173d0893da51e7bcef43c1",
+          "system": "keruba"
+        },
+        {
+          "after_sha256": "f5f649ed65ca21c3095315942f8351c377d4e0e2469d3af8b0b19db90de2e877",
+          "before_sha256": "54e779480b60d76e7edf0250931d33f0221396028ae11c64882143b8f4d9d703",
+          "case": "4cpu-keruba-to-linux-read",
+          "cpus": 4,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1090/4096 blocks",
+          "e2fsck_sha256": "77faa2d7964fe7ba631b9a19ca723ea0760ecbaa436656c032da312cfe01cc95",
+          "phase": "read",
+          "serial_sha256": "e12407219ba9f03f1c55ccfb9732a0eedd005b97e4d981fee0bacb3a96284bca",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "7f8debcf8fad22474381fbce64e2b79b544e46baafde32c209a51f7b80ab5b6e",
+          "before_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+          "case": "4cpu-linux-to-keruba-write",
+          "cpus": 4,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1104/4096 blocks",
+          "e2fsck_sha256": "bcd00d38a80bf938d43f8f964088ccc7bca2acd98b985c5b1982b6804137a47f",
+          "phase": "write",
+          "serial_sha256": "ffc28ac7c439bbeb11830aece3e6d3ff40d734c3ff6b90f8c8017ad9cc6b1991",
+          "system": "linux"
+        },
+        {
+          "after_sha256": "c7ee2f8372e04852968ac8e90594976ad8ada6369d7db465d238258111b74f32",
+          "before_sha256": "7f8debcf8fad22474381fbce64e2b79b544e46baafde32c209a51f7b80ab5b6e",
+          "case": "4cpu-linux-to-keruba-read",
+          "cpus": 4,
+          "e2fsck": "./image: 13/256 files (15.4% non-contiguous), 1104/4096 blocks",
+          "e2fsck_sha256": "bcd00d38a80bf938d43f8f964088ccc7bca2acd98b985c5b1982b6804137a47f",
+          "phase": "read",
+          "serial_sha256": "17d57d0d39366410b45484a97afd7bd2ca1c850d00e91ec54c95a1341e7ae9f2",
+          "system": "keruba"
+        }
+      ],
+      "cpus": [
+        1,
+        4
+      ],
+      "initramfs_sha256": "26150d2e216cd90ff3e93b8ac8bb6697c54fd063d2345f0509617e797dfb1435",
+      "kernels": {
+        "keruba": "c6623a8b89a35d5ad7376f27a53ac3df13c7e555fa93e4c34c7ca0237dcffa4f",
+        "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15"
+      },
+      "partial": false,
+      "pristine_sha256": "16b3b73ef8f9300b660dcbe6d64be41207bc839292b490902ef92ab9ccf55a11",
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "schema": "keruba-x86_64-ext4-shared/2"
+    }
+  },
+  "schema": "keruba-shared-disk-evidence/1"
+}

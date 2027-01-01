@@ -162,15 +162,17 @@ def _check_generated_geometry(source, size_mib, group_blocks, groups):
         raise RuntimeError('formatter changed the requested filesystem geometry')
 
 
-def create(output, size_mib=16, inodes=256, empty=False, busybox=None, boot=False, modern=False, journal=False, blocks_per_group=None, *, x86=False):
+def create(output, size_mib=16, inodes=256, empty=False, busybox=None, boot=False, modern=False,
+           journal=False, blocks_per_group=None, *, x86=False, native=None):
     """Create a new image exclusively; return its SHA-256. Never overwrite a file."""
     group_blocks, groups = _geometry(size_mib, modern, journal, blocks_per_group)
     if inodes not in ((256, 512, 4096) if modern or journal else (256, 512)):
         raise ValueError('inodes must be 256 or 512 (4096 also supported with modern=True or journal=True)')
     if empty and boot:
         raise ValueError('empty and boot are mutually exclusive')
+    native = use_native(x86) if native is None else native
     features = JOURNAL_FEATURES if journal else MODERN_FEATURES if modern else FEATURES
-    if use_native(x86) and (modern or journal):
+    if native and (modern or journal):
         features = NATIVE_MODERN + (',has_journal' if journal else '')
     if busybox is None:
         busybox = X86['GUESTBIN'] / 'busybox' if x86 else BUSYBOX
@@ -181,13 +183,13 @@ def create(output, size_mib=16, inodes=256, empty=False, busybox=None, boot=Fals
         proc = subprocess.run(tools(_CREATE, size_mib * 1024 * 1024, inodes,
                                       UUID, features,
                                       'empty' if empty else 'populated',
-                                      blocks_per_group if blocks_per_group is not None else 'default', native=use_native(x86)),
+                                      blocks_per_group if blocks_per_group is not None else 'default', native=native),
                               input=payload, stdout=generated, stderr=subprocess.PIPE)
         if proc.returncode:
             raise RuntimeError('fixture creation failed:\n' + proc.stderr.decode(errors='replace'))
         generated.flush()
         _check_generated_geometry(generated, size_mib, group_blocks, groups)
-        check(generated.name, x86=x86)
+        check(generated.name, native=native)
         generated.seek(0)
         digest = hashlib.sha256()
         # Keep empty regions sparse on hosts that support file holes.
@@ -204,16 +206,17 @@ def create(output, size_mib=16, inodes=256, empty=False, busybox=None, boot=Fals
     return digest.hexdigest()
 
 
-def check(image, *, x86=False):
+def check(image, *, x86=False, native=None):
     """Run e2fsck -fn against a private copy and return its output or raise."""
+    native = use_native(x86) if native is None else native
     with Path(image).open('rb') as source:
         source.seek(1024 + 0x3a)
         state = source.read(2)
         source.seek(1024 + 0x60)
         incompat = int.from_bytes(source.read(4), 'little')
         source.seek(0)
-        copy = './image' if use_native(x86) else '/tmp/image'
-        proc = subprocess.run(tools(_CHECK, copy, native=use_native(x86)), stdin=source, stdout=subprocess.PIPE,
+        copy = './image' if native else '/tmp/image'
+        proc = subprocess.run(tools(_CHECK, copy, native=native), stdin=source, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT)
     output = proc.stdout.decode(errors='replace')
     if incompat & 0x4:

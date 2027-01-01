@@ -12,15 +12,19 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def build(out, clang, driver, source):
-    if driver.x86:
+    if driver.x86 and driver.probes is not None:
         native = runpy.run_path(str(ROOT / 'compat/x86_64/ext4/build.py'))
-        if driver.probes is None:
-            return native['build'](out, clang, source)
         path = driver.probes / (source.stem + '.elf')
         snapshot = out / path.name
         shutil.copyfile(path, snapshot)
         return native['static_elf'](snapshot)
-    reference = driver.ref
+    return build_guest(out, clang, driver.ref, source, x86=driver.x86)
+
+
+def build_guest(out, clang, reference, source, *, x86):
+    if x86:
+        native = runpy.run_path(str(ROOT / 'compat/x86_64/ext4/build.py'))
+        return native['build'](out, clang, source)
     rustc = shutil.which('rustc') or str(Path.home() / '.cargo/bin/rustc')
     linker = runpy.run_path(str(ROOT / 'scripts/linux_smoke.py'))['linker_for'](rustc)
     startup = ROOT / 'compat/smoke/guest-start.S'

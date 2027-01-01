@@ -1,0 +1,11 @@
+Keruba arm64 / FDT 0x48200000
+Keruba initrd 0x48000000..0x48003a00, 32768 frames
+Keruba vda sectors=32768 read_only=false
+Keruba EL0 /init entry=0x201000 sp=0x3feffe80
+EXT4-SHARED-STAGE mount-rw
+EXT4-SHARED-STAGE aliases-and-io
+EXT4-SHARED-STAGE private-and-fork
+EXT4-SHARED-STAGE grow-with-mapped-header
+EXT4-SHARED-STAGE sendfile-close-unlink
+Keruba kernel panic: EL1 exception slot=4 esr=0x96000007 pc=0x401050e0 far=0x434a39b0
+  at ../linux/src/platform.rs:66:5

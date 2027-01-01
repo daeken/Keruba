@@ -244,6 +244,13 @@ A [separate check](compat/ubuntu/service.md#watching-the-timezone-file)
 confirmed that systemd noticed both the switch to Chicago time and the
 return to UTC. It recalculated the same 12 timers each time.
 
+[A disk handoff test](compat/results/ext4-shared-2ed9379/README.md)
+caught a stack overflow while saving a directory. Keruba now writes
+one directory block at a time. Linux and Keruba took turns writing
+a memory-mapped file and checking all 12,325 bytes and 513 hard
+links after reboot. Both directions passed on both architectures
+with one and four CPUs.
+
 **Disk activity can still stall other programs.** Grouping ext4 reads
 reduced the number of requests on one workload from 18,138 reads to
 1,334 for the same bytes. In [paired four-CPU x86 KVM runs](compat/results/README.md#comparing-ext4-reads-in-groups),

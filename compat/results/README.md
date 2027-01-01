@@ -271,6 +271,13 @@ in [the archive](thread-server-resources-51754dc). Run
 the trace hashes, replay the resource checks and recompute the deltas.
 A full replay also needs the original disks and consoles on the test host.
 
+## Shared files and directory writeback
+
+The [ext4 handoff record](ext4-shared-2ed9379/README.md) covers 32
+boots on AArch64 and x86-64, six earlier stops in directory writeback
+and one rejected Linux console. The second probe adds a directory
+larger than 128 KiB, with 513 links to the shared file.
+
 ## Threads and shared pages without a disk
 
 The [CPU-counted initramfs comparison](shared-anon-20270101/manifest.json)

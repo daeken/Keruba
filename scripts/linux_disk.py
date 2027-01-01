@@ -50,8 +50,9 @@ def fixture_command(*args, **kwargs):
 
 def block_options(disk, readonly):
     """Attach one raw data file using the modern MMIO block transport."""
+    # Keep a launch path spelled as it was on its original host during review.
     device = {"driver": "raw", "node-name": "rootfs", "read-only": readonly,
-              "file": {"driver": "file", "filename": str(Path(disk).resolve()), "read-only": readonly}}
+              "file": {"driver": "file", "filename": str(Path(disk).absolute()), "read-only": readonly}}
     return ["-blockdev", json.dumps(device),
             "-device", "virtio-blk-device,drive=rootfs"]
 
