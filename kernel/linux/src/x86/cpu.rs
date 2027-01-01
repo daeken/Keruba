@@ -210,7 +210,7 @@ impl Tick {
         write(0xb0, 0);
         self.arm_quantum();
     }
-    pub(super) fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         write(0x380, 0)
     }
 }

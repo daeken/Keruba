@@ -217,8 +217,14 @@ impl Uart {
     pub fn write_args(&self, _: std::fmt::Arguments<'_>) {}
     pub fn write_line(&self, _: &str) {}
 }
-pub struct Tick;
+pub struct Tick {
+    pub stops: usize,
+}
 impl Tick {
+    #[cfg(keruba_x86)]
+    pub fn stop(&mut self) {
+        self.stops += 1;
+    }
     pub fn arm_quantum(&mut self) {
         panic!("no timer on host")
     }

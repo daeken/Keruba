@@ -62,7 +62,7 @@ pub(super) fn kernel(arena: &mut [u8]) -> Kernel<'_> {
         audit: false,
         net: net::Offline,
         uart: Uart,
-        tick: Tick,
+        tick: Tick { stops: 0 },
         tty: Tty::serial(),
         tx: io::SerialTx::new(),
         fs,

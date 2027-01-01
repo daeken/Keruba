@@ -53,6 +53,9 @@ sharing an address space run one at a time and can move between CPUs.
 [Before putting the registers back](docs/smp.md#ownership-and-ordering),
 the scheduler checks that the same thread, process and address space
 still own both slots. This matters because slots can be reused.
+Two [busy pthreads](compat/thread-affinity/README.md) exposed a timer
+problem on x86. CPU 0 could lose its turn while waiting for another
+CPU. It now pauses its timer during that wait.
 Booting directly on physical hardware is untested.
 
 The first [13 pthread tests](compat/threads/README.md) use Ubuntu's own glibc.

@@ -3,7 +3,13 @@ use super::*;
 
 fn send(k: &mut Kernel<'_>, slot: usize, cpu: usize) -> bool {
     k.stats.enter(&mut k.tasks[slot], cpu);
-    k.dispatch_worker(cpu, slot)
+    let stops = k.tick.stops;
+    let serial = k.dispatch_worker(cpu, slot);
+    assert_eq!(
+        k.tick.stops - stops,
+        usize::from(cfg!(keruba_x86) && serial)
+    );
+    serial
 }
 
 #[test]

@@ -151,6 +151,13 @@ impl Kernel<'_> {
         let (sent, serial) = self.memory.assign(owner, ctx, self.spaces.refs(mm));
         assert!(self.stats.cores[cpu].dispatched.replace(sent).is_none());
         if serial {
+            // The x86 local APIC can latch an interrupt while the
+            // dispatcher waits with IRQs masked. Resetting the countdown
+            // on entry does not clear it. Stop it here so a CPU-bound
+            // sibling cannot repeatedly consume CPU 0's entire quantum.
+            // Idle and local user entry each arm a fresh timer on SMP.
+            #[cfg(keruba_x86)]
+            self.tick.stop();
             self.memory.await_trap(cpu, i);
             #[cfg(feature = "diagnostics")]
             crate::diagnostics::waited(sent);

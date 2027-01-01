@@ -140,6 +140,16 @@ outstanding workers and refuses to release a live task's keys early.
 [Separate tests](../kernel/linux/src/recipient.rs) exercise every identity
 field and both occupied destinations without needing a guest.
 
+The [CPU affinity workload](../compat/thread-affinity/README.md)
+found a case where both CPUs reported timer activity but a pair of
+pinned siblings made no progress. The [two x86-64 failures](../compat/results/thread-stall-20270101/manifest.json)
+ended with status 142 despite clean guest shutdown. Both Linux controls
+and Keruba on Arm passed the full six-case workload at one and four CPUs.
+Stopping the local APIC countdown during a synchronous worker wait
+let the same x86-64 case finish all eight handoffs. The test kernel
+then passed five full four-CPU repetitions. The production change
+is confined to x86-64.
+
 ## Linux Test Project
 
 **31 December 2026 UTC.** We ran [82 commands](../compat/ltp/README.md)

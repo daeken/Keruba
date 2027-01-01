@@ -1,0 +1,41 @@
+{
+  "boots": {
+    "3ec4cdc": {
+      "arch": "x86_64",
+      "cases": [
+        "01",
+        "02",
+        "03",
+        "04",
+        "05",
+        "06"
+      ],
+      "cpus": 4,
+      "disk_sha256": "0fac508fff28bdae96e84f59f2df04692eda05a1b9519d3cb2ff44067533e27a",
+      "kernel_sha256": "552f25f26d89e70cc4ea685b4a3edb86df2de1fd87283580136460d5606c5caa",
+      "qemu_exit": 0,
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "revision": "3ec4cdcdda5cc15f3aba06417e17e48f255dff28",
+      "serial_sha256": "2cc9cb1afbbf4c038bda2f86368bd9d8e60a2558ead30aa8e66b2915667db27d",
+      "stderr_bytes": 0,
+      "system": "keruba"
+    },
+    "43a679c": {
+      "arch": "x86_64",
+      "cases": [
+        "04"
+      ],
+      "cpus": 4,
+      "disk_sha256": "0fac508fff28bdae96e84f59f2df04692eda05a1b9519d3cb2ff44067533e27a",
+      "kernel_sha256": "9406d16f213ff2386df3404871e154d4fca357d71b260e5268bb85823c15c9cb",
+      "qemu_exit": 0,
+      "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "revision": "43a679c9db6ae870fc474aa3a1721d82cb7ab752",
+      "serial_sha256": "c21cd27778f58d0e9b27e4a2f06d41e85dafa8d927b11a27ceb720adc91ea637",
+      "stderr_bytes": 0,
+      "system": "keruba"
+    }
+  },
+  "pthread_sha256": "e1d0af42830e9b6169249c2119d5394169a3e794f3e84ecea4245c2fbc4bc090",
+  "schema": "keruba-thread-affinity-stall/1"
+}

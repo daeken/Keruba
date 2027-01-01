@@ -102,7 +102,10 @@ short poll, an idle worker announces that it may sleep, rechecks its
 mailbox with interrupts masked, then uses STI and HLT. A dispatch or
 stop request consumes the announcement and sends vector 33 if needed.
 An IPI that arrives after user entry is acknowledged without counting
-a timer tick. Vector 32 ends a user quantum. Shutdown collects outstanding
+a timer tick. Vector 32 ends a user quantum. When a worker borrows a
+shared root, CPU 0 stops its own one-shot timer before waiting. A pending
+interrupt could otherwise consume each turn of a [busy sibling](../compat/thread-affinity/README.md#a-timer-can-consume-a-turn).
+Local entry and idle each arm a fresh timer on SMP. Shutdown collects outstanding
 contexts, parks each worker, drains COM1 and requests ACPI poweroff.
 
 ## Shared services and limits
