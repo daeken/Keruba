@@ -294,6 +294,12 @@ new threads. Run `python3 -B compat/shared-anon/record.py review` to
 stopped at ext4 mount before any workload started. Their serial logs
 and offline disk checks are kept separately from completed comparisons.
 
+At `9facf89` the [x86-64 comparison](thread-gate-9facf89/x86_64.json)
+passed 80 native and 32 offline Server boots under KVM. Version 14
+covered 116 glibc and six musl cases, including [six checks of futex
+timeout arguments](../thread-arguments/README.md). The offline review
+checked the kernel build record and reproduced the report byte for byte.
+
 At `51754dc` the [x86-64 run](thread-gate-51754dc/x86_64.json)
 passed 68 native and 32 offline Server boots under KVM. Version 12
 added [six futex wake cases](../thread-wake/README.md), bringing the
