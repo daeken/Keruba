@@ -31,10 +31,9 @@ COMMANDS = (b'uname -a', b'cat /etc/alpine-release', b'nproc', b'id', b'parallel
             b'local_apk add /opt/apks/*.apk; echo status=$?',
             b'local_apk add --force-non-repository /opt/apks/*.apk',
             b'jq -M -n "6*7"', b'tree -L 1 /opt', b'exit')
-LOADER = '/lib/ld-musl-aarch64.so.1'
 
 
-def entries(source, program, packages):
+def entries(source, program, packages, *, arch='aarch64'):
     """Convert the pinned archive in memory. No member is extracted onto the host."""
     entry = REF.Entry
     items = []
@@ -51,6 +50,8 @@ def entries(source, program, packages):
                         b'::wait:/bin/sh /usr/local/bin/musl-thread-run\n'
                         b'ttyAMA0::wait:-/bin/sh\n'
                         b'::once:/bin/busybox poweroff -f\n')
+                if arch == 'x86_64':
+                    data = data.replace(b'ttyAMA0', b'ttyS0')
         else:
             raise ValueError(f'unsupported archive member: {name}')
         items.append(entry(name, kind | member.mode, data, uid=member.uid, gid=member.gid))
@@ -67,11 +68,13 @@ def entries(source, program, packages):
         entry('usr/local/bin/parallel-sums', stat.S_IFREG | 0o755, (SOURCE / 'ram/parallel.sh').read_bytes()),
         entry('opt/apks', stat.S_IFDIR | 0o755),
     ])
+    tty = ('ttyS0', 4, 64, 0o600) if arch == 'x86_64' else ('ttyAMA0', 204, 64, 0o600)
     for name, major, minor, mode in (
-            ('console', 5, 1, 0o600), ('ttyAMA0', 204, 64, 0o600), ('tty', 5, 0, 0o666),
+            ('console', 5, 1, 0o600), tty, ('tty', 5, 0, 0o666),
             ('null', 1, 3, 0o666), ('zero', 1, 5, 0o666), ('full', 1, 7, 0o666)):
         items.append(entry('dev/' + name, stat.S_IFCHR | mode, major=major, minor=minor))
-    for line in (SOURCE / 'packages.sha256').read_text().splitlines():
+    pins = ROOT / 'compat/x86_64/alpine' if arch == 'x86_64' else SOURCE
+    for line in (pins / 'packages.sha256').read_text().splitlines():
         digest, filename = line.split()
         if filename.startswith(('ed-', 'jq-', 'oniguruma-', 'tree-')):
             data = BUILD['FIXTURE']['_verified_archive'](packages / filename, digest)
@@ -82,25 +85,31 @@ def entries(source, program, packages):
     return items
 
 
-def archive(path, headers, packages, clang, *, capacity=False, shared=False):
-    data = BUILD['FIXTURE']['_verified_archive'](path, DIGEST)
+def archive(path, headers, packages, clang, *, capacity=False, shared=False, arch='aarch64', include_dir=None):
+    digest = BUILD['ARCHIVES'][arch][1]
+    loader_path = f'/lib/ld-musl-{arch}.so.1'
+    if arch == 'x86_64' and include_dir is None:
+        raise ValueError('x86-64 capacity tests require x86-64 musl headers')
+    data = BUILD['FIXTURE']['_verified_archive'](path, digest)
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as source, tempfile.TemporaryDirectory() as work:
-        loader = source.extractfile('.' + LOADER).read()
-        probe = BUILD['compile_probe'](Path(work), 'aarch64', LOADER, loader, headers, clang)
-        items = entries(source, probe, packages)
-        if capacity:
-            for tool, tls in [('ram-check', 0), ('inode-check', 1)]:
-                out = Path(work) / tool
-                out.mkdir()
-                data = BUILD['compile_probe'](out, 'aarch64', LOADER, loader, headers, clang,
-                                              program=SOURCE / 'ram' / (tool + '.c'), expected_tls=tls)
-                items.append(REF.Entry('usr/local/bin/' + tool, stat.S_IFREG | 0o755, data))
+        loader = source.extractfile('.' + loader_path).read()
+        probe = BUILD['compile_probe'](Path(work), arch, loader_path, loader, headers, clang,
+                                       include_dir=include_dir)
+        items = entries(source, probe, packages, arch=arch)
+        tools = [('ram-check', 0), ('inode-check', 1)] if capacity else []
         if shared:
-            out = Path(work) / 'shared-check'
+            tools.append(('shared-check', 0))
+        for tool, tls in tools:
+            out = Path(work) / tool
             out.mkdir()
-            data = BUILD['compile_probe'](out, 'aarch64', LOADER, loader, headers, clang,
-                                          program=SOURCE / 'ram/shared-check.c', expected_tls=0)
-            items.append(REF.Entry('usr/local/bin/shared-check', stat.S_IFREG | 0o755, data))
+            data = BUILD['compile_probe'](out, arch, loader_path, loader, headers, clang,
+                                          program=SOURCE / 'ram' / (tool + '.c'), expected_tls=tls,
+                                          include_dir=include_dir)
+            items.append(REF.Entry('usr/local/bin/' + tool, stat.S_IFREG | 0o755, data))
+        if arch == 'x86_64':
+            build = runpy.run_path(str(ROOT / 'compat/x86_64/smoke/build.py'))['build']
+            low = build(Path(work) / 'map32', ('map32',), clang)['map32'].read_bytes()
+            items.append(REF.Entry('usr/local/bin/map32', stat.S_IFREG | 0o755, low))
     print(f'{len(items)} entries, thread probe {sha256(probe).hexdigest()}')
     return REF.pack_newc(items)
 
@@ -168,21 +177,77 @@ def inode_results(count):
     )]
 
 
-def observe(raw, *, linux=False, physical=False, ram_bytes=None, capacity=None):
+def guest_start(lines, arch, memory, archive_bytes):
+    """Validate the ordinary virt or q35 boot up to the first user command."""
+    expected = memory
+    if arch == 'x86_64':
+        check(len(lines) == 9 and re.fullmatch(rb'Keruba x86_64 / PVH 0x[0-9a-f]+', lines[0]),
+              'expected q35 boot')
+        pvh = re.fullmatch(rb'Keruba PVH RAM total_bytes=(\d+) usable_bytes=(\d+) '
+                           rb'reserved_bytes=(\d+) banks=(\d+)', lines[1])
+        module = re.fullmatch(rb'Keruba PVH initrd physical (0x[0-9a-f]+)\.\.(0x[0-9a-f]+)', lines[2])
+        check(module and int(module[2], 0) - int(module[1], 0) == archive_bytes and
+              int(module[1], 0) >= 512 << 20, 'PVH initrd placement')
+        # The q35 E820 excludes a low firmware hole and ACPI tables.
+        check(pvh and memory - (2 << 20) < int(pvh[1]) < memory and
+              int(pvh[1]) == int(pvh[2]) + int(pvh[3]), 'PVH RAM inventory')
+        expected = int(pvh[1])
+        lines = lines[3:]
+        user = b'CPL3'
+    else:
+        check(len(lines) == 7 and re.fullmatch(rb'Keruba arm64 / FDT 0x[0-9a-f]+', lines[0]),
+              'expected virt boot')
+        lines = lines[1:]
+        user = b'EL0'
+    ram = check_ram(lines[0], expected)
+    if arch == 'x86_64':
+        check(int(pvh[3]) == ram['reserved'] and 1 <= int(pvh[4]) <= 64, 'PVH reservation')
+    if memory >= 4 << 30:
+        check(ram['first'] >= 1 << 32, 'did not exercise high physical memory')
+    archive = re.fullmatch(rb'Keruba initrd (0x[0-9a-f]+)\.\.(0x[0-9a-f]+), (\d+) frames', lines[1])
+    check(archive and int(archive[2], 0) - int(archive[1], 0) == archive_bytes and
+          int(archive[3]) * 4096 == ram['managed'], 'archive or frame count')
+    audit = re.fullmatch(rb'Keruba MMU A=(\d+) B=(\d+) reissued=(\d+) stale=denied zero=4096', lines[2])
+    check(audit and audit[1] == audit[3] and audit[1] != audit[2]
+          and max(map(int, audit.groups())) < int(archive[3]), 'memory audit')
+    check(re.fullmatch(rb'Keruba ' + user + rb' /init entry=0x[0-9a-f]+ sp=0x[0-9a-f]+', lines[3])
+          and lines[4:] == [b'Keruba SMP online=4', b''], 'wrong user entry or CPU count')
+    return ram
+
+
+def linux_output(raw, arch):
+    # These asynchronous notices may interrupt the prompt itself.
+    notices = [rb'random: crng init done']
+    if arch == 'x86_64':
+        notices.extend([rb'tsc: Refined TSC clocksource calibration: \d+\.\d+ MHz',
+                        rb'clocksource: tsc: mask: 0x[0-9a-f]+ max_cycles: 0x[0-9a-f]+, max_idle_ns: \d+ ns',
+                        rb'clocksource: Switched to clocksource tsc'])
+    return re.sub(rb'\[ *\d+\.\d+\] (?:' + b'|'.join(notices) + rb')\r\n', b'', raw)
+
+
+def observe(raw, *, linux=False, physical=False, ram_bytes=None, capacity=None,
+            guest=None, archive_bytes=None, shared=None, map32=False):
     """Compare every case, command, status and result. Allow only known terminal queries."""
     check(not (linux and physical), 'Linux is a separate QEMU control')
-    lines = raw.split(b'\r\n')
+    check(guest in (None, 'x86_64', 'aarch64') and not (guest and physical), 'unknown guest')
+    arch = guest or 'aarch64'
+    check(not map32 or arch == 'x86_64', 'wrong architecture for map32')
+    if linux:
+        raw = linux_output(raw, arch)
+    lines = raw.replace(b'\r\n', b'\n').split(b'\n') if guest else raw.split(b'\r\n')
     check(lines[-1] == b'', 'incomplete serial output')
     check(not any(w in raw for w in (b'Kernel panic', b'BUG:', b'Oops:', b'panicked at',
                                       b'Keruba boot refused')), 'kernel error')
-    begin = f'MUSL-THREADS ready aarch64 {CASES}'.encode()
+    begin = f'MUSL-THREADS ready {arch} {CASES}'.encode()
     check(lines.count(begin) == 1, 'missing or repeated pthread run')
     index = lines.index(begin)
     check(not any(x.startswith(b'MUSL-') for x in lines[:index]), 'unexpected early output')
     summary = {}
     if linux:
-        check(b'Linux version 6.12.121 ' in raw and b'Total of 4 processors activated.' in raw
+        check(b'Linux version 6.12.121 ' in raw and b'Total of 4 processors activated' in raw
               and b'Run /init as init process' in raw, 'wrong Linux control')
+    elif guest:
+        summary['ram'] = guest_start(lines[:index], arch, ram_bytes, archive_bytes)
     else:
         dynamic = ram_bytes is not None
         early = check_platform(raw, 4, physical=physical, dynamic=dynamic)
@@ -203,23 +268,20 @@ def observe(raw, *, linux=False, physical=False, ram_bytes=None, capacity=None):
         else:
             check(audit.groups() == (b'0', b'1', b'0') and int(initrd[1]) == 16384, 'fixed bank')
     data = lines[index:]
-    if linux:
-        # Linux can report entropy initialization while jq is starting.
-        data = [line for line in data if not re.fullmatch(rb'\[ *\d+\.\d+\] random: crng init done', line)]
     expected = [begin]
     for case in THREADS['CASES']:
         expected.extend([f'MUSL-THREADS start {case}'.encode(), *THREADS['probe_markers'](case), b'',
                          f'MUSL-THREADS end {case} 0'.encode()])
-    expected.extend([b'MUSL-THREADS done', b'', b'Alpine Linux 3.25.1 / aarch64'])
+    expected.extend([b'MUSL-THREADS done', b'', f'Alpine Linux 3.25.1 / {arch}'.encode()])
     check(data[:len(expected)] == expected, 'different native thread results or release')
     summary['pthread_cases'] = list(THREADS['CASES'].keys())
     console = data[len(expected):]
     check(len(console) > 2, 'incomplete profile')
     uname = console[0]
     if linux:
-        check(re.fullmatch(rb'Linux \(none\) 6\.12\.121 #1 SMP [ -~]+ aarch64 Linux', uname), 'Linux uname')
+        check(re.fullmatch(rb'Linux \(none\) 6\.12\.121 #1 SMP [ -~]+ ' + arch.encode() + b' Linux', uname), 'Linux uname')
     else:
-        check(uname == b'Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 Linux', 'Keruba uname')
+        check(uname == f'Linux keruba 6.12.121-keruba Keruba Linux personality {arch} Linux'.encode(), 'Keruba uname')
     check(console[1] == b'Type exit to shut down.', 'missing Alpine profile')
     warning = (b'ERROR: You tried to add a non-repository package to system, but it would be lost on next reboot. '
                b'Enable package caching (apk cache --help) or use --force-non-repository if you know what you are doing.')
@@ -228,7 +290,7 @@ def observe(raw, *, linux=False, physical=False, ram_bytes=None, capacity=None):
         [b'1021994 tmpfs', b'9fa0 proc'], [warning, b'status=99'],
         [b'(1/4) Installing ed (1.22.6-r0)', b'(2/4) Installing oniguruma (6.9.10-r0)',
          b'(3/4) Installing jq (1.8.2-r0)', b'(4/4) Installing tree (2.3.2-r0)',
-         b'Executing busybox-1.38.0-r9.trigger', b'OK: 9557 KiB in 20 packages'],
+         b'Executing busybox-1.38.0-r9.trigger', b'OK: 9257 KiB in 20 packages' if arch == 'x86_64' else b'OK: 9557 KiB in 20 packages'],
         [b'42'], [b'/opt', b'`-- apks', b'', b'2 directories, 0 files'], [],
     ]
     pos = 2
@@ -243,14 +305,32 @@ def observe(raw, *, linux=False, physical=False, ram_bytes=None, capacity=None):
             expected = inode_results(capacity[1])
             check(console[pos:pos + len(expected)] == expected, 'inode or file readback')
             pos += len(expected)
+        if command == b'exit' and shared is not None:
+            cmd = f'shared-check {shared}'.encode()
+            check(pos < len(console) and console[pos] in (PROMPT + cmd, PROMPT + b'\x1b[6n' + cmd),
+                  'missing shared-memory test')
+            block = console[pos+1:pos+9]
+            summary['shared'] = observe_shared(b'\n'.join(block), shared, linux=linux)
+            if 'ram' in summary:
+                check(summary['shared']['baseline']['total'] == summary['ram']['managed'],
+                      'shared sysinfo and allocator disagree')
+            pos += 9
+        if command == b'exit' and map32:
+            check(pos + 1 < len(console) and console[pos] in (PROMPT + b'map32', PROMPT + b'\x1b[6nmap32')
+                  and console[pos+1] == b'map32-ok', 'low-address mapping')
+            summary['map32'] = True
+            pos += 2
         check(pos < len(console) and console[pos] in (PROMPT + command, PROMPT + b'\x1b[6n' + command),
               f'wrong command or prompt: {command!r}')
         pos += 1
         check(console[pos:pos + len(result)] == result, f'wrong output for {command!r}')
         pos += len(result)
-    summary['console_commands'] = len(COMMANDS) + (2 if capacity else 0)
+    summary['console_commands'] = len(COMMANDS) + (2 if capacity else 0) + (shared is not None) + map32
     tail = console[pos:-1]
     if linux:
+        if arch == 'x86_64' and tail and re.fullmatch(
+                rb'\[ *\d+\.\d+\] ACPI: PM: Preparing to enter system sleep state S5', tail[0]):
+            tail = tail[1:]
         check(tail and re.fullmatch(rb'\[ *\d+\.\d+\] reboot: Power down', tail[-1])
               and all(re.fullmatch(rb'\[ *\d+\.\d+\] Flash device refused suspend due to active operation \(state 20\)',
                                    x) for x in tail[:-1]), 'Linux shutdown')

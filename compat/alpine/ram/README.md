@@ -182,3 +182,36 @@ both private and shared pages above 4 GiB of physical address space.
 Each process has a 64 GiB high mapping area, separate from low program
 addresses and the supervisor mappings. This is a finite virtual address
 range, independent of the number of usable physical pages.
+
+## Compare the ordinary guests with Linux
+
+The [RAM runner](../../../scripts/linux_ram.py) builds a four-CPU
+`dynamic-ram,paired` kernel and a matching Alpine initramfs. It runs
+the private mapping, file, shared memory and pthread checks together.
+The x86-64 guest also verifies low address placement with `MAP_32BIT`,
+protection changes across a fork and zeroing after reuse.
+
+```sh
+python3 -B scripts/linux_ram.py --ram-mib 4096 --capacity 128 150000 --shared 128 \
+  --linux ~/keruba-oracle/6.12.121/out/Image
+python3 -B scripts/linux_ram.py --x86_64 --ram-mib 4096 --capacity 128 150000 --shared 128 \
+  --musl-include /usr/include/x86_64-linux-musl \
+  --linux ~/keruba-oracle/x86_64/guestbin/bzImage
+```
+
+Each command boots Keruba and the pinned Linux 6.12.121 kernel
+using the same archive. Omit `--linux` for a Keruba-only run.
+Install the matching [Alpine x86-64 inputs](../../x86_64/alpine/README.md)
+in the offline cache. The x86-64 build needs the target's musl headers
+for the syscall numbers and `struct stat` layout. The directory shown
+is from Debian's x86-64 musl-dev package. It can be copied to a cross
+build host. The Arm build uses the pinned development APK.
+
+The default output under `target/linux/ram/<architecture>` includes
+the initrd and separate `keruba` and `linux` directories. Each successful
+boot writes `record.json` with hashes and the parsed results next to
+the serial bytes. Use `--out` for a separate run. The checker verifies
+the requested page count, two complete write and read passes, the
+kernel's page and byte totals, inode identity and uniqueness, unlink
+and replacement, supported sparse offsets, cross-process aliases and
+clean shutdown.

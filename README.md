@@ -25,11 +25,11 @@ includes the original serial text as attachments.
 On Arm and x86-64 the [dynamic builds](compat/alpine/ram/README.md#ordinary-arm-guests)
 use the RAM that firmware describes. They set aside the kernel, boot
 inputs, firmware reservations and allocator metadata. Processes, file
-data, inodes and directory entries share the rest. On Arm in QEMU we
-created and verified 150,000 files in one directory, replaced half of
-them and verified the whole directory again. The same test passed on
-Linux. The older fixed images and distribution fixtures keep their
-previous limits. We test them separately.
+data, inodes and directory entries share the rest. On **both architectures
+in QEMU** Keruba and Linux each [created and verified 150,000 files](compat/alpine/ram/README.md#compare-the-ordinary-guests-with-linux)
+in one directory, replaced half of them and verified the whole
+directory again. The older fixed images and distribution fixtures keep
+their previous limits. We test them separately.
 
 **[Keruba can build itself](#building-inside-keruba)** on both architectures.
 It fetches its source from GitHub, builds the kernel with Rust, and boots

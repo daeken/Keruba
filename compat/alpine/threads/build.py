@@ -76,7 +76,7 @@ def check_pie(data, arch, loader, *, expected_tls=1):
 
 
 def compile_probe(out, arch, loader_path, loader_data, headers, clang, *, program=HERE / 'pthread.c',
-                  expected_tls=1):
+                  expected_tls=1, include_dir=None):
     compiler = SMOKE['executable'](clang)
     linker = shutil.which('ld.lld')
     link = [linker] if linker else [SMOKE['linker_for'](SMOKE['executable']('rustc')), '-flavor', 'gnu']
@@ -87,8 +87,14 @@ def compile_probe(out, arch, loader_path, loader_data, headers, clang, *, progra
         common.append('-march=armv8-a')
     else:
         link += ['-m', 'elf_x86_64']
-    include = out / 'include'
-    unpack_headers(headers, include)
+    if include_dir is None:
+        include = out / 'include'
+        unpack_headers(headers, include)
+    else:
+        # Capacity probes use the native stat layout and syscall numbers.
+        include = Path(include_dir).resolve(strict=True)
+        if not (include / 'bits/stat.h').is_file():
+            raise ValueError(f'expected musl development headers in {include}')
     loader = out / 'musl.so'
     loader.write_bytes(loader_data)
     start, source, executable = (out / name for name in ('start.o', 'pthread.o', 'musl-thread'))
