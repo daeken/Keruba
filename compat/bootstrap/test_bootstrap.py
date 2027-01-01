@@ -3,6 +3,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import re
 import shutil
 import sys
 from tempfile import TemporaryDirectory
@@ -371,6 +372,61 @@ class NativeTests(unittest.TestCase):
         rows = self.check(self.record)
         self.assertEqual(sum(row['passed'] for row in rows.values()), 568)
         self.assertEqual(sum(row['ignored'] for row in rows.values()), 15)
+
+    def test_names_are_complete_unique_and_include_each_outcome(self):
+        cases = ['test lib::a ... ok', 'test b - should panic ... ok',
+                 'test c ... ignored, needs a formatted disk']
+        def record(rows):
+            return native.identities('\n'.join(rows), 2, 1)
+
+        expected = record(cases)
+        self.assertEqual(expected['ignored_names'], ['c'])
+        self.assertEqual(record(cases[::-1]), expected)
+        for swap in ('test d ... ok', 'test b ... ok'):
+            self.assertNotEqual(record([cases[0], swap, cases[2]]), expected)
+        for rows in (cases[:-1], cases[1:], cases + cases[:1], [cases[1], *cases[1:]],
+                     cases[:2] + ['test lib::a ... ignored'], cases[:2] + ['test c ... FAILED'],
+                     cases[:2] + ['test c ... ok']):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                record(rows)
+
+    def test_legacy_records_cannot_claim_case_evidence(self):
+        self.check(self.record)
+        with self.assertRaisesRegex(ValueError, 'named test evidence'):
+            native.check_record(self.folder, self.source, require_names=True)
+        self.record['schema'] = 2
+        with self.assertRaisesRegex(ValueError, 'machine or commands'):
+            self.check(self.record)
+
+    def test_two_named_runs_must_agree_even_after_updating_all_digests(self):
+        # Turn a copy of the old quiet log into two artificial named runs.
+        self.record['schema'] = 2
+        for role, row in self.record['runs'].items():
+            file = self.folder / f'{role}.serial.txt'
+            row['launch']['lines'] = run.dialogue(native.commands('x86_64'))
+            text = file.read_text().replace('--test-threads=1 --quiet',
+                                            '--test-threads=1 --format pretty --color never')
+            for suite, data in row['tests'].items():
+                passed, ignored = data['passed'], data['ignored']
+                names = [f'test {suite}::case{n} ... ok' for n in range(passed)]
+                names.extend(f'test {suite}::fixture{n} ... ignored' for n in range(ignored))
+                body = '\n'.join(names)
+                header = f'running {len(names)} tests\n'
+                text, n = re.subn(header + r'.*?(?=test result:)', header + body + '\n',
+                                  text, count=1, flags=re.S)
+                self.assertEqual(n, 1)
+                data.update(native.identities(body, passed, ignored))
+            file.write_text(text)
+            row['serial'] = fixture.digest(file)
+        self.check(self.record)
+        file = self.folder / 'second.serial.txt'
+        text = file.read_text().replace('test lib::case0 ... ok', 'test lib::replacement ... ok')
+        file.write_text(text)
+        row = self.record['runs']['second']
+        row['serial'] = fixture.digest(file)
+        row['tests']['lib'].update(native.check_log(text, 'second', self.source)['lib'])
+        with self.assertRaisesRegex(ValueError, 'results or executables differ'):
+            self.check(self.record)
 
     def test_rejects_wrong_disk_network_and_executable(self):
         for change in ('disk', 'kernel', 'network', 'sha256', 'bytes', 'counts'):

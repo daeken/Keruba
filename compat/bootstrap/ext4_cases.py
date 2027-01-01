@@ -72,6 +72,8 @@ def inspect(text, role, source, lib, inputs):
     require(blocks[4] == lib['sha256'] + '  ' + lib['path'], 'wrong test executable')
     names = re.findall(r'^([\w:]+): test$', blocks[7], re.M)
     require(len(set(names)) == len(names) == lib['ignored'] > 0, 'wrong ignored test list')
+    if 'ignored_names' in lib:
+        require(sorted(names) == lib['ignored_names'], 'fixture names differ from the native run')
     require(text.count('test result:') == 4, 'missing or extra invocation')
     for index, cmd in enumerate(steps):
         if not cmd.startswith('"$T" --ignored') or '--list' in cmd:

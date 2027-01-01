@@ -39,6 +39,16 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(images['out-modern.img'], images['repeat.img'])
         self.assertEqual(len(set(images[x] for x in cases.CRASH)), 6)
 
+    def test_fixture_list_must_match_the_tests_ignored_in_the_native_run(self):
+        names, _ = self.check()
+        self.lib['ignored_names'] = sorted(names)
+        for run in self.record['runs'].values():
+            run['lib'] = self.lib
+        self.check()
+        self.lib['ignored_names'][0] = 'different_test'
+        with self.assertRaisesRegex(ValueError, 'fixture names differ'):
+            self.check()
+
     def test_changed_outputs_or_test_names_fail_even_with_a_new_log_hash(self):
         f = self.folder / 'second.serial.txt'
         text = f.read_text()

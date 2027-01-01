@@ -171,15 +171,22 @@ VMs run with outbound access disabled.
 python3 -B compat/bootstrap/native.py run-x86 test-x86 \
   "$commit" "$tree" --linux "$LINUX_BZIMAGE"
 python3 -B compat/bootstrap/native.py run-x86/evidence test-x86/evidence \
-  "$commit" "$tree" --review
+  "$commit" "$tree" --review --require-names
 ```
 
 Use the corresponding directories and Linux Image for Arm. The live
 command uses the original accelerator unless given `--accel`. Allow a
 longer `--timeout` for software emulation. The runner verifies the
 release kernel and both disk hashes before boot. It compares the test
-executables extracted from both disks byte for byte, checks the test
-counts, reports ignored tests separately and requires clean shutdowns.
+executables extracted from both disks byte for byte and requires a
+clean shutdown of each VM.
+
+Each new run also compares the name and outcome of every test, including
+expected panics and reasons for skipping a case. The reviewer recomputes
+a digest of the sorted test lines for each executable. When running the
+ext4 follow-up, it checks that the fixture suite lists exactly the tests
+skipped by the same library binary. The first published run used Rust's
+quiet output. Omit `--require-names` to review its binaries and totals.
 
 Compiling with a 96 MiB minimum stack for each compiler thread led to
 `ENOMEM` while launching the test linker. We use an 8 MiB stack and
