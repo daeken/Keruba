@@ -96,6 +96,11 @@ also ran Verus and Z3 offline. All 50 positive proof runs at
 [contracts](verification/profiles.md), with the verifier and solver
 supplied on the tool disk.
 
+The second x86-64 rebuild compiled and ran
+[the kernel's own tests](compat/results/bootstrap-20270101/x86_64/native/README.md).
+The same 568 passed on Linux and Keruba, with 15 ignored. Both test
+executables matched byte for byte.
+
 Build the developer kernel with `bash scripts/linux_build.sh --x86_64 --bootstrap`
 for q35 or `bash scripts/linux_build.sh --bootstrap` for AArch64 virt.
 Both use 3 GiB of RAM, a larger mmap area and an expanded file cache.

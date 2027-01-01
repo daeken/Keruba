@@ -53,29 +53,29 @@ def normalize(launch, arch):
 
 
 def proof_results(serial, mode):
+    """Require one ordered result per case, including repeated configurations."""
+    require(mode in ('none', 'memory', 'all'), 'unknown proof mode')
     expected = [] if mode == 'none' else list(cases(mode == 'all'))
+    evidence = [s for s in serial.splitlines() if s.startswith(
+        ('Verus ', 'Z3 version', 'verification results::'))]
+    if not expected:
+        require(not evidence, 'unexpected proof output')
+        return {}
+    require(len(evidence) == 3 + 3 * len(expected), 'incorrect number of verifier messages')
+    verus = json.loads(PIN.read_text())['verus']
+    require(evidence[0] == f"Verus {verus['release']} {verus['commit']}", 'unexpected verifier')
+    require(evidence[1] == 'Z3 version 4.16.0 - 64 bit', 'unexpected solver')
+    require(evidence[-1] == f'Verus complete {len(expected)} checks', 'incomplete proof run')
     rows = {}
-    lines = serial.splitlines()
-    checks = [line for line in lines if line.startswith('Verus check ')]
-    require(checks == [f'Verus check {i}/{len(expected)} {label}'
-                       for i, label in enumerate(expected, 1)], 'proof list mismatch')
-    require(len(RESULT.findall(serial)) == len(checks), 'unexpected solver result count')
-    if expected:
-        require(f'Verus complete {len(expected)} checks' in lines, 'incomplete proof run')
-        require('Verus 0.2026.12.06.d8ac11a d8ac11accc6e2977d3f2b528d81cca437b47f18f' in lines,
-                'unexpected verifier')
-        require('Z3 version 4.16.0 - 64 bit' in lines, 'unexpected solver')
-    previous = 0
-    for check, label in zip(checks, expected, strict=True):
-        at = serial.index('\n' + check + '\n', previous)
-        stop = re.search(r'^Verus passed ' + re.escape(label) + r' [0-9]+\.[0-9]+s$',
-                         serial[at:], re.MULTILINE)
-        require(stop, f'missing completion of {label}')
-        previous = at + stop.end()
-        verdicts = RESULT.findall(serial[at:previous])
-        require(len(verdicts) == 1 and verdicts[0][1] == '0' and int(verdicts[0][0]) > 0,
-                f'failed verification of {label}')
-        rows[label] = int(verdicts[0][0])
+    for index, name in enumerate(expected):
+        at = 2 + 3 * index
+        check, result, passed = evidence[at:at + 3]
+        require(check == f'Verus check {index + 1}/{len(expected)} {name}', 'proof list mismatch')
+        match = RESULT.fullmatch(result)
+        require(match and int(match[1]) > 0 and match[2] == '0', f'failed verification of {name}')
+        require(re.fullmatch(r'Verus passed ' + re.escape(name) + r' [0-9]+\.[0-9]+s', passed),
+                f'missing completion of {name}')
+        rows[name] = int(match[1])
     return rows
 
 
@@ -121,6 +121,7 @@ def check_tools(tools, arch, proofs):
     require(proofs == 'none' or tools.get('verus') == verus, 'missing verifier pin')
     if arch == 'aarch64':
         require(tools['rust'] == RUST_COMPONENTS, 'unexpected Arm toolchain')
+        require(proofs == 'none' or tools.get('verus_lock') == digest(PIN), 'unexpected verifier lock')
         require(all(p['architecture'] in ('all', 'arm64') for p in tools['packages']),
                 'unexpected Ubuntu architecture')
         scripts = tools['scripts']
@@ -132,7 +133,7 @@ def check_tools(tools, arch, proofs):
         require(digest(HERE / name) == scripts.get(name), f'base image uses a different {name}')
 
 
-def review(directory, commit, tree, expected_hash=None):
+def review(directory, commit, tree, expected_hash=None, *, expected_arch=None, expected_proofs=None):
     record = json.loads((directory / 'record.json').read_text())
     require(COMMIT.fullmatch(commit) and COMMIT.fullmatch(tree) and
             (commit, tree) == (record['commit'], record['tree']), 'wrong source revision')
@@ -147,6 +148,8 @@ def review(directory, commit, tree, expected_hash=None):
     tools = json.loads((directory / 'tools.json').read_text())
     arch, accel = record.get('arch', 'x86_64'), record.get('accel', 'kvm')
     require(arch in ACCELS and accel in ACCELS[arch], 'unexpected machine')
+    require(expected_arch is None or expected_arch == arch, 'wrong architecture')
+    require(expected_proofs is None or expected_proofs == proofs, 'wrong proof mode')
     check_tools(tools, arch, proofs)
     for stage in STAGES:
         row = record['runs'][stage]
@@ -180,7 +183,10 @@ if __name__ == '__main__':
     parser.add_argument('commit')
     parser.add_argument('tree')
     parser.add_argument('--sha256')
+    parser.add_argument('--arch', choices=ACCELS)
+    parser.add_argument('--proofs', choices=('none', 'memory', 'all'))
     args = parser.parse_args()
-    result = review(args.directory, args.commit, args.tree, args.sha256)
+    result = review(args.directory, args.commit, args.tree, args.sha256,
+                    expected_arch=args.arch, expected_proofs=args.proofs)
     print('Reviewed', result['commit'], result['kernel'], result['bytes'], 'bytes,',
           len(result['runs']['boot']['verified']), 'proof runs')

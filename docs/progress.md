@@ -78,6 +78,15 @@ ran Git 2.53.0, rustc and Cargo 1.100.1 on Arm Keruba. Git and the
 Linux control read the same HEAD from GitHub over HTTPS. Both used
 fresh ext4 disks and passed read-only filesystem checks afterwards.
 
+At `4f701da` the x86-64 guest built its own
+[unit tests](../compat/results/bootstrap-20270101/x86_64/native/README.md)
+with Cargo and ran them offline. With 96 MiB reserved per compiler
+thread, launching the test linker failed with `ENOMEM`. One code
+generation unit and an 8 MiB compiler stack let it finish. The test
+step then ran on the larger stack. Linux and Keruba agreed on every
+enabled result and produced identical 8,611,832-byte and 10,317,040-byte
+test executables.
+
 ### Proofs for the larger guest
 
 The [x86 bank proof](../verification/x86-banks/README.md) now checks the

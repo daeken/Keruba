@@ -130,3 +130,35 @@ Linux kernel, verifier binaries, solver, VM and host are trusted inputs.
 The proofs cover [recorded contracts](../../verification/profiles.md).
 The [host gate](../../docs/verification.md) also runs native tests and
 checks that intentionally incorrect variants fail verification.
+
+## Compile the tests in Keruba
+
+After a completed cycle, run the Rust kernel tests on copies of the
+Linux and second-generation disks. This uses the same Git checkouts
+and the same release kernel that passed the bootstrap test. Both test
+VMs run with outbound access disabled.
+
+```sh
+python3 -B compat/bootstrap/native.py run-x86 test-x86 \
+  "$commit" "$tree" --linux "$LINUX_BZIMAGE"
+python3 -B compat/bootstrap/native.py run-x86/evidence test-x86/evidence \
+  "$commit" "$tree" --review
+```
+
+Use the corresponding directories and Linux Image for Arm. The live
+command uses the original accelerator unless given `--accel`. Allow a
+longer `--timeout` for software emulation. The runner verifies the
+release kernel and both disk hashes before boot. It compares the test
+executables extracted from both disks byte for byte, checks the test
+counts, reports ignored tests separately and requires clean shutdowns.
+
+Compiling with a 96 MiB minimum stack for each compiler thread led to
+`ENOMEM` while launching the test linker. We use an 8 MiB stack and
+one code generation unit for the test build, then the larger stack for
+the test fixtures. The test artifacts go under the ignored top-level
+`target/` directory. Neither run changes the tracked source.
+
+Run `python3 -B -m unittest compat.bootstrap.test_bootstrap` for
+the offline regression checks. These also exercise rejection of a
+wrong Git tree, missing command, mismatched binary, dirty filesystem
+report, skipped proof configuration or failed verifier.

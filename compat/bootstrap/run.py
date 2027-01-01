@@ -104,6 +104,13 @@ def clean_fs(report):
                              r'\d+/524288 blocks', lines[-1]) is not None)
 
 
+def transcript(path):
+    # Keep the original bytes in serial.log. The public text representation
+    # removes carriage returns and trailing whitespace from Linux boot messages.
+    raw = path.read_bytes().replace(b'\r', b'').decode('utf-8')
+    return '\n'.join(s.rstrip() for s in raw.splitlines()) + '\n'
+
+
 def check_exit(serial, commands, linux, arch='x86_64'):
     statuses = [line for line in serial.splitlines() if line.startswith('Guest status ')]
     if statuses != ['Guest status 0'] * len(commands):
@@ -137,7 +144,7 @@ def boot(qemu, kernel, image, run, commands, *, network, linux, timeout, arch, a
                                     stdout=log, stderr=subprocess.STDOUT).returncode
     if status or not clean_fs((run / 'e2fsck.log').read_text()):
         raise ValueError(f'{run} failed read-only ext4 review')
-    text = (run / 'serial.log').read_bytes().replace(b'\r', b'').decode('utf-8')
+    text = transcript(run / 'serial.log')
     check_exit(text, commands, linux, arch)
     print(f'{run.name} powered down cleanly, ext4 OK ({time.monotonic()-start:.2f}s)', flush=True)
     return text

@@ -113,7 +113,8 @@ def cycle(args):
         runs[stage] = row
     require(digest(args.image) == tools['image'], 'base disk changed')
     (evidence / 'record.json').write_text(json.dumps(record, sort_keys=True, indent=2) + '\n')
-    review(evidence, args.commit, args.tree, digest(reference))
+    review(evidence, args.commit, args.tree, digest(reference),
+           expected_arch=arch, expected_proofs=args.proofs)
     print('Verified two generations and booted the second', record['kernel'], flush=True)
 
 

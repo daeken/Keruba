@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: MIT
+"""Offline acceptance and rejection tests. No VM, guest program or network needed."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import cycle
+import fixture
+import native
+import prove
+import review
+import run
+
+SAVED = HERE.parent / 'results/bootstrap-20270101'
+ARM = SAVED / 'arm-first'
+FIRST = json.loads((ARM / 'record.json').read_text())
+
+
+def check_arm(stage, text):
+    review.check_serial(text, stage, FIRST['revision'], FIRST['tree'], FIRST['sha256'],
+                        'none', 'aarch64')
+
+
+class TranscriptTests(unittest.TestCase):
+    def test_original_arm_commands_and_disks(self):
+        for stage in review.STAGES:
+            with self.subTest(stage=stage):
+                check_arm(stage, (ARM / f'{stage}.serial.txt').read_text())
+                self.assertTrue(run.clean_fs((ARM / f'{stage}.e2fsck.txt').read_text()))
+                row = FIRST['stages'][stage]
+                self.assertEqual(row['launch']['argv'], run.machine(
+                    'qemu-system-aarch64', '/boot/kernel', Path('/root.img'),
+                    stage != 'boot', 'aarch64', 'hvf'))
+
+    def test_build_requires_the_revision_toolchain_release_and_clean_exit(self):
+        text = (ARM / 'first.serial.txt').read_text()
+        for before, after in (
+            (FIRST['revision'], '0' * 40), (FIRST['tree'], '1' * 40), (FIRST['sha256'], '2' * 64),
+            ('rustc 1.100.1', 'rustc 1.100.0'), ('git version ', 'no Git '),
+            ('== fresh checkout ==', ''), ('Compiling keruba-network', 'Fresh keruba-network'),
+            ('[optimized]', ''), ('aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu'),
+            ('Guest status 0', 'Guest status 1'), ('Keruba power down', ''),
+            ('builder# bash /opt/build.sh', 'builder# true'),
+        ):
+            with self.subTest(before=before):
+                self.assertIn(before, text)
+                with self.assertRaises(ValueError):
+                    check_arm('first', text.replace(before, after, 1))
+
+    def test_the_echoed_source_line_does_not_count_as_running_rust(self):
+        text = (ARM / 'boot.serial.txt').read_text()
+        with self.assertRaisesRegex(ValueError, 'compiled program'):
+            check_arm('boot', text.replace('Hello from Rust on aarch64!\n', ''))
+
+    def test_fsck_needs_all_five_passes_without_repairs(self):
+        text = (ARM / 'boot.e2fsck.txt').read_text()
+        self.assertFalse(run.clean_fs(text.replace('Pass 3:', 'Pass 2:')))
+        self.assertFalse(run.clean_fs(text + 'filesystem was modified\n'))
+
+    def test_egress_is_explicit_on_every_machine(self):
+        for arch, modes in run.ACCELS.items():
+            for accel in modes:
+                with self.subTest(arch=arch, accel=accel):
+                    args = ['qemu-system-' + arch, '/boot/kernel', Path('/root.img')]
+                    offline = run.machine(*args, False, arch, accel)
+                    online = run.machine(*args, True, arch, accel)
+                    slot = offline.index('-netdev') + 1
+                    self.assertEqual(offline[slot], 'user,id=net0,restrict=on,ipv6=off')
+                    self.assertEqual(online[slot], 'user,id=net0,ipv6=off')
+                    offline[slot] = online[slot]
+                    self.assertEqual(online, offline)
+                    self.assertEqual(online[online.index('-m') + 1], '3072M')
+                    self.assertEqual(online[online.index('-accel') + 1], accel)
+
+    def test_no_multiline_or_empty_commands(self):
+        for command in ('', 'one\ntwo', 'one\rtwo'):
+            with self.assertRaises(ValueError):
+                run.dialogue([command])
+
+
+class ProofTests(unittest.TestCase):
+    def setUp(self):
+        names = list(prove.cases(False))
+        self.assertTrue(set(names).issubset(prove.cases(True)))
+        self.assertIn('arm-bootstrap', names)
+        self.assertIn('x86-banks/bootstrap', names)
+        pin = json.loads(fixture.PIN.read_text())['verus']
+        rows = [f"Verus {pin['release']} {pin['commit']}", 'Z3 version 4.16.0 - 64 bit']
+        for i, name in enumerate(names, start=1):
+            rows += [f'Verus check {i}/{len(names)} {name}',
+                     'verification results:: 3 verified, 0 errors', f'Verus passed {name} 1.00s']
+        self.rows = rows + [f'Verus complete {len(names)} checks']
+        self.expected = dict.fromkeys(names, 3)
+
+    def test_every_expected_proof_is_required_in_order(self):
+        text = '\n'.join(self.rows)
+        self.assertEqual(review.proof_results(text, 'memory'), self.expected)
+        for mode in ('all', 'none', 'typo'):
+            with self.assertRaises(ValueError):
+                review.proof_results(text, mode)
+        for index in range(len(self.rows)):
+            with self.subTest(missing=index), self.assertRaises(ValueError):
+                review.proof_results('\n'.join(self.rows[:index] + self.rows[index + 1:]), 'memory')
+        for replacement in ('0 verified, 0 errors', '3 verified, 1 errors'):
+            with self.assertRaises(ValueError):
+                review.proof_results(text.replace('3 verified, 0 errors', replacement, 1), 'memory')
+        swapped = self.rows[:2] + self.rows[5:8] + self.rows[2:5] + self.rows[8:]
+        with self.assertRaises(ValueError):
+            review.proof_results('\n'.join(swapped), 'memory')
+
+    def test_tool_and_result_guards(self):
+        ok = 'verification results:: 1 verified, 0 errors\n'
+        self.assertEqual(prove.tally(ok), 1)
+        for log in ('', ok + ok, ok.replace('1 verified', '0 verified'), ok.replace('0 errors', '1 errors')):
+            with self.assertRaises(ValueError):
+                prove.tally(log)
+        tools = json.loads((ARM / 'tools.json').read_text())
+        with self.assertRaisesRegex(ValueError, 'verifier pin'):
+            review.check_tools(tools, 'aarch64', 'all')
+
+
+class Inputs(unittest.TestCase):
+    def test_cargo_copies_only_the_selected_archives_and_checksums(self):
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = base / 'registry'
+            name = Path('cache') / fixture.INDEX / 'abc-1.0.0.crate'
+            info = Path('index') / fixture.INDEX
+            for file in (name, info / 'config.json', info / '.cache/3/a/abc', Path('unused')):
+                (source / file).parent.mkdir(parents=True, exist_ok=True)
+                (source / file).write_text('test input')
+            lock = base / 'Cargo.lock'
+            lock.write_text('[[package]]\nname="abc"\nversion="1.0.0"\n'
+                            'source="registry+https://github.com/rust-lang/crates.io-index"\n'
+                            f'checksum="{fixture.digest(source / name)}"\n')
+            dest = base / 'root'
+            fixture.install_registry(dest, source, lock)
+            self.assertTrue((dest / 'opt/cargo/registry' / name).exists())
+            self.assertFalse((dest / 'opt/cargo/registry/unused').exists())
+            (source / name).write_text('changed')
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                fixture.install_registry(base / 'other', source, lock)
+
+    def test_image_format_follows_architecture(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'kernel'
+            header = bytearray(64)
+            header[:6] = b'\x7fELF\x02\x01'
+            header[16:20] = b'\x02\x00\x3e\x00'
+            header[24:32] = (0x100000).to_bytes(8, 'little')
+            path.write_bytes(header)
+            cycle.check_image(path, 'x86_64')
+            with self.assertRaises(ValueError):
+                cycle.check_image(path, 'aarch64')
+            path.write_bytes(header[:18])
+            with self.assertRaises(ValueError):
+                cycle.check_image(path, 'x86_64')
+
+
+
+class NativeTests(unittest.TestCase):
+    def setUp(self):
+        saved = SAVED / 'x86_64/native'
+        self.record = json.loads((saved / 'record.json').read_text())
+        self.source = {k: self.record[k] for k in ('commit', 'tree', 'arch')}
+        self.source.update(kernel=self.record['runs']['second']['kernel'], runs={
+            role: dict(input=row['kernel'], disk_after=row['disk'])
+            for role, row in self.record['runs'].items()
+        })
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        for path in saved.glob('*.txt'):
+            (self.folder / path.name).write_bytes(path.read_bytes())
+
+    def check(self, record):
+        (self.folder / 'record.json').write_text(json.dumps(record))
+        return native.check_record(self.folder, self.source)
+
+    def test_two_real_unfiltered_suites(self):
+        rows = self.check(self.record)
+        self.assertEqual(sum(row['passed'] for row in rows.values()), 568)
+        self.assertEqual(sum(row['ignored'] for row in rows.values()), 15)
+
+    def test_rejects_wrong_disk_network_and_executable(self):
+        for change in ('disk', 'kernel', 'network', 'sha256', 'bytes', 'counts'):
+            record = deepcopy(self.record)
+            row = record['runs']['second']
+            if change in ('disk', 'kernel'):
+                row[change] = '0' * 64
+            elif change == 'network':
+                argv = row['launch']['argv']
+                argv[argv.index('-netdev') + 1] = 'user,id=net0,ipv6=off'
+            elif change == 'counts':
+                row['tests']['lib']['ignored'] = 0
+            elif change == 'sha256':
+                row['tests']['lib'][change] = '0' * 64
+            else:
+                row['tests']['main'][change] += 1
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.check(record)
+
+    def test_rehashing_a_bad_transcript_does_not_make_it_pass(self):
+        path = self.folder / 'second.serial.txt'
+        text = path.read_text()
+        for before, after in (
+            ('0 filtered out', '1 filtered out'), ('0 failed', '1 failed'),
+            ('running 322 tests', 'running 321 tests'),
+            ('/out/keruba_linux-', '/out/other-'), ('Guest status 0', 'Guest status 101'),
+            ('Running unittests ../linux/src/main.rs', 'Running unittests ../linux/src/lib.rs'),
+        ):
+            self.assertIn(before, text)
+            path.write_text(text.replace(before, after, 1))
+            self.record['runs']['second']['serial'] = fixture.digest(path)
+            with self.subTest(change=before), self.assertRaises(ValueError):
+                self.check(self.record)
+
+
+if __name__ == '__main__':
+    unittest.main()
