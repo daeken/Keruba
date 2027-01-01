@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 86 cases on 1 and 4 CPUs | 86 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 92 cases on 1 and 4 CPUs | 92 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -119,6 +119,10 @@ also passed on Linux and Keruba on both architectures at one and four CPUs.
 They cancel a blocked worker, run its cleanup handler, and exercise robust
 mutexes. If an owner exits or replaces its program while holding a robust
 mutex, a waiter can detect the loss and repair the protected state.
+[Six native tests](compat/thread-robust/README.md) check the lock words
+themselves. In one, the parent checks its child's old mutex while the new
+program is still alive. Another checks all 2,049 entries of a list. Both
+kernels stop at 2,048 and still handle the pending lock.
 Priority-inheritance futexes are still unsupported.
 
 When a thread exits, the kernel checks whether anyone else still uses
@@ -444,8 +448,9 @@ The proof also checks which threads move to a second queue and that
 each keeps its original timeout and wake mask. For a robust mutex,
 [another check](verification/futex-wake/README.md#robust-mutex-ownership)
 shows that only the departing owner can mark its word abandoned and
-that this preserves the waiter bit. Following the list in user memory
-and applying the store before waking a thread remain open.
+that this preserves the waiter bit. When a store is needed, the kernel
+must get a successful result before requesting a wake. The check covers
+one list entry and assumes accurate memory access results.
 
 The [worker return proof](verification/handoff/README.md#returning-to-a-live-thread)
 checks that a returned pair of registers and memory goes back to the

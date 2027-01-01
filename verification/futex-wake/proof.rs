@@ -125,6 +125,87 @@ proof fn aligned_word(address: usize)
     assert((address & 3usize) == address % 4usize) by (bit_vector);
 }
 
+// The adapter reports the outcome of each checked access. Log attempts
+// even on a fault. No successful access or wake delivery is assumed.
+enum LockEvent {
+    Load(usize, usize),
+    Store(usize, usize, u32),
+    Wake(usize, usize, bool, u32, usize),
+}
+
+trait LockOps {
+    spec fn lock_events(&self) -> Seq<LockEvent>;
+    spec fn load_result(&self, slot: usize, address: usize) -> Result<u32, i32>;
+    spec fn store_result(&self, slot: usize, address: usize) -> Result<(), i32>;
+
+    fn read_lock(&mut self, slot: usize, address: usize) -> (out: Result<u32, i32>)
+        ensures
+            out == old(self).load_result(slot, address),
+            final(self).store_result(slot, address) == old(self).store_result(slot, address),
+            final(self).lock_events() ==
+                old(self).lock_events().push(LockEvent::Load(slot, address));
+
+    fn write_lock(&mut self, slot: usize, address: usize, value: u32) -> (out: Result<(), i32>)
+        ensures
+            out == old(self).store_result(slot, address),
+            final(self).lock_events() ==
+                old(self).lock_events().push(LockEvent::Store(slot, address, value));
+
+    fn wake_lock(&mut self, slot: usize, address: usize, private: bool, bits: u32, count: usize)
+        ensures final(self).lock_events() == old(self).lock_events().push(
+            LockEvent::Wake(slot, address, private, bits, count));
+}
+
+proof fn link_parts(link: usize)
+    ensures
+        (link & !1usize) as int == link as int - link % 2,
+        (link & 1usize != 0) == (link % 2 == 1),
+{
+    assert((link & !1usize) == sub(link, link % 2usize)) by (bit_vector);
+    assert((link & 1usize) == link % 2usize) by (bit_vector);
+}
+
+// Interpret the low tag by parity and add the signed offset over
+// mathematical integers. Each branch specifies the entire ordered log.
+spec fn release_effect<O: LockOps>(
+    ops: &O, slot: usize, tid: u32, link: usize, offset: isize, pending: bool,
+) -> (Result<(), i32>, Seq<LockEvent>) {
+    let start = ops.lock_events();
+    let dest = link as int - link % 2 + offset as int;
+    if dest < 0 || dest > usize::MAX as int {
+        (Err(14), start)
+    } else if dest % 4 != 0 {
+        (Err(22), start)
+    } else {
+        let addr = dest as usize;
+        let loaded = start.push(LockEvent::Load(slot, addr));
+        let wake = LockEvent::Wake(slot, addr, false, 0xffff_ffff, 1);
+        match ops.load_result(slot, addr) {
+            Err(e) => (Err(e), loaded),
+            Ok(word) => {
+                let waiters = word >= 0x8000_0000;
+                let owner = word % 0x4000_0000;
+                if owner == tid {
+                    let value = if waiters { 0xc000_0000u32 } else { 0x4000_0000u32 };
+                    let attempted = loaded.push(LockEvent::Store(slot, addr, value));
+                    let result = ops.store_result(slot, addr);
+                    if let Err(e) = result {
+                        (Err(e), attempted)
+                    } else if waiters && link % 2 == 0 {
+                        (Ok(()), attempted.push(wake))
+                    } else {
+                        (Ok(()), attempted)
+                    }
+                } else if link % 2 == 0 && pending && (owner == 0 || !waiters) {
+                    (Ok(()), loaded.push(wake))
+                } else {
+                    (Ok(()), loaded)
+                }
+            },
+        }
+    }
+}
+
 // The independent contract interprets the owner as a number modulo
 // 2^30. Only the high waiter flag may survive marking the word abandoned.
 proof fn word_parts(word: u32)

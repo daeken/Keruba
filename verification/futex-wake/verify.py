@@ -11,7 +11,39 @@ ENROLL = Path('kernel/linux/src/futex/enrollment.rs')
 TRANSFER = Path('kernel/linux/src/futex/transfer.rs')
 OWNER = Path('kernel/linux/src/futex/owner.rs')
 PROOF = Path('verification/futex-wake/proof.rs')
+STORE = 'ops.write_lock(slot, address, abandoned)?;'
+SIGNAL = 'ops.wake_lock(slot, address, false, u32::MAX, 1);'
+WRITE = f"""if let Some(abandoned) = write {{
+                    {STORE}
+                }}"""
+WAKE = f"""if wake {{
+                    {SIGNAL}
+                }}"""
+BETWEEN = '\n                '
 MUTATIONS = (
+    (OWNER, 'keep the PI tag in the address', '(link & !PI).checked_add_signed', 'link.checked_add_signed'),
+    (OWNER, 'ignore the signed lock offset', '.checked_add_signed(offset)', '.checked_add_signed(0)'),
+    (OWNER, 'wrap the lock address on overflow', 'None => return Err(14)', 'None => 0'),
+    (OWNER, 'load an unaligned lock', 'if address & 3 != 0', 'if address & 1 != 0'),
+    (OWNER, 'return a fault for misalignment', 'return Err(22);', 'return Err(14);'),
+    (OWNER, 'read the leader instead of the retiring slot', 'ops.read_lock(slot,', 'ops.read_lock(0,'),
+    (OWNER, 'read the node instead of the word', 'ops.read_lock(slot, address)', 'ops.read_lock(slot, link)'),
+    (OWNER, 'treat a failed load as an unlocked word', 'ops.read_lock(slot, address)?;',
+     'match ops.read_lock(slot, address) { Ok(word) => word, Err(_) => 0 };'),
+    (OWNER, 'treat every lock as pending', 'retire_word(word, tid, pending,', 'retire_word(word, tid, true,'),
+    (OWNER, 'drop the PI tag on release', 'pending, link & PI != 0', 'pending, false'),
+    (OWNER, 'write a different slot', 'ops.write_lock(slot,', 'ops.write_lock(0,'),
+    (OWNER, 'write the node instead of the word', 'slot, address, abandoned)', 'slot, link, abandoned)'),
+    (OWNER, 'store the old word', 'slot, address, abandoned)', 'slot, address, word)'),
+    (OWNER, 'swallow a failed store', STORE, 'let _ = ops.write_lock(slot, address, abandoned);'),
+    (OWNER, 'publish a wake after a failed store', STORE,
+     f'if let Err(e) = ops.write_lock(slot, address, abandoned) {{ {SIGNAL} return Err(e); }}'),
+    (OWNER, 'wake before storing abandonment', WRITE + BETWEEN + WAKE, WAKE + BETWEEN + WRITE),
+    (OWNER, 'wake the leader instead of the retiring slot', 'ops.wake_lock(slot,', 'ops.wake_lock(0,'),
+    (OWNER, 'wake using the node address', 'ops.wake_lock(slot, address,', 'ops.wake_lock(slot, link,'),
+    (OWNER, 'wake a private robust key', 'ops.wake_lock(slot, address, false,', 'ops.wake_lock(slot, address, true,'),
+    (OWNER, 'filter robust waiters', SIGNAL, 'ops.wake_lock(slot, address, false, 1, 1);'),
+    (OWNER, 'wake two robust waiters', SIGNAL, 'ops.wake_lock(slot, address, false, u32::MAX, 2);'),
     (OWNER, 'write through a disabled registration', 'address == 0 || owners', 'owners'),
     (OWNER, 'clear on last VM release', 'owners <= 1', 'owners < 1'),
     (OWNER, 'skip a two-owner VM', 'owners <= 1', 'owners <= 2'),
@@ -21,9 +53,9 @@ MUTATIONS = (
     (OWNER, 'wake an unaligned address', 'address & 3 == 0 && ', ''),
     (OWNER, 'lose a read-only shared wake', 'stored || ops.readable_shared_tid(address)', 'stored'),
     (OWNER, 'wake without a usable key', 'stored || ops.readable_shared_tid(address)', 'true'),
-    (OWNER, 'wake a private join key', 'address, false, u32::MAX, 1', 'address, true, u32::MAX, 1'),
-    (OWNER, 'restrict the join bitset', 'address, false, u32::MAX, 1', 'address, false, 1, 1'),
-    (OWNER, 'wake two joiners', 'address, false, u32::MAX, 1', 'address, false, u32::MAX, 2'),
+    (OWNER, 'wake a private join key', 'ops.wake_tid(address, false, u32::MAX, 1', 'ops.wake_tid(address, true, u32::MAX, 1'),
+    (OWNER, 'restrict the join bitset', 'ops.wake_tid(address, false, u32::MAX, 1', 'ops.wake_tid(address, false, 1, 1'),
+    (OWNER, 'wake two joiners', 'ops.wake_tid(address, false, u32::MAX, 1', 'ops.wake_tid(address, false, u32::MAX, 2'),
     (OWNER, 'wake before clearing', 'let stored = ops.store_tid(address, 0);',
      'ops.wake_tid(address, false, u32::MAX, 1); let stored = ops.store_tid(address, 0);'),
     (OWNER, 'issue owner zero', 'cursor <= 0', 'cursor < 0'),
@@ -100,7 +132,7 @@ MUTATIONS = (
 
 
 if __name__ == '__main__':
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 19, extra_sources=(ENROLL, TRANSFER, OWNER),
-           extra_filters=('process::tests::anonymous::clear_tid_',))
-    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 11, cfg='server_root', extra_sources=(ENROLL, TRANSFER, OWNER),
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 27, extra_sources=(ENROLL, TRANSFER, OWNER),
+           extra_filters=('process::tests::anonymous::clear_tid_', 'process::tests::robust_'))
+    verify(SOURCE, PROOF, MUTATIONS, 'futex::', 14, cfg='server_root', extra_sources=(ENROLL, TRANSFER, OWNER),
            profile=('--features', 'image,server-root', '--bin', 'keruba-linux'))

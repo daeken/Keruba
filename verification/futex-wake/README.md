@@ -117,11 +117,22 @@ ID, an unfinished unlock requests a wake only when the owner field is
 zero or the waiter bit is clear. No priority-inheritance tag requests a
 wake. This last rule excludes PI waiter handling from the supported path.
 
-[The list walker](../../kernel/linux/src/futex/robust.rs) supplies the
-retiring ID, flags and copied word. It writes any replacement before it
-calls the wake loop and stops on a write error. Traversal, stable access
-to user memory, cursor publication, successful stores, selection of the
-shared key and ordering at exit remain caller obligations.
+[The list walker](../../kernel/linux/src/futex/robust.rs) supplies a
+thread slot, its old TID, a tagged link, a signed offset and a pending
+flag. Verus also checks the executable `release_owner` routine. It computes
+the word address after removing the low tag. Overflow returns `EFAULT`
+and an unaligned word returns `EINVAL`, both before any VM access.
+
+The contract records every load, store attempt and wake request against
+the supplied slot, even when the caller is retiring a sibling. A failed
+load or store returns the access error without waking. If a replacement is
+needed, a wake must follow a successful store. An unfinished unlock with
+no owner can wake without storing. Every wake requests one waiter at the
+same address with a non-private key and all mask bits set.
+
+The proof assumes the adapter reports accurate access outcomes and
+resolves the right VM and key. Walking the list, publishing TIDs, keeping
+the space stable and delivering the wake remain outside this claim.
 
 ## Scope and reproduction
 
@@ -141,7 +152,7 @@ Run from the repository root with the [pinned Verus and Rust tools](../../docs/v
 VERUS=/absolute/path/to/verus CARGO_BUILD_JOBS=2 python3 -B verification/futex-wake/verify.py
 ```
 
-The runner checks both task limits, requires 74 executable mutations to
+The runner checks both task limits, requires 95 executable mutations to
 violate the contracts in each limit, and runs the native futex tests for both
 profiles. The default native suite exercises enrollment and wake through the
 kernel, including timeout, masked FIFO, retry and thread-exit wake. Both

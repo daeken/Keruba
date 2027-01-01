@@ -10,9 +10,18 @@ pub(super) trait TidOps {
     fn wake_tid(&mut self, address: usize, private: bool, bits: u32, count: usize);
 }
 
+/// Resolve each word in the retiring slot's VM. During group exit that
+/// slot can belong to a sibling of the thread running the syscall.
+pub(super) trait LockOps {
+    fn read_lock(&mut self, slot: usize, address: usize) -> Result<u32, i32>;
+    fn write_lock(&mut self, slot: usize, address: usize, value: u32) -> Result<(), i32>;
+    fn wake_lock(&mut self, slot: usize, address: usize, private: bool, bits: u32, count: usize);
+}
+
 macro_rules! owner_source {
     ($items:ident, $step:ident, $facts:ident) => {
         $items! {
+            pub const PI: usize = 1;
             const TID_MASK: u32 = 0x3fff_ffff;
             const OWNER_DIED: u32 = 0x4000_0000;
             const WAITERS: u32 = 0x8000_0000;
@@ -88,6 +97,42 @@ macro_rules! owner_source {
                 }
             }
         }
+
+        // The link carries a PI tag. The native offset can place the word
+        // on either side of the list node. No VM access on overflow.
+        $step! {
+            pub(super) fn release_owner<O: LockOps>(
+                ops: &mut O, slot: usize, tid: u32, link: usize, offset: isize, pending: bool,
+            ) -> (out: Result<(), i32>)
+            [
+                requires 1 <= tid < 0x4000_0000,
+                ensures
+                    (out, final(ops).lock_events()) ==
+                        release_effect(old(ops), slot, tid, link, offset, pending),
+            ]
+            {
+                $facts! { link_parts(link); }
+                let address = match (link & !PI).checked_add_signed(offset) {
+                    Some(address) => address,
+                    None => return Err(14),
+                };
+                $facts! { aligned_word(address); }
+                if address & 3 != 0 {
+                    return Err(22);
+                }
+                let word = ops.read_lock(slot, address)?;
+                let (write, wake) = retire_word(word, tid, pending, link & PI != 0);
+                // Robust glibc locks use the non-private key even within
+                // one process. A failed store must never publish a wake.
+                if let Some(abandoned) = write {
+                    ops.write_lock(slot, address, abandoned)?;
+                }
+                if wake {
+                    ops.wake_lock(slot, address, false, u32::MAX, 1);
+                }
+                Ok(())
+            }
+        }
     };
 }
 
@@ -143,5 +188,113 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Event {
+        Load(usize, usize),
+        Store(usize, usize, u32),
+        Wake(usize, usize, bool, u32, usize),
+    }
+
+    struct Locks {
+        read: Result<u32, i32>,
+        write: Result<(), i32>,
+        log: Vec<Event>,
+    }
+
+    impl LockOps for Locks {
+        fn read_lock(&mut self, slot: usize, address: usize) -> Result<u32, i32> {
+            self.log.push(Event::Load(slot, address));
+            self.read
+        }
+
+        fn write_lock(&mut self, slot: usize, address: usize, value: u32) -> Result<(), i32> {
+            self.log.push(Event::Store(slot, address, value));
+            self.write
+        }
+
+        fn wake_lock(
+            &mut self,
+            slot: usize,
+            address: usize,
+            private: bool,
+            bits: u32,
+            count: usize,
+        ) {
+            self.log
+                .push(Event::Wake(slot, address, private, bits, count));
+        }
+    }
+
+    #[test]
+    fn abandoned_word_is_stored_in_the_retiring_slot_before_shared_wake() {
+        use Event::*;
+        for (link, offset) in [(8, 8), (24, -8)] {
+            let mut ops = Locks {
+                read: Ok(WAITERS | 3),
+                write: Ok(()),
+                log: vec![],
+            };
+            assert_eq!(release_owner(&mut ops, 7, 3, link, offset, false), Ok(()));
+            assert_eq!(
+                ops.log,
+                [
+                    Load(7, 16),
+                    Store(7, 16, OWNER_DIED | WAITERS),
+                    Wake(7, 16, false, u32::MAX, 1),
+                ]
+            );
+            ops.log.clear();
+            assert_eq!(
+                release_owner(&mut ops, 7, 3, link | PI, offset, true),
+                Ok(())
+            );
+            assert_eq!(ops.log, [Load(7, 16), Store(7, 16, OWNER_DIED | WAITERS)]);
+        }
+    }
+
+    #[test]
+    fn failed_access_has_no_following_effect_even_for_pending_unlock() {
+        use Event::*;
+        let mut ops = Locks {
+            read: Err(14),
+            write: Err(13),
+            log: vec![],
+        };
+        for (link, offset, errno) in [
+            (8, isize::MIN, 14),
+            (usize::MAX, isize::MAX, 14),
+            (9, -9, 14),
+            (8, 2, 22),
+        ] {
+            assert_eq!(
+                release_owner(&mut ops, 4, 2, link, offset, true),
+                Err(errno)
+            );
+            assert!(ops.log.is_empty());
+        }
+        assert_eq!(release_owner(&mut ops, 4, 2, 8, -4, true), Err(14));
+        assert_eq!(ops.log, [Load(4, 4)]);
+        ops.log.clear();
+        ops.read = Ok(2 | WAITERS);
+        assert_eq!(release_owner(&mut ops, 4, 2, 8, -4, true), Err(13));
+        assert_eq!(ops.log, [Load(4, 4), Store(4, 4, OWNER_DIED | WAITERS)]);
+    }
+
+    #[test]
+    fn no_store_for_foreign_owner_or_completed_pending_unlock() {
+        use Event::*;
+        let mut ops = Locks {
+            read: Ok(WAITERS | 2),
+            write: Err(14),
+            log: vec![],
+        };
+        assert_eq!(release_owner(&mut ops, 3, 1, 8, 0, true), Ok(()));
+        assert_eq!(ops.log, [Load(3, 8)]);
+        ops.log.clear();
+        ops.read = Ok(WAITERS);
+        assert_eq!(release_owner(&mut ops, 3, 1, 8, 0, true), Ok(()));
+        assert_eq!(ops.log, [Load(3, 8), Wake(3, 8, false, u32::MAX, 1)]);
     }
 }

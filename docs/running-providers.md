@@ -160,10 +160,12 @@ prevent an intervening write or wake during enrollment, interpret the
 user-supplied limit and order clock samples, signals and exit.
 [Robust cleanup](../kernel/linux/src/futex/robust.rs) calls the
 [checked owner decision](../verification/futex-wake/README.md#robust-mutex-ownership)
-on each copied word. It calls the same wake loop after any required
-owner-death store succeeds. List traversal, identifying the pending
-operation, checked copies and the ordering of the store, wake and VM
-release remain outside the proof.
+on each tagged link. That check includes the signed word offset, the
+retiring thread slot and the order of the load, optional owner-death
+store and wake request. A failed store stops the operation. The adapter
+must use the right resident space and report accurate access results.
+Traversing the list, identifying the pending operation and ordering
+cleanup relative to VM release remain outside the proof.
 
 ## Shared-file adapter decision
 

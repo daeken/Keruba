@@ -924,14 +924,14 @@
       "profiles": ["linux"],
       "call_sites": [
         {"path": "kernel/linux/src/process.rs", "anchor": "crate::futex::reserve_tid("},
-        {"path": "kernel/linux/src/futex/robust.rs", "anchor": "= retire_word(old,"}
+        {"path": "kernel/linux/src/futex/robust.rs", "anchor": "release_owner(self, i, tid, link, offset, false)"}
       ],
-      "use": "The proof covers the next TID and the decision on a copied lock word. Walking the robust list and ordering a store before wake remain with the kernel.",
-      "scope": "kernel/linux/src/futex/owner.rs, TID reservation and the action for one copied robust futex word",
+      "use": "A retiring thread may be a sibling. The kernel supplies its slot and list entry. The checked routine uses that slot for every load, store and wake request.",
+      "scope": "kernel/linux/src/futex/owner.rs, TID reservation and the ordered VM operations for one tagged robust list entry",
       "status": "verified",
-      "claim": "Accept exactly the positive 30-bit IDs and return a strictly greater successor. Given a valid retiring TID, replace the word exactly when its low 30 bits match, preserving only the waiter flag and setting owner death. Request a wake for a matching owner with waiters or for the specified pending unlock cases, never for a PI tag. The caller supplies the cursor, word, TID and flags and must complete any store before waking.",
+      "claim": "Accept exactly the positive 30-bit IDs and return a strictly greater successor. For a valid retiring TID, strip the PI tag, apply a signed offset and reject overflow or misalignment before access. Request an owner-death store exactly on matching low 30 bits, preserving the waiter flag. Propagate load and store errors without waking. Request one non-private all-bits wake on a successful store with waiters or the specified pending unlock cases, never for PI. The adapter supplies access outcomes and resolves the key.",
       "check": "python3 -B verification/futex-wake/verify.py",
-      "depends_on": ["TOOL-VERUS"]
+      "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAKE"]
     },
     {
       "id": "M4-EL0-RUNTIME",
@@ -1396,7 +1396,7 @@
       "id": "PO-M4-FUTEX",
       "state": "open",
       "scope": "kernel/linux/src/{futex,blocking,process/threads}.rs and compat/threads",
-      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Show the global sequence and live table agree. Connect the verified wait and wake loops to syscall decoding, signal dispatch, timeout sampling, exit, clear_child_tid and slot reuse. Relate the checked per-word robust action to the retiring TID and old address space across exit and exec. Show successful cursor publication, list traversal, pending classification, word stability, shared key selection and store-before-wake ordering."
+      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Show the global sequence and live table agree. Connect the verified wait and wake loops to syscall decoding, signal dispatch, timeout sampling, exit, clear_child_tid and slot reuse. Relate the checked per-word robust action to the retiring TID and old address space across exit and exec. Show successful cursor publication, list traversal, pending classification, word stability, shared key selection and agreement of access and wake effects with the checked ordering."
     },
     {
       "id": "PO-M4-SPARSE",

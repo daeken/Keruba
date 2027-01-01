@@ -21,6 +21,14 @@ the foreground shell loop, then waits for the tty to echo it before
 letting the interrupt trap finish. The shell has to report status 130.
 The 500 immediate interrupts still run separately on each kernel.
 
+The [repeated comparisons](../compat/results/README.md#existing-workloads-after-the-thread-changes)
+with the shared VM kernel at `5858c7a` passed 45 Arm and 32 x86-64 checks.
+Both matched all 258 interactive bytes. Twelve more Arm SMP boots, 32
+x86-64 context boots and 776 x86-64 ext4 boots passed independent review.
+The [separate immediate interrupt run](../compat/results/x86_64-immediate-ec9a39f.json)
+failed one of the 500 Linux iterations. That stress result is excluded
+from both standard counts.
+
 With no user stack override, the clean Arm integration run at `4e9ad80`
 passed all 27 checks in `scripts/linux_check.py --smp`, including the
 eight Linux and eight Keruba BusyBox boots and six dedicated SMP boots. At `e724129`
