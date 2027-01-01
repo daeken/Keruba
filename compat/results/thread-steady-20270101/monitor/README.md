@@ -15,6 +15,38 @@ invalidates the measurement. Only events through the final sample
 belong to the measured boot. The host still checks QEMU's process
 status, stderr, the saved console and the stopped disk separately.
 
+## The Arm guest powered down but QEMU stayed open
+
+We excluded [one four-CPU Arm comparison](stopped.json.gz) from the
+disk totals. It used the server's local RAID10 array. The Linux writer
+finished first and QEMU exited. Both writers recorded 256 rows, verified
+the database and reached guest shutdown. The Keruba guest's virtual disk
+reported 23,922 reads, 34,599 writes and 5,409 flushes. The device
+reported no failed requests.
+
+More than 387 seconds after the host saved the final counters, the
+QEMU process still had the same command line and working directory.
+The guest status was `shutdown`. The host had no process result. When
+the 1,800-second limit expired, the [runner](../../../../scripts/linux_smoke.py)
+stopped the emulator and saved the console. Both stopped disks passed
+all five read-only ext4 checks. Neither cross-kernel reader ran.
+
+The [fresh comparison](../raid-timed-a4.json.gz) used the same QEMU,
+kernels, starting disk contents, virtual hardware, guest commands
+and deadline. The [updated monitor](https://github.com/daeken/Keruba/blob/e2c3f4c66b522cacb4bc70c2256b45f3c7982bb6/compat/diagnostics/block_latency.py)
+received the expected quit reply in all four boots. Both readers
+checked all 256 rows and 66 journal entries. We still cannot tell
+whether the earlier emulator received the quit request. This timeout
+occurred after guest shutdown, separately from the
+[USB disconnect and four mount timeouts](../../thread-mount-rejected-20270101/README.md).
+
+The excluded record preserves the live observation, both guest
+consoles, launch and input hashes, device counters and offline check
+output. It omits private host paths and masks the Linux build identity.
+The absent Keruba process status is recorded as `null`. Only the
+new comparison contributes to the 32 boots with disk timing on
+or off in the [main table](../README.md#disk-backed-comparisons).
+
 ## Comparing two ways to close the monitor
 
 We ran QEMU itself with no guest OS, virtual disk or network. The

@@ -39,6 +39,11 @@ descriptors at the end of every batch. All 16 handoffs preserved
 the 256 committed rows and the 66 journal entries. Every private disk
 passed its offline filesystem checks.
 
+We excluded [one earlier Arm attempt](monitor/README.md) after
+the guest shut down but QEMU stayed open. Neither reader ran.
+The table uses a complete run on fresh copies after the monitor
+started waiting for confirmation of its quit request.
+
 ### Service time and memory
 
 | Machine | Disk timing | Linux time | Linux growth | Keruba time | Keruba growth |
