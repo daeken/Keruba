@@ -19,8 +19,10 @@ The board uses a [RAM root](compat/alpine/ram/README.md). Its firmware
 loads the files from eMMC. In a [standalone disk test](compat/results/xavier-20270101/first-disk-read/README.md),
 Keruba brought up PCIe Gen 3 ×4, read the 512 GB NVMe SSD and
 validated its partition table. All five sector checksums matched
-Linux. The first eMMC identification timed out. The Alpine boot
-still uses neither a Xavier disk driver nor Ethernet.
+Linux. A [second boot](compat/results/xavier-20270101/emmc-handoff/README.md)
+also read eMMC at the firmware timing and matched Linux on four
+sectors. The eMMC partition table needs a compatibility fix. Alpine
+still uses the RAM root and serial console.
 
 We saved the [first serial output](compat/results/xavier-20270101/README.md),
 the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md),
