@@ -282,9 +282,15 @@ impl Header {
         let bytes = u64::from(count) * entry_size;
         let sectors = bytes.div_ceil(SECTOR_BYTES as u64);
         let array_end = entries_lba.checked_add(sectors)?;
-        // Each copy needs room for its own array between its header
-        // and the usable range. Array placement may include extra gaps.
-        if first - 2 < sectors || disk_end - last - 1 < sectors {
+        // Both checksummed headers on the Xavier eMMC name the first
+        // backup array sector as LastUsableLBA. Reserve the full array
+        // regardless. Never allow a partition to claim that boundary.
+        let backup_start = disk_end.checked_sub(sectors)?;
+        if first - 2 < sectors || last > backup_start {
+            return None;
+        }
+        let last = last.min(backup_start.checked_sub(1)?);
+        if first > last {
             return None;
         }
         match source {

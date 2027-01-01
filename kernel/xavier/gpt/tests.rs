@@ -387,3 +387,46 @@ fn reports_both_read_errors_and_can_return_an_empty_valid_table() {
     );
     assert!(too_short.reads.is_empty());
 }
+
+#[test]
+fn xavier_emmc_never_returns_the_first_backup_array_sector() {
+    const CAPACITY: u64 = 61_079_552;
+    const ARRAY: u64 = CAPACITY - 33;
+    let mut disk = Disk::new(CAPACITY);
+    let mut entries = vec![0; 128 * ENTRY_BYTES];
+    entry(&mut entries, ENTRY_BYTES, 0, 40, 58_720_295, "APP");
+    for end in [ARRAY - 1, ARRAY] {
+        entry(&mut entries, ENTRY_BYTES, 41, 60_414_640, end, "last");
+        disk.both(ENTRY_BYTES, &entries);
+        for i in 0..32 {
+            disk.blocks
+                .insert(ARRAY + i, disk.blocks[&(PRIMARY_ARRAY + i)]);
+        }
+        for lba in [1, CAPACITY - 1] {
+            let h = disk.blocks.get_mut(&lba).unwrap();
+            put64(h, 40, 40);
+            put64(h, 48, ARRAY);
+            if lba != 1 {
+                put64(h, 72, ARRAY);
+            }
+            seal(h);
+        }
+        let mut out = [Partition::EMPTY; 2];
+        if end == ARRAY {
+            assert_eq!(
+                disk.parse(&mut out),
+                Err(Error {
+                    primary: Problem::Entry(42),
+                    backup: Problem::Entry(42)
+                })
+            );
+            assert_eq!(out, [Partition::EMPTY; 2]);
+        } else {
+            assert_eq!(disk.parse(&mut out).unwrap().source, Source::Primary);
+            assert_eq!(out[1].last_lba, ARRAY - 1);
+            disk.blocks.remove(&1);
+            assert_eq!(disk.parse(&mut out).unwrap().source, Source::Backup);
+            assert_eq!(out[1].last_lba, ARRAY - 1);
+        }
+    }
+}
