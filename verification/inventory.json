@@ -815,11 +815,29 @@
       "depends_on": ["TOOL-VERUS"]
     },
     {
+      "id": "M4-PRIVATE-FILES",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/process.rs", "anchor": "let Err(error) = self.unshare_files()"},
+        {"path": "kernel/linux/src/system/local.rs", "anchor": "crate::resources::commit_private_files("},
+        {"path": "kernel/linux/src/resources/files.rs", "anchor": "can_split(tables, tasks, i, &fresh)"},
+        {"path": "kernel/linux/src/resources/files.rs", "anchor": "tables.entries[slot].release(generation)"},
+        {"path": "kernel/linux/src/fd/record_owner.rs", "anchor": "self.record_owner = Some(key);"}
+      ],
+      "use": "A caller leaving a shared descriptor table receives a fresh table and a new POSIX record lock owner while all peers keep the old table.",
+      "scope": "kernel/linux/src/resources/files.rs, the linked lock owner binding, prepared table, pool and projected tasks at 16 and 32 entries",
+      "status": "verified",
+      "claim": "Given a valid pool, publication accepts exactly a prepared unbound copy, a local caller with an accurately counted shared key and an unowned vacant slot at its next generation. Failure preserves all inputs. Success binds that generation once and gives just the caller the prepared table, preserving the VM, local context, projected peers, unrelated entries and prior consistent owner counts. The old generation keeps its payload with one fewer reference. Preparing the copy, open file reference changes, record lock operations and deciding when to split are outside the proof.",
+      "check": "python3 -B verification/resource-lifetime/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-RESOURCE-LIFETIME"]
+    },
+    {
       "id": "M4-SHARED-EXEC",
       "profiles": ["linux"],
       "call_sites": [
         {"path": "kernel/linux/src/process.rs", "anchor": "crate::resources::commit_shared_exec("},
-        {"path": "kernel/linux/src/resources/exec.rs", "anchor": "target.accounts_for(fresh.slot, tasks)"},
+        {"path": "kernel/linux/src/resources/exec.rs", "anchor": "can_split(spaces, tasks, i, &fresh)"},
+        {"path": "kernel/linux/src/resources/owners.rs", "anchor": "target.accounts_for(fresh.slot, tasks)"},
         {"path": "kernel/linux/src/resources/exec.rs", "anchor": "spaces.entries[slot].release(generation)"}
       ],
       "use": "When another task keeps the old VM after sibling retirement, exec moves only the caller to the new image and leaves the other owners on the old root.",

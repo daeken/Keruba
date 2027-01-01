@@ -34,9 +34,18 @@ impl Kernel<'_> {
     pub(crate) fn unshare_files(&mut self) -> Result<(), i32> {
         let old = self.task().fd_table;
         if self.tables.users(&self.tasks, self.current) > 1 {
-            let copy = self.tables.copy_files(&mut self.files, old)?;
-            self.tasks[self.current].fd_table = copy;
-            assert!(self.tables.release(old).is_none());
+            let fresh = self.tables.vacant()?;
+            let mut prepared = Some(self.files.fork(&self.tables[old])?);
+            // The checked transition binds the copy's independent lock
+            // owner and releases just our old reference. CPU 0 owns
+            // both pools throughout admission and publication.
+            assert!(crate::resources::commit_private_files(
+                &mut self.tables,
+                &mut self.tasks,
+                self.current,
+                fresh,
+                &mut prepared,
+            ));
         }
         Ok(())
     }

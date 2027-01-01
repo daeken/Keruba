@@ -6,6 +6,8 @@ pub mod event;
 #[cfg(feature = "server-root")]
 mod kmsg;
 mod record_lock;
+#[macro_use]
+mod record_owner;
 pub use record_lock::{FileRange, RecordKind, RecordLock, RecordScope};
 #[cfg(feature = "large-root")]
 pub mod mount_context;
@@ -253,7 +255,16 @@ pub struct Fds {
     // F_GETLK belongs to the operation that established a range.
     record_owner: Option<(usize, u64)>,
 }
+macro_rules! bind_step {
+    ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contract:tt)*] $body:block) => {
+        $vis fn $name($($args)*) -> $ret $body
+    };
+}
+
 impl Fds {
+    record_owner_source!(bind_step);
+
     pub const fn new() -> Self {
         Self {
             entries: [None; MAX_FDS],
@@ -264,8 +275,7 @@ impl Fds {
     /// Bind a fresh table exactly once, after all fallible preparation.
     /// An unattached copy cannot drop the source's locks during rollback.
     pub fn bind_record_owner(&mut self, key: (usize, u64)) {
-        assert!(key.1 != 0 && self.record_owner.is_none());
-        self.record_owner = Some(key);
+        assert!(self.try_bind_record_owner(key));
     }
 
     pub fn record_owner_is(&self, key: (usize, u64)) -> bool {

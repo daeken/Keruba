@@ -14,6 +14,8 @@ mod detach;
 #[macro_use]
 mod exec;
 #[macro_use]
+mod files;
+#[macro_use]
 mod owners;
 
 mod lifetime;
@@ -54,13 +56,14 @@ macro_rules! runtime_facts {
 }
 owners_source!(project, query, runtime_facts);
 
-macro_rules! exec_commit {
+macro_rules! commit {
     ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
         [$($contract:tt)*] $body:block) => {
         $vis fn $name($($args)*) -> $ret $body
     };
 }
-shared_exec_source!(exec_commit, runtime_facts);
+shared_exec_source!(commit, runtime_facts);
+private_files_source!(commit, runtime_facts);
 
 impl<T> Key<T> {
     /// The scheduler records this pair across selection and worker handoff.
@@ -214,6 +217,126 @@ impl<T> IndexMut<Key<T>> for Pool<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_files_can_bind_their_lock_owner_only_once() {
+        let mut fds = Fds::new();
+        assert!(!fds.try_bind_record_owner((1, 0)));
+        assert!(fds.try_bind_record_owner((1, 7)));
+        assert!(!fds.try_bind_record_owner((1, 7)));
+        assert!(!fds.try_bind_record_owner((2, 8)));
+        assert!(fds.record_owner_is((1, 7)));
+    }
+
+    #[cfg(not(any(feature = "disk", keruba_network)))]
+    #[test]
+    fn private_files_preserve_the_copy_on_refusal_and_move_just_one_task() {
+        use crate::test_support::{USER, kernel};
+        use keruba_linux::fd::{FD_CLOEXEC, FileLimit};
+
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        let old = k.task().fd_table;
+        let (read, _) = k
+            .files
+            .pipe2(&mut k.tables[old], FileLimit::INITIAL, 0)
+            .unwrap();
+        let stale = k.tables.put_files(k.tables.vacant().unwrap(), Fds::new());
+        k.tables.release(stale).unwrap();
+        let fresh = k.tables.vacant().unwrap();
+        assert_eq!(fresh.identity(), (stale.slot, stale.generation + 1));
+        let mut copy = Some(k.files.fork(&k.tables[old]).unwrap());
+        k.files
+            .setfd(copy.as_mut().unwrap(), read, FD_CLOEXEC)
+            .unwrap();
+        let mut refuse = |k: &mut crate::Kernel<'_>, i, key| {
+            let before = k.tables.refs(old);
+            assert!(!commit_private_files(
+                &mut k.tables,
+                &mut k.tasks,
+                i,
+                key,
+                &mut copy
+            ));
+            assert_eq!(k.tables.refs(old), before);
+            assert!(k.tables.vacant().unwrap() == fresh);
+            assert_eq!(k.files.getfd(copy.as_ref().unwrap(), read), Ok(FD_CLOEXEC));
+            assert!(k.tables[old].record_owner_is(old.identity()));
+        };
+        // A sole user has no reason to split.
+        refuse(&mut k, 0, fresh);
+        for pid in [2, 3] {
+            assert_eq!(
+                k.process_call(220, [0x100 | 0x400 | 17, USER + 4096, 0, 0, 0, 0]),
+                Ok(pid)
+            );
+        }
+        let parent = k.tasks[0].choice(0).unwrap();
+        let child = k.tasks[1].choice(1).unwrap();
+        let peer = k.tasks[2].choice(2).unwrap();
+        let mm = k.tasks[1].mm;
+        for (i, key) in [
+            (TASKS, fresh),
+            (1, Key::NONE),
+            (1, stale),
+            (1, old),
+            (3, fresh),
+        ] {
+            refuse(&mut k, i, key);
+        }
+        let away = k.tasks[1].context.take();
+        refuse(&mut k, 1, fresh);
+        k.tasks[1].context = away;
+        let extra = k.tables.share(old);
+        refuse(&mut k, 1, fresh);
+        assert!(k.tables.release(extra).is_none());
+        k.tasks[3].fd_table = stale;
+        refuse(&mut k, 1, fresh);
+        k.tasks[3].fd_table = Key::NONE;
+        let mut attached = Fds::new();
+        attached.bind_record_owner(old.identity());
+        let mut invalid = Some(attached);
+        assert!(!commit_private_files(
+            &mut k.tables,
+            &mut k.tasks,
+            1,
+            fresh,
+            &mut invalid
+        ));
+        assert!(invalid.unwrap().record_owner_is(old.identity()));
+        assert!(!commit_private_files(
+            &mut k.tables,
+            &mut k.tasks,
+            1,
+            fresh,
+            &mut None
+        ));
+        assert_eq!(k.tasks[1].choice(1), Some(child));
+        assert_eq!(k.tables.users(&k.tasks, 1), 3);
+        k.assert_task_ownership();
+
+        assert!(commit_private_files(
+            &mut k.tables,
+            &mut k.tasks,
+            1,
+            fresh,
+            &mut copy
+        ));
+        assert!(copy.is_none());
+        assert_eq!(k.tasks[0].choice(0), Some(parent));
+        assert_eq!(k.tasks[2].choice(2), Some(peer));
+        assert!(k.tasks[1].mm == mm && k.tasks[1].fd_table == fresh);
+        assert_eq!(k.tables.users(&k.tasks, 0), 2);
+        assert_eq!(k.tables.users(&k.tasks, 1), 1);
+        assert!(k.tables[old].record_owner_is(old.identity()));
+        assert!(k.tables[fresh].record_owner_is(fresh.identity()));
+        assert_eq!(k.files.getfd(&k.tables[old], read), Ok(0));
+        assert_eq!(k.files.getfd(&k.tables[fresh], read), Ok(FD_CLOEXEC));
+        k.assert_task_ownership();
+        k.drain_tasks();
+        k.memory.assert_drained();
+        k.fs.assert_drained();
+    }
 
     #[cfg(not(any(feature = "disk", keruba_network)))]
     #[test]

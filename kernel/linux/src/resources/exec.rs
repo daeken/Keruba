@@ -17,7 +17,7 @@ macro_rules! shared_exec_source {
                         &&& final(image).is_none()
                         &&& old(spaces).split_into(old(tasks)@, i, fresh, old(image).unwrap(),
                             *final(spaces), final(tasks)@)
-                        &&& old(spaces).owners_after_exec(old(tasks)@, i, fresh,
+                        &&& old(spaces).owners_after_split(old(tasks)@, i, fresh,
                             *final(spaces), final(tasks)@)
                     },
                     !ok ==> {
@@ -27,19 +27,10 @@ macro_rules! shared_exec_source {
                     },
             ]
             {
-                if i >= TASKS || fresh.slot >= TASKS || tasks[i].context.is_none() || image.is_none() {
+                if i >= TASKS || tasks[i].context.is_none() || image.is_none() {
                     return false;
                 }
-                let refs = match checked_refs(spaces, tasks, i) {
-                    Some(n) => n,
-                    None => return false,
-                };
-                let target = &spaces.entries[fresh.slot];
-                // A vacant count alone is insufficient. No task can still
-                // hold a key for this slot, even from a prior generation.
-                if refs <= 1 || target.next_generation() != Some(fresh.generation)
-                    || !target.accounts_for(fresh.slot, tasks)
-                {
+                if !can_split(spaces, tasks, i, &fresh) {
                     return false;
                 }
                 let slot = tasks[i].mm.slot;
@@ -52,8 +43,7 @@ macro_rules! shared_exec_source {
                 let released = spaces.entries[slot].release(generation);
                 assert!(released.is_none());
                 $facts! {
-                    old(spaces).show_exec_owners(old(tasks)@, i, fresh, old(image).unwrap(),
-                        *spaces, tasks@);
+                    old(spaces).show_split_owners(old(tasks)@, i, fresh, *spaces, tasks@);
                 }
                 true
             }

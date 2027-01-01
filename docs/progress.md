@@ -996,12 +996,17 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **47 verified claims,
+The [inventory](../verification/inventory.json) has **48 verified claims,
 three conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model.
 
+- [Descriptor table splits](../verification/resource-lifetime/README.md#splitting-a-shared-descriptor-table)
+  share the owner-count proof used for VM replacement. A successful split
+  transfers an unbound copy to just the caller, with a new record lock
+  identity. The proof starts after copying descriptors and taking open
+  file references.
 - [Futex arguments](../verification/futex-wake/README.md#preparing-and-applying-a-request)
   covers the order of timespec and word reads and the table update that
   consumes the result. Verus checked 96 items in each profile. The VM

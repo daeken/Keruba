@@ -42,5 +42,28 @@ macro_rules! owners_source {
                 Some(entry.refs)
             }
         }
+
+        // A vacant count alone is insufficient. No task can still hold
+        // a key for this slot, even from a prior generation.
+        $query! {
+            fn can_split<T, O: Owner<T>>(
+                pool: &Pool<T>, tasks: &[O; TASKS], i: usize, fresh: &Key<T>,
+            ) -> (ok: bool)
+            [
+                ensures ok == pool.can_move(owner_keys::<T, O>(tasks@), i, *fresh),
+            ]
+            {
+                if fresh.slot >= TASKS {
+                    return false;
+                }
+                let refs = match checked_refs(pool, tasks, i) {
+                    Some(n) => n,
+                    None => return false,
+                };
+                let target = &pool.entries[fresh.slot];
+                refs > 1 && target.next_generation() == Some(fresh.generation)
+                    && target.accounts_for(fresh.slot, tasks)
+            }
+        }
     };
 }

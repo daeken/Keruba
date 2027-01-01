@@ -91,6 +91,33 @@ effects, sole-owner replacement and worker dispatch are outside
 this transition. [Hosted tests](../../kernel/linux/src/scheduler/worker_tests.rs)
 exercise the scheduler when either of two owners replaces its image.
 
+## Splitting a shared descriptor table
+
+A thread can request a private descriptor table via `unshare(CLONE_FILES)`
+or `close_range`. A successful `exec` must also split the table if a
+different process will keep using it. The [caller](../../kernel/linux/src/system/local.rs)
+first reserves a vacant key and prepares a copy with its own descriptor
+flags and references to the same open files.
+
+The [publication step](../../kernel/linux/src/resources/files.rs)
+and the [record lock owner binding](../../kernel/linux/src/fd/record_owner.rs)
+are checked at 16 and 32 slots. Publication requires a local caller with
+a shared, accurately counted table, a prepared copy without a lock owner
+and a fresh next generation with no task still naming that slot. Refusal
+preserves both inputs, the task array and the pool. Success consumes the
+copy, binds its lock owner exactly once to the fresh slot and generation,
+and moves only this task to it. The caller keeps its VM key and saved
+registers. All projected peer fields and unrelated slots stay unchanged.
+
+The same owner-count argument covers file-table and VM splits. Both
+leave at least one peer with the original payload and generation,
+decrement the source count by one and preserve every previously
+consistent owner count. The prepared descriptors have an opaque label.
+The proof does not establish how the copy was built, how open file
+references or locks are maintained, or when a syscall should split.
+[Hosted cases](../../kernel/linux/src/resources.rs) preserve a marked
+pipe descriptor across refusals, then check it on the new table only.
+
 ## Detaching a thread
 
 The [exit path](../../kernel/linux/src/process.rs) checks that the thread
@@ -127,8 +154,9 @@ establish every earlier transient state.
 
 The [pinned runner](../../docs/verification.md) uses `--no-cheating`.
 It checks 14 changes to the generic entry operations. At each table width
-it also checks 11 changes to owner selection, 17 to shared exec and
-18 to detach. [Hosted tests](../../kernel/linux/src/resources.rs)
+it also checks 11 changes to owner selection, five to the common split
+checks, 13 to shared exec, 16 to private tables, six to record lock
+binding and 18 to detach. [Hosted tests](../../kernel/linux/src/resources.rs)
 exercise stale keys, an absent context, all eight combinations of final
 owners, payload identity and slot reuse. The RAM profile also runs
 process-limit, join, descriptor split and worker tests. They inject an

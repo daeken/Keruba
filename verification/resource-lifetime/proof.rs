@@ -22,6 +22,14 @@ mod owners;
 #[path = "../../kernel/linux/src/resources/exec.rs"]
 mod execution;
 
+#[macro_use]
+#[path = "../../kernel/linux/src/resources/files.rs"]
+mod files;
+
+#[macro_use]
+#[path = "../../kernel/linux/src/fd/record_owner.rs"]
+mod binding;
+
 mod checked {
     use vstd::prelude::*;
     use core::marker::PhantomData;
@@ -104,7 +112,7 @@ mod checked {
         ($kind:ident, $field:ident, $this:ident, $body:expr) => {
             verus! {
                 impl Owner<$kind> for Task {
-                    spec fn key(&self) -> (usize, u64) { (self.$field.slot, self.$field.generation) }
+                    closed spec fn key(&self) -> (usize, u64) { (self.$field.slot, self.$field.generation) }
                     fn owner_key(&$this) -> (usize, u64) { $body }
                 }
             }
@@ -117,14 +125,25 @@ mod checked {
         };
     }
 
-    macro_rules! exec_commit {
+    macro_rules! commit {
         ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
             [$($contract:tt)*] $body:block) => {
             verus! { fn $name($($args)*) -> ($out: $ret) $($contract)* $body }
         };
     }
 
-    shared_exec_source!(exec_commit, facts);
+    macro_rules! bind_step {
+        ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+            [$($contract:tt)*] $body:block) => {
+            verus! { impl Fds {
+                fn $name($($args)*) -> ($out: $ret) $($contract)* $body
+            } }
+        };
+    }
+
+    record_owner_source!(bind_step);
+    private_files_source!(commit, facts);
+    shared_exec_source!(commit, facts);
     owners_source!(project, query, facts);
     members_source!(items, member_step, member_step, member_step);
     detach_source!(items, checked_detach, []);
@@ -143,15 +162,22 @@ mod checked {
     // Keep the two typed keys and the optional local context. Opaque
     // labels distinguish old and new payloads without modeling the MMU.
     struct Vm { label: u64 }
-    struct Fds {}
+    struct Fds { label: u64, record_owner: Option<(usize, u64)> }
+
+    impl Fds {
+        spec fn bound(&self, key: (usize, u64)) -> Self {
+            Fds { label: self.label, record_owner: Some(key) }
+        }
+    }
+
     struct ThreadContext { label: u64 }
-    struct Task {
+    pub(crate) struct Task {
         mm: Key<Vm>,
         fd_table: Key<Fds>,
         context: Option<ThreadContext>,
     }
 
-    trait Owner<T> {
+    pub(crate) trait Owner<T> {
         spec fn key(&self) -> (usize, u64);
         fn owner_key(&self) -> (id: (usize, u64))
             ensures id == self.key();
@@ -207,48 +233,80 @@ mod checked {
         }
     }
 
-    impl Pool<Vm> {
-        spec fn may_split(&self, tasks: Seq<Task>, i: usize, fresh: Key<Vm>) -> bool {
-            let keys = owner_keys::<Vm, Task>(tasks);
-            let src = tasks[i as int].mm.slot as int;
+    impl<T> Pool<T> {
+        spec fn can_move(&self, keys: Seq<(usize, u64)>, i: usize, fresh: Key<T>) -> bool {
+            let src = keys[i as int].0 as int;
             let dst = self.entries@[fresh.slot as int];
             &&& i < TASKS && fresh.slot < TASKS
-            &&& tasks[i as int].context.is_some()
             &&& self.consistent(keys, i as int)
             &&& self.entries@[src].refs > 1
             &&& dst.refs == 0
             &&& dst.generation as int + 1 == fresh.generation
             &&& dst.accounts(fresh.slot, keys)
         }
+    }
 
+    impl Pool<Vm> {
         spec fn split_into(
             &self, tasks: Seq<Task>, i: usize, fresh: Key<Vm>, image: (Vm, ThreadContext),
             after: Pool<Vm>, next: Seq<Task>,
         ) -> bool {
             let j = i as int;
-            let src = tasks[j].mm.slot as int;
+            &&& self.moved(tasks, i, fresh, after, next)
+            &&& next[j].fd_table == tasks[j].fd_table
+            &&& next[j].mm == fresh
+            &&& next[j].context == Some(image.1)
+            &&& after.entries@[fresh.slot as int].value == Some(image.0)
+        }
+    }
+
+    impl Pool<Fds> {
+        spec fn files_split_into(
+            &self, tasks: Seq<Task>, i: usize, fresh: Key<Fds>, copy: Fds,
+            after: Pool<Fds>, next: Seq<Task>,
+        ) -> bool {
+            let j = i as int;
+            &&& self.moved(tasks, i, fresh, after, next)
+            &&& next[j].fd_table == fresh
+            &&& next[j].mm == tasks[j].mm
+            &&& next[j].context == tasks[j].context
+            &&& after.entries@[fresh.slot as int].value
+                == Some(copy.bound((fresh.slot, fresh.generation)))
+        }
+    }
+
+    // Same accounting argument for either typed key. The concrete calls
+    // also specify which Task fields and which payload may change.
+    impl<T> Pool<T> where Task: Owner<T> {
+        spec fn may_split(&self, tasks: Seq<Task>, i: usize, fresh: Key<T>) -> bool {
+            &&& self.can_move(owner_keys::<T, Task>(tasks), i, fresh)
+            &&& tasks[i as int].context.is_some()
+        }
+
+        spec fn moved(
+            &self, tasks: Seq<Task>, i: usize, fresh: Key<T>, after: Pool<T>, next: Seq<Task>,
+        ) -> bool {
+            let j = i as int;
+            let src = owner_keys::<T, Task>(tasks)[j].0 as int;
             let dst = fresh.slot as int;
             let prior = self.entries@[src];
             let left = after.entries@[src];
             let installed = after.entries@[dst];
             &&& src != dst
             &&& next == tasks.update(j, next[j])
-            &&& next[j].fd_table == tasks[j].fd_table
-            &&& next[j].mm == fresh
-            &&& next[j].context == Some(image.1)
+            &&& owner_keys::<T, Task>(next)[j] == (fresh.slot, fresh.generation)
             &&& after.valid()
             &&& after.entries@ == self.entries@.update(dst, installed).update(src, left)
             &&& left.generation == prior.generation && left.value == prior.value
             &&& left.refs as int == prior.refs as int - 1 && left.refs > 0
             &&& installed.generation == fresh.generation && installed.refs == 1
-            &&& installed.value == Some(image.0)
         }
 
-        spec fn owners_after_exec(
-            &self, tasks: Seq<Task>, i: usize, fresh: Key<Vm>, after: Pool<Vm>, next: Seq<Task>,
+        spec fn owners_after_split(
+            &self, tasks: Seq<Task>, i: usize, fresh: Key<T>, after: Pool<T>, next: Seq<Task>,
         ) -> bool {
-            let before = owner_keys::<Vm, Task>(tasks);
-            let keys = owner_keys::<Vm, Task>(next);
+            let before = owner_keys::<T, Task>(tasks);
+            let keys = owner_keys::<T, Task>(next);
             let selected = i as int;
             let src = before[selected].0;
             &&& keys == before.update(selected, (fresh.slot, fresh.generation))
@@ -261,18 +319,17 @@ mod checked {
                 ==> after.consistent(keys, j)
         }
 
-        proof fn show_exec_owners(
-            &self, tasks: Seq<Task>, i: usize, fresh: Key<Vm>, image: (Vm, ThreadContext),
-            after: Pool<Vm>, next: Seq<Task>,
+        proof fn show_split_owners(
+            &self, tasks: Seq<Task>, i: usize, fresh: Key<T>, after: Pool<T>, next: Seq<Task>,
         )
             requires
                 tasks.len() == TASKS,
                 self.may_split(tasks, i, fresh),
-                self.split_into(tasks, i, fresh, image, after, next),
-            ensures self.owners_after_exec(tasks, i, fresh, after, next),
+                self.moved(tasks, i, fresh, after, next),
+            ensures self.owners_after_split(tasks, i, fresh, after, next),
         {
-            let before = owner_keys::<Vm, Task>(tasks);
-            let keys = owner_keys::<Vm, Task>(next);
+            let before = owner_keys::<T, Task>(tasks);
+            let keys = owner_keys::<T, Task>(next);
             let selected = i as int;
             let src = before[selected].0;
             let dst = fresh.slot;
