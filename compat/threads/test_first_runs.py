@@ -13,6 +13,28 @@ def checker(suite):
 
 
 class PairArchiveTests(unittest.TestCase):
+    def test_filter_work_windows(self):
+        reader = runpy.run_path(str(record.HERE.parent / 'thread-phase/archive.py'))
+        folder = reader['RESULT']
+        self.assertEqual(record.sha((folder / 'report.json').read_bytes()),
+                         'f272ad6e5ab1cf680e1a3da0974e768c0c99d55caee2ab04f92d385d62ddbed0')
+        boots = reader['review'](folder)
+        self.assertEqual(len(boots), 24)
+        for key, boot in boots.items():
+            with self.subTest(key=key):
+                count = boot['launch']['cpus']
+                if boot['smp']:
+                    self.assertEqual(boot['smp']['parked'], count - 1)
+                if not key.startswith('paired-'):
+                    self.assertNotIn('work_overlap_ns', boot)
+                elif count == 1:
+                    self.assertIsNone(boot['sample'])
+                    self.assertEqual(boot['work_overlap_ns'], 0)
+                else:
+                    self.assertGreater(boot['work_overlap_ns'], 0)
+                    self.assertEqual(boot['sample']['cpu'], count - 1)
+                    self.assertLessEqual(boot['work_overlap_ns'], boot['sample']['overlap_ns'])
+
     def test_first_paired_user_entries(self):
         reader = runpy.run_path(str(record.HERE.parent / 'thread-pair/archive.py'))
         folder = reader['RESULT']

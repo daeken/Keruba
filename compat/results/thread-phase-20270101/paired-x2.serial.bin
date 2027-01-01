@@ -1,0 +1,24 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+Keruba SMP online=2
+
+K-THREADS ready x86_64 01
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN phase-filter
+K-PHASE tid0=9 tid1=10 cpu0=0 cpu1=1 start0=3383538828 end0=3419245249 start1=3381461338 end1=3418762564
+KERUBA-PTHREAD 01 STEP 01 both workers published stripes matching the scalar filter
+KERUBA-PTHREAD 01 STEP 02 worker affinity and all three TLS values were preserved
+KERUBA-PTHREAD 01 PASS phase-filter
+
+K-THREADS end 01 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1133 timer=21
+Keruba SMP cpu=1 runs=68 timer=17
+Keruba SMP parked=1 migrations=31 overlap_ns=2002103
+Keruba pairs runs=31 tracked=2 omitted=0
+Keruba pair cpu=1 local=9 worker=8 pid=8 epoch=20 vm=3 root=10601 runs=8 start0=3380202543 end0=3380203712 idle0=3380205551 start1=3380210117 end1=3380211366 idle1=3380213644 overlap_ns=0
+Keruba pair cpu=1 local=9 worker=10 pid=8 epoch=51 vm=3 root=10601 runs=23 start0=3408458058 end0=3410460910 idle0=3410466984 start1=3408458807 end1=3410462019 idle1=3410468963 overlap_ns=2002103
+Keruba power down

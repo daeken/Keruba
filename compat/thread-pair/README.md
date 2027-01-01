@@ -27,6 +27,9 @@ and teardown. The checker reports the recorded CPU assignment of the
 pinned arithmetic pair separately. Guest interval overlap neither
 measures a speedup nor identifies a particular instruction.
 
+The [image filter](../thread-phase/README.md) adds timestamps around
+each worker's calculation to check for overlap during the work itself.
+
 ## First observations
 
 At `dd8b091` both architectures ran the two worker TIDs together.

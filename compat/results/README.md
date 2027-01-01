@@ -301,7 +301,10 @@ The [first 24 captures](thread-pair-20270101/report.json) compare
 Linux, standard Keruba and the first paired build at one through four
 CPUs on AArch64 TCG and x86-64 KVM. [The table and replay](../thread-pair/README.md#first-observations)
 use the two TIDs printed by each program and check both user intervals.
-These three cases are separate from the standard comparison below.
+Another [24 boots](thread-phase-20270101/report.json) add the
+[image filter's work windows](../thread-phase/README.md#what-we-measured)
+to those checks. Both experiments are separate from the standard
+comparison below.
 
 ## Combined thread comparisons
 
