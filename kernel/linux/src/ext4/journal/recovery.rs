@@ -233,15 +233,13 @@ impl<'a> Overlay<'a> {
         // Use the final, checksummed descriptors, then let Volume::open
         // recount both bitmaps and validate every live allocation.
         let mut clean = [0; BLOCK_SIZE];
-        let mut desc = [0; BLOCK_SIZE];
         view.materialize(0, &mut clean)?;
-        view.materialize(1, &mut desc)?;
         let sb = &mut clean[SUPER..2 * SUPER];
         let (format, final_blocks) = geometry(sb, view.device.blocks())?;
         if final_blocks != blocks || Journal::load(view.device, sb, blocks)? != log {
             return Err(EIO);
         }
-        let (free_blocks, free_inodes) = format.free_counts(sb, &desc)?;
+        let (free_blocks, free_inodes) = format.free_counts(sb, &mut view)?;
         put32(sb, 0x0c, free_blocks);
         put32(sb, 0x10, free_inodes);
         put32(sb, 0x60, get32(sb, 0x60) & !RECOVER);
@@ -393,6 +391,83 @@ mod tests {
         return locations.get(home as usize);
         #[cfg(not(keruba_dynamic_disk))]
         locations[home as usize]
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    #[test]
+    fn replay_restores_a_later_group_descriptor_block() {
+        use crate::ext4::tests::wide_namespace::groups_image;
+        use crate::ext4::{BITMAP_BITS, INODE_SIZE, Inode, Metadata, get16, put16};
+
+        let mut disk = groups_image(65, 4097);
+        let log_len = 1024;
+        let inode_table = get32(disk.block_mut(1), 8);
+        let block_bitmap = get32(disk.block_mut(1), 0);
+        let log_start = inode_table + BITMAP_BITS / 16 + 2;
+        let mut map = Map::new();
+        for logical in 0..log_len {
+            map.add_block(logical, log_start + logical).unwrap();
+        }
+        let mut sb = [0; SUPER];
+        sb.copy_from_slice(&disk.block_mut(0)[SUPER..2 * SUPER]);
+        let cs = Checksums::from_super(&sb).unwrap();
+        let compat = get32(&sb, 0x5c);
+        let incompatible = get32(&sb, 0x60);
+        let free = get32(&sb, 0x0c);
+        put32(&mut sb, 0x5c, compat | 4);
+        put32(&mut sb, 0x60, incompatible | RECOVER);
+        put32(&mut sb, 0x0c, free - log_len);
+        put32(&mut sb, 0xe0, INO);
+        put32(&mut sb, 0x14c, log_len * BLOCK_SIZE as u32);
+        sb[0xfd] = 1;
+        map.encode_root(&mut sb[0x10c..0x148]);
+        assert!(Checksums::seal_super(&mut sb));
+        disk.block_mut(0)[SUPER..2 * SUPER].copy_from_slice(&sb);
+
+        let mut bitmap = *disk.block_mut(block_bitmap);
+        for block in log_start..log_start + log_len {
+            crate::ext4::set_bit(&mut bitmap, block, true);
+        }
+        disk.write(block_bitmap, &bitmap).unwrap();
+        let desc = &mut disk.block_mut(1)[..64];
+        let free = get16(desc, 12);
+        put16(desc, 12, free - log_len as u16);
+        assert!(cs.seal_block_bitmap(desc, &bitmap));
+        assert!(cs.seal_group(0, desc));
+
+        let mut inode = Inode::new(Metadata::default().ctime, 32, 1).unwrap();
+        inode
+            .set_metadata(Metadata {
+                mode: S_IFREG | 0o600,
+                size: u64::from(log_len) * BLOCK_SIZE as u64,
+                links: 1,
+                ..Metadata::default()
+            })
+            .unwrap();
+        inode.set_extent_payload(&map);
+        let offset = (INO as usize - 1) * INODE_SIZE;
+        let slot = &mut disk.block_mut(inode_table)[offset..offset + INODE_SIZE];
+        slot.copy_from_slice(inode.bytes());
+        assert!(cs.seal_inode(INO, slot));
+
+        let (mut journal_fixture, _) = fixture(log_len);
+        journal_fixture.read(2, disk.block_mut(log_start)).unwrap();
+        let mut log = Journal::load(&mut disk, &sb, 64 * BITMAP_BITS + 4097).unwrap();
+        let sequence = log.sequence;
+        let descriptor = *disk.block_mut(2);
+        let ordered = crate::ext4::new_bitmap(65 * BITMAP_BITS as usize / 8, 0).unwrap();
+        log.publish(&mut disk, &[2], &[descriptor], &ordered, 1)
+            .unwrap();
+        log.write_header(&mut disk, sequence, 1).unwrap();
+        disk.block_mut(2)[30] ^= 1;
+
+        let recovered = Volume::mount_with(&mut disk, false, |volume, _| {
+            assert_eq!(volume.inodes(), 65 * BITMAP_BITS);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(recovered.free_blocks(), get32(&sb, 0x0c));
+        assert_eq!(&disk.block_mut(2)[..], &descriptor);
     }
 
     #[test]

@@ -42,7 +42,7 @@ pub const BLOCK_SIZE: usize = 4096;
 pub const ROOT_INO: u32 = 2;
 pub const FIRST_INO: u32 = 11;
 const MAX_GROUPS: usize = if cfg!(keruba_dynamic_disk) {
-    BLOCK_SIZE / groups::DESC_BYTES
+    512
 } else if cfg!(feature = "server-root") {
     16
 } else {
@@ -330,9 +330,7 @@ impl Volume {
         } else {
             None
         };
-        let mut descriptors = [0; BLOCK_SIZE];
-        dev.read(1, &mut descriptors)?;
-        let groups = Groups::read(format, sb, &descriptors)?;
+        let (groups, descriptors) = Groups::read(format, sb, dev)?;
         let block_bitmap = new_bitmap(groups.block_map_bytes(), 0xff)?;
         let inode_bitmap = new_bitmap(inodes as usize / 8, 0xff)?;
         let mut volume = Self {
@@ -417,6 +415,7 @@ impl Volume {
                         dev,
                         bytes,
                         self.format.reserved_gdt,
+                        self.groups.descriptor_blocks(),
                         self.groups.backup_starts(),
                         claim,
                     )?;

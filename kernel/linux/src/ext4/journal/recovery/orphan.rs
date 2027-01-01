@@ -11,9 +11,9 @@ use crate::ext4::{
 #[cfg(test)]
 mod tests;
 
-use crate::ext4::MAX_ORPHANS;
-// One inode-table block per orphan, both maps per group, descriptor and super.
-const SLOTS: usize = MAX_ORPHANS + MAX_GROUPS * 2 + 2;
+use crate::ext4::{MAX_ORPHANS, groups::MAX_DESCRIPTOR_BLOCKS};
+// One inode-table block per orphan, both maps per group, descriptors and super.
+const SLOTS: usize = MAX_ORPHANS + MAX_GROUPS * 2 + MAX_DESCRIPTOR_BLOCKS + 1;
 
 struct Cleanup<'a, 'b> {
     view: &'a mut Overlay<'b>,

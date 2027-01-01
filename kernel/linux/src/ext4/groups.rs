@@ -1,12 +1,15 @@
-//! Block groups in one descriptor block. Bitmap and inode tables can
+//! Block groups with a contiguous descriptor table. Bitmap and inode tables can
 //! reside outside their own groups (flex_bg). Only superblock copies,
 //! descriptor tables and growth reservations have fixed locations.
 mod geometry;
 
 use super::*;
-use geometry::Geometry;
+use core::ops::Range;
+use geometry::{Geometry, descriptor_blocks, descriptor_slot};
 
-pub(super) const DESC_BYTES: usize = 64;
+const DESC_BYTES: usize = 64;
+const DESCS_PER_BLOCK: usize = BLOCK_SIZE / DESC_BYTES;
+pub(super) const MAX_DESCRIPTOR_BLOCKS: usize = MAX_GROUPS.div_ceil(DESCS_PER_BLOCK);
 const INODE_UNINIT: u16 = 1;
 const BLOCK_UNINIT: u16 = 2;
 const INODE_ZEROED: u16 = 4;
@@ -34,11 +37,11 @@ impl Group {
 
 // sparse_super places copies in group 1 and powers of 3, 5 and 7.
 #[cfg(keruba_dynamic_disk)]
-const BACKUP_GROUPS: [u32; 8] = [1, 3, 5, 7, 9, 25, 27, 49];
+const BACKUP_GROUPS: [u32; 12] = [1, 3, 5, 7, 9, 25, 27, 49, 81, 125, 243, 343];
 #[cfg(not(keruba_dynamic_disk))]
 const BACKUP_GROUPS: [u32; 5] = [1, 3, 5, 7, 9];
 pub(super) const MAX_BACKUPS: usize = BACKUP_GROUPS.len();
-const _: () = assert!(MAX_GROUPS <= BLOCK_SIZE / DESC_BYTES);
+const _: () = assert!(DESCS_PER_BLOCK * DESC_BYTES == BLOCK_SIZE && DESCS_PER_BLOCK == 64);
 
 #[cfg_attr(any(test, not(keruba_dynamic_disk)), derive(Clone))]
 pub(super) struct Groups {
@@ -48,14 +51,42 @@ pub(super) struct Groups {
     #[cfg(keruba_dynamic_disk)]
     entries: Vec<Group>,
     backups: [u32; MAX_BACKUPS],
+    #[cfg(keruba_dynamic_disk)]
+    metadata: Vec<(u32, u32)>,
 }
 
-fn descriptor(block: &Block, n: usize) -> &[u8; DESC_BYTES] {
-    &block.as_chunks::<DESC_BYTES>().0[n]
+pub(super) struct Descriptors {
+    #[cfg(keruba_dynamic_disk)]
+    blocks: Vec<Block>,
+    #[cfg(not(keruba_dynamic_disk))]
+    blocks: [Block; MAX_DESCRIPTOR_BLOCKS],
+}
+
+impl Descriptors {
+    fn read(dev: &mut dyn Device, count: usize) -> Result<Self, i32> {
+        let count = descriptor_blocks(count);
+        #[cfg(keruba_dynamic_disk)]
+        let mut blocks = heap_filled(count, [0; BLOCK_SIZE])?;
+        #[cfg(not(keruba_dynamic_disk))]
+        let mut blocks = [[0; BLOCK_SIZE]; MAX_DESCRIPTOR_BLOCKS];
+        for (index, block) in blocks[..count].iter_mut().enumerate() {
+            dev.read(1 + index as u32, block)?;
+        }
+        Ok(Self { blocks })
+    }
+
+    fn get(&self, group: usize) -> &[u8; DESC_BYTES] {
+        let (block, slot) = descriptor_slot(group);
+        &self.blocks[block].as_chunks::<DESC_BYTES>().0[slot]
+    }
 }
 
 impl Groups {
-    pub(super) fn read(format: Format, sb: &[u8], descriptors: &Block) -> Result<Self, i32> {
+    pub(super) fn read(
+        format: Format,
+        sb: &[u8],
+        dev: &mut dyn Device,
+    ) -> Result<(Self, Descriptors), i32> {
         let blocks = get32(sb, 4);
         let per_group = get32(sb, 0x20);
         let ipg = get32(sb, 0x28);
@@ -72,6 +103,7 @@ impl Groups {
         if count > MAX_GROUPS || (count > 1 && format.checksums.is_none()) {
             return Err(EOPNOTSUPP);
         }
+        let descriptors = Descriptors::read(dev, count)?;
         let mut groups = Self {
             shape,
             #[cfg(not(keruba_dynamic_disk))]
@@ -79,9 +111,11 @@ impl Groups {
             #[cfg(keruba_dynamic_disk)]
             entries: heap_filled(count, Group::default())?,
             backups: BACKUP_GROUPS.map(|group| group * per_group),
+            #[cfg(keruba_dynamic_disk)]
+            metadata: Vec::new(),
         };
         for n in 0..count {
-            let desc = descriptor(descriptors, n);
+            let desc = descriptors.get(n);
             let flags = get16(desc, 18);
             format.check_group(n as u32, desc, ipg)?;
             if flags & !(INODE_ZEROED | UNINIT) != 0
@@ -102,7 +136,21 @@ impl Groups {
                 dirty_maps: 0,
             };
         }
-        Ok(groups)
+        #[cfg(keruba_dynamic_disk)]
+        {
+            // A flex group's metadata can live in a different group's
+            // physical range. Index by actual block, not by ownership.
+            let count = 1 + groups.backup_starts().len() + 3 * count;
+            let mut metadata = Vec::new();
+            metadata.try_reserve_exact(count).map_err(|_| ENOSPC)?;
+            groups.visit_static(|range| {
+                metadata.push((range.start, range.end));
+                Ok(())
+            })?;
+            metadata.sort_unstable_by_key(|span| span.0);
+            groups.metadata = metadata;
+        }
+        Ok((groups, descriptors))
     }
 
     #[cfg(keruba_dynamic_disk)]
@@ -111,6 +159,7 @@ impl Groups {
             shape: self.shape,
             entries: heap_copy(&self.entries)?,
             backups: self.backups,
+            metadata: heap_copy(&self.metadata)?,
         })
     }
 
@@ -132,9 +181,17 @@ impl Groups {
         &self.backups[..copies]
     }
 
+    pub(super) fn descriptor_blocks(&self) -> u32 {
+        descriptor_blocks(self.shape.count()) as u32
+    }
+
+    fn prefix_blocks(&self) -> u32 {
+        1 + self.descriptor_blocks()
+    }
+
     pub(super) fn overhead(&self, reserved: u16) -> u32 {
         self.shape.count() as u32 * (2 + self.shape.ipg() / INODES_PER_BLOCK)
-            + (1 + self.backup_starts().len() as u32) * (2 + u32::from(reserved))
+            + (1 + self.backup_starts().len() as u32) * (self.prefix_blocks() + u32::from(reserved))
     }
 
     pub(super) fn inode_group(&self, ino: u32) -> Result<usize, i32> {
@@ -197,17 +254,42 @@ impl Groups {
             .all(|(g, &dirs)| g.dirs == dirs)
     }
 
+    #[cfg(keruba_dynamic_disk)]
     pub(super) fn metadata_block(&self, block: u32) -> bool {
-        block < 2
+        // Mount's claims pass has already rejected overlapping metadata spans.
+        let index = self.metadata.partition_point(|&span| span.0 <= block);
+        index != 0 && block < self.metadata[index - 1].1
+    }
+
+    #[cfg(not(keruba_dynamic_disk))]
+    pub(super) fn metadata_block(&self, block: u32) -> bool {
+        let prefix = self.prefix_blocks();
+        block < prefix
             || self
                 .backup_starts()
                 .iter()
-                .any(|&b| block == b || block == b + 1)
+                .any(|&start| (start..start + prefix).contains(&block))
             || self.entries[..self.shape.count()].iter().any(|g| {
                 block == g.block_map
                     || block == g.inode_map
                     || (g.table..g.table + self.shape.ipg() / INODES_PER_BLOCK).contains(&block)
             })
+    }
+
+    fn visit_static(
+        &self,
+        mut visit: impl FnMut(Range<u32>) -> Result<(), i32>,
+    ) -> Result<(), i32> {
+        for start in core::iter::once(0).chain(self.backup_starts().iter().copied()) {
+            visit(start..start + self.prefix_blocks())?;
+        }
+        let tables = self.shape.ipg() / INODES_PER_BLOCK;
+        for group in &self.entries[..self.shape.count()] {
+            visit(group.block_map..group.block_map.checked_add(1).ok_or(EIO)?)?;
+            visit(group.inode_map..group.inode_map.checked_add(1).ok_or(EIO)?)?;
+            visit(group.table..group.table.checked_add(tables).ok_or(EIO)?)?;
+        }
+        Ok(())
     }
 
     /// Reserve each static metadata block exactly once. Inode 7 owns the
@@ -221,24 +303,20 @@ impl Groups {
             set_bit(&mut claimed, block, true);
             Ok(())
         };
+        let prefix = self.prefix_blocks();
         for first in core::iter::once(0).chain(self.backup_starts().iter().copied()) {
-            if blocks.saturating_sub(first).min(self.shape.per_group()) < 2 + u32::from(reserved) {
+            if blocks.saturating_sub(first).min(self.shape.per_group())
+                < prefix + u32::from(reserved)
+            {
                 return Err(EIO);
             }
-            claim(first)?;
-            claim(first + 1)?;
         }
-        for g in &self.entries[..self.shape.count()] {
-            claim(g.block_map)?;
-            claim(g.inode_map)?;
-            let end = g
-                .table
-                .checked_add(self.shape.ipg() / INODES_PER_BLOCK)
-                .ok_or(EIO)?;
-            for block in g.table..end {
+        self.visit_static(|range| {
+            for block in range {
                 claim(block)?;
             }
-        }
+            Ok(())
+        })?;
         Ok(claimed)
     }
 }
@@ -247,12 +325,12 @@ impl Format {
     /// Linux may journal changes to group counts without updating the two
     /// global counters. Recount from the final descriptor table before
     /// sealing a recovered superblock. Mount will check the actual bits.
-    pub(super) fn free_counts(self, sb: &[u8], descriptors: &Block) -> Result<(u32, u32), i32> {
-        let groups = Groups::read(self, sb, descriptors)?;
+    pub(super) fn free_counts(self, sb: &[u8], dev: &mut dyn Device) -> Result<(u32, u32), i32> {
+        let (groups, descriptors) = Groups::read(self, sb, dev)?;
         let mut free_blocks = 0;
         let mut free_inodes = 0;
         for n in 0..groups.shape.count() {
-            let desc = descriptor(descriptors, n);
+            let desc = descriptors.get(n);
             free_blocks += u32::from(get16(desc, 12));
             free_inodes += u32::from(get16(desc, 14));
         }
@@ -273,13 +351,13 @@ impl Volume {
     pub(super) fn load_maps(
         &mut self,
         dev: &mut dyn Device,
-        descriptors: &Block,
+        descriptors: &Descriptors,
     ) -> Result<ClaimedBlocks, i32> {
         let groups = &self.groups;
         let claimed = groups.claims(self.blocks, self.format.reserved_gdt)?;
         for n in 0..groups.shape.count() {
             let g = groups.entries[n];
-            let desc = descriptor(descriptors, n);
+            let desc = descriptors.get(n);
             let flags = get16(desc, 18);
             let count = groups.block_count(n)?;
             let block_slot = groups.shape.block_slot(n).ok_or(EIO)?;
@@ -294,7 +372,9 @@ impl Volume {
                     .backup_starts()
                     .contains(&(n as u32 * groups.shape.per_group()))
                 {
-                    for bit in 2..2 + u32::from(self.format.reserved_gdt) {
+                    let first_reserved = groups.prefix_blocks();
+                    for bit in first_reserved..first_reserved + u32::from(self.format.reserved_gdt)
+                    {
                         set_bit(&mut blocks, bit, true);
                     }
                 }
@@ -339,22 +419,29 @@ impl Volume {
     }
 
     pub(super) fn write_maps(&self, dev: &mut dyn Device) -> Result<(), i32> {
-        let mut table = [0; BLOCK_SIZE];
-        let groups = &self.groups;
-        let mut changed = false;
-        dev.read(1, &mut table)?;
+        let count = self.groups.shape.count();
+        let mut descriptors = Descriptors::read(dev, count)?;
         let mut total = (0, 0);
-        for n in 0..groups.shape.count() {
-            let desc = &mut table.as_chunks_mut::<DESC_BYTES>().0[n];
-            changed |= self.write_group_maps(dev, n, desc)?;
-            total.0 += u32::from(get16(desc, 12));
-            total.1 += u32::from(get16(desc, 14));
+        let mut changed = [false; MAX_DESCRIPTOR_BLOCKS];
+        for (index, table) in descriptors.blocks.iter_mut().enumerate() {
+            let first = index * DESCS_PER_BLOCK;
+            let valid = (count - first).min(DESCS_PER_BLOCK);
+            for (offset, desc) in table.as_chunks_mut::<DESC_BYTES>().0[..valid]
+                .iter_mut()
+                .enumerate()
+            {
+                changed[index] |= self.write_group_maps(dev, first + offset, desc)?;
+                total.0 += u32::from(get16(desc, 12));
+                total.1 += u32::from(get16(desc, 14));
+            }
         }
         if total != (self.free_blocks, self.free_inodes) {
             return Err(EIO);
         }
-        if changed {
-            dev.write(1, &table)?;
+        for (index, table) in descriptors.blocks.iter().enumerate() {
+            if changed[index] {
+                dev.write(1 + index as u32, table)?;
+            }
         }
         Ok(())
     }

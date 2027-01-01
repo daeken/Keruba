@@ -4,15 +4,14 @@ use super::{BLOCK_SIZE, Device, EIO, INODE_SIZE, S_IFREG, get16, get32};
 
 pub(super) const INO: u32 = 7;
 
-const FIRST_RESERVED_GDT: u32 = 2;
 use super::groups::MAX_BACKUPS;
 const POINTER_SIZE: usize = size_of::<u32>();
 const POINTERS: usize = BLOCK_SIZE / POINTER_SIZE;
 const DIND_OFFSET: usize = 0x28 + 13 * POINTER_SIZE;
 const RESIZE_SIZE: u64 = (POINTERS * POINTERS + POINTERS + 12) as u64 * BLOCK_SIZE as u64;
 
-/// Validate the resize layout for a 4 KiB volume with one descriptor block
-/// per superblock copy. `backups` contains the absolute block numbers of the
+/// Validate the resize layout for a 4 KiB volume with a contiguous descriptor
+/// table. `backups` contains the absolute block numbers of the
 /// backup superblocks, sorted in group order. The caller checks the inode
 /// checksum, feature flags and geometry and supplies a claim that refuses
 /// out-of-volume, unallocated or previously claimed blocks. It must discard
@@ -21,6 +20,7 @@ pub(super) fn validate(
     dev: &mut dyn Device,
     inode: &[u8],
     reserved: u16,
+    descriptor_blocks: u32,
     backups: &[u32],
     mut claim: impl FnMut(u32) -> Result<(), i32>,
 ) -> Result<(), i32> {
@@ -48,7 +48,8 @@ pub(super) fn validate(
         return Err(EIO);
     }
 
-    let reserved_end = FIRST_RESERVED_GDT + reserved as u32;
+    let first_reserved = 1 + descriptor_blocks;
+    let reserved_end = first_reserved + reserved as u32;
     let dind = get32(inode, DIND_OFFSET);
     let blocks = dev.blocks();
     if dind < reserved_end || u64::from(dind) >= blocks {
@@ -66,12 +67,12 @@ pub(super) fn validate(
     let mut block = [0; BLOCK_SIZE];
     dev.read(dind, &mut block)?;
 
-    // e2fsprogs places the first primary reserved GDT block in DIND slot
-    // one, after the one used descriptor block, with wraparound at 1024.
+    // The DIND ring begins after the descriptors already in use.
+    let first_slot = descriptor_blocks as usize % POINTERS;
     for slot in 0..POINTERS {
-        let offset = (slot + POINTERS - 1) % POINTERS;
+        let offset = (slot + POINTERS - first_slot) % POINTERS;
         let expected = if offset < reserved {
-            FIRST_RESERVED_GDT + offset as u32
+            first_reserved + offset as u32
         } else {
             0
         };
@@ -82,7 +83,7 @@ pub(super) fn validate(
 
     // The primary reservations are indirect blocks. Their leaves are the
     // matching reservations in the sparse-super backup groups.
-    for reserved_block in FIRST_RESERVED_GDT..reserved_end {
+    for reserved_block in first_reserved..reserved_end {
         claim(reserved_block)?;
         dev.read(reserved_block, &mut block)?;
         for (slot, &start) in backups.iter().enumerate() {
@@ -107,6 +108,18 @@ mod tests {
     use super::super::{SUPER, bit_set, put16, put32, tests::Disk};
     use super::*;
     use std::{collections::BTreeSet, env, fs, vec, vec::Vec};
+
+    const FIRST_RESERVED_GDT: u32 = 2;
+
+    fn validate(
+        dev: &mut dyn Device,
+        inode: &[u8],
+        reserved: u16,
+        backups: &[u32],
+        claim: impl FnMut(u32) -> Result<(), i32>,
+    ) -> Result<(), i32> {
+        super::validate(dev, inode, reserved, 1, backups, claim)
+    }
 
     fn shape(reserved: u16, dind: u32, backups: &[u32]) -> (Disk, [u8; INODE_SIZE]) {
         let reserved_end = FIRST_RESERVED_GDT + u32::from(reserved);
