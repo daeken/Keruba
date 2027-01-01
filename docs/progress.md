@@ -219,10 +219,12 @@ the allocated heap. The kernel rejected fixed mappings below the ordinary
 mapping arena.
 
 The [heap change](linux-initramfs.md) permits private anonymous replacement
-within the current heap. The fresh one-CPU controls and 32-batch runs
-on both ABIs reported zero resource-limit errors. They still ended with
-303 private frames on Arm and 304 on x86-64. The earlier result remains
-in the archive.
+within the current heap. At `cba3a93` the full 36-boot comparison and
+raw capture review passed on both ABIs. Every diagnostic boot reported
+zero resource-limit errors. They still ended with 303 private frames
+on Arm and 304 on x86-64. The earlier result remains in the archive.
+The separate process-shared musl tests passed another 16 boots at the
+same revision, including requeue and cross-process condition waits.
 
 ## Sharing an anonymous page through fork
 

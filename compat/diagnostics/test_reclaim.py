@@ -35,6 +35,31 @@ class Reclamation(unittest.TestCase):
                         self.assertEqual(b['resources']['limits']['limit_errors'], 1)
                         self.assertEqual(b['resources']['limits']['first_limit_errno'], 12)
 
+    def test_heap_fix_removes_the_startup_failure_at_the_same_frame_count(self):
+        root = REPORTS.parent / 'thread-reclamation-cba3a93'
+        pins = {
+            'aarch64': ('03e343871e1e2ecf5772ad2cc44d958046b96af23e731a45c8a189d0603e2040',
+                        'cbb0e170399c9526b137d70046b5011a36507182e9bde3ab8f15c423ba083104'),
+            'x86_64': ('894e1679d35590182fc7ccb000e2e50a73bf2646f998411de9d82f40c1f1684e',
+                       'f56d738f9105e7623ac38644b5a974f29178f19e452cd0f5f1661c5efc86c35b'),
+        }
+        for arch, expected in pins.items():
+            with self.subTest(arch=arch):
+                before = report(arch)
+                after = json.loads((root / f'{arch}.json').read_bytes())
+                self.assertEqual(CHECK['validate'](before), CHECK['validate'](after))
+                hashes = after['inputs']['sha256']
+                self.assertEqual((hashes['keruba'], hashes['diagnostic']), expected)
+                for field in ('payloads', 'init_sha256', 'loader_sha256', 'source_sha256',
+                              'runner_sha256', 'decoder_sha256'):
+                    self.assertEqual(before['inputs'][field], after['inputs'][field])
+                for field in ('linux', 'qemu', 'recipe'):
+                    self.assertEqual(before['inputs']['sha256'][field], hashes[field])
+                for boot in after['boots']:
+                    if boot['guest'] == 'diagnostic':
+                        self.assertEqual(boot['resources']['limits'], dict(
+                            first_limit_call=0, first_limit_errno=0, limit_errors=0))
+
     def test_growth_in_any_pool_fails_even_with_successful_powerdown(self):
         for name in CHECK['CAPACITY']:
             with self.subTest(pool=name):

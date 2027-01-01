@@ -117,6 +117,13 @@ pools. There were 303 private frames on Arm and 304 on x86-64.
 Both included one startup `ENOMEM` even in the control. The two
 reports retain this observation.
 
+After the heap fix at `cba3a93`, all 36 boots passed again using the
+same three payloads per architecture. All 12 diagnostic boots recorded
+zero resource-limit errors. The final private frame counts stayed the
+same. Both [Arm](thread-reclamation-cba3a93/aarch64.json) and
+[x86-64](thread-reclamation-cba3a93/x86_64.json) passed raw capture
+review.
+
 The first attempt at a zero-batch control on each architecture
 failed a rule intended for the threaded workload. PID 1 finished
 on CPU 0 without sending work to the other CPUs. The
