@@ -351,6 +351,16 @@ At `46aa634`, [all eight boots](thread-wake-op-20270101/wake-op.json)
 matched Linux on both architectures with one and four CPUs. This is a
 separate comparison outside the combined gate.
 
+### Typed futex calls
+
+The [six typed futex tests](../thread-futex2/README.md) cover single-word
+waits, wakes and requeue. We kept the [incorrect signal expectation](thread-futex2-20270101/expectation.json)
+from the early Linux controls. The corrected tests
+[all hit missing system calls](thread-futex2-20270101/initial.json)
+at `276814f`. The [first implementation](thread-futex2-20270101/restart.json)
+passed five. At `c46d51a` [all six matched](thread-futex2-20270101/futex2.json)
+on Linux and Keruba at both CPU counts on both architectures.
+
 ## Combined thread comparisons
 
 [Three four-CPU Server boots](thread-mount-rejected-20270101/README.md)
