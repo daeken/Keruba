@@ -22,7 +22,12 @@ SECTIONS {
         . += 0x10000;
         __stack_top = .;
     }
-    __image_size = __stack_top - _start;
+    .dma (NOLOAD) : ALIGN(4096) {
+        __dma_start = .;
+        . += dma_bytes;
+        __dma_end = .;
+    }
+    __image_size = __dma_end - _start;
     ASSERT(__image_size <= 0x40000, "probe no longer fits its boot window")
     /DISCARD/ : { *(.eh_frame* .comment .note*) }
 }

@@ -1,44 +1,17 @@
-//! First storage handoff. Inspect controller state with the MMU off at EL2.
-//! Only the firmware mailbox is written. No PCI or card commands are sent.
+//! Inspect the firmware handoff at EL2. The additional disk_read build
+//! takes ownership of these two devices only and reads them before reset.
 use crate::bpmp::{self, Channel, Io};
-use crate::storage_map::{self, APPL, ATU, DBI, MMC};
-use crate::{Board, Console, counter, cpu, registers, reset_board};
+use crate::host::Bus;
+use crate::storage_map::{self, MMC};
+#[cfg(not(disk_read))]
+use crate::storage_map::{APPL, ATU, DBI};
+use crate::{Board, Console, registers, reset_board};
 use core::arch::{asm, global_asm};
-use core::ptr::{read_volatile, write_volatile};
 
 global_asm!(include_str!("storage_vectors.S"));
 
-struct Hardware {
-    hz: u64,
-}
-
-impl Io for Hardware {
-    fn read(&mut self, pa: usize) -> u32 {
-        // SAFETY: the caller selects an aligned word inside an admitted
-        // device or IVC span. CPU 0 owns the polled handoff.
-        unsafe { read_volatile(pa as *const u32) }
-    }
-    fn write(&mut self, pa: usize, value: u32) {
-        // SAFETY: only the CPU's halves of the shared channel and the
-        // doorbell trigger are writable through the firmware interface.
-        unsafe {
-            write_volatile(pa as *mut u32, value);
-        }
-    }
-    fn barrier(&mut self) {
-        cpu::full_barrier();
-    }
-    fn delay_us(&mut self, us: u32) {
-        let delay = (self.hz * u64::from(us)).div_ceil(1_000_000);
-        let start = counter();
-        while counter().wrapping_sub(start) < delay {
-            core::hint::spin_loop();
-        }
-    }
-}
-
 impl Console {
-    fn fields(&self, name: &[u8], values: &[u64]) -> Option<()> {
+    pub(super) fn fields(&self, name: &[u8], values: &[u64]) -> Option<()> {
         self.text(name)?;
         for &v in values {
             self.put(b' ')?;
@@ -46,7 +19,7 @@ impl Console {
         }
         self.text(b"\n")
     }
-    fn bpmp_error(&self, err: bpmp::Error) -> Option<()> {
+    pub(super) fn bpmp_error(&self, err: bpmp::Error) -> Option<()> {
         use bpmp::Error::*;
         self.text(b"BPMP ")?;
         match err {
@@ -85,14 +58,17 @@ pub fn run(c: &Console, fdt: &[u8], hz: u64) -> Option<()> {
     unsafe {
         asm!("adr {0},storage_vectors","msr vbar_el2,{0}","isb",out(reg) _,options(nostack));
     }
-    let hw = &mut Hardware { hz };
+    // SAFETY: entry.S requires translation disabled on the boot CPU.
+    // The checked FDT describes the device ranges used by this bus.
+    let hw = &mut unsafe { Bus::new(hz) };
     c.fields(b"HSP dimensions", &[u64::from(hw.read(0x03c0_0380))])?;
     let mut ch = match Channel::open(hw) {
         Ok(ch) => ch,
         Err(e) => return c.bpmp_error(e),
     };
     c.text(b"BPMP ping OK\n")?;
-    let mut mmc = false;
+    let mut mmc_rate = None;
+    #[cfg(not(disk_read))]
     let mut core = false;
     for id in [123, 220] {
         let enabled = match ch.clock_enabled(hw, id) {
@@ -113,13 +89,15 @@ pub fn run(c: &Console, fdt: &[u8], hz: u64) -> Option<()> {
             b"Clock id enabled Hz",
             &[u64::from(id), enabled as u64, rate],
         )?;
-        if id == 123 {
-            mmc = enabled && rate > 0;
-        } else {
+        if id == 123 && enabled && rate > 0 {
+            mmc_rate = Some(rate);
+        }
+        #[cfg(not(disk_read))]
+        if id == 220 {
             core = enabled && rate > 0;
         }
     }
-    if mmc {
+    if let Some(_rate) = mmc_rate {
         c.text(b"Reading SDMMC4\n")?;
         c.fields(
             b"SDMMC4 present host clock caps",
@@ -130,7 +108,21 @@ pub fn run(c: &Console, fdt: &[u8], hz: u64) -> Option<()> {
                 hw.read(MMC + 0x40) as u64,
             ],
         )?;
+        #[cfg(disk_read)]
+        crate::disks::mmc(c, hw, _rate)?;
     }
+    #[cfg(disk_read)]
+    {
+        crate::disks::ssd(c, hw, &mut ch)
+    }
+    #[cfg(not(disk_read))]
+    {
+        inventory(c, hw, ch, core)
+    }
+}
+
+#[cfg(not(disk_read))]
+fn inventory(c: &Console, hw: &mut Bus, mut ch: Channel, core: bool) -> Option<()> {
     let state = match ch.power(hw, 21) {
         Ok(v) => v,
         Err(e) => return c.bpmp_error(e),

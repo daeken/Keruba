@@ -40,6 +40,15 @@ fn doorbell(dim: u32) -> Option<usize> {
         .then_some(HSP + (block as usize * 65536) + 3 * 256)
 }
 
+pub const C0_CLOCK: u16 = 220;
+pub const C0_POWER: u16 = 21;
+
+#[derive(Clone, Copy)]
+pub enum Reset {
+    Core = 116,
+    Apb = 121,
+}
+
 pub struct Channel {
     trigger: usize,
     ready: bool,
@@ -155,6 +164,22 @@ impl Channel {
         Ok(u64::from(lo) | (u64::from(hi) << 32))
     }
 
+    // Tegra194, controller 0. The UPHY request packs a zero 16-bit lane,
+    // command 4 in the upper half, then the controller and enable bytes.
+    pub fn c0_uphy(&mut self, hw: &mut impl Io) -> Result<(), Error> {
+        self.request(hw, 69, [4 << 16, 1 << 8, 0]).map(|_| ())
+    }
+
+    pub fn c0_clock(&mut self, hw: &mut impl Io) -> Result<(), Error> {
+        self.request(hw, 22, [(7 << 24) | u32::from(C0_CLOCK), 0, 0])
+            .map(|_| ())
+    }
+
+    pub fn reset(&mut self, hw: &mut impl Io, line: Reset, asserted: bool) -> Result<(), Error> {
+        self.request(hw, 20, [if asserted { 1 } else { 2 }, line as u32, 0])
+            .map(|_| ())
+    }
+
     pub fn power(&mut self, hw: &mut impl Io, domain: u16) -> Result<u32, Error> {
         self.request(hw, 66, [2, u32::from(domain), 0])
             .map(|r| r[0])
@@ -207,6 +232,7 @@ mod tests {
                     22 if data >> 24 == 6 => 1,
                     22 => 200000000,
                     66 => 2,
+                    20 | 69 => 0,
                     _ => unreachable!(),
                 };
                 self.words.insert(TX + CONSUMER, next);
@@ -234,6 +260,25 @@ mod tests {
         hw.stalled = true;
         assert_eq!(channel.power(&mut hw, 21), Err(Error::Timeout));
         assert_eq!(channel.power(&mut hw, 21), Err(Error::Busy));
+    }
+
+    #[test]
+    fn controller_zero_only() {
+        let mut hw = Firmware::default();
+        let mut ch = Channel::open(&mut hw).unwrap();
+        ch.c0_uphy(&mut hw).unwrap();
+        assert_eq!(hw.read(TX + FRAME), 69);
+        assert_eq!(hw.read(TX + FRAME + 8), 0x40000);
+        assert_eq!(hw.read(TX + FRAME + 12), 256);
+        ch.c0_clock(&mut hw).unwrap();
+        assert_eq!(hw.read(TX + FRAME + 8), 0x070000dc);
+        ch.reset(&mut hw, Reset::Apb, false).unwrap();
+        assert_eq!(hw.read(TX + FRAME + 8), 2);
+        assert_eq!(hw.read(TX + FRAME + 12), 121);
+        ch.reset(&mut hw, Reset::Core, true).unwrap();
+        assert_eq!(hw.read(TX + FRAME + 8), 1);
+        assert_eq!(hw.read(TX + FRAME + 12), 116);
+        assert_eq!(ch.power(&mut hw, C0_POWER), Ok(2));
     }
 
     #[test]

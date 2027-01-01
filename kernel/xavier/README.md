@@ -155,7 +155,7 @@ python3 -B scripts/xavier.py --storage --smoke
 
 This builds a separate `target/xavier/storage/Image`. The QEMU
 rehearsal tests entry and reset and skips Tegra registers. On the
-kit the probe checks the addresses of four device tree nodes before
+kit the probe checks the device tree and all four lane mappings before
 contacting the boot and power management processor (BPMP). It uses
 the synchronous CCPLEX mailbox, a bounded channel reset and a ping
 before asking about SDMMC4 and PCIe C0. It leaves inactive controllers
@@ -171,11 +171,35 @@ and [Tegra194 PCIe registers](https://github.com/torvalds/linux/blob/v6.12/drive
 An EL2 exception stops the probe, prints a diagnostic and requests
 a PSCI reset. Use a separate menu entry and retain a bootable fallback.
 
+### Read-only device probe
+
+```sh
+python3 -B scripts/xavier.py --read-disks --smoke
+```
+
+The separate `target/xavier/disks/Image` **takes ownership of both
+controllers** on the kit. Use it only as a standalone boot option
+with a working fallback. The device tree must match the R32 board
+layout, the C0 domain and card power must already be on, and C0
+must have coherent identity DMA. The Image includes a reservation
+for the queue pages after the stack. QEMU virt skips all hardware
+access. The probe has no commands that write user data.
+
+It reidentifies the eMMC in legacy mode, asks BPMP to enable C0,
+configures the four lane adapters and trains the M.2 link. It maps
+only the direct endpoint on bus 1 and uses a 1 MiB window in the
+device tree's nonprefetchable range. The register definitions
+follow the [P2U registers](https://github.com/torvalds/linux/blob/v6.12/drivers/phy/tegra/phy-tegra194-p2u.c)
+and [DesignWare PCIe registers](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/controller/dwc/pcie-designware.h).
+The [GPT reader](gpt.rs) checks the primary table or its backup.
+The diagnostic prints sector checksums and the first partition's
+geometry. It never prints payloads, disk identifiers or card serials.
+
 ### Storage protocol tests
 
 ```sh
-rustc --edition 2024 --test -Dwarnings kernel/xavier/emmc.rs -o target/emmc-tests
-target/emmc-tests
+rustc --edition 2024 --test -Dwarnings kernel/xavier/storage_tests.rs -o target/storage-tests
+target/storage-tests
 python3 -B kernel/xavier/nvme_qtest.py
 ```
 

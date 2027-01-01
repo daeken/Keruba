@@ -6,11 +6,20 @@ pub const APPL: usize = 0x1418_0000;
 pub const DBI: usize = 0x3800_0000;
 pub const ATU: usize = 0x3804_0000;
 
+pub const P2U: usize = 0x03e3_0000;
+pub const MEM: usize = 0x1b_4000_0000;
+pub const BUS_MEM: usize = 0x4000_0000;
+
 #[derive(Default)]
 struct Map {
     item: u8,
     seen: u8,
-    fields: u8,
+    fields: u16,
+    phys: u8,
+    phy: Option<u8>,
+    lane_fields: u8,
+    hsio: bool,
+    saw_hsio: bool,
 }
 
 fn spans(value: &[u8], ranges: &[(usize, usize)]) -> bool {
@@ -26,9 +35,22 @@ fn spans(value: &[u8], ranges: &[(usize, usize)]) -> bool {
             })
 }
 
+fn cells(v: &[u8], expected: &[usize]) -> bool {
+    v.len() == expected.len() * 4
+        && expected
+            .iter()
+            .enumerate()
+            .all(|(i, n)| board::word(v, 4 * i) == Some(*n))
+}
+
 impl Visitor<'_> for Map {
     fn begin(&mut self, depth: usize, name: &[u8]) -> Option<()> {
         if depth == 2 {
+            self.hsio = name == b"hsio_p2u";
+            if self.hsio && self.saw_hsio {
+                return None;
+            }
+            self.saw_hsio |= self.hsio;
             self.fields = 0;
             self.item = match name {
                 b"tegra-hsp@3c00000" => 1,
@@ -40,11 +62,49 @@ impl Visitor<'_> for Map {
             if self.seen & self.item != 0 {
                 return None;
             }
+        } else if depth == 3 && self.hsio {
+            self.phy = match name {
+                b"p2u@03e30000" => Some(0),
+                b"p2u@03e40000" => Some(1),
+                b"p2u@03e50000" => Some(2),
+                b"p2u@03e60000" => Some(3),
+                _ => None,
+            };
+            self.lane_fields = 0;
         }
         Some(())
     }
 
     fn property(&mut self, depth: usize, key: &[u8], v: &[u8]) -> Option<()> {
+        if self.hsio && depth == 2 {
+            let bit = match key {
+                b"compatible" => board::includes(v, b"simple-bus").then_some(1)?,
+                b"ranges" => v.is_empty().then_some(2)?,
+                b"status" => matches!(v, b"okay\0" | b"ok\0").then_some(4)?,
+                _ => return Some(()),
+            };
+            if self.fields & bit != 0 {
+                return None;
+            }
+            self.fields |= bit;
+        }
+        if depth == 3 && self.hsio {
+            let Some(lane) = self.phy else {
+                return Some(());
+            };
+            let index = usize::from(lane);
+            let bit = match key {
+                b"compatible" => board::includes(v, b"nvidia,phy-p2u").then_some(1)?,
+                b"reg" => spans(v, &[(P2U + (index << 16), 0x10000)]).then_some(2)?,
+                b"phandle" => cells(v, &[0x14 + index]).then_some(4)?,
+                b"status" => matches!(v, b"okay\0" | b"ok\0").then_some(8)?,
+                _ => return Some(()),
+            };
+            if self.lane_fields & bit != 0 {
+                return None;
+            }
+            self.lane_fields |= bit;
+        }
         if depth != 2 || self.item == 0 {
             return Some(());
         }
@@ -75,6 +135,33 @@ impl Visitor<'_> for Map {
                 ok.then_some(2)?
             }
             b"status" => matches!(v, b"okay\0" | b"ok\0").then_some(4)?,
+            b"clocks" if self.item == 4 => {
+                cells(v, &[4, 123, 4, 102, 4, 237, 4, 219]).then_some(8)?
+            }
+            b"non-removable" if self.item == 4 => v.is_empty().then_some(16)?,
+            b"phys" if self.item == 8 => cells(v, &[0x14, 0x15, 0x16, 0x17]).then_some(8)?,
+            b"clocks" if self.item == 8 => cells(v, &[4, 220, 4, 319]).then_some(16)?,
+            b"resets" if self.item == 8 => cells(v, &[5, 121, 5, 116]).then_some(32)?,
+            b"power-domains" if self.item == 8 => cells(v, &[3, 21]).then_some(64)?,
+            b"nvidia,controller-id" if self.item == 8 => cells(v, &[3, 0]).then_some(128)?,
+            b"dma-coherent" if self.item == 8 => v.is_empty().then_some(256)?,
+            b"nvidia,disable-clock-request" if self.item == 8 => v.is_empty().then_some(512)?,
+            b"ranges" if self.item == 8 => (v.len().is_multiple_of(28)
+                && v.chunks_exact(28).any(|e| {
+                    cells(
+                        e,
+                        &[
+                            0x82000000,
+                            0,
+                            BUS_MEM,
+                            MEM >> 32,
+                            MEM & 0xffff_ffff,
+                            0,
+                            0xc0000000,
+                        ],
+                    )
+                }))
+            .then_some(1024)?,
             _ => return Some(()),
         };
         if self.fields & b != 0 {
@@ -85,8 +172,24 @@ impl Visitor<'_> for Map {
     }
 
     fn end(&mut self, depth: usize) -> Option<()> {
+        if depth == 3 && self.hsio {
+            if let Some(lane) = self.phy.take() {
+                if self.lane_fields & 7 != 7 || self.phys & (1 << lane) != 0 {
+                    return None;
+                }
+                self.phys |= 1 << lane;
+            }
+        }
+        if depth == 2 && self.hsio && self.fields & 3 != 3 {
+            return None;
+        }
         if depth == 2 && self.item != 0 {
-            if self.fields & 3 != 3 {
+            let required = match self.item {
+                4 => 31,
+                8 => 2047,
+                _ => 3,
+            };
+            if self.fields & required != required {
                 return None;
             }
             self.seen |= self.item;
@@ -97,7 +200,7 @@ impl Visitor<'_> for Map {
 
 pub fn available(dtb: &[u8]) -> bool {
     let mut map = Map::default();
-    board::inspect(dtb, &mut map) == Some(Board::Xavier) && map.seen == 15
+    board::inspect(dtb, &mut map) == Some(Board::Xavier) && map.seen == 15 && map.phys == 15
 }
 
 #[cfg(test)]

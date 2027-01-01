@@ -6,10 +6,23 @@
 
 mod board;
 #[cfg(storage)]
+#[cfg_attr(not(disk_read), allow(dead_code))]
 mod bpmp;
 #[allow(dead_code)]
 #[path = "../../crates/arch-aarch64/src/cpu.rs"]
 mod cpu;
+#[cfg(disk_read)]
+mod disks;
+#[cfg(disk_read)]
+mod emmc;
+#[cfg(disk_read)]
+mod gpt;
+#[cfg(storage)]
+mod host;
+#[cfg(disk_read)]
+mod nvme;
+#[cfg(disk_read)]
+mod pcie;
 #[cfg(storage)]
 mod storage;
 #[cfg(storage)]

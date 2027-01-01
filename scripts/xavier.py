@@ -23,19 +23,22 @@ def check(ok, reason):
         raise ValueError(reason)
 
 
-def header(image):
+def header(image, dma_bytes=0):
     check(len(image) >= 64, 'short arm64 Image')
     fields = struct.unpack_from('<II6QII', image)
     check(fields[:3] == (0x14000010, 0xd503201f, 0x80000), 'entry or load offset')
-    check(fields[3] == len(image) + 65536 and len(image) % 4096 == 0, 'stack extent')
+    check(fields[3] == len(image) + 65536 + dma_bytes and len(image) % 4096 == 0,
+          'stack and DMA extent')
     check(fields[4:] == (2, 0, 0, 0, 0x644d5241, 0), 'arm64 Image flags or magic')
 
 
-def build(*, storage=False):
+def build(*, storage=False, read_disks=False):
     objcopy, error = llvm_tool('llvm-objcopy')
     check(objcopy, error)
     rustc, _ = rustc_program()
-    out = OUT / "storage" if storage else OUT
+    storage = storage or read_disks
+    out = OUT / ("disks" if read_disks else "storage") if storage else OUT
+    dma_bytes = 5 * 4096 if read_disks else 0
     out.mkdir(parents=True, exist_ok=True)
     command = [rustc, '--edition', '2024', '--target', TARGET, '-C', 'panic=abort',
                '-C', 'codegen-units=1', '-C', 'opt-level=s', '-C', 'relocation-model=static',
@@ -43,6 +46,11 @@ def build(*, storage=False):
                '-C', 'link-arg=-Tkernel/xavier/linker.ld', '-Dwarnings', 'kernel/xavier/main.rs']
     if storage:
         command += ['--cfg', 'storage']
+    if read_disks:
+        # LTO removes unused panic location pointers. The flat Image has
+        # no relocation pass, so compare both linked addresses below.
+        command += ['--cfg', 'disk_read', '-C', 'embed-bitcode=yes', '-C', 'lto=fat']
+    command += ['-C', f'link-arg=--defsym=dma_bytes={dma_bytes}']
     with tempfile.TemporaryDirectory(dir=out) as work:
         folder = Path(work)
         for name, base in [('xavier', '0x80000000'), ('virt', '0x40000000')]:
@@ -51,7 +59,7 @@ def build(*, storage=False):
                            cwd=ROOT, check=True)
             subprocess.run([objcopy, '-O', 'binary', elf, folder / name], check=True)
         image = (folder / 'xavier').read_bytes()
-        header(image)
+        header(image, dma_bytes)
         check(image == (folder / 'virt').read_bytes(), 'image contains load-address-dependent bytes')
         os.replace(folder / 'xavier.elf', out / 'xavier.elf')
         os.replace(folder / 'xavier', out / 'Image')
@@ -79,12 +87,15 @@ def smoke(qemu, path, *, storage=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--smoke', action='store_true', help='run the same file on virt at EL2')
-    parser.add_argument('--storage', action='store_true', help='include the Tegra194 storage inventory')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--read-disks', action='store_true',
+                       help='take over SDMMC4 and PCIe C0 for read-only disk checks')
+    modes.add_argument('--storage', action='store_true', help='include the Tegra194 storage inventory')
     parser.add_argument('--qemu', default='qemu-system-aarch64')
     args = parser.parse_args()
-    path = build(storage=args.storage)
+    path = build(storage=args.storage, read_disks=args.read_disks)
     if args.smoke:
-        smoke(args.qemu, path, storage=args.storage)
+        smoke(args.qemu, path, storage=args.storage or args.read_disks)
 
 
 if __name__ == '__main__':

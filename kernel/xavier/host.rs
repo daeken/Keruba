@@ -1,0 +1,176 @@
+//! Physical storage adapters. The boot CPU owns the controller mappings
+//! and DMA memory exclusively during setup. MMIO is mapped as Device
+//! memory or accessed at EL2 with address translation disabled.
+use super::bpmp::Io;
+use core::arch::asm;
+use core::ptr::{read_volatile, write_volatile};
+
+pub struct Bus {
+    hz: u64,
+}
+
+fn tick() -> u64 {
+    let now;
+    // SAFETY: the boot CPU can sample the architectural counter.
+    unsafe {
+        asm!("isb","mrs {}, cntpct_el0",out(reg) now,options(nostack,preserves_flags));
+    }
+    now
+}
+
+impl Bus {
+    /// # Safety
+    /// The boot CPU must exclusively own the resource ranges admitted
+    /// by storage_map, mapped at their physical addresses. CPU accesses
+    /// must stop if the owning clock is gated or power is lost.
+    pub unsafe fn new(hz: u64) -> Self {
+        Self { hz }
+    }
+}
+
+impl Io for Bus {
+    fn read(&mut self, pa: usize) -> u32 {
+        // SAFETY: only the controller modules call this adapter, with an
+        // aligned register or mailbox word in an admitted range.
+        unsafe { read_volatile(pa as *const u32) }
+    }
+    fn write(&mut self, pa: usize, value: u32) {
+        // SAFETY: same controlled register ranges as read.
+        unsafe {
+            write_volatile(pa as *mut u32, value);
+        }
+    }
+    fn barrier(&mut self) {
+        // SAFETY: order Device and DMA accesses across the whole system.
+        unsafe {
+            asm!("dsb sy", options(nostack, preserves_flags));
+        }
+    }
+    fn delay_us(&mut self, us: u32) {
+        let duration = (self.hz * u64::from(us)).div_ceil(1_000_000);
+        let start = tick();
+        while tick().wrapping_sub(start) < duration {
+            core::hint::spin_loop();
+        }
+    }
+}
+
+#[cfg(disk_read)]
+pub use access::*;
+
+#[cfg(disk_read)]
+mod access {
+    use super::super::{emmc, nvme, pcie, storage_map};
+    use super::*;
+
+    impl pcie::Host for Bus {
+        fn write16(&mut self, pa: usize, val: u16) {
+            // SAFETY: PCI command at offset four, on the root or its endpoint.
+            unsafe {
+                write_volatile(pa as *mut u16, val);
+            }
+        }
+    }
+
+    pub struct Mmc<'a> {
+        pub bus: &'a mut Bus,
+        pub last_command: Option<u8>,
+    }
+
+    impl emmc::Io for Mmc<'_> {
+        fn read8(&mut self, o: usize) -> u8 {
+            // SAFETY: the driver uses byte access only for byte registers.
+            unsafe { read_volatile((emmc::BASE + o) as *const u8) }
+        }
+        fn read16(&mut self, o: usize) -> u16 {
+            // SAFETY: naturally aligned SDHCI halfword.
+            unsafe { read_volatile((emmc::BASE + o) as *const u16) }
+        }
+        fn read32(&mut self, o: usize) -> u32 {
+            self.bus.read(emmc::BASE + o)
+        }
+        fn write8(&mut self, o: usize, val: u8) {
+            // SAFETY: naturally aligned byte inside the host.
+            unsafe {
+                write_volatile((emmc::BASE + o) as *mut u8, val);
+            }
+        }
+        fn write16(&mut self, o: usize, val: u16) {
+            // SAFETY: naturally aligned SDHCI halfword.
+            unsafe {
+                write_volatile((emmc::BASE + o) as *mut u16, val);
+            }
+        }
+        fn write32(&mut self, o: usize, val: u32) {
+            self.bus.write(emmc::BASE + o, val);
+        }
+        fn delay_us(&mut self, us: u32) {
+            self.bus.delay_us(us);
+        }
+        fn trace(&mut self, event: emmc::Event) {
+            if let emmc::Event::Command(cmd) = event {
+                self.last_command = Some(cmd);
+            }
+        }
+    }
+
+    pub const DMA_BYTES: usize = nvme::DMA_PAGES * nvme::PAGE_SIZE;
+
+    pub struct Drive<'a> {
+        bus: &'a mut Bus,
+        dma: usize,
+        size: usize,
+    }
+
+    impl<'a> Drive<'a> {
+        /// # Safety
+        /// The complete DMA window must be coherent, disjoint, pinned, aligned
+        /// and visible to C0 at its physical address until shutdown or reset.
+        pub unsafe fn new(bus: &'a mut Bus, ep: &pcie::Endpoint, dma: usize) -> Self {
+            Self {
+                bus,
+                dma,
+                size: ep.bytes,
+            }
+        }
+        fn word(&self, page: usize, index: usize) -> usize {
+            assert!(page < nvme::DMA_PAGES && index < nvme::PAGE_SIZE / 4);
+            self.dma + page * nvme::PAGE_SIZE + index * 4
+        }
+    }
+
+    impl nvme::Host for Drive<'_> {
+        fn read32(&mut self, o: usize) -> u32 {
+            assert!(o < self.size && o & 3 == 0);
+            self.bus.read(storage_map::MEM + o)
+        }
+        fn write32(&mut self, o: usize, val: u32) {
+            assert!(o < self.size && o & 3 == 0);
+            self.bus.write(storage_map::MEM + o, val);
+        }
+        fn dma_address(&self, page: usize) -> u64 {
+            self.word(page, 0) as u64
+        }
+        fn dma_read32(&mut self, page: usize, index: usize) -> u32 {
+            // SAFETY: coherent aligned word in the exclusive DMA window.
+            unsafe { read_volatile(self.word(page, index) as *const u32) }
+        }
+        fn dma_write32(&mut self, page: usize, index: usize, val: u32) {
+            // SAFETY: same as dma_read32. No references alias these pages.
+            unsafe {
+                write_volatile(self.word(page, index) as *mut u32, val);
+            }
+        }
+        fn barrier(&mut self) {
+            self.bus.barrier();
+        }
+        fn delay_us(&mut self, us: u32) {
+            self.bus.delay_us(us);
+        }
+        fn mmio_bytes(&self) -> usize {
+            self.size
+        }
+    }
+
+    const _: () = assert!(emmc::BASE == storage_map::MMC);
+}
