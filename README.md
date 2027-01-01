@@ -30,6 +30,11 @@ gigabit link, acquired a DHCP lease and [downloaded its first HTTP
 response](compat/results/xavier-20270101/ethernet/README.md).
 A Mac Studio verified the 128 KiB binary that Alpine sent back over
 TCP. The same boot read both drives and shut down cleanly.
+A second boot answered pings and [exchanged three sizes of UDP
+messages and 2 MiB in each direction over TCP](kernel/xavier/README.md#onboard-ethernet).
+The first upload stalled when the receiver ran out of buffer space.
+We reproduced that in a test and pinned the upstream TCP timer fix
+for the board.
 
 We saved the [first serial output](compat/results/xavier-20270101/README.md),
 the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md),

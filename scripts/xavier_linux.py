@@ -4,6 +4,7 @@
 import argparse
 from dataclasses import replace
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import re
@@ -118,8 +119,13 @@ def build_images(folder, features, archives):
     folder.mkdir(parents=True, exist_ok=True)
     objcopy, error = llvm_tool('llvm-objcopy')
     check(objcopy, error)
-    package = (['--manifest-path', ROOT / 'kernel/linux-net/Cargo.toml']
-               if 'xavier-ethernet' in features.split(',') else ['-p', 'keruba-linux'])
+    package = ['-p', 'keruba-linux']
+    if 'xavier-ethernet' in features.split(','):
+        # Keep the builder's home out of panic locations in the boot Image.
+        home = Path(os.environ.get('CARGO_HOME') or Path.home() / '.cargo').absolute()
+        flags = [f'--remap-path-prefix={p}=/cargo' for p in dict.fromkeys((home, home.resolve()))]
+        package = ['--manifest-path', ROOT / 'kernel/xavier-net/Cargo.toml',
+                   '--config', f'target.{TARGET}.rustflags={json.dumps(flags)}']
     subprocess.run(['cargo', 'build', '--offline', '--locked', '--target', TARGET, '--release',
                     '--target-dir', folder, *package, '--features', features,
                     '--bin', 'keruba-linux'], check=True, cwd=ROOT)

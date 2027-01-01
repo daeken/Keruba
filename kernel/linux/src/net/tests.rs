@@ -118,16 +118,20 @@ impl<'a> Peer<'a> {
         }
     }
 
+    fn poll(&mut self, elapsed_ns: u64) {
+        self.ticks += elapsed_ns;
+        let t = now(self.ticks);
+        self.iface.poll_maintenance(t);
+        for _ in 0..8 {
+            self.iface
+                .poll_ingress_single(t, &mut self.nic, &mut self.sockets);
+            self.iface.poll_egress(t, &mut self.nic, &mut self.sockets);
+        }
+    }
+
     fn exchange(&mut self, provider: &mut Network<'_>) {
         for _ in 0..8 {
-            self.ticks += TICK_NS;
-            let t = now(self.ticks);
-            self.iface.poll_maintenance(t);
-            for _ in 0..8 {
-                self.iface
-                    .poll_ingress_single(t, &mut self.nic, &mut self.sockets);
-                self.iface.poll_egress(t, &mut self.nic, &mut self.sockets);
-            }
+            self.poll(TICK_NS);
             provider.poll(self.ticks);
         }
     }

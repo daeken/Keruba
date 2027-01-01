@@ -47,7 +47,7 @@ members = [
 # host triple and a `no_std` library for the bare-metal target, and it is a path
 # dependency of the frame probe above. Cargo requires such a nested workspace
 # root to be excluded from the enclosing one.
-exclude = ["crates/frame-pool", "kernel/linux-net"]
+exclude = ["crates/frame-pool", "kernel/linux-net", "kernel/xavier-net"]
 
 [workspace.package]
 version = "0.1.0"

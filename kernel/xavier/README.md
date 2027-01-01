@@ -258,10 +258,16 @@ sample reads matched Keruba byte for byte by SHA-256.
 ### Onboard Ethernet
 
 ```sh
+cargo fetch --locked --manifest-path kernel/xavier-net/Cargo.toml
 python3 -B scripts/xavier_alpine.py --ethernet --smoke
 ```
 
-This builds `target/xavier/ethernet-alpine/{Image,alpine.cpio}`. It
+The first command primes the separate [board workspace](../xavier-net/Cargo.toml).
+It pins the upstream [TCP timer fix](https://github.com/smoltcp-rs/smoltcp/pull/1219)
+for a receiver that closes and reopens its window with data in flight.
+The regular guest bootstrap still uses its recorded crates.io dependencies.
+
+The offline build writes `target/xavier/ethernet-alpine/{Image,alpine.cpio}`. It
 includes the storage profile. A physical boot takes over the wired
 port and starts DHCPv4, so use a development network and keep the
 serial console available. The QEMU rehearsal uses a restricted virtual
@@ -303,3 +309,7 @@ Both ends check the contents of 1-, 61- and 1,472-byte UDP messages
 and a 2 MiB TCP transfer in each direction. The peer exits after this
 one exchange. It binds only the requested address and accepts test
 traffic from the selected board on UDP 18457 and TCP 18458.
+To test a slow reader, restart the peer with `--pause-reads` and
+run the client again. This requests a 64 KiB receive buffer and
+pauses for 80 ms per 256 KiB. Check a packet trace to confirm
+whether that host actually advertised a zero window.

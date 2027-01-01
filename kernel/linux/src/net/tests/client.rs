@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "xavier-ethernet")]
+use smoltcp::wire::{EthernetFrame, EthernetProtocol, IpProtocol, Ipv4Packet, TcpPacket};
 
 const QEMU_IP: [u8; 4] = [10, 0, 2, 15];
 #[cfg(feature = "bootstrap")]
@@ -144,6 +146,115 @@ fn nonblocking_stream_transfers_data_then_reports_fin() {
     peer.ticks += 11_000_000_000;
     peer.exchange(&mut provider);
     assert_eq!(provider.open(false), Ok(fd));
+}
+
+#[cfg(feature = "xavier-ethernet")]
+fn tcp_segment(frame: &[u8]) -> TcpPacket<&[u8]> {
+    let ethernet = EthernetFrame::new_checked(frame).unwrap();
+    assert_eq!(ethernet.ethertype(), EthernetProtocol::Ipv4);
+    let ip = Ipv4Packet::new_checked(ethernet.payload()).unwrap();
+    assert_eq!(ip.next_header(), IpProtocol::Tcp);
+    TcpPacket::new_checked(ip.payload()).unwrap()
+}
+
+#[cfg(feature = "xavier-ethernet")]
+#[test]
+fn reopening_zero_window_recovers_unacknowledged_upload_data() {
+    let (nic, peer_nic) = Nic::pair();
+    let to_peer = peer_nic.incoming.clone();
+    let to_client = nic.incoming.clone();
+    let mut storage = Box::new(Storage::empty());
+    let mut provider = network(nic, &mut storage);
+
+    let mut sockets = [SocketStorage::EMPTY];
+    let mut receive = [0; BUFFER];
+    let mut transmit = [0; 256];
+    let mut peer = Peer::new(peer_nic, &mut sockets);
+    let mut server = tcp::Socket::new(
+        tcp::SocketBuffer::new(&mut receive[..]),
+        tcp::SocketBuffer::new(&mut transmit[..]),
+    );
+    server.set_ack_delay(None);
+    let remote = remote(4000);
+    server.listen(remote.listen()).unwrap();
+    let handle = peer.sockets.add(server);
+    let fd = provider.open(false).unwrap();
+    provider.set_opt(fd, 6, 1, 1).unwrap();
+    assert_eq!(provider.connect(fd, remote, true, peer.ticks), Err(115));
+    peer.exchange(&mut provider);
+    assert_eq!(provider.address(fd, true), Ok(remote));
+    assert!(to_client.borrow().is_empty() && to_peer.borrow().is_empty());
+
+    // Fit the entire flight below the fixture NIC's advertised burst window.
+    let expected: Vec<_> = (0..10 * 1024).map(|i| (i % 239) as u8).collect();
+    assert_eq!(provider.send(fd, &expected, None), Ok(expected.len()));
+    for _ in 0..8 {
+        provider.poll(peer.ticks);
+    }
+    let (acked, next_seq) = {
+        let mut frames = to_peer.borrow_mut();
+        let sent: usize = frames
+            .iter()
+            .map(|frame| tcp_segment(frame).payload().len())
+            .sum();
+        assert_eq!(sent, expected.len(), "the whole upload must be in flight");
+        let first = tcp_segment(frames.front().unwrap());
+        let acked = first.payload().len();
+        assert!(acked > 0 && acked < sent);
+        let next_seq = first.seq_number() + acked;
+
+        // Lose the rest of the data in flight. No further writes can
+        // trigger a send after the existing window reopens.
+        frames.truncate(1);
+        (acked, next_seq)
+    };
+
+    peer.poll(TICK_NS);
+    assert_eq!(peer.sockets.get::<tcp::Socket>(handle).recv_queue(), acked);
+    let reopen = {
+        let mut frames = to_client.borrow_mut();
+        assert_eq!(frames.len(), 1);
+        frames.pop_front().unwrap()
+    };
+    let ack = tcp_segment(&reopen);
+    assert!(ack.ack() && ack.payload().is_empty());
+    assert_eq!(ack.ack_number(), next_seq);
+    assert!(ack.window_len() > 0);
+
+    // Advertise zero on the partial ACK, then send the original window as
+    // an update with the same ACK number before a persist probe can fire.
+    let mut zero = reopen.clone();
+    let mut ethernet = EthernetFrame::new_checked(&mut zero[..]).unwrap();
+    let mut ip = Ipv4Packet::new_checked(ethernet.payload_mut()).unwrap();
+    let (src, dst) = (ip.src_addr().into(), ip.dst_addr().into());
+    let mut ack = TcpPacket::new_checked(ip.payload_mut()).unwrap();
+    ack.set_window_len(0);
+    ack.fill_checksum(&src, &dst);
+    to_client.borrow_mut().push_back(zero);
+    provider.poll(peer.ticks);
+    assert_eq!(provider.tcp(fd).send_queue(), expected.len() - acked);
+
+    peer.ticks += 15_000_000;
+    to_client.borrow_mut().push_back(reopen);
+    provider.poll(peer.ticks);
+    assert_eq!(provider.tcp(fd).send_queue(), expected.len() - acked);
+    for _ in 0..32 {
+        peer.exchange(&mut provider);
+        if provider.tcp(fd).send_queue() == 0 {
+            break;
+        }
+    }
+
+    let server = peer.sockets.get_mut::<tcp::Socket>(handle);
+    let mut actual = vec![0; expected.len()];
+    assert_eq!(
+        server.recv_slice(&mut actual),
+        Ok(expected.len()),
+        "the reopened window must allow retransmission ({} bytes still unacknowledged)",
+        provider.tcp(fd).send_queue()
+    );
+    assert_eq!(actual, expected);
+    assert_eq!(provider.tcp(fd).send_queue(), 0);
 }
 
 #[test]

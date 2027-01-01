@@ -1,0 +1,49 @@
+# The physical link needs smoltcp's fix for retransmitting after a zero
+# window with data in flight (upstream #1219). Keep this Git pin independent
+# of the registry-only, reproducible guest bootstrap workspace.
+[workspace]
+resolver = "3"
+
+[package]
+name = "keruba-network"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+build = "../linux/build.rs"
+
+[lib]
+name = "keruba_linux"
+path = "../linux/src/lib.rs"
+
+[[bin]]
+name = "keruba-linux"
+path = "../linux/src/main.rs"
+test = true
+bench = false
+
+[features]
+diagnostics = []
+paired = []
+pair-stats = ["paired"]
+trace = []
+disk = []
+dynamic-ram = []
+xavier = []
+xavier-storage = ["xavier", "dynamic-ram"]
+xavier-ethernet = ["xavier-storage", "smoltcp/socket-dhcpv4", "smoltcp/auto-icmp-echo-reply"]
+dynamic-disk = ["dynamic-ram", "disk"]
+large-root = ["disk"]
+server-root = ["large-root", "paired"]
+bootstrap = ["server-root", "smoltcp/socket-raw"]
+
+[dependencies]
+smoltcp = { git = "https://github.com/smoltcp-rs/smoltcp.git", rev = "24bda3b4f982625d8453d4360172557d24921c76", default-features = false, features = ["medium-ethernet", "proto-ipv4", "socket-tcp", "socket-udp"] }
+
+[target.'cfg(all(target_arch = "aarch64", target_os = "none"))'.dependencies]
+arch-aarch64 = { path = "../linux-net/arch-aarch64", features = ["entry-probe"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+incremental = false
