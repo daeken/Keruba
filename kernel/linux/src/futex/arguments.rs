@@ -1,12 +1,14 @@
 //! Prepare one new futex request on the current VM. The input adapter can
-//! read the word and timespec and resolve identities, but cannot see the
-//! wait table. No reference to user memory survives preparation.
+//! read user values, resolve identities and update a wake-op word. It
+//! cannot see the queues. No user pointer is retained for a retry.
 
+use super::selection::{expire_all, wake_many};
 use super::{AGAIN, Clock, Identity, Request, enroll, transfer, wake};
 use crate::{TASKS, Task};
 
 pub(super) trait Inputs {
     fn word(&mut self, address: usize) -> Result<u32, i32>;
+    fn store(&mut self, address: usize, value: u32) -> Result<(), i32>;
     fn timespec(&mut self, address: usize) -> Result<u64, i32>;
     fn key(&self, address: usize, private: bool) -> Identity;
 }
@@ -20,6 +22,7 @@ macro_rules! argument_source {
             $vis const WAKE: u32 = 1;
             $vis const REQUEUE: u32 = 3;
             $vis const CMP_REQUEUE: u32 = 4;
+            $vis const WAKE_OP: u32 = 5;
             $vis const WAIT_BITSET: u32 = 9;
             $vis const WAKE_BITSET: u32 = 10;
 
@@ -27,6 +30,7 @@ macro_rules! argument_source {
                 Wait(Request, u32),
                 Wake(Identity, u32, usize),
                 Requeue(Identity, Identity, usize, usize),
+                WakeOp(Identity, Identity, usize, usize),
             }
         }
 
@@ -37,7 +41,7 @@ macro_rules! argument_source {
                 $facts! { flag_parts(flags); aligned_word(address); }
                 let op = flags & !(PRIVATE | REALTIME);
                 if !(op == WAIT || op == WAKE || op == REQUEUE || op == CMP_REQUEUE
-                    || op == WAIT_BITSET || op == WAKE_BITSET)
+                    || op == WAKE_OP || op == WAIT_BITSET || op == WAKE_BITSET)
                     || flags & REALTIME != 0 && op != WAIT_BITSET
                 {
                     return Err(38);
@@ -46,6 +50,18 @@ macro_rules! argument_source {
                     return Err(22);
                 }
                 Ok(op)
+            }
+        }
+
+        // Linux removes the first match before comparing against the
+        // signed limit. A disabled second wake uses a true zero instead.
+        $step! {
+            fn wake_limit(value: usize) -> (out: usize)
+            [ensures out == wake_count(value as u32),]
+            {
+                $facts! { count_sign(value); }
+                let count = value as i32;
+                if count < 1 { 1usize } else { count as usize }
             }
         }
 
@@ -111,6 +127,9 @@ macro_rules! argument_source {
                 if op == REQUEUE || op == CMP_REQUEUE {
                     return requeue_input(ops, a, limit, private, op == CMP_REQUEUE);
                 }
+                if op == WAKE_OP {
+                    return wake_op_input(ops, a, limit, private);
+                }
                 let bits = if op == WAIT_BITSET || op == WAKE_BITSET { mask } else { u32::MAX };
                 if op == WAKE || op == WAKE_BITSET {
                     if private {
@@ -122,10 +141,7 @@ macro_rules! argument_source {
                     } else {
                         ops.word(address)?;
                     }
-                    // Linux checks the limit after removing the first match.
-                    $facts! { count_sign(value); }
-                    let count = value as i32;
-                    let count = if count < 1 { 1usize } else { count as usize };
+                    let count = wake_limit(value);
                     return Ok(Prepared::Wake(ops.key(address, private), bits, count));
                 }
                 let observed = ops.word(address)?;
@@ -159,6 +175,9 @@ macro_rules! argument_source {
                         enroll(&mut tasks[slot].pending.futex, last, request, observed, now)
                     }
                     Prepared::Wake(key, mask, count) => Ok(wake(tasks, key, mask, count, now)),
+                    Prepared::WakeOp(one, two, first, second) => {
+                        Ok(wake_op_queues(tasks, one, two, first, second, now))
+                    }
                     Prepared::Requeue(source, destination, count, moves) => {
                         transfer(tasks, last, source, destination, count, moves, now)
                     }
@@ -184,6 +203,7 @@ macro_rules! native_facts {
 }
 
 argument_source!(pub(super) native_items, native_step, native_facts);
+wake_op_source!(native_step, native_facts);
 
 #[cfg(test)]
 mod tests {
@@ -199,6 +219,7 @@ mod tests {
     #[derive(Default)]
     struct Input {
         reads: Vec<usize>,
+        writes: Vec<(usize, u32)>,
     }
 
     impl Inputs for Input {
@@ -211,6 +232,11 @@ mod tests {
             }
         }
 
+        fn store(&mut self, address: usize, value: u32) -> Result<(), i32> {
+            self.writes.push((address, value));
+            if address == TARGET { Ok(()) } else { Err(14) }
+        }
+
         fn timespec(&mut self, address: usize) -> Result<u64, i32> {
             self.reads.push(address);
             if address == TARGET { Ok(52) } else { Err(14) }
@@ -218,6 +244,89 @@ mod tests {
 
         fn key(&self, address: usize, private: bool) -> Identity {
             Identity::Address(Key::NONE, address, private)
+        }
+    }
+
+    fn encoding(op: u32, value: i32, cmp: u32, arg: i32) -> u32 {
+        (op << 28) | (cmp << 24) | ((value as u32 & 4095) << 12) | (arg as u32 & 4095)
+    }
+
+    #[test]
+    fn wake_operation_decodes_two_signed_fields_and_compares_the_original_word() {
+        for i in -2048..2048 {
+            let op = encoding(0, i, 0, -1 - i);
+            assert_eq!(updated(op, 111), Ok(i as u32));
+            assert_eq!(compare_old(op, (-1 - i) as u32), Ok(true));
+            assert_eq!(compare_old(op, i as u32), Ok(false));
+        }
+        for i in [0, 1, 19, 31, 32, -1] {
+            assert_eq!(updated(encoding(8, i, 0, 0), 0), Ok(1u32 << (i & 31)));
+        }
+        assert_eq!(updated(encoding(1, 1, 0, 0), u32::MAX), Ok(0));
+        assert_eq!(updated(encoding(1, -1, 0, 0), 0), Ok(u32::MAX));
+        for (op, expected) in [(0, 6), (1, 9), (2, 7), (3, 1), (4, 5)] {
+            assert_eq!(updated(encoding(op, 6, 0, 0), 3), Ok(expected));
+        }
+        for l in [i32::MIN, -5, -3, 0, i32::MAX] {
+            let r = -3;
+            for (cmp, wanted) in [l == r, l != r, l < r, l <= r, l > r, l >= r]
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(
+                    compare_old(encoding(0, 19, cmp as u32, r), l as u32),
+                    Ok(wanted)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wake_operation_finishes_the_store_before_decoding_the_comparison() {
+        let mut ops = Input::default();
+        let req = |dest, op, cmp| {
+            [
+                SOURCE,
+                (PRIVATE | WAKE_OP) as usize,
+                2,
+                HIGH | 4,
+                dest,
+                HIGH | encoding(op, -3, cmp, 32) as usize,
+            ]
+        };
+        assert!(matches!(
+            prepare(&mut ops, req(TARGET + 1, 0, 0), LIMIT),
+            Err(22)
+        ));
+        assert!(matches!(
+            prepare(&mut ops, req(LIMIT, 0, 0), LIMIT),
+            Err(14)
+        ));
+        assert!(ops.reads.is_empty());
+        assert!(matches!(
+            prepare(&mut ops, req(TARGET, 7, 0), LIMIT),
+            Err(38)
+        ));
+        assert!(ops.writes.is_empty());
+        assert!(matches!(
+            prepare(&mut ops, req(TARGET, 1, 6), LIMIT),
+            Err(38)
+        ));
+        assert_eq!(ops.writes, [(TARGET, 29)]);
+        assert!(matches!(
+            prepare(&mut ops, req(SOURCE, 0, 6), LIMIT),
+            Err(14)
+        ));
+        for (cmp, limit) in [(0, 4), (1, 0)] {
+            ops.reads.clear();
+            let Ok(Prepared::WakeOp(one, two, 2, count)) =
+                prepare(&mut ops, req(TARGET, 1, cmp), LIMIT)
+            else {
+                panic!("expected two wake decisions")
+            };
+            assert!(one == ops.key(SOURCE, true) && two == ops.key(TARGET, true));
+            assert_eq!(ops.reads, [TARGET]);
+            assert_eq!(count, limit);
         }
     }
 

@@ -6,6 +6,8 @@ use arguments::{apply, prepare};
 use enrollment::resume;
 use keruba_linux::vfs::Result;
 
+#[macro_use]
+mod wake_op;
 mod arguments;
 mod enrollment;
 #[macro_use]
@@ -48,6 +50,10 @@ impl arguments::Inputs for Kernel<'_> {
         let mut bytes = [0; 4];
         self.copyin(address, &mut bytes)?;
         Ok(u32::from_le_bytes(bytes))
+    }
+
+    fn store(&mut self, address: usize, value: u32) -> Result<()> {
+        self.copyout(address, &value.to_le_bytes())
     }
 
     fn timespec(&mut self, address: usize) -> Result<u64> {
@@ -141,6 +147,46 @@ impl Kernel<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(any(feature = "disk", keruba_network)))]
+    #[test]
+    fn wake_op_updates_once_and_same_queue_consumes_distinct_waiters() {
+        use crate::test_support::{USER, kernel};
+        let mut arena = [0; 4096];
+        let mut k = kernel(&mut arena);
+        let mm = k.task().mm;
+        let wait = [USER, (PRIVATE | WAIT) as usize, 0, 0, 0, 0];
+        for i in [2, 1] {
+            k.tasks[i].mm = k.spaces.share(mm);
+            k.current = i;
+            assert_eq!(k.futex(wait), Err(RETRY));
+        }
+        k.current = 0;
+        let last = k.futex_seq;
+        // ADD one, then test whether the original value was zero.
+        let op = [
+            USER,
+            (PRIVATE | WAKE_OP) as usize,
+            0,
+            1,
+            USER,
+            (1 << 28) | (1 << 12),
+        ];
+        assert_eq!(k.futex(op), Ok(2));
+        for i in [1, 2] {
+            k.current = i;
+            assert_eq!(k.futex(op), Ok(0));
+            assert!(k.tasks[i].pending.futex.is_none());
+        }
+        k.current = 0;
+        let mut bytes = [0; 4];
+        k.copyin(USER, &mut bytes).unwrap();
+        assert_eq!(u32::from_le_bytes(bytes), 1);
+        assert_eq!(k.futex_seq, last);
+        for _ in 0..2 {
+            assert!(k.spaces.release(mm).is_none());
+        }
+    }
+
     #[cfg(not(any(feature = "disk", keruba_network)))]
     #[test]
     fn saved_wait_takes_precedence_over_fresh_wake_arguments() {
