@@ -1,6 +1,7 @@
-//! The dispatcher may admit just the next two round-robin winners.
+//! The dispatcher may admit just the next two scheduling winners.
 //! It regains both contexts before processing either trap.
 use super::*;
+use crate::priority::{self, WeightedTurn};
 use memory::Pair;
 
 impl Kernel<'_> {
@@ -14,19 +15,23 @@ impl Kernel<'_> {
         cursor: usize,
         blocked: &[bool; TASKS],
         cost: i32,
-    ) -> Option<(usize, Pair)> {
-        // Keep weighted scheduling unchanged. In the ordinary case we
-        // advance by two only if the immediate next choice can enter.
-        if cost != 0 || self.cpus < 2 || self.spaces.refs(self.task().mm) < 2 {
+    ) -> Option<(usize, Pair, Option<WeightedTurn>)> {
+        if self.cpus < 2 || self.spaces.refs(self.task().mm) < 2 {
             return None;
         }
         let free = self.memory.free_cpus();
         if free != (1 << self.cpus) - 1 || self.process().killed {
             return None;
         }
+        // The first turn has already paid its cost. Plan the very next
+        // turn using that balance, before either thread can run again.
+        // A repeat winner, a service turn or an unrelated task can never
+        // be skipped in order to find a sibling.
+        let turn = (cost != 0).then(|| priority::weighted_turn(&self.tasks, blocked, free));
+        let next_blocked = turn.as_ref().map_or(blocked, |t| &t.blocked);
         let (next, peer) = selection::pick_peer(
             &self.tasks,
-            blocked,
+            next_blocked,
             cursor,
             free,
             first,
@@ -47,7 +52,7 @@ impl Kernel<'_> {
         let owners = self.spaces.users(&self.tasks, first.owner.task);
         self.memory
             .can_pair(pair, self.space(), owners)
-            .then_some((next, pair))
+            .then_some((next, pair, turn))
     }
 
     pub(super) fn try_pair(
@@ -57,7 +62,7 @@ impl Kernel<'_> {
         blocked: &mut [bool; TASKS],
         cost: i32,
     ) -> bool {
-        let Some((next, pair)) = self.partner(first, *cursor, blocked, cost) else {
+        let Some((next, pair, turn)) = self.partner(first, *cursor, blocked, cost) else {
             return false;
         };
         let cpu = pair.worker.owner.cpu;
@@ -70,6 +75,10 @@ impl Kernel<'_> {
         };
         let mm = self.tasks[w].mm;
         let owners = self.spaces.users(&self.tasks, w);
+        if let Some(turn) = turn {
+            let (_, cost) = turn.commit(&mut self.tasks);
+            priority::charge(&mut self.tasks[second.owner.task], cost);
+        }
         self.stats
             .enter(&mut self.tasks[second.owner.task], second.owner.cpu);
         assert_eq!(self.tasks[w].choice(w), Some(pair.worker));

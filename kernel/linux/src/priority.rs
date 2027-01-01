@@ -177,6 +177,32 @@ pub(crate) fn candidates(
     {
         return (*blocked, 0);
     }
+    weighted_turn(tasks, blocked, free).commit(tasks)
+}
+
+// A second weighted turn is only a proposal until both placements and
+// the shared-root reservation preflight succeed. Refusing it must not
+// give any task a share, even when a credit has reached saturation.
+pub(crate) struct WeightedTurn {
+    pub(crate) blocked: [bool; TASKS],
+    credit: [i32; TASKS],
+    cost: i32,
+}
+
+impl WeightedTurn {
+    pub(crate) fn commit(self, tasks: &mut [Task; TASKS]) -> ([bool; TASKS], i32) {
+        for (task, credit) in tasks.iter_mut().zip(self.credit) {
+            task.priority.credit = credit;
+        }
+        (self.blocked, self.cost)
+    }
+}
+
+pub(crate) fn weighted_turn(
+    tasks: &[Task; TASKS],
+    blocked: &[bool; TASKS],
+    free: usize,
+) -> WeightedTurn {
     let ready = core::array::from_fn(|i| {
         let t = &tasks[i];
         t.state == State::Live
@@ -187,21 +213,24 @@ pub(crate) fn candidates(
     credits(tasks, &ready)
 }
 
-fn credits(tasks: &mut [Task; TASKS], ready: &[bool; TASKS]) -> ([bool; TASKS], i32) {
-    let mut total = 0;
+fn credits(tasks: &[Task; TASKS], ready: &[bool; TASKS]) -> WeightedTurn {
+    let mut cost = 0;
     let mut high = i32::MIN;
-    for (task, &active) in tasks.iter_mut().zip(ready) {
-        if active {
-            let p = &mut task.priority;
-            total += p.weight();
-            p.credit = p.credit.saturating_add(p.weight());
-            high = high.max(p.credit);
+    let credit = core::array::from_fn(|i| {
+        let p = tasks[i].priority;
+        if !ready[i] {
+            return p.credit;
         }
+        let next = p.credit.saturating_add(p.weight());
+        cost += p.weight();
+        high = high.max(next);
+        next
+    });
+    WeightedTurn {
+        blocked: core::array::from_fn(|i| !ready[i] || credit[i] != high),
+        credit,
+        cost,
     }
-    (
-        core::array::from_fn(|i| !ready[i] || tasks[i].priority.credit != high),
-        total,
-    )
 }
 
 pub(crate) fn charge(t: &mut Task, cost: i32) {
@@ -336,13 +365,16 @@ mod tests {
         }
         let mut runs = [0; TASKS];
         for _ in 0..610 {
-            let (blocked, cost) = credits(&mut tasks, &ready);
+            let (blocked, cost) = credits(&tasks, &ready).commit(&mut tasks);
             let i = blocked.iter().position(|&b| !b).unwrap();
             charge(&mut tasks[i], cost);
             runs[i] += 1;
         }
         assert_eq!(&runs[..4], &[400, 200, 10, 0]);
         assert_eq!(tasks[3].priority.credit, 0);
-        assert_eq!(credits(&mut tasks, &[false; TASKS]), ([true; TASKS], 0));
+        assert_eq!(
+            credits(&tasks, &[false; TASKS]).commit(&mut tasks),
+            ([true; TASKS], 0)
+        );
     }
 }
