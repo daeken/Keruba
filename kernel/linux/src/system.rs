@@ -29,6 +29,7 @@ pub(crate) mod caps;
 mod clock_tests;
 mod cpu_clock;
 mod limits;
+mod policy;
 pub(crate) use limits::StackLimit;
 mod local;
 
@@ -117,6 +118,7 @@ impl Kernel<'_> {
             113 => self.clock_gettime(a[0] as i32, a[1]),
             114 => self.clock_getres(a[0] as i32, a[1]),
             115 => self.nanosleep(a[0] as i32, a[1] as u32, a[2]),
+            118..=121 | 125 | 126 => self.scheduling(num, a),
             122 | 123 => self.affinity(num == 122, a[0] as i32, a[1] as u32 as usize, a[2]),
             // Every syscall returns through the round-robin dispatcher.
             124 => Ok(0),
@@ -180,10 +182,7 @@ impl Kernel<'_> {
         let i = if pid == 0 {
             self.current
         } else {
-            self.tasks
-                .iter()
-                .position(|t| t.state != State::Free && t.tid == pid)
-                .ok_or(ESRCH)?
+            self.find_tid(pid).ok_or(ESRCH)?
         };
         if !set {
             self.copyout(addr, &self.tasks[i].affinity.to_le_bytes())?;

@@ -74,6 +74,9 @@ thread is allowed to use.
 [The niceness comparison](compat/thread-nice/README.md) changes one
 worker's CPU priority, checks that the other threads keep theirs and
 checks that a new thread inherits its creator's priority.
+Threads can query and explicitly request the
+[normal scheduling policy](compat/thread-policy/README.md) through
+glibc. The policy priority stays at zero when the nice value changes.
 [Six placement cases](compat/thread-affinity/README.md) move threads
 between CPUs during condition waits, signal delivery and `exec`.
 Two busy pthreads exposed a timer problem on x86. CPU 0 could lose
