@@ -80,7 +80,7 @@ minutes each. This changes only the runner's wall clock limit. The
 solver settings, proof inputs, expected contract failures and compiler
 timeouts stay the same. A timeout always fails the run.
 
-To save a compact [record](../verification/results/4f701da.json) for a
+To save a compact [record](../verification/results/3f38da8.json) for a
 clean checkout, capture both output streams and wait for the full run to
 succeed. Set `VERUS` to the pinned executable as above.
 

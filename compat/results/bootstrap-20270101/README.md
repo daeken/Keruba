@@ -68,6 +68,10 @@ We then [changed its version](full/x86_64/README.md) in the checked-out
 source and booted the result. Git and Cargo running inside that kernel
 restored the original version and reproduced the original bytes.
 The modified and restored boot logs are part of the offline check.
+The guest's positive verifier runs also match the [37 linked suites and
+standalone checks](full/linux.json) in the [Linux control](../../../verification/results/3f38da8.json).
+This comparison covers verifier counts. The detailed Linux file also
+records individual mutation and test names for comparison with guest runs.
 
 The [full-history run](history/README.md) used both self-built kernels
 to clone all 822 commits, rebuild once more and run this checker inside

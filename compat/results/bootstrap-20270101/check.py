@@ -89,6 +89,9 @@ def compare(directory, commit, tree, control, machines, *, cold, git=False, tota
           sum(expected.values()), 'verified including repeats')
     require(all(set(group or {}).issubset(machines) for group in (totals, edits)),
             'follow-up references an unknown machine')
+    full = None
+    if commit == '3f38da8568300604958ed229bc2b85a72cde12af':
+        full = linux_suites(directory, commit, '674a1a674986ed4f2a112d5dc213b497e0b3410e7cef96a959e7f6dc9e44ea52')
     coverage = {}
     disks = None
     for arch, (kernel, cycle_digest) in machines.items():
@@ -97,6 +100,8 @@ def compare(directory, commit, tree, control, machines, *, cold, git=False, tota
         source = review(machine / 'cycle', commit, tree, kernel, expected_arch=arch,
                         expected_cold=cold, expected_proofs='all')
         require(source['runs']['boot']['verified'] == expected, 'guest counts differ from Linux')
+        if full is not None:
+            check_positive(source, full)
         if git:
             provenance.check_source(source, json.loads((machine / 'cycle/tools.json').read_text()))
         if commit == 'e98c618c523ce6a0142e4c22cc13b94c0eefd1c3' and arch in HISTORY_RECORDS:
