@@ -18,7 +18,8 @@ timeout report. The second (`wait1`, at `368ce14`) includes it.
 Each `wait1` timeout reported a 2-second allowance and an elapsed
 time at or above it. QEMU returned status 0 with empty stderr for every
 run. These captures document the injected-delay behavior. The three
-historical Ubuntu Server boot timeouts remain unexplained.
+early Ubuntu Server timeouts and a later flush timeout
+[remain unexplained](../results/thread-mount-rejected-20270101/README.md#four-repeats-on-the-same-array).
 
 ## Replaying and collecting
 

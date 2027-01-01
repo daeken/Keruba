@@ -11,6 +11,12 @@ import unittest
 
 M = runpy.run_path(str(Path(__file__).with_name('mount_repeat.py')))
 WORK, CHECK, ROOT = M['WORK'], M['CHECK'], M['RESULTS']
+ARCHIVES = {
+    'aarch64-5858c7a': '3c404fd1a5e1f586242e9ab0d6a6155a161d4019fc42541f46a765759f0222c5',
+    'aarch64-9facf89': 'dac6c3df64b28e5eb596522dffee6350207f8e2ba8b6be052b25a14b02bc1e0f',
+    'x86_64-203fcd0': '4a486efe2d87d8ef1da1937691f8fee6560684794b9366f4fe5ca99150c9555e',
+    'x86_64-5bdd9ab': '8a8aeab29b0311d494b1107ed8dbefa12fbe08f80eb75cc53a4dc9d84d3514e9',
+}
 
 
 def plan(row, task):
@@ -151,6 +157,64 @@ class MountRepeat(unittest.TestCase):
                     self.assertEqual(samples, [dict(start=original['sample_start_utc'],
                                                     end=original['sample_end_utc'],
                                                     util_pct=original['util_pct'])])
+
+    def test_repeats_on_the_original_host_storage(self):
+        table = M['cases']()
+        folder = ROOT / 'raid'
+        self.assertEqual({f.name for f in folder.iterdir()}, {name + '.json.gz' for name in table})
+        for name, row in table.items():
+            with self.subTest(name=name):
+                data = gzip.decompress((folder / (name + '.json.gz')).read_bytes())
+                self.assertEqual(hashlib.sha256(data).hexdigest(), ARCHIVES[name])
+                self.check_repeat(name, row, json.loads(data))
+
+    def check_repeat(self, name, row, repeat):
+        self.assertEqual(repeat['schema'], 'keruba-mount-host-repeat/1')
+        self.assertEqual(repeat['source'], name)
+        self.assertEqual(repeat['original_launch_sha256'], row['launch_sha256'])
+        task = M['workload'](row)
+        command, data = plan(row, task)
+        self.assertEqual(repeat['launch']['argv'], M['portable'](command))
+        M['check_plan'](row, repeat['launch']['argv'], repeat['launch']['before'], data)
+        self.assertEqual(repeat['planned_input_sha256'], row['planned_input_sha256'])
+        self.assertEqual(repeat['qemu_status'], 0)
+        self.assertEqual(repeat['qemu_stderr_sha256'], hashlib.sha256(b'').hexdigest())
+        report = repeat['report']
+        self.assertEqual(report['qemu_sha256'], row['qemu_sha256'])
+        self.assertEqual(report['kernels']['keruba'], row['kernel_sha256'])
+        self.assertEqual(report['guest_sha256'], M['sha'](task[0]['GUEST']))
+        arch, cpus = row['arch'], row['cpus']
+        self.assertEqual((report['arch'], report['cpus'], report['workload']), (arch, cpus, row['suite']))
+        measured = M['review_counters'](report['host_io'])
+        self.assertEqual((measured['filesystem'], measured['storage']), ('ext4', 'raid10'))
+        self.assertGreater(measured['writes'], 0)
+        elapsed = measured['elapsed_ns'] / 1_000_000_000
+        busy = measured['io_ms'] / (10 * elapsed)
+        summary = f"| {measured['started_utc'][11:19]} | {elapsed:.2f} s | {busy:.2f}% |"
+        self.assertIn(f"(raid/{name}.json.gz) " + summary, (ROOT / 'README.md').read_text())
+        after = repeat['original_after_repeat']
+        self.assertEqual(after['original_disk_sha256'], row['disk_after_sha256'])
+        self.assertGreater(datetime.fromisoformat(after['rehash_utc']),
+                           datetime.fromisoformat(measured['started_utc']))
+
+        platform = CHECK['ARM'] if arch == 'aarch64' else WORK['AMD']['NATIVE']
+        label = row.get('phase') or row['step']
+        raw = repeat['serial'].encode()
+        result = CHECK['check_serial'](raw, 'keruba', cpus, True, platform=platform)
+        result.update(case=label, system='keruba', cpus=cpus, before=row['disk_before_sha256'],
+                      after=repeat['checked_disk_sha256'], serial_sha256=hashlib.sha256(raw).hexdigest(),
+                      masked_timer=WORK['timer_observation'](CHECK['serial_lines'](raw)),
+                      e2fsck=repeat['e2fsck'].splitlines()[-1])
+        self.assertNotEqual(result['before'], result['after'])
+        self.assertRegex(result['after'], r'^[0-9a-f]{64}$')
+        check = repeat['e2fsck']
+        self.assertEqual([line[:6] for line in check.splitlines() if line.startswith('Pass ')],
+                         [f'Pass {n}' for n in range(1, 6)])
+        self.assertNotRegex(check.lower(), 'skipp|recover|warn|error')
+        reference = (ROOT.parent / 'thread-compression-20270101/references.json'
+                     if row['suite'] == 'thread-compression' else ROOT / 'repeat/warning-baselines.json')
+        M['observe'](task, row, raw, M['read'](reference)[arch], result)
+        self.assertEqual(report['boots'], [result])
 
     def test_changed_launch_disk_or_console_is_rejected(self):
         row = M['cases']()['aarch64-5858c7a']

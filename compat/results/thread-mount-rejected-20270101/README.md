@@ -79,6 +79,43 @@ the outcome. Neither observation isolates the reason for an individual
 timeout. The [offline checks](../../diagnostics/test_mount_repeat.py)
 compare the inputs and replay the five consoles through shutdown.
 
+## Four repeats on the same array
+
+On 1 January we ran each case again on the original host ext4 volume.
+We used the same kernel, QEMU executable, settings and starting guest
+disk bytes. Each run got a fresh, writable copy. We matched the commands
+the harness planned to send. The earlier failures stopped before the
+guests could receive them.
+
+We ran one VM at a time after the other Keruba jobs on that host
+finished. All four completed. We rechecked each
+capture offline, then ran `e2fsck -fn` on the powered-off copy. Every
+check completed all five passes with status zero and left the disk hash
+unchanged. The four stopped images also still match their original
+post-failure hashes.
+
+| Repeat | Start UTC | QEMU time | Array busy | Result |
+| --- | ---: | ---: | ---: | --- |
+| [x86-64 `203fcd0`](raid/x86_64-203fcd0.json.gz) | 10:30:24 | 21.66 s | 16.64% | Both compression workers checked their data. The one-CPU trace showed no overlap. |
+| [x86-64 `5bdd9ab`](raid/x86_64-5bdd9ab.json.gz) | 10:31:06 | 23.28 s | 14.62% | The SQLite worker left four committed rows in the log and exited with status 23. |
+| [Arm `9facf89`](raid/aarch64-9facf89.json.gz) | 10:31:45 | 114.83 s | 5.72% | Python joined all 32 workers in eight batches and returned to one thread. |
+| [Arm `5858c7a`](raid/aarch64-5858c7a.json.gz) | 10:34:00 | 123.13 s | 6.22% | Keruba recovered four committed rows and no pending rows from Linux. It persisted a fifth row. |
+
+The repeat figures use the change in the array's busy-millisecond
+counter from immediately before to immediately after each QEMU run.
+These are whole-boot windows of different lengths. The earlier ten-minute
+samples include different activity and use different boundaries. Neither
+measurement isolates a guest request. The successful repeats show the
+same inputs can boot on the same storage. The earlier timeouts remain
+failures and the cause is open.
+
+The compressed records include portable launches, the new consoles, host
+counter readings, disk hashes and disk check output. To review them from
+the repository root, run
+`python3 -B -m unittest compat.diagnostics.test_mount_repeat`.
+This also checks the interrupted local runs and compares the original
+host samples with the retained launch and console hashes.
+
 ## Three four-CPU timeouts
 
 Each four-CPU guest reported `Keruba boot refused ext4 errno 110`

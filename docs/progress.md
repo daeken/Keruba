@@ -18,6 +18,11 @@ The host samples, launch hashes and console hashes let us identify
 the original runs. They leave the latency of individual guest requests
 unknown. We kept the stopped disks. The [repeat runner](../compat/diagnostics/mount_repeat.py)
 uses new private copies and checks each starting hash.
+[All four repeats](../compat/results/thread-mount-rejected-20270101/README.md#four-repeats-on-the-same-array)
+passed on the same RAID array, one guest at a time. Each new disk
+passed a read-only ext4 check. All four original disks still matched
+their post-failure hashes. We cannot attribute the timeout to a single
+cause from the host counters.
 
 ## Rerunning the review checks
 

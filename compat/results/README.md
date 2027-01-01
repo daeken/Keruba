@@ -375,8 +375,11 @@ A [later one-CPU failure](thread-mount-rejected-20270101/README.md#a-later-flush
 records a flush timeout. The stopped disk matched the earlier x86-64
 disk byte for byte. We verified journal recovery on a separate copy.
 [Repeating those three boots](thread-mount-rejected-20270101/README.md#separate-repeats-on-ram-backed-disks)
-using RAM-backed copies of the same inputs succeeded. The cause of the
-original timeouts remains open.
+using RAM-backed copies of the same inputs succeeded.
+[All four later repeats](thread-mount-rejected-20270101/README.md#four-repeats-on-the-same-array)
+passed on the same RAID10 volume with one guest at a time. Each fresh
+copy passed a read-only filesystem check. All four failed disks kept
+their original hashes. The cause of the timeouts remains open.
 
 At `4860947` we tested the Server build with paired thread entry
 enabled by default. The version 22 comparison passed 116 native
