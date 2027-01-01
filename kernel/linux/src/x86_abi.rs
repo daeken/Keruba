@@ -109,6 +109,12 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         138 => 44, // fstatfs
         140 => 141, // getpriority
         141 => 140, // setpriority
+        142 => 118, // sched_setparam
+        143 => 121, // sched_getparam
+        144 => 119, // sched_setscheduler
+        145 => 120, // sched_getscheduler
+        146 => 125, // sched_get_priority_max
+        147 => 126, // sched_get_priority_min
         157 => 167, // prctl
         160 => 164, // setrlimit
         162 => 81, // sync

@@ -121,6 +121,16 @@ class InitialComparisonTests(unittest.TestCase):
             case: (0, 'line=50 value=-1 errno=38 child') for case in ('01', '02', '03', '04', '07', '08')
         })
 
+    def test_before_normal_policy_support(self):
+        old = replace(record.POLICY, revision='e7c85ad312f77df755de2da8be3e6cc91127acc8', inputs={
+            'aarch64': {'keruba_sha256': 'a6f23de196be1ca1db19f44fa7120946b8c9b4ba785f1002fccae96febd29d56'},
+            'x86_64': {'keruba_sha256': '2746b4dba236cadd314fdf400213b5141a44ba20b2d423dc2b3899baacaa3092'},
+        })
+        self.check_failures(record.POLICY, old, {
+            '01': (0, 'line=68 value=1 pthread_getschedparam(thread, &policy, &param)'),
+            '02': (0, 'line=204 value=-1 sched_get_priority_min(normal[i])'),
+        })
+
     def check_failures(self, current, old, failures):
         # The same probe disks ran against the earlier suite's Keruba images.
         inputs = {arch: dict(pins, keruba_sha256=old.inputs[arch]['keruba_sha256'])
@@ -183,6 +193,7 @@ class InitialComparisonTests(unittest.TestCase):
             (record.CLONE3, 'e106a854282b0e958846475707193fb56320ed6c'),
             (record.ATFORK, 'e106a854282b0e958846475707193fb56320ed6c'),
             (record.CAPACITY, 'e849168f56ea87ebb4df5b3f03563fc35910c818'),
+            (record.POLICY, '10aebf8692d440c9e692b5b1f1e2a59b0b092ac9'),
             (record.NICE, 'e849168f56ea87ebb4df5b3f03563fc35910c818'),
         ]:
             with self.subTest(suite=suite.name):

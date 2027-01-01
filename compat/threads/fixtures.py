@@ -37,6 +37,7 @@ GLIBC = {
     'atfork': 'threads',
     'capacity': 'threads',
     'nice': 'threads',
+    'policy': 'threads',
 }
 
 
