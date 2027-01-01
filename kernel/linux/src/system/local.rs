@@ -31,7 +31,7 @@ impl Kernel<'_> {
         Ok(0)
     }
 
-    fn unshare_files(&mut self) -> Result<(), i32> {
+    pub(crate) fn unshare_files(&mut self) -> Result<(), i32> {
         let old = self.task().fd_table;
         if self.tables.users(&self.tasks, self.current) > 1 {
             let copy = self.tables.copy_files(&mut self.files, old)?;

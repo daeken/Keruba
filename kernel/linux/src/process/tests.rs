@@ -6,6 +6,7 @@ mod anonymous;
 mod files;
 mod heap;
 mod limits;
+mod shared_files;
 mod shared_vm;
 mod siblings;
 

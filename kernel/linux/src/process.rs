@@ -1,5 +1,6 @@
 //! Fork creates a private root. CLONE_VM gives a separate process a
-//! continuation on the same root. Only vfork suspends the parent until
+//! continuation on the same root. CLONE_FILES independently shares
+//! the caller's descriptor table. Only vfork suspends the parent until
 //! exec or exit. PIDs increase monotonically across slot reuse.
 
 use crate::{Kernel, RESUME, RETRY, State, Task, exec, memory};
@@ -46,6 +47,7 @@ impl Kernel<'_> {
             || flags
                 & !(0xff
                     | VM
+                    | CLONE_FILES
                     | VFORK
                     | PIDFD
                     | SETTLS
@@ -81,7 +83,11 @@ impl Kernel<'_> {
             .iter()
             .position(|t| t.state == State::Free)
             .ok_or(11)?;
-        let new_table = self.tables.vacant()?;
+        let new_table = if flags & CLONE_FILES == 0 {
+            Some(self.tables.vacant()?)
+        } else {
+            None
+        };
         let (pid, next) = self.reserve_tid()?;
         let p = self.current;
         let parent = &mut self.tasks[p];
@@ -99,48 +105,39 @@ impl Kernel<'_> {
         let process = &self.processes[parent.group];
         let cwd = process.cwd;
         self.fs.retain(cwd)?;
-        let mut fds = match self.files.fork(&self.tables[parent.fd_table]) {
-            Ok(f) => f,
-            Err(e) => {
+        // Only private copies take extra open-file references. Take them
+        // before installing a pidfd. A shared table sees the new handle
+        // immediately, while a fork copy must not inherit it.
+        let mut copy = None;
+        let mut duplicate = None;
+        let prepared = (|| {
+            if let Some(key) = new_table {
+                copy = Some((key, self.files.fork(&self.tables[parent.fd_table])?));
+            }
+            if !share_vm {
+                duplicate = Some(self.memory.duplicate(self.spaces[parent.mm].space())?);
+            }
+            if flags & PIDFD != 0 {
+                self.files
+                    .pidfd_open(&mut self.tables[parent.fd_table], process.nofile, pid, 0)
+            } else {
+                Ok(pid)
+            }
+        })();
+        let parent_result = match prepared {
+            Ok(output) => output,
+            Err(error) => {
+                if let Some(space) = duplicate {
+                    self.memory.destroy(space);
+                }
+                if let Some((_, mut fds)) = copy {
+                    self.files
+                        .close_all(&mut fds, &mut self.fs, |id| self.net.close(id))
+                        .unwrap();
+                }
                 self.fs.release(cwd).unwrap();
-                return Err(e);
+                return Err(error);
             }
-        };
-        // Create the process description after copying the descriptor table.
-        // A process must not inherit the handle its parent gets for it.
-        let duplicate = if share_vm {
-            None
-        } else {
-            match self.memory.duplicate(self.spaces[parent.mm].space()) {
-                Ok(space) => Some(space),
-                Err(error) => {
-                    self.files
-                        .close_all(&mut fds, &mut self.fs, |id| self.net.close(id))
-                        .unwrap();
-                    self.fs.release(cwd).unwrap();
-                    return Err(error);
-                }
-            }
-        };
-        let parent_result = if flags & PIDFD != 0 {
-            match self
-                .files
-                .pidfd_open(&mut self.tables[parent.fd_table], process.nofile, pid, 0)
-            {
-                Ok(fd) => fd,
-                Err(error) => {
-                    if let Some(space) = duplicate {
-                        self.memory.destroy(space);
-                    }
-                    self.files
-                        .close_all(&mut fds, &mut self.fs, |id| self.net.close(id))
-                        .unwrap();
-                    self.fs.release(cwd).unwrap();
-                    return Err(error);
-                }
-            }
-        } else {
-            pid
         };
         // No operation below this point can fail. In particular, a failed
         // pidfd allocation never leaves a vfork parent parked.
@@ -200,7 +197,10 @@ impl Kernel<'_> {
             affinity: parent.affinity,
             priority: parent.priority.inherited(),
             last_cpu: parent.last_cpu,
-            fd_table: self.tables.put_files(new_table, fds),
+            fd_table: match copy {
+                Some((key, fds)) => self.tables.put_files(key, fds),
+                None => self.tables.share(parent.fd_table),
+            },
             command: parent.command,
             usage: crate::procfs::Usage::new(),
             groups: parent.groups,
@@ -353,6 +353,18 @@ impl Kernel<'_> {
             &args,
             self.net.seed()?,
         )?;
+        // Siblings retire at exec. Only a different process can keep
+        // using this table after the new image starts. Split it before
+        // committing exec or closing CLOEXEC descriptors. An admission
+        // failure leaves the original process and all owners untouched.
+        let caller = self.task();
+        if self.tasks.iter().any(|task| {
+            task.active() && task.group != caller.group && task.fd_table == caller.fd_table
+        }) && let Err(error) = self.unshare_files()
+        {
+            self.memory.destroy(image.space);
+            return Err(error);
+        }
         self.fs
             .retain_executable(&image.file)
             .expect("loaded executable");
