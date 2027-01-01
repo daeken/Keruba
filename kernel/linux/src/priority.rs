@@ -19,15 +19,31 @@ fn checked_io(value: u16, privileged: bool) -> Result<u16, i32> {
     }
 }
 
-#[derive(Default, Clone, Copy)]
-pub(crate) struct Priority {
-    nice: i8,
-    // Linux exposes the raw setting separately from the effective value.
-    // VirtIO block submits one synchronous request, so there is no device
-    // queue to reorder. This field does not change CPU scheduling weights.
-    io: u16,
-    credit: i32,
+#[macro_use]
+mod weights;
+
+macro_rules! data {
+    ($($item:item)*) => { $($item)* };
 }
+macro_rules! step {
+    ($vis:vis fn $name:ident ($($args:tt)*) -> ($result:ident : $ret:ty)
+        [$($contract:tt)*] $body:block) => {
+        $vis fn $name($($args)*) -> $ret $body
+    };
+}
+macro_rules! scan {
+    (while ($cond:expr) [$($invariants:tt)*] $body:block) => {
+        while $cond $body
+    };
+}
+macro_rules! facts {
+    ($($facts:tt)*) => {};
+}
+weight_schema!(data);
+weight_source!(step, scan, facts);
+#[cfg(any(test, feature = "paired"))]
+peer_debit_source!(step);
+const _: () = assert!(matches!(TASKS, 16 | 32));
 
 impl Priority {
     pub const NORMAL: Self = Self {
@@ -50,7 +66,7 @@ impl Priority {
         self.nice
     }
     fn weight(self) -> i32 {
-        20 - i32::from(self.nice)
+        weight(self)
     }
 }
 
@@ -164,8 +180,8 @@ fn priority(
 }
 
 /// Smooth weighted round robin. Only eligible tasks earn a share and the
-/// winner pays the total weight. The existing cursor breaks ties. Sleeping
-/// tasks cannot bank future service. All normal tasks retain the old scan.
+/// winner pays the total weight. The cursor breaks ties. A blocked retry
+/// earns no share until it becomes eligible for another service turn.
 pub(crate) fn candidates(
     tasks: &mut [Task; TASKS],
     blocked: &[bool; TASKS],
@@ -177,35 +193,13 @@ pub(crate) fn candidates(
     {
         return (*blocked, 0);
     }
-    let ready = core::array::from_fn(|i| {
-        let t = &tasks[i];
-        t.state == State::Live
-            && t.context.is_some()
-            && !blocked[i]
-            && (t.pending.is_some() || t.affinity & free != 0)
-    });
-    credits(tasks, &ready)
+    weighted_turn(tasks, blocked, free).commit(tasks)
 }
 
-fn credits(tasks: &mut [Task; TASKS], ready: &[bool; TASKS]) -> ([bool; TASKS], i32) {
-    let mut total = 0;
-    let mut high = i32::MIN;
-    for (task, &active) in tasks.iter_mut().zip(ready) {
-        if active {
-            let p = &mut task.priority;
-            total += p.weight();
-            p.credit = p.credit.saturating_add(p.weight());
-            high = high.max(p.credit);
-        }
+impl WeightedTurn {
+    pub(crate) fn commit(self, tasks: &mut [Task; TASKS]) -> ([bool; TASKS], i32) {
+        apply(self, tasks)
     }
-    (
-        core::array::from_fn(|i| !ready[i] || tasks[i].priority.credit != high),
-        total,
-    )
-}
-
-pub(crate) fn charge(t: &mut Task, cost: i32) {
-    t.priority.credit = t.priority.credit.saturating_sub(cost);
 }
 
 #[cfg(test)]
@@ -327,6 +321,69 @@ mod tests {
     }
 
     #[test]
+    fn preview_leaves_saturated_and_inactive_credits_unchanged_until_commit() {
+        let mut tasks = [const { Task::empty() }; TASKS];
+        tasks[0].priority.credit = i32::MAX - 1;
+        tasks[1].priority.credit = i32::MAX;
+        tasks[2].priority.credit = i32::MIN;
+        tasks[3].priority.nice = 19;
+        let ready = core::array::from_fn(|i| matches!(i, 0 | 2 | 3));
+        let before = tasks.each_ref().map(|t| t.priority);
+        let proposal = credits(&tasks, &ready);
+        assert_eq!(tasks.each_ref().map(|t| t.priority), before);
+        let (blocked, cost) = proposal.commit(&mut tasks);
+        assert_eq!(cost, 41);
+        assert_eq!(blocked, core::array::from_fn(|i| i != 0));
+        assert_eq!(tasks[0].priority.credit, i32::MAX);
+        assert_eq!(tasks[1].priority, before[1]);
+        assert_eq!(tasks[2].priority.credit, i32::MIN + 20);
+        assert_eq!(tasks[3].priority.credit, 1);
+    }
+
+    #[test]
+    fn a_masked_or_unknown_winner_cannot_commit_a_proposal() {
+        let mut tasks = [const { Task::empty() }; TASKS];
+        tasks[0].priority.credit = i32::MAX;
+        tasks[1].priority.nice = 19;
+        tasks[2].priority.credit = i32::MAX;
+        tasks[2].priority.io = 0x4004;
+        let ready = core::array::from_fn(|i| i <= 2);
+        let old = tasks.each_ref().map(|t| t.priority);
+        for slot in [1, 3, TASKS, usize::MAX] {
+            assert!(!commit_winner(credits(&tasks, &ready), &mut tasks, slot));
+            assert_eq!(tasks.each_ref().map(|t| t.priority), old);
+        }
+        assert!(commit_winner(credits(&tasks, &ready), &mut tasks, 2));
+        assert_eq!(tasks[0].priority.credit, i32::MAX);
+        assert_eq!(tasks[1].priority.credit, 1);
+        assert_eq!(tasks[2].priority.credit, i32::MAX - 41);
+        assert_eq!(tasks[2].priority.io, 0x4004);
+    }
+
+    #[test]
+    fn earned_and_paid_credits_match_saturating_arithmetic_at_both_bounds() {
+        let mut tasks = [const { Task::empty() }; TASKS];
+        let ready = core::array::from_fn(|i| i < 2);
+        for nice in -20..=19 {
+            for initial in [i32::MIN, i32::MIN + 1, -40, 0, 19, i32::MAX - 20, i32::MAX] {
+                tasks[0].priority.nice = nice;
+                tasks[0].priority.credit = initial;
+                tasks[1].priority.nice = -20;
+                tasks[1].priority.credit = i32::MIN;
+                let proposal = credits(&tasks, &ready);
+                let share = 20 - i32::from(nice);
+                let next = initial.saturating_add(share);
+                assert_eq!(proposal.credit[0], next);
+                assert_eq!(proposal.cost, share + 40);
+                let winner = usize::from(next < i32::MIN + 40);
+                let expected = proposal.credit[winner].saturating_sub(proposal.cost);
+                assert!(commit_winner(proposal, &mut tasks, winner));
+                assert_eq!(tasks[winner].priority.credit, expected);
+            }
+        }
+    }
+
+    #[test]
     fn every_runnable_weight_gets_a_share_and_sleep_earns_no_credit() {
         let mut tasks = [const { Task::empty() }; TASKS];
         let mut ready = [false; TASKS];
@@ -336,13 +393,16 @@ mod tests {
         }
         let mut runs = [0; TASKS];
         for _ in 0..610 {
-            let (blocked, cost) = credits(&mut tasks, &ready);
+            let (blocked, cost) = credits(&tasks, &ready).commit(&mut tasks);
             let i = blocked.iter().position(|&b| !b).unwrap();
             charge(&mut tasks[i], cost);
             runs[i] += 1;
         }
         assert_eq!(&runs[..4], &[400, 200, 10, 0]);
         assert_eq!(tasks[3].priority.credit, 0);
-        assert_eq!(credits(&mut tasks, &[false; TASKS]), ([true; TASKS], 0));
+        assert_eq!(
+            credits(&tasks, &[false; TASKS]).commit(&mut tasks),
+            ([true; TASKS], 0)
+        );
     }
 }

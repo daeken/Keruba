@@ -176,7 +176,7 @@ value. A mismatch stops the kernel. This is an internal invariant
 failure, with no recovery or retry path. Shutdown also checks for
 outstanding reservations before releasing the first task.
 
-In the standard build, threads sharing an address space take turns.
+In builds without paired entry, threads sharing an address space take turns.
 For a shared address space or one with mutable shared mappings,
 CPU 0 waits for a secondary's slice to return before further dispatch
 or access to shared state. Independent address spaces can still overlap.
@@ -211,21 +211,40 @@ services remain outside the [ownership and retirement contracts](contracts.md).
 
 ## Paired user entry
 
-Use `scripts/linux_build.sh --network --server-root --paired` for Arm
-or add `--x86_64`. The experimental image has a separate output path.
-The standard build and its provenance records exclude this flag.
+Server builds enable paired entry on both architectures. To collect
+timings use `scripts/linux_build.sh --network --server-root --paired`
+for Arm or add `--x86_64`. This also enables paired entry in smaller
+profiles. The instrumented image has its own output path. The standard
+build with provenance omits the timing table and serial records.
 
 [The scheduler](../kernel/linux/src/scheduler/paired.rs) considers
-the next two round-robin choices in order. Both need the same process
+the next two scheduling choices in order. Both need the same process
 and address space. One must be eligible on CPU 0 and the other on a
 free worker. All other workers must be idle. The second thread must
 have no pending syscall or deliverable signal. The first turn already
-checked the process alarm. A retry, conflicting affinity, weighted
-scheduling or an unrelated next choice keeps the normal single-turn
-path. Two successful choices advance the cursor twice. The [selection
-proof](../verification/selection/README.md#choosing-a-sibling) checks
-the second selection and its CPU constraints, including a signal
-that must be delivered first.
+checked the process alarm. A retry, conflicting affinity, repeat
+winner or unrelated next choice keeps the normal single-turn path.
+Two successful choices advance the cursor twice.
+
+Suppose thread A can run on CPUs 0 and 1 and the next thread B can
+run only on CPU 1. A third thread can use CPU 0. The single-thread
+placement would send A to CPU 1, leaving no place for B. The paired
+scheduler first tries the worker for A and CPU 0 for B. If that fails,
+it tries CPU 0 for A and a worker for B. The [selection proof](../verification/selection/README.md#choosing-a-sibling)
+shows that either permitted arrangement is sufficient for these same
+two winners at this step. The memory service must still admit the pair.
+Only the final assignments update migration counts and last CPU.
+
+If every live task has nice zero, the scheduler takes turns in table
+order. Otherwise it uses [smooth weighted round robin](../verification/priority/README.md).
+Each eligible slot earns `20 - nice` credits. The highest balance wins,
+ties follow the cursor and the winner pays the sum of the weights.
+A pending syscall retry can win a service turn. The second decision
+uses the balances after the first debit and the current eligibility
+snapshot. Only a successful reservation preflight commits it. In the
+hosted 2-to-1 example the two siblings share four dispatches and the
+higher-weight sibling gets four more turns alone. The policy counts
+dispatches, so early traps can yield different amounts of CPU time.
 
 [One reservation](../kernel/linux/src/paired.rs) holds the worker
 continuation and the only right to edit the address space. CPU 0
@@ -238,12 +257,21 @@ user data during this interval. Each CPU still has its own timer.
 Each trap returns to its own kernel stack. Arm drains accesses, clears
 the local entry, invalidates local translations and installs the idle
 entry. x86 reloads the idle CR3 with PCID and global pages disabled.
-CPU 0 drops its local ticket after switching to idle. The worker
+CPU 0 checks the selected slot and the installed table before user entry
+and again after the trap. After switching back it must observe both an
+empty selection and the idle table before dropping its local ticket.
+A disagreement stops the kernel with both reservations held. The worker
 publishes its answer only after its own switch. CPU 0 acquires the
 reply and checks the worker ticket, even if the worker finished first.
 The [withdrawal proof](../verification/handoff/README.md#withdrawing-two-attachments)
-covers the software ordering of receipts. Hardware execution and the
-placement of the barriers remain platform assumptions.
+covers the software ordering of receipts. A
+[local execution proof](../verification/handoff/README.md#checking-the-local-page-table)
+connects those receipts to the three observations. The
+[paired dispatcher proof](../verification/handoff/README.md#collecting-a-paired-reply)
+requires successful local withdrawal even to read the mailbox. A missing
+or mismatched reply still leaves the worker reservation in place.
+Hardware execution and
+the effects of the barriers remain platform assumptions.
 
 CPU 0 restores and accounts for both threads before serving either
 trap. Synchronous faults take precedence over a syscall that might edit
@@ -251,7 +279,7 @@ the mapping. After the first trap, a second trap is serviced only if
 the exact same thread, group, VM, principal and translation root are
 still present. In particular an exec may have reused the leader slot.
 
-At shutdown `Keruba pairs` counts all paired entries. For the first
+With `--paired`, the shutdown line `Keruba pairs` counts all paired entries. For the first
 32 distinct TID pairs, `Keruba pair` gives the sample with the greatest
 overlap between the two entry-to-trap intervals. The line names the
 TIDs, worker CPU, group PID, epoch and both generations. The timestamps
@@ -267,7 +295,7 @@ identity read from the winning slot. Signal delivery can stop or retire a
 thread, or install a handler in place of a pending retry. CPU 0 checks the
 current thread, group, VM, execution principal and translation key again.
 It uses a fresh free mask for handler placement. A pending syscall takes
-only a service turn. If a slot stays eligible and
+only a service turn. If a slot stays eligible after priority filtering and
 the dispatcher carries the cursor forward, it wins within 16 decisions
 on the default build or 32 on the Server build.
 These decisions may see different task tables and CPU masks. The proof
@@ -290,10 +318,14 @@ checks that a pass without new dispatches clears the table exactly when
 no local ticket remains and all occupied workers are online and supply
 matching replies. The
 [mailbox proof](../verification/exchange/README.md) checks exclusive
-ownership, initialization and the value carried on each transfer. It
-assumes the raw atomic and cell operations implement their adapters.
-It leaves the work done between the two transfers unproved. Connecting
-the software decisions to the assembly and memory ordering remains open.
+ownership, initialization and the value carried on each transfer. The
+[worker step](../verification/exchange/README.md#returning-a-saved-frame)
+connects the claimed request to the reply. Both ports use the same
+checks. An Arm worker reads its first root descriptor and an x86-64
+worker reads CR3. A mismatch before entry or after withdrawal stops
+the worker without publishing a response. This assumes accurate
+observations and faithful atomic, cell and execution adapters. Proving
+the assembly and the effects of invalidation remains open.
 See `PO-M4-SMP` in the
 [inventory](../verification/inventory.json).
 

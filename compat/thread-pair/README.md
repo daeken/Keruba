@@ -1,10 +1,11 @@
 # Concurrent pthreads on one root
 
-This separate Ubuntu Base comparison exercises the experimental
+This separate Ubuntu Base comparison exercises the
 [paired scheduler](../../docs/smp.md#paired-user-entry). The same glibc
 program runs under Linux and both Keruba schedulers. The program checks
 the computation without assuming that its two threads run in parallel.
-Only a paired kernel supplies the timing records.
+Only a kernel built with `--paired` supplies timing records. Server
+builds also schedule pairs without printing timings.
 
 | Case | Checks |
 | --- | --- |
@@ -34,7 +35,7 @@ each worker's calculation to check for overlap during the work itself.
 
 At `dd8b091` both architectures ran the two worker TIDs together.
 [The first archive](../results/thread-pair-20270101/report.json)
-contains 24 boots across Linux 6.12.121, standard Keruba at `e849168`
+contains 24 boots across Linux 6.12.121, the earlier serial Keruba at `e849168`
 and the paired image. Every boot passed all three cases. Linux and
 Keruba used the same root image per architecture. The table shows peak
 guest overlap in nanoseconds for each **specific pair of workers**.

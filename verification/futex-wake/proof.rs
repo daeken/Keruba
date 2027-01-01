@@ -5,8 +5,16 @@ use vstd::prelude::*;
 use vstd::set_lib::set_int_range;
 
 #[macro_use]
+#[path = "../../kernel/linux/src/futex/wake_op.rs"]
+mod arithmetic;
+
+#[macro_use]
 #[path = "../../kernel/linux/src/futex/arguments.rs"]
 mod syscall;
+
+#[macro_use]
+#[path = "../../kernel/linux/src/futex/entry.rs"]
+mod entry;
 
 #[macro_use]
 #[path = "../../kernel/linux/src/futex/owner.rs"]
@@ -22,7 +30,7 @@ mod movement;
 
 #[macro_use]
 #[path = "../../kernel/linux/src/futex/selection.rs"]
-mod production;
+mod selection;
 
 macro_rules! checked_step {
     ($vis:vis fn $name:ident $(<$t:ident : $bound:ident>)? ($($args:tt)*) -> ($out:ident : $ret:ty)
@@ -65,7 +73,24 @@ macro_rules! checked_items {
     ($($tokens:tt)*) => { verus! { $($tokens)* } };
 }
 
+macro_rules! checked_entry {
+    (fn $name:ident ($k:ident: &mut Kernel, $($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contract:tt)*] $body:block) => {
+        verus! {
+            fn $name<O: Inputs>($k: &mut Kernel<O>, $($args)*) -> ($out: $ret)
+                $($contract)* $body
+        }
+    };
+}
+
+macro_rules! reader {
+    ($k:ident) => { &mut $k.input };
+}
+
+entry_source!(checked_entry, reader);
 argument_source!(checked_items, checked_step, facts);
+wake_op_source!(checked_step, facts);
+include!("operation.rs");
 owner_source!(checked_items, checked_step, facts);
 list_source!(checked_items, checked_step, checked_scan, facts);
 wait_source!(checked_data, checked_step);
@@ -92,10 +117,12 @@ const TIMEOUT: i32 = 110;
 enum Fetch {
     Word(usize),
     Time(usize),
+    Store(usize, u32),
 }
 
 struct UserInput {
     words: spec_fn(usize) -> Result<u32, i32>,
+    stores: spec_fn(usize, u32) -> Result<(), i32>,
     times: spec_fn(usize) -> Result<u64, i32>,
     keys: spec_fn(usize, bool) -> Identity,
 }
@@ -109,6 +136,12 @@ trait Inputs {
             v == (old(self).input().words)(address),
             final(self).input() == old(self).input(),
             final(self).reads() == old(self).reads().push(Fetch::Word(address));
+
+    fn store(&mut self, address: usize, value: u32) -> (out: Result<(), i32>)
+        ensures
+            out == (old(self).input().stores)(address, value),
+            final(self).input() == old(self).input(),
+            final(self).reads() == old(self).reads().push(Fetch::Store(address, value));
 
     fn timespec(&mut self, address: usize) -> (v: Result<u64, i32>)
         ensures
@@ -156,7 +189,7 @@ proof fn count_sign(raw: usize)
 
 spec fn operation_spec(address: usize, flags: u32, mask: u32) -> Result<u32, i32> {
     let cmd = opcode(flags);
-    if !(cmd == 0 || cmd == 1 || cmd == 3 || cmd == 4 || cmd == 9 || cmd == 10)
+    if !(cmd == 0 || cmd == 1 || cmd == 3 || cmd == 4 || cmd == 5 || cmd == 9 || cmd == 10)
         || (realtime_flag(flags) && cmd != 9) {
         Err(38)
     } else if address % 4 != 0 || (cmd >= 9 && mask == 0) {
@@ -217,6 +250,8 @@ spec fn prepare_spec(data: UserInput, log: Seq<Fetch>, a: [usize; 6], limit: usi
         (Err(checked.unwrap_err()), after_time)
     } else if cmd == 3 || cmd == 4 {
         requeue_spec(data, log, a, limit, private, cmd == 4)
+    } else if cmd == 5 {
+        wake_op_spec(data, log, a, limit, private)
     } else if private && wake && addr >= limit {
         (Err(14), log)
     } else if fetch && word.is_err() {
@@ -547,6 +582,58 @@ struct Task {
     other: int,
 }
 
+// The VM reader is a separate projection of the production Kernel.
+// Record the user-read log at every sample, including on failing calls.
+struct Kernel<O: Inputs> {
+    current: usize,
+    tasks: [Task; TASKS],
+    futex_seq: u64,
+    input: O,
+    clock: Clock,
+    samples: Ghost<Seq<Seq<Fetch>>>,
+}
+
+impl<O: Inputs> Kernel<O> {
+    fn futex_clock(&mut self) -> (now: Clock)
+        ensures
+            now == old(self).clock,
+            final(self).samples@ == old(self).samples@.push(old(self).input.reads()),
+            *final(self) == (Kernel { samples: final(self).samples, ..*old(self) }),
+    {
+        self.samples = Ghost(self.samples@.push(self.input.reads()));
+        self.clock
+    }
+}
+
+spec fn turn<O: Inputs>(before: &Kernel<O>, after: &Kernel<O>, a: [usize; 6],
+                        limit: usize, out: Result<usize, i32>) -> bool {
+    let i = before.current;
+    let original = before.tasks[i as int];
+    let data = before.input.input();
+    let log = before.input.reads();
+    let now = before.clock;
+    &&& after.current == i
+    &&& after.clock == now
+    &&& after.input.input() == data
+    &&& after.samples@ == before.samples@.push(after.input.reads())
+    &&& match original.pending.futex {
+        Some(wait) => {
+            let (saved, status) = resumed(wait, now);
+            let pending = Pending { futex: saved, ..original.pending };
+            &&& after.input == before.input
+            &&& after.tasks@ == before.tasks@.update(i as int, Task { pending, ..original })
+            &&& after.futex_seq == before.futex_seq
+            &&& out == status
+        },
+        None => {
+            let (request, reads) = prepare_spec(data, log, a, limit);
+            &&& after.input.reads() == reads
+            &&& applied(before.tasks@, after.tasks@, before.futex_seq, after.futex_seq,
+                        i, request, now, out)
+        },
+    }
+}
+
 spec fn applied(before: Seq<Task>, after: Seq<Task>, base: u64, last: u64, slot: usize,
                 prepared: Result<Prepared, i32>, now: Clock, result: Result<usize, i32>) -> bool {
     match prepared {
@@ -564,6 +651,9 @@ spec fn applied(before: Seq<Task>, after: Seq<Task>, base: u64, last: u64, slot:
                 result.unwrap() as int == exact_count(fresh, key, mask, count) &&
                 batch(fresh, after, key, mask, result.unwrap() as int)
         },
+        Ok(Prepared::WakeOp(one, two, first, second)) =>
+            result.is_ok() && last == base &&
+            paired_wakes(sampled(before, now), after, one, two, first, second, result.unwrap()),
         Ok(Prepared::Requeue(source, destination, count, moves)) =>
             transferred(sampled(before, now), after, source, destination,
                         base, last, count, moves, result),

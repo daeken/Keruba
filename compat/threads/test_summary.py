@@ -155,6 +155,10 @@ class ArchivedReportTests(unittest.TestCase):
          '03328d03423277e0e5575aa46f692930c237e56517d41bcfcdd2763c8e46e8e5'),
         ('4860947', 22, 'x86_64',
          'bdb245ceab37d9f117394e484dd1465f4ab3bbe0bd78ce29a8394e515abe5d9e'),
+        ('276814f', 23, 'aarch64',
+         'f8c3bb2dc28abdee432813dcc1b4ad1f5f9eb942aa2a375f5e43188c970d96ab'),
+        ('276814f', 23, 'x86_64',
+         '0a884f09ddcdc740af4e34434e27ecfed9a155e7ee286002c57ee9f5d431c8b9'),
     )
 
     def test_archived_reports(self):
@@ -191,7 +195,7 @@ class SummaryTests(unittest.TestCase):
 
     def test_newer_reports_require_each_added_suite_and_the_offline_timer_mask(self):
         probes = ('cpu', 'affinity', 'limits', 'release', 'files', 'tid', 'vm', 'robust', 'wake', 'failed', 'interrupt', 'arguments',
-                  'fdshare', 'locks', 'clone3', 'atfork', 'capacity', 'nice', 'policy', 'itimer', 'fault')
+                  'fdshare', 'locks', 'clone3', 'atfork', 'capacity', 'nice', 'policy', 'itimer', 'fault', 'fenv', 'wake-op')
         for arch in ('aarch64', 'x86_64'):
             for version, last, boots, glibc in ((7, 'release', 48, 69),
                                                  (8, 'files', 52, 75),
@@ -208,7 +212,8 @@ class SummaryTests(unittest.TestCase):
                                                  (19, 'nice', 104, 146),
                                                  (20, 'policy', 108, 148),
                                                  (21, 'itimer', 112, 151),
-                                                 (22, 'fault', 116, 153)):
+                                                 (22, 'fault', 116, 153),
+                                                 (23, 'wake-op', 124, 158)):
                 with self.subTest(arch=arch, version=version):
                     report = make_report(arch)
                     report['schema'] = f'keruba-thread-gate/{version}'
@@ -248,6 +253,14 @@ class SummaryTests(unittest.TestCase):
                     report['schema'] = f'keruba-thread-gate/{version - 1}'
                     with self.assertRaises(ValueError):
                         summary.validate(report)
+
+    def test_current_gate_covers_both_new_thread_probes(self):
+        from compat.threads import fixtures
+        self.assertEqual(tuple(gate.SUITES), summary.V23_SUITES)
+        self.assertEqual(tuple(fixtures.GLIBC), summary.V23_SUITES)
+        self.assertIs(gate.SUITES['fenv'], gate.REC['FENV'])
+        self.assertIs(gate.SUITES['wake-op'], gate.REC['WAKE_OP'])
+        self.assertEqual(sum(len(s.cases) for s in gate.SUITES.values()), 158)
 
     def test_complete_report_with_build_provenance(self):
         report = make_report('aarch64')

@@ -40,6 +40,8 @@ GLIBC = {
     'policy': 'threads',
     'itimer': 'threads',
     'fault': 'threads',
+    'fenv': 'threads',
+    'wake-op': 'threads',
 }
 
 

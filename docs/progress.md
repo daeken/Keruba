@@ -6,8 +6,14 @@ Raw disk evidence stays outside Git under `target/integration/`.
 
 The Linux personality runs on [AArch64](smp.md) and [x86-64](x86-linux.md)
 with one to four QEMU CPUs. CPU 0 owns kernel services. Independent
-processes can run in parallel. See the [multicore results](#multi-cpu-execution)
+processes can run in parallel. On Server, [two threads from one address
+space](smp.md#paired-user-entry) can also run together. Both stop before
+either enters a system service. See the [multicore results](#multi-cpu-execution)
 and [open work](#boundaries-and-next-work).
+
+The [comparison at `276814f`](../compat/results/README.md#combined-thread-comparisons)
+passed 312 guest boots on Arm and x86-64 with one and four CPUs.
+It added tests of per-thread floating-point state and `FUTEX_WAKE_OP`.
 
 ## Host storage on 1 January
 
@@ -1136,22 +1142,45 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **51 verified claims,
-three conditional claims and 18 specified without proof**. Of 36 open
+The [inventory](../verification/inventory.json) has **52 verified claims,
+six conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
-to match the checked model.
+to match the checked model. Both CPUs depend on faithful timer, frame
+and page-table observations.
 
+- [Serving the two traps](../verification/selection/README.md#serving-the-two-traps)
+  checks that both time charges precede either handler. A sibling
+  fault takes priority over a syscall. After an arbitrary first
+  handler, only a matching live identity gets the other trap.
+  The proof assumes the adapters implement those observations and calls.
+- [Paired reply collection](../verification/handoff/README.md#collecting-a-paired-reply)
+  connects issue to the post, the local check, the wait, the mailbox
+  read and recovery. A failed local check leaves an early reply unread.
+  A wrong reply read after local withdrawal still holds the worker
+  reservation. The hardware and mailbox adapters remain assumptions.
+- [CPU 0's local check](../verification/handoff/README.md#checking-the-local-page-table)
+  links both reservations to entry, the trap and the observed switch
+  back to idle. A worker can finish first. If CPU 0's readback fails,
+  even the worker's exact ticket leaves both attachments reserved.
+- [Weighted turns](../verification/priority/README.md) check credit
+  accumulation and the debit for a single dispatch at both task limits.
+  When neither operation saturates, the sum of all credits is unchanged.
+  A masked or out-of-range second choice leaves the whole table alone.
+  This does not give a bound on elapsed time or long-run CPU shares.
 - [Descriptor table splits](../verification/resource-lifetime/README.md#splitting-a-shared-descriptor-table)
   share the owner-count proof used for VM replacement. A successful split
   transfers an unbound copy to just the caller, with a new record lock
   identity. The proof starts after copying descriptors and taking open
   file references.
-- [Futex arguments](../verification/futex-wake/README.md#preparing-and-applying-a-request)
-  covers the order of timespec and word reads and the table update that
-  consumes the result. Verus checked 96 items in each profile. The VM
-  and clock adapters, stable observations and the connection between
-  preparation and the update remain assumptions.
+- [Futex entry](../verification/futex-wake/README.md#preparing-and-applying-a-request)
+  connects the retry check, all user accesses, a single clock sample and the
+  resulting task table. A saved wait wins even if the registers describe
+  a fresh wake. With [wake-op](../verification/futex-wake/README.md#updating-a-word-and-waking-two-queues),
+  the two batches complete distinct waiters even when the keys are equal.
+  Verus checked 116 items at each task limit. The VM and
+  clock adapters, raw syscall routing and serialization across successive
+  turns remain assumptions.
 - [Robust list cleanup](../verification/futex-wake/README.md#walking-a-robust-list)
   checks the exact requests for header reads, link fetches, lock accesses
   and wakes on exit and exec. The bounded loop handles a pending lock
@@ -1659,10 +1688,12 @@ The next steps depend on the [open obligations](../verification/inventory.json).
   checked against actual VM keys. Shared exec preserves all peer keys.
   Linking the new context to its root and proving how those identities
   survive signal delivery, the full exec path and retirement remain open.
-- The platform owner can connect `workers::switch` to the return receipt.
-  This needs the platform ordering and local invalidation contracts for
-  AArch64 and x86-64. The mailbox proof alone cannot establish that an
-  old translation is gone.
+- The [worker step](../verification/exchange/README.md#returning-a-saved-frame)
+  now connects the claimed packet to a response on the same cell. It
+  checks the user table before entry and the idle table before release.
+  The platform still needs ordering and local invalidation contracts on
+  both architectures. A matching descriptor or CR3 value alone cannot
+  establish that an old translation is gone.
 - The memory owner can relate the MMU adapter to `PO-M4-COPY-VIEW`.
   The filesystem owner can model the parent references held by removed
   directories. Shutdown checks that all such references have drained.

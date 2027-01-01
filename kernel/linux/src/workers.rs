@@ -61,11 +61,16 @@ pub(super) unsafe fn start(count: usize, idle: u64, ram: u64) {
     }
 }
 
-fn switch(root: &mut Table, table: u64) {
-    clear(root, 0);
-    root.set(0, table);
-    publish();
-    assert_eq!(root.get(0), table);
+impl Engine<'_> {
+    fn current(&self) -> u64 {
+        self.root.get(0)
+    }
+
+    fn switch(&mut self, table: u64) {
+        clear(self.root, 0);
+        self.root.set(0, table);
+        publish();
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -91,35 +96,19 @@ unsafe extern "C" fn linux_secondary(cpu: usize) -> ! {
             mail.control.store(PARKED, Release);
             cpu::park()
         }
-        let Some(mut work) = mail.packet.begin() else {
+        let Some(work) = mail.packet.begin() else {
             // SAFETY: no EL0 context is active. The event is a hint.
             unsafe { asm!("wfe", options(nostack)) }
             continue;
         };
-        let packet = &mut work.value;
-        assert_eq!(packet.ticket.cpu, cpu);
-        switch(root, packet.table);
-        tick.arm_quantum();
-        let start = nanos();
-        // SAFETY: CPU 0 holds the reservation. A paired user entry
-        // has its own registers. Neither the dispatcher nor a worker
-        // may edit translations or borrow user data until collection.
-        let irq = unsafe { run_user(&mut packet.regs) };
-        let end = nanos();
-        if irq {
-            tick.acknowledge();
-        }
-        tick.stop();
-        // Drain EL0 accesses and complete local invalidation before
-        // making the context available for migration or revocation.
-        switch(root, idle);
-        packet.slice = Slice {
-            start,
-            end,
-            released: nanos(),
-            irq,
+        let mut engine = Engine {
+            root,
+            tick: &mut tick,
         };
-        work.finish();
+        assert!(
+            serve_packet(cpu, idle, &mut engine, work),
+            "invalid worker transition"
+        );
         notify(0);
     }
 }

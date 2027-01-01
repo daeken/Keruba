@@ -9,7 +9,30 @@ from linked_checks import verify
 SOURCE = Path("kernel/linux/src/selection.rs")
 RECIPIENT = Path("kernel/linux/src/recipient.rs")
 PROOF = Path("verification/selection/proof.rs")
+RETURNS = Path("kernel/linux/src/scheduler/return_pair.rs")
+MODEL = Path("verification/selection/returns.rs")
+SOURCES = (RECIPIENT, RETURNS, MODEL)
 MUTATIONS = (
+    (RETURNS, "omit the local charge", "turns.charge(local.0.owner.task, local.1);", ""),
+    (RETURNS, "charge the worker to the local task", "charge(worker.0.owner.task", "charge(local.0.owner.task"),
+    (RETURNS, "charge the wrong interval", "charge(worker.0.owner.task, worker.1)",
+     "charge(worker.0.owner.task, local.1)"),
+    (RETURNS, "omit the worker charge",
+     "turns.charge(worker.0.owner.task, worker.1);", ""),
+    (RETURNS, "ignore the first winner", "first == local.0.owner.task", "true"),
+    (RETURNS, "treat an IRQ like a fault", "!b.1.irq && ", ""),
+    (RETURNS, "classify the wrong trap", "syscall(b.0.owner.task)", "syscall(a.0.owner.task)"),
+    (RETURNS, "allow unmap before fault classification", "!b.1.irq &&", "false &&"),
+    (RETURNS, "serve the wrong slot first", "finish(a.0.owner.task,", "finish(b.0.owner.task,"),
+    (RETURNS, "cross the two returned slices", "a.1, false", "b.1, false"),
+    (RETURNS, "reactivate before the first handler", "a.1, false", "a.1, true"),
+    (RETURNS, "trust the pre-syscall identity",
+     "if pending_return(&turns.kernel.tasks, b.0)", "if true"),
+    (RETURNS, "skip a surviving trap", "if pending_return(&turns.kernel.tasks, b.0)", "if false"),
+    (RETURNS, "check the retired peer instead", "pending_return(&turns.kernel.tasks, b.0)",
+     "pending_return(&turns.kernel.tasks, a.0)"),
+    (RETURNS, "serve the same trap twice", "finish(b.0.owner.task, b.1", "finish(a.0.owner.task, a.1"),
+    (RETURNS, "forget the second activation", "b.1, true", "b.1, false"),
     (SOURCE, "capture another slot", "Some(i) => tasks[i].choice(i)", "Some(i) => tasks[0].choice(i)"),
     (SOURCE, "save the wrong slot number", "Some(i) => tasks[i].choice(i)", "Some(i) => tasks[i].choice(0)"),
     (SOURCE, "lose a selected context", "Some(i) => tasks[i].choice(i)", "Some(i) => None"),
@@ -44,20 +67,26 @@ MUTATIONS = (
           ("PID", "a.pid != b.pid"),
           ("VM slot", "a.vm != b.vm"),
           ("VM generation", "a.generation != b.generation"),
-          ("first pending call", "tasks[a.task].pending.is_some()"),
-          ("first affinity", "tasks[a.task].affinity & bit == 0"),
-          ("first CPU availability", "free & bit == 0"),
       )),
-    (SOURCE, "keep a stale first winner", "lead.admit(tasks[a.task].choice(a.task), a.cpu)",
-     "lead.admit(Some(lead), a.cpu)"),
     (SOURCE, "ignore peer thread pending bits", "(signals.pending() | shared)", "shared"),
     (SOURCE, "ignore peer shared pending bits", "(signals.pending() | shared)", "signals.pending()"),
     (SOURCE, "forget peer mask", " & !signals.mask()", ""),
     (SOURCE, "pair CPU zero twice", "free & !1usize", "free"),
     (SOURCE, "pair two workers", "free & 1usize", "free"),
     (SOURCE, "place peer on CPU zero when unavailable", "free & 1usize", "1usize"),
-    (SOURCE, "place a different peer", "place(tasks, winner, remaining)?", "place(tasks, lead, remaining)?"),
-    (SOURCE, "ignore the second placement", "Some(peer)\n            }", "Some(winner)\n            }"),
+    (SOURCE, "select the peer in both places", "first = place(tasks, lead,", "first = place(tasks, winner,"),
+    (SOURCE, "select the lead in both places", "second = place(tasks, winner,", "second = place(tasks, lead,"),
+    (SOURCE, "put the first on the wrong CPU class", "if local_first { local } else { workers }",
+     "if local_first { workers } else { local }"),
+    (SOURCE, "put the peer on the wrong CPU class", "if local_first { workers } else { local }",
+     "if local_first { local } else { workers }"),
+    (SOURCE, "swap the winner order", "Some((first, second))", "Some((second, first))"),
+    (SOURCE, "skip the first arrangement", "if let Some(pair) = split_cpus(tasks, lead, winner, free, false)",
+     "if let Some(pair) = split_cpus(tasks, lead, winner, free, true)"),
+    (SOURCE, "ignore the alternate assignment", "split_cpus(tasks, lead, winner, free, true)", "None"),
+    (SOURCE, "drop a pair after both CPUs were placed", "return Some(pair);", "return None;"),
+    (SOURCE, "retry with unavailable CPUs", "split_cpus(tasks, lead, winner, free, true)",
+     "split_cpus(tasks, lead, winner, 15, true)"),
     (SOURCE, "skip the next winning peer", "pick(tasks, blocked, start, free)", "pick(tasks, blocked, 0, free)"),
     (SOURCE, "advance after refusing the next peer", "return (start, None);\n                };",
      "return (next, None);\n                };"),
@@ -72,6 +101,7 @@ MUTATIONS = (
 
 if __name__ == "__main__":
     tests = "scheduler::selection::tests::"
-    verify(SOURCE, PROOF, MUTATIONS, tests, 7, extra_sources=(RECIPIENT,))
-    verify(SOURCE, PROOF, MUTATIONS, tests, 7, cfg="server_root", extra_sources=(RECIPIENT,),
+    verify(SOURCE, PROOF, MUTATIONS, tests, 18, extra_sources=SOURCES,
+           extra_filters=("scheduler::worker_tests::paired::",))
+    verify(SOURCE, PROOF, MUTATIONS, tests, 7, cfg="server_root", extra_sources=SOURCES,
            profile=("--features", "image,server-root", "--bin", "keruba-linux"))

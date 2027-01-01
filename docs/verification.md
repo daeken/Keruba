@@ -16,12 +16,14 @@ invoking the solver or running tests.
 
 The [profile table](../verification/profiles.md) maps each claim to its
 builds and source entry points. To filter it to a particular Linux guest,
-select the architecture, root profile and optionally the network provider.
-The default root is the initramfs. For example, these commands show the
-Arm serial build and x86-64 Ubuntu Server.
+select the architecture, root profile and any optional features.
+The default root is the initramfs. Server includes paired user entry.
+For smaller profiles use `--paired` to include that code. The following
+commands show two Arm builds and x86-64 Ubuntu Server.
 
 ```sh
 python3 -B verification/profiles.py --arch aarch64
+python3 -B verification/profiles.py --arch aarch64 --paired
 python3 -B verification/profiles.py --arch x86_64 --root server-root --network
 ```
 
@@ -59,8 +61,8 @@ VERUS=/absolute/path/to/verus python3 verification/verify.py
 
 For kernel development, add `--linked` to run the [suites for code
 linked into images](../verification/verify.py), including their native
-tests and negative controls. The full command runs these first, then the standalone proofs
-and the compiler attribution tests.
+tests and negative controls. The full command runs these first,
+then the standalone proofs and the compiler attribution tests.
 
 To save a compact [record](../verification/results/e7c85ad.json) for a
 clean checkout, capture both output streams and wait for the full run to
@@ -126,14 +128,17 @@ the same Rust bodies as the corresponding images.
 | [ext4 directory records](../verification/ext4-record/README.md) | Exact record acceptance and forward progress, aligned placement and legal final padding for both 4 KiB directory layouts |
 | [Worker return](../verification/handoff/README.md#returning-to-a-live-thread) | Paired withdrawal, matching task and VM identity, [installation of the returned registers](../verification/handoff/README.md#installing-the-returned-registers), occupied-slot rejection and restoration through one admitted dispatch |
 | [SMP reservations](../verification/handoff/README.md) | Disjoint worker reservations, exact free CPU mask, required return given owner and alias counts, [paired local and worker withdrawal](../verification/handoff/README.md#withdrawing-two-attachments), context recovery, stale receipt rejection and conditions for clearing all reservations |
-| [SMP mailboxes](../verification/exchange/README.md) | Exclusive transfer of one cell permission, correct initialization and exact values at publication and claim, conditional on the raw atomic and cell adapters |
-| [Scheduler decisions](../verification/selection/README.md) | First eligible slot, selection within 16 decisions by default or 32 on Server for every continuously eligible slot, local peer preference, [paired placement and second trap identity](../verification/selection/README.md#choosing-a-sibling) |
+| [Local user entry](../verification/handoff/README.md#checking-the-local-page-table) | Three checks of CPU 0's selected slot and installed page table. A failed check retains both reservations, conditional on accurate platform observations. |
+| [Paired dispatcher](../verification/handoff/README.md#collecting-a-paired-reply) | Conditional on the engine and mailbox adapters, a local refusal leaves an early response unread. Successful recovery preserves both frames and the origin of each timing record |
+| [SMP mailboxes](../verification/exchange/README.md) | Exclusive ownership, exact transfers and the saved response after observing the idle table, conditional on the atomic, cell and worker adapters |
+| [Weighted turns](../verification/priority/README.md) | Eligible credits, maximum ties, saturation, rejected choices, exact winner debit and conservation away from saturation |
+| [Scheduler decisions](../verification/selection/README.md) | First eligible slot, selection within 16 decisions by default or 32 on Server for every continuously eligible slot, local peer preference, [paired placement](../verification/selection/README.md#choosing-a-sibling), [accounting and service order after both traps](../verification/selection/README.md#serving-the-two-traps) |
 | [Resource lifetimes](../verification/resource-lifetime/README.md) | Typed VM and file-table keys, the selected owner count across all task slots, publication, sharing, last-owner release, reuse and exclusion of stale keys |
 | [Private descriptor copies](../verification/file-copy/README.md) | Count every alias, preserve descriptor flags and prove that cancelling a new copy restores the original counts |
 | [Shared VM exec](../verification/resource-lifetime/README.md#replacing-one-shared-vm-owner-at-exec) | Transfer the prepared image to one owner and preserve every peer and its old VM |
 | [Thread membership](../verification/thread-members/README.md) | Exact live slots, last-thread exit, group wait cancellation before sibling retirement and promotion at exec |
 | [CPU timers](../verification/cpu-timers/README.md) | Initial tick, remaining duration and one periodic or one-shot expiration at a supplied sample, including saturation and overflow |
-| [Futex arguments](../verification/futex-wake/README.md#preparing-and-applying-a-request) | Check read order and errors for six commands and apply the prepared result to the task table under the VM and clock contracts |
+| [Futex entry](../verification/futex-wake/README.md#preparing-and-applying-a-request) | Resume a saved wait without user reads or apply the precise request for seven commands, checking reads, stores, one clock sample, status, counter and task table |
 | [Futex wait](../verification/futex-wake/README.md) | Compare a copied word, allocate a fresh sequence, set the deadline, preserve an existing result and consume or cancel the wait |
 | [Futex wake](../verification/futex-wake/README.md) | At both task limits, expire waits against one clock sample, complete the oldest matching waits and count distinct successes up to the requested limit |
 | [Futex requeue](../verification/futex-wake/README.md#moving-waiters-between-queues) | Complete and move ordered prefixes, count same-key moves, preserve wait metadata and reject sequence exhaustion before waking |

@@ -49,6 +49,16 @@ pub(super) fn start(count: usize, idle: u64) {
     }
 }
 
+impl Engine<'_> {
+    fn current(&self) -> u64 {
+        super::current_root()
+    }
+
+    fn switch(&mut self, table: u64) {
+        switch_root(table);
+    }
+}
+
 pub(super) fn secondary(cpu: usize) -> ! {
     let mail = &MAIL[cpu];
     assert_eq!(mail.control.load(Acquire), START);
@@ -67,7 +77,7 @@ pub(super) fn secondary(cpu: usize) -> ! {
             mail.control.store(PARKED, Release);
             cpu::park()
         }
-        let Some(mut work) = mail.packet.begin() else {
+        let Some(work) = mail.packet.begin() else {
             if spins < 128 {
                 spins += 1;
                 core::hint::spin_loop();
@@ -77,29 +87,10 @@ pub(super) fn secondary(cpu: usize) -> ! {
             continue;
         };
         spins = 0;
-        let packet = &mut work.value;
-        assert_eq!(packet.ticket.cpu, cpu);
-        switch_root(packet.table);
-        tick.arm_quantum();
-        let start = nanos();
-        // SAFETY: CPU 0 holds the reservation. A paired user entry
-        // has its own registers. Neither the dispatcher nor a worker
-        // may edit translations or borrow user data until collection.
-        let irq = unsafe { run_user(&mut packet.regs) };
-        let end = nanos();
-        if irq {
-            tick.acknowledge();
-        }
-        tick.stop();
-        // Drain user accesses and complete local invalidation before
-        // making the context available for migration or revocation.
-        switch_root(idle);
-        packet.slice = Slice {
-            start,
-            end,
-            released: nanos(),
-            irq,
-        };
-        work.finish();
+        let mut engine = Engine { tick: &mut tick };
+        assert!(
+            serve_packet(cpu, idle, &mut engine, work),
+            "invalid worker transition"
+        );
     }
 }

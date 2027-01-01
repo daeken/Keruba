@@ -13,6 +13,14 @@ mod authority;
 mod file_tail;
 #[path = "frame_ids.rs"]
 mod frame_ids;
+#[cfg(any(test, feature = "paired"))]
+#[macro_use]
+#[path = "local_cycle.rs"]
+mod local_cycle;
+#[cfg(any(test, feature = "paired"))]
+#[macro_use]
+#[path = "pair_bridge.rs"]
+mod pair_bridge;
 #[path = "handoff.rs"]
 mod handoff;
 #[cfg(any(test, feature = "paired"))]
@@ -20,6 +28,9 @@ mod handoff;
 mod paired;
 #[cfg(any(test, feature = "paired"))]
 pub(crate) use paired::Pair;
+#[macro_use]
+#[path = "worker_cycle.rs"]
+mod worker_cycle;
 #[cfg(all(not(test), not(keruba_x86)))]
 #[path = "platform.rs"]
 mod platform;

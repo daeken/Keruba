@@ -1,6 +1,8 @@
 //! Execution reservations owned by the sole dispatcher. The linked methods
 //! and their Verus expansion share these bodies, including the array updates.
 use super::{Choice, Context, Recipient, Registers};
+#[cfg(any(test, feature = "paired"))]
+use super::{Slice, paired::LocalEngine};
 
 macro_rules! handoff_source {
     ($data:ident, $methods:ident, $scan:ident, $facts:ident) => {
@@ -368,9 +370,22 @@ macro_rules! paired_source {
                     Ok((remote, here))
                 }
 
+                fn holds_local(&self, here: Ticket) -> (ok: bool)
+                [ensures ok == (self.local == Some(here)),]
+                {
+                    let Some(saved) = self.local else { return false; };
+                    if saved.cpu != here.cpu || saved.task != here.task
+                        || saved.principal != here.principal || saved.slot != here.slot
+                        || saved.generation != here.generation || saved.epoch != here.epoch
+                    {
+                        return false;
+                    }
+                    true
+                }
+
                 // Call only after CPU 0 is back on its idle translation
                 // root. The worker reservation is still fully occupied.
-                pub fn withdraw_local(&mut self, here: Ticket) -> (out: bool)
+                fn withdraw_local(&mut self, here: Ticket) -> (out: bool)
                 [
                     requires valid(old(self)),
                     ensures
@@ -382,13 +397,7 @@ macro_rules! paired_source {
                         final(self).epoch == old(self).epoch, final(self).waiting == old(self).waiting,
                 ]
                 {
-                    let Some(saved) = self.local else { return false; };
-                    if saved.cpu != here.cpu || saved.task != here.task
-                        || saved.principal != here.principal || saved.slot != here.slot
-                        || saved.generation != here.generation || saved.epoch != here.epoch
-                    {
-                        return false;
-                    }
+                    if !self.holds_local(here) { return false; }
                     self.local = None;
                     true
                 }
@@ -501,6 +510,10 @@ handoff_source!(data, methods, scan, erase);
 recovery_source!(recovery);
 #[cfg(any(test, feature = "paired"))]
 paired_source!(methods, scan);
+#[cfg(any(test, feature = "paired"))]
+local_cycle_source!(methods);
+#[cfg(any(test, feature = "paired"))]
+pair_bridge_source!(recovery);
 
 #[cfg(test)]
 impl<C> Outstanding<C> {
@@ -508,6 +521,10 @@ impl<C> Outstanding<C> {
         &self.active[cpu].as_ref().unwrap().context
     }
 }
+
+#[cfg(test)]
+#[path = "local_cycle_tests.rs"]
+mod local_tests;
 
 #[cfg(test)]
 mod tests {
@@ -534,7 +551,7 @@ mod tests {
         epoch: 0,
     };
 
-    fn partners() -> (Choice, Choice, Sharing) {
+    pub(super) fn partners() -> (Choice, Choice, Sharing) {
         use crate::recipient::Recipient;
         let worker = Choice {
             owner: Recipient {
@@ -571,7 +588,7 @@ mod tests {
         )
     }
 
-    fn sample_frame(pc: usize, tls: usize) -> Registers {
+    pub(super) fn sample_frame(pc: usize, tls: usize) -> Registers {
         let mut frame = Registers::default();
         frame.pc = pc;
         frame.tls = tls;

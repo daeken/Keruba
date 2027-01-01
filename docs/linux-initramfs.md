@@ -4,7 +4,8 @@ This is the contract for [keruba-linux](../kernel/linux/src/main.rs) and its
 opt-in [network build](../kernel/linux-net/Cargo.toml). Both run one trusted
 root workload at a time on one to four QEMU CPUs. Independent processes
 can run in parallel under [one dispatcher](smp.md). Threads sharing an
-address space run one at a time. The original M1, M2b and M3 probes
+address space take turns unless [paired entry](smp.md#paired-user-entry)
+is enabled by the Server build or `--paired`. The original M1, M2b and M3 probes
 retain their own profiles and acceptance criteria.
 
 The [disk build](linux-storage.md) adds a VirtIO block device and
@@ -444,11 +445,18 @@ waiter at most once and leaves its place unchanged. Keruba uses this
 path for Alpine musl condition broadcasts. Priority inheritance remains
 unsupported. See the [paired musl cases](../compat/alpine/threads/README.md).
 
+[`FUTEX_WAKE_OP`](../compat/thread-wake-op/README.md) can update a
+second word and wake threads on two queues in one call. The comparison
+uses the old signed value. The second wake runs only when the comparison
+holds. Both addresses can identify the same queue. A thread completed
+by the first wake cannot be counted again.
+
 Each CPU saves general registers, TLS, FP and SIMD on a trap. The dispatcher
 rotates eligible tasks and respects their affinity masks. Siblings can run
-on any allowed CPU, one at a time. When a secondary runs a thread in a
-shared address space or with mutable shared mappings, CPU 0 waits for that
-slice to return before continuing dispatch or touching the shared state.
+on allowed CPUs. With paired entry CPU 0 can run a second sibling on
+the same immutable translations. When a secondary runs a thread in a
+shared address space or with mutable shared mappings, CPU 0 waits for
+both CPUs to return before continuing dispatch or accessing user data.
 Independent address spaces can still overlap.
 
 The physical timer uses about 20 ms on a single CPU. With multiple CPUs
@@ -467,9 +475,12 @@ full pass with all live calls blocked, the scheduler waits for a short
 timer tick, polling serial and optional devices again about 2 ms later.
 The services are serialized.
 
-The [selection rule](../verification/selection/README.md) gives a continuously
-eligible slot a turn within one table length of decisions with connected
-cursors (16 by default, 32 on Server). This gives no wall-clock bound.
+The [selection rule](../verification/selection/README.md) gives a slot that
+stays eligible in the final candidate mask a turn within one table
+length of decisions with connected cursors (16 by default, 32 on Server).
+If a live task has nonzero niceness, [weighted scheduling](smp.md#paired-user-entry)
+narrows that mask to the slots with the highest credit. The cursor bound
+only applies while a slot stays in the mask. It gives no wall-clock bound.
 
 The raw AArch64 affinity calls use a one-word mask. New processes and
 threads inherit the caller's mask, and exec preserves it. Changing a

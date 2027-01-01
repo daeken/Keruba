@@ -234,6 +234,13 @@ fn switch_root(pa: u64) {
     // kernel mappings. MOV CR3 serializes previous accesses.
     unsafe { asm!("mov cr3, {}",in(reg) pa,options(nostack,preserves_flags)) };
 }
+fn current_root() -> u64 {
+    // SAFETY: kernel mode, PCID disabled. The address is page aligned.
+    let current: u64;
+    unsafe { asm!("mov {}, cr3", out(reg) current, options(nostack, preserves_flags)) };
+    current
+}
+
 fn publish() {
     // SAFETY: normal write-back page tables. Pair with the worker release
     // or an IRET on this CPU before using a newly published translation.
@@ -256,6 +263,14 @@ fn sync_code() {
 impl Mmu {
     pub(super) fn start_workers(&self, count: usize) {
         workers::start(count, self.tables.idle.pml4.physical());
+    }
+    #[cfg(feature = "paired")]
+    pub(super) fn idle_table(&self) -> u64 {
+        self.tables.idle.pml4.physical()
+    }
+    #[cfg(feature = "paired")]
+    pub(super) fn observed_root(&self) -> (Option<usize>, u64) {
+        (self.active, current_root())
     }
     pub(super) fn user_table(&self, slot: usize) -> u64 {
         assert!(!self.active(slot));

@@ -9,6 +9,8 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 // Exercise the same packet transport on host threads as well as in QEMU.
+#[path = "worker_cycle_tests.rs"]
+mod cycle_tests;
 #[allow(unsafe_code)]
 #[path = "exchange.rs"]
 mod exchange;
@@ -26,8 +28,10 @@ impl Withdrawal {
         self.0
     }
 }
+type RootReadback = (Option<usize>, u64);
 #[derive(Default)]
 pub(super) struct Mmu {
+    pub(super) pair_reads: std::cell::RefCell<std::collections::VecDeque<RootReadback>>,
     active: Option<usize>,
     pages: BTreeMap<usize, Box<[u8; PAGE]>>,
     roots: BTreeMap<(usize, usize), usize>,
@@ -58,6 +62,17 @@ impl Mmu {
     }
 
     pub(super) fn start_workers(&self, _: usize) {}
+    pub(super) fn idle_table(&self) -> u64 {
+        IDLE_ROOT
+    }
+    pub(super) fn observed_root(&self) -> RootReadback {
+        self.pair_reads.borrow_mut().pop_front().unwrap_or_else(|| {
+            (
+                self.active,
+                self.active.map_or(IDLE_ROOT, |slot| slot as u64),
+            )
+        })
+    }
     pub(super) fn user_table(&self, slot: usize) -> u64 {
         assert!(!self.active(slot));
         slot as u64
@@ -259,9 +274,92 @@ impl Tick {
     }
 }
 
-// Simulate only the EL0 interval. The real transport moves the packet
-// both ways, with one set of mailboxes per test thread.
-type Slot = exchange::Exchange<(Ticket, Registers, Slice)>;
+// Exercise the real worker step and the mailbox on the host. Only
+// transitions through page tables, timers and user mode are simulated.
+use exchange::Work;
+worker_cycle_source!(worker_data, worker_step);
+const IDLE_ROOT: u64 = u64::MAX;
+type Slot = exchange::Exchange<Packet>;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Event {
+    Switch(u64),
+    Arm,
+    Enter,
+    Ack,
+    Stop,
+    Publish,
+}
+
+struct Simulated {
+    active: u64,
+    block_switch_to: Option<u64>,
+    stamps: [u64; 3],
+    reads: usize,
+    irq: bool,
+    result: Option<Registers>,
+    events: Vec<Event>,
+}
+
+impl Simulated {
+    fn new() -> Self {
+        // In timed tests CPU 0 samples at +100 and +200. The worker
+        // runs for 150 ns with a 70 ns intersection.
+        let stamps = match CLOCK.get() {
+            Some(now) => [now + 20, now + 170, now + 180],
+            None => [0; 3],
+        };
+        Self {
+            active: IDLE_ROOT,
+            block_switch_to: None,
+            stamps,
+            reads: 0,
+            irq: false,
+            result: None,
+            events: Vec::new(),
+        }
+    }
+}
+
+struct Engine<'a>(&'a mut Simulated);
+
+impl Engine<'_> {
+    fn current(&self) -> u64 {
+        self.0.active
+    }
+    fn switch(&mut self, table: u64) {
+        self.0.events.push(Event::Switch(table));
+        if self.0.block_switch_to != Some(table) {
+            self.0.active = table;
+        }
+    }
+    fn arm(&mut self) {
+        self.0.events.push(Event::Arm);
+    }
+    fn now(&mut self) -> u64 {
+        let i = self.0.reads;
+        self.0.reads += 1;
+        self.0.stamps[i]
+    }
+    fn enter(&mut self, regs: &mut Registers) -> bool {
+        self.0.events.push(Event::Enter);
+        if let Some(result) = self.0.result.take() {
+            *regs = result;
+        }
+        self.0.irq
+    }
+    fn acknowledge(&mut self) {
+        self.0.events.push(Event::Ack);
+    }
+    fn stop(&mut self) {
+        self.0.events.push(Event::Stop);
+    }
+    fn reply(&mut self, work: Work<'_, Packet>) {
+        self.0.events.push(Event::Publish);
+        work.finish();
+    }
+}
+
 thread_local! {
     static MAIL: [Slot; CPUS] = const { [const { Slot::new() }; CPUS] };
 }
@@ -276,23 +374,25 @@ pub(super) fn post(ticket: Ticket, table: u64, regs: Registers) {
     assert_eq!(table, ticket.slot as u64);
     MAIL.with(|m| {
         let slot = &m[ticket.cpu];
-        // In timed tests CPU 0 samples at +100 and +200. The
-        // modeled worker runs 150 ns with a 70 ns intersection.
-        let slice = match CLOCK.get() {
-            Some(now) => Slice {
-                start: now + 20,
-                end: now + 170,
-                released: now + 180,
-                irq: false,
-            },
-            None => Slice::default(),
-        };
-        assert!(slot.post((ticket, regs, slice)));
-        slot.begin().unwrap().finish();
+        assert!(slot.post(Packet {
+            ticket,
+            table,
+            regs,
+            slice: Slice::default()
+        }));
+        let mut simulated = Simulated::new();
+        let work = slot.begin().unwrap();
+        assert!(serve_packet(
+            ticket.cpu,
+            IDLE_ROOT,
+            &mut Engine(&mut simulated),
+            work
+        ));
     });
 }
 pub(super) fn complete(cpu: usize) -> Option<(Ticket, Registers, Slice)> {
-    MAIL.with(|m| m[cpu].collect())
+    let packet = MAIL.with(|m| m[cpu].collect())?;
+    Some((packet.ticket, packet.regs, packet.slice))
 }
 pub(super) fn park(_: usize) {
     MAIL.with(|m| assert!(m.iter().all(Slot::empty)));

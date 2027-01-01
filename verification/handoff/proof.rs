@@ -3,6 +3,14 @@
 #![allow(dead_code)]
 
 #[macro_use]
+#[path = "../../kernel/linux/src/local_cycle.rs"]
+mod local_cycle;
+
+#[macro_use]
+#[path = "../../kernel/linux/src/pair_bridge.rs"]
+mod pair_bridge;
+
+#[macro_use]
 #[path = "../../kernel/linux/src/handoff.rs"]
 mod production;
 
@@ -101,6 +109,8 @@ mod checked {
     handoff_source!(checked_data, checked_methods, checked_scan, facts);
     paired_source!(checked_methods, checked_scan);
     recovery_source!(checked_recovery);
+    include!("local.rs");
+    include!("bridge.rs");
 
     verus! {
 

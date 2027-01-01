@@ -11,8 +11,8 @@ INVENTORY = json.loads((profiles.HERE / 'inventory.json').read_bytes())
 CLAIMS = INVENTORY['claims']
 
 
-def subset(arch, root='initramfs', network=False):
-    tags = profiles.selected(arch, root, network)
+def subset(arch, root='initramfs', network=False, paired=False):
+    tags = profiles.selected(arch, root, network, paired)
     return {item['id'] for item in CLAIMS if tags.intersection(item['profiles'])}
 
 
@@ -60,6 +60,22 @@ class ProfileTests(unittest.TestCase):
         self.assertIn('X86-TEXT-LEAF', view)
         self.assertNotIn('M4-USER-LEAF', view)
         self.assertNotIn('M2A-HOST-REVOKE', view)
+
+    def test_local_withdrawal_is_only_in_paired_builds(self):
+        names = {'M4-LOCAL-WITHDRAWAL', 'M4-PAIRED-TRANSFER', 'M4-PAIRED-TRAPS'}
+        for arch in profiles.ARCHES:
+            for root in profiles.ROOTS:
+                for network in (False, True):
+                    standard = subset(arch, root, network)
+                    instrumented = subset(arch, root, network, paired=True)
+                    self.assertEqual(names & standard, names if root == 'server-root' else set())
+                    self.assertTrue(names.issubset(instrumented))
+                    self.assertTrue(standard.issubset(instrumented))
+                    self.assertIn('M4-MAILBOX-OWNERSHIP', standard)
+                    for paired in (False, True):
+                        view = profiles.render(CLAIMS, arch, root, network, paired)
+                        for name in names:
+                            self.assertEqual(name in view, paired or root == 'server-root')
 
     def test_rejects_ambiguous_profiles_missing_calls_and_stale_anchors(self):
         claim = next(c for c in CLAIMS if c['id'] == 'M4-RESOURCE-LIFETIME')

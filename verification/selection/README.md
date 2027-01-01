@@ -63,13 +63,22 @@ next cyclic winner on the original free mask. On refusal it leaves the
 input cursor alone. It cannot advance past a different process, a pending
 retry or an incompatible CPU assignment to pick a later sibling.
 
-The two placements agree on process and VM keys and name distinct
-live slots. The linked check revalidates the first choice, including
-its assigned CPU. It combines the second thread's pending signals with
-the supplied group signals and excludes an unmasked delivery. A worker
-needs an eligible CPU 0 peer. A local first choice needs an eligible
-worker. The proof checks that both placements satisfy the initial free
-mask and their own affinity masks. The separate [reservation check](../handoff/README.md#withdrawing-two-attachments)
+Both winners must still match their saved identities, including their
+previous CPU. They must name distinct live slots with the same process
+and VM keys. The second thread's signals and the supplied group signals
+are checked together to exclude an unmasked delivery.
+
+The placement step tries the first thread on a worker and the second
+on CPU 0. If that fails it tries the same two slots with the local
+and worker roles exchanged. Each accepted assignment matches both
+affinity masks and the current free mask. For eligible siblings,
+`legal_assignment` shows that any valid split between CPU 0 and a
+worker rules out refusal at this step. The lowest eligible worker wins.
+The hosted test enumerates both affinities, free mask and saved CPU
+of the first winner. It compares all 16,384 combinations against the
+six ordered CPU assignments.
+
+The separate [reservation check](../handoff/README.md#withdrawing-two-attachments)
 requires matching root generations, distinct TIDs and principals and
 a vacant worker table.
 
@@ -78,11 +87,35 @@ exactly when its full saved identity remains in the live slot. This
 includes the translation generation, which can change across exec even
 when the group, task slot and VM object survive.
 
-The signal projections, group state, ordering of the two traps and
-their effects are outside this proof. Its cursor result assumes the
-caller uses it only after the joint reservation succeeds.
+The signal projections and group state are inputs. The cursor result
+assumes the caller uses it only after the joint reservation succeeds.
 
-For each table size the runner requires 46 changes to the executable
+## Serving the two traps
+
+The [dispatcher](../../kernel/linux/src/scheduler/paired.rs) and
+[proof](returns.rs) expand the same
+[service code](../../kernel/linux/src/scheduler/return_pair.rs). Both
+register frames have returned and CPU 0 has activated the shared map.
+Each saved interval must go to its own task exactly once before either
+handler runs. The first winner goes first unless the other thread took
+a synchronous fault. That gives the fault handler the original mapping
+when the sibling is about to change it. An interrupt alone never
+overrides winner order.
+
+The first handler can replace the **entire task table**. The control
+flow must reactivate and serve the other trap exactly when its saved
+identity still matches a live task in the new table. This uses the same
+`pending_return` check as the image. The proof models the handler calls
+and their inputs. It assumes accurate trap classification, slot and
+register observations, accounting, and activation. It makes no claim
+about the correctness of the two handlers themselves. The
+[hosted tests](../../kernel/linux/src/scheduler/worker_tests.rs)
+exercise group exit, exec into a reused slot, a surviving sibling, CPU
+timers and permission faults with the real handlers.
+
+## Checks
+
+For each table size the runner requires 65 changes to the executable
 code to produce contract failures. [Host tests](../../kernel/linux/src/selection_tests.rs)
 use the full task and context types. They compare the winner at every
 cursor against a rotated bit mask. The 16-slot tests cover all 65,536
@@ -97,7 +130,8 @@ bound with each slot winning on the last possible turn.
 When a live task has a nonzero nice value, the [priority code](../../kernel/linux/src/priority.rs)
 restricts the scan to the ready tasks with the most scheduling credit.
 The proof takes that blocked mask as input. It covers the scan after
-weighting. The credit computation and long-term shares are outside it.
+weighting. The [priority proof](../priority/README.md) checks the credit
+computation and debit. Long-term CPU shares remain outside both proofs.
 
 The bound counts selections of a continuously eligible **slot**. It
 does not assert that a PID survives slot reuse or that the dispatcher

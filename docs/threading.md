@@ -23,8 +23,9 @@ resource separately. A sleeping owner still counts.
 ## Running on multiple CPUs
 
 CPU 0 owns system calls, scheduling, page-table changes and devices.
-In a build with [paired user execution](smp.md#paired-user-entry), CPU 0 and a
-worker can run two siblings together. Before handling either return, the
+The Server build enables [paired user execution](smp.md#paired-user-entry).
+Smaller builds enable it with `--paired`. CPU 0 and one worker can
+run two siblings together. Before handling either return, the
 kernel must get both register frames back and withdraw both CPUs from
 the shared translations. A first system call can retire an entire
 thread group or replace the program. The scheduler checks that the
@@ -251,6 +252,15 @@ returns `EINTR`, even with `SA_RESTART`.
 [Six more cases](../compat/thread-arguments/README.md) check which error
 the caller gets when several arguments are invalid. A wait checks the
 timeout first. A wake ignores that argument.
+
+[`FUTEX_WAKE_OP`](../compat/thread-wake-op/README.md) changes a word,
+wakes waiters on one queue and uses the old value to decide whether
+to wake a second queue. The queues can refer to the same word.
+[Four tests](../compat/results/thread-wake-op-20270101/wake-op.json)
+check the arithmetic, both queue arrangements and when a failed
+operation leaves a changed word. The [proof](../verification/futex-wake/README.md#updating-a-word-and-waking-two-queues)
+assumes the memory adapter reads and writes the intended word and
+no other CPU can change it during the operation.
 
 ## Exit, cancellation and cleanup
 

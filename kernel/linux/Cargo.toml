@@ -9,10 +9,11 @@ rust-version.workspace = true
 [features]
 diagnostics = []
 paired = []
+pair-stats = ["paired"]
 image = ["dep:arch-aarch64"]
 disk = []
 large-root = ["disk"]
-server-root = ["large-root"]
+server-root = ["large-root", "paired"]
 trace = ["image"]
 
 [target.'cfg(all(target_arch = "aarch64", target_os = "none"))'.dependencies]

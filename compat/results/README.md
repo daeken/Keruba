@@ -384,6 +384,16 @@ their original hashes. A separate [timing run for each case](thread-mount-reject
 recorded 91,910 completed read, write and flush requests. None reached
 the guest's 30-second deadline. The earlier cause remains open.
 
+At `276814f`, version 23 added [floating-point state](../thread-fenv/README.md)
+and [futex wake operations](../thread-wake-op/README.md). The
+[Arm](thread-gate-276814f/aarch64.json) and
+[x86-64](thread-gate-276814f/x86_64.json) runs each passed 124 native
+and 32 Server boots across one and four CPUs. The native tests ran 158
+glibc cases in 30 suites and six musl cases on Alpine. A second review
+reproduced both reports byte for byte. The standard Server kernels
+allow paired execution. The reports test behavior and contain no
+per-thread timing measurements.
+
 At `4860947` we tested the Server build with paired thread entry
 enabled by default. The version 22 comparison passed 116 native
 and 32 Server boots on [Arm](thread-gate-4860947/aarch64.json)

@@ -191,26 +191,33 @@ fn with_siblings(test: impl FnOnce(&mut [Task; TASKS])) {
 }
 
 #[test]
-fn pair_selection_intersects_both_affinities_and_preserves_cursor_on_refusal() {
+fn pair_selection_tries_both_cpu_assignments_for_exactly_the_two_winners() {
     with_siblings(|tasks| {
         let blocked = [false; TASKS];
         let j = TASKS - 1;
+        // Saved CPUs can be outside the new masks after a change of affinity.
         for cpu in 0..4 {
             tasks[0].last_cpu = cpu;
             let lead = tasks[0].choice(0).unwrap();
             for free in 0..16 {
-                for affinity in 0..16 {
-                    tasks[j].affinity = affinity;
-                    let options = if cpu == 0 { 14 } else { 1 };
-                    let available = free & affinity & options;
-                    let (next, choice) = pick_peer(tasks, &blocked, 1, free, lead, 0);
-                    if available == 0 || free & (1 << cpu) == 0 {
-                        assert_eq!((next, choice), (1, None));
-                    } else {
-                        let actual = choice.unwrap();
-                        assert_eq!(next, 0);
-                        assert_eq!(actual.owner.task, j);
-                        assert_eq!(actual.owner.cpu, available.trailing_zeros() as usize);
+                for a in 0..16 {
+                    tasks[0].affinity = a;
+                    for b in 0..16 {
+                        tasks[j].affinity = b;
+                        let (next, choice) = pick_peer(tasks, &blocked, 1, free, lead, 0);
+                        // Check all six legal placements in preference order,
+                        // independently of the production mask partition.
+                        let expected = [(1, 0), (2, 0), (3, 0), (0, 1), (0, 2), (0, 3)]
+                            .into_iter()
+                            .find(|&(i, k)| a & free & (1 << i) != 0 && b & free & (1 << k) != 0);
+                        assert_eq!(next, usize::from(expected.is_none()));
+                        assert_eq!(
+                            choice.map(|(first, peer)| {
+                                assert_eq!((first.owner.task, peer.owner.task), (0, j));
+                                (first.owner.cpu, peer.owner.cpu)
+                            }),
+                            expected
+                        );
                     }
                 }
             }
@@ -259,6 +266,8 @@ fn an_urgent_service_turn_or_changed_identity_prevents_paired_entry() {
         assert_eq!(pick_peer(tasks, &blocked, 1, 15, lead, 0), none);
         let relocated = tasks[0].choice(0).unwrap();
         tasks[0].affinity = 7;
+        assert!(pick_peer(tasks, &blocked, 1, 15, relocated, 0).1.is_some());
+        tasks[0].affinity = 0;
         assert_eq!(pick_peer(tasks, &blocked, 1, 15, relocated, 0), none);
     });
 }

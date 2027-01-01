@@ -1,7 +1,47 @@
-//! The dispatcher may admit just the next two round-robin winners.
+//! The dispatcher may admit just the next two scheduling winners.
 //! It regains both contexts before processing either trap.
 use super::*;
+use crate::priority::{self, WeightedTurn};
 use memory::Pair;
+use selection::pending_return;
+
+#[macro_use]
+#[path = "return_pair.rs"]
+mod returns;
+
+macro_rules! serve_step {
+    (fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
+        [$($contract:tt)*] $body:block) => {
+        fn $name($($args)*) $body
+    };
+}
+
+returned_pair_source!(serve_step);
+
+struct PairedService<'a, 'k> {
+    kernel: &'a mut Kernel<'k>,
+    blocked: &'a mut [bool; TASKS],
+    mm: crate::resources::Key<crate::vm::Vm>,
+}
+
+impl PairedService<'_, '_> {
+    fn charge(&mut self, i: usize, slice: Slice) {
+        self.kernel.account_slice(i, slice);
+    }
+
+    fn syscall(&self, i: usize) -> bool {
+        is_syscall(&self.kernel.tasks[i].ctx().regs)
+    }
+
+    fn finish(&mut self, i: usize, slice: Slice, reactivate: bool) {
+        let k = &mut self.kernel;
+        k.current = i;
+        if reactivate {
+            k.memory.activate(k.spaces[self.mm].space());
+        }
+        k.finish_trap(slice, self.blocked);
+    }
+}
 
 impl Kernel<'_> {
     // A retry needs the syscall service loop. Any deliverable signal
@@ -14,25 +54,29 @@ impl Kernel<'_> {
         cursor: usize,
         blocked: &[bool; TASKS],
         cost: i32,
-    ) -> Option<(usize, Pair)> {
-        // Keep weighted scheduling unchanged. In the ordinary case we
-        // advance by two only if the immediate next choice can enter.
-        if cost != 0 || self.cpus < 2 || self.spaces.refs(self.task().mm) < 2 {
+    ) -> Option<(usize, Pair, Option<WeightedTurn>)> {
+        if self.cpus < 2 || self.spaces.refs(self.task().mm) < 2 {
             return None;
         }
         let free = self.memory.free_cpus();
         if free != (1 << self.cpus) - 1 || self.process().killed {
             return None;
         }
+        // The first turn has already paid its cost. Plan the very next
+        // turn using that balance, before either thread can run again.
+        // A repeat winner, a service turn or an unrelated task can never
+        // be skipped in order to find a sibling.
+        let turn = (cost != 0).then(|| priority::weighted_turn(&self.tasks, blocked, free));
+        let next_blocked = turn.as_ref().map_or(blocked, |t| &t.blocked);
         let (next, peer) = selection::pick_peer(
             &self.tasks,
-            blocked,
+            next_blocked,
             cursor,
             free,
             first,
             self.process().dispositions.shared.pending(),
         );
-        let peer = peer?;
+        let (first, peer) = peer?;
         let pair = if first.owner.cpu == 0 {
             Pair {
                 local: first,
@@ -47,7 +91,7 @@ impl Kernel<'_> {
         let owners = self.spaces.users(&self.tasks, first.owner.task);
         self.memory
             .can_pair(pair, self.space(), owners)
-            .then_some((next, pair))
+            .then_some((next, pair, turn))
     }
 
     pub(super) fn try_pair(
@@ -57,7 +101,7 @@ impl Kernel<'_> {
         blocked: &mut [bool; TASKS],
         cost: i32,
     ) -> bool {
-        let Some((next, pair)) = self.partner(first, *cursor, blocked, cost) else {
+        let Some((next, pair, turn)) = self.partner(first, *cursor, blocked, cost) else {
             return false;
         };
         let cpu = pair.worker.owner.cpu;
@@ -70,8 +114,15 @@ impl Kernel<'_> {
         };
         let mm = self.tasks[w].mm;
         let owners = self.spaces.users(&self.tasks, w);
-        self.stats
-            .enter(&mut self.tasks[second.owner.task], second.owner.cpu);
+        if let Some(turn) = turn {
+            assert!(priority::commit_winner(
+                turn,
+                &mut self.tasks,
+                second.owner.task,
+            ));
+        }
+        self.stats.enter(&mut self.tasks[l], 0);
+        self.stats.enter(&mut self.tasks[w], cpu);
         assert_eq!(self.tasks[w].choice(w), Some(pair.worker));
         assert_eq!(self.tasks[l].choice(l), Some(pair.local));
         assert_eq!(self.current, first.owner.task);
@@ -100,130 +151,22 @@ impl Kernel<'_> {
         self.restore_worker(pair.worker.owner, returned.context, worker);
         assert_eq!(self.tasks[l].choice(l), Some(pair.local));
         self.stats.returned(0, pair.local.owner.tid, local);
+        #[cfg(any(test, feature = "pair-stats"))]
         self.stats.pairs.record(pair, returned.epoch, local, worker);
 
         // A syscall can retire the entire group or replace the leader's
         // registers on exec. Both intervals belong to the old identities.
         self.memory.activate(self.spaces[mm].space());
-        self.account_slice(l, local);
-        self.account_slice(w, worker);
-        let (a, b) = if first == pair.local {
-            ((pair.local, local), (pair.worker, worker))
-        } else {
-            ((pair.worker, worker), (pair.local, local))
-        };
-        // Classify synchronous faults against the mapping that faulted,
-        // before a sibling syscall can change it.
-        let (a, b) = if !b.1.irq && !is_syscall(&self.tasks[b.0.owner.task].ctx().regs) {
-            (b, a)
-        } else {
-            (a, b)
-        };
-        self.current = a.0.owner.task;
-        self.finish_trap(a.1, blocked);
-        let j = b.0.owner.task;
-        if selection::pending_return(&self.tasks, b.0) {
-            self.current = j;
-            self.memory.activate(self.spaces[mm].space());
-            self.finish_trap(b.1, blocked);
-        }
+        serve_pair(
+            &mut PairedService {
+                kernel: self,
+                blocked,
+                mm,
+            },
+            first.owner.task,
+            (pair.local, local),
+            (pair.worker, worker),
+        );
         true
-    }
-}
-
-// Preserve the largest measured overlap for each of the first 32
-// unordered TID pairs. TIDs aren't recycled. Counters distinguish
-// untracked intervals from a run that never formed any pair.
-#[derive(Clone, Copy)]
-struct Peak {
-    pair: Pair,
-    epoch: u64,
-    runs: u64,
-    local: Slice,
-    worker: Slice,
-    overlap: u64,
-}
-
-#[derive(Default)]
-pub(super) struct Measurements {
-    runs: u64,
-    omitted: u64,
-    peaks: [Option<Peak>; 32],
-}
-
-impl Measurements {
-    fn record(&mut self, pair: Pair, epoch: u64, local: Slice, worker: Slice) {
-        self.runs += 1;
-        let overlap = local
-            .end
-            .min(worker.end)
-            .saturating_sub(local.start.max(worker.start));
-        let sample = Peak {
-            pair,
-            epoch,
-            runs: 1,
-            local,
-            worker,
-            overlap,
-        };
-        let tid = |p: Pair| {
-            let a = p.local.owner.tid;
-            let b = p.worker.owner.tid;
-            (a.min(b), a.max(b))
-        };
-        for slot in &mut self.peaks {
-            let Some(peak) = slot else {
-                *slot = Some(sample);
-                return;
-            };
-            if tid(peak.pair) == tid(pair) {
-                peak.runs += 1;
-                if overlap > peak.overlap {
-                    *peak = Peak {
-                        runs: peak.runs,
-                        ..sample
-                    };
-                }
-                return;
-            }
-        }
-        self.omitted += 1;
-    }
-
-    pub(super) fn write(&self, uart: &mut crate::Uart) {
-        let peaks = self.peaks.iter().flatten();
-        uart.write_args(format_args!(
-            "Keruba pairs runs={} tracked={} omitted={}\n",
-            self.runs,
-            peaks.clone().count(),
-            self.omitted,
-        ));
-        for peak in peaks {
-            let primary = peak.pair.local;
-            let other = peak.pair.worker.owner;
-            let a = peak.local;
-            let b = peak.worker;
-            uart.write_args(format_args!(
-                concat!(
-                    "Keruba pair cpu={} local={} worker={} pid={} epoch={} vm={} root={} runs={}",
-                    " start0={} end0={} idle0={} start1={} end1={} idle1={} overlap_ns={}\n"
-                ),
-                other.cpu,
-                primary.owner.tid,
-                other.tid,
-                other.pid,
-                peak.epoch,
-                other.generation,
-                primary.root_generation,
-                peak.runs,
-                a.start,
-                a.end,
-                a.released,
-                b.start,
-                b.end,
-                b.released,
-                peak.overlap,
-            ));
-        }
     }
 }

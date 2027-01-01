@@ -758,7 +758,7 @@
         {"path": "kernel/linux/src/memory.rs", "anchor": ".issue(request, self.cpus, sent, sharing,"},
         {"path": "kernel/linux/src/memory.rs", "anchor": ".recover(cpu, ticket, regs)"},
         {"path": "kernel/linux/src/paired.rs", "anchor": "self.runs.issue_pair("},
-        {"path": "kernel/linux/src/paired.rs", "anchor": "self.runs.withdraw_local(here)"},
+        {"path": "kernel/linux/src/local_cycle.rs", "anchor": "self.withdraw_local(here)"},
         {"path": "kernel/linux/src/memory.rs", "anchor": "self.runs.may_access(space.key.slot)"}
       ],
       "use": "CPU 0 reserves a user slice, collects its matching ticket and checks access to a space. The caller supplies sharing and alias information. Calls in paired.rs require the paired feature.",
@@ -769,18 +769,83 @@
       "depends_on": ["TOOL-VERUS"]
     },
     {
+      "id": "M4-LOCAL-WITHDRAWAL",
+      "profiles": ["paired"],
+      "call_sites": [
+        {"path": "kernel/linux/src/pair_bridge.rs", "anchor": ".run_local(here,"},
+        {"path": "kernel/linux/src/paired.rs", "anchor": "self.mmu.observed_root()"},
+        {"path": "kernel/linux/src/local_cycle.rs", "anchor": "self.withdraw_local(here)"}
+      ],
+      "use": "In paired builds CPU 0 runs its own thread and returns to idle before it can accept the other thread's reply.",
+      "scope": "kernel/linux/src/local_cycle.rs and handoff.rs with the engine in verification/handoff/local.rs",
+      "status": "conditionally_verified",
+      "claim": "Given an accurate local engine and the supplied user and idle tables, entry requires the exact held ticket, distinct tables and matching logical and physical selections. After the trap CPU 0 must observe its user table, request withdrawal and observe both an empty selection and the idle table. A refusal preserves both reservations and rejects even the right worker reply. On success only the local attachment is released, and only the exact worker return can then restore the saved context. Hardware invalidation, ordering, timer accuracy and the register adapter remain open.",
+      "check": "python3 -B verification/handoff/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-EXECUTION-RESERVATIONS", "PO-M4-SMP", "TRUST-M4-PLATFORM"]
+    },
+    {
+      "id": "M4-PAIRED-TRAPS",
+      "profiles": ["paired"],
+      "call_sites": [
+        {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "serve_pair("},
+        {"path": "kernel/linux/src/scheduler/return_pair.rs", "anchor": "turns.charge(worker.0.owner.task, worker.1)"},
+        {"path": "kernel/linux/src/scheduler/return_pair.rs", "anchor": "turns.finish(a.0.owner.task, a.1, false)"},
+        {"path": "kernel/linux/src/scheduler/return_pair.rs", "anchor": "pending_return(&turns.kernel.tasks, b.0)"}
+      ],
+      "use": "After paired user execution CPU 0 accounts both intervals and decides which traps still belong to live threads.",
+      "scope": "kernel/linux/src/scheduler/return_pair.rs and selection.rs with the service projection in verification/selection/returns.rs",
+      "status": "conditionally_verified",
+      "claim": "Given two distinct current choices, the linked dispatcher charges each exact slice once before either handler. The first winner runs first unless the other reports a synchronous fault. For an arbitrary task array after the first handler, the other trap is reactivated and served exactly when its live slot still projects the saved identity. This assumes faithful classification, accounting, handler and identity adapters. Handler effects and delivery are outside this proof.",
+      "check": "python3 -B verification/selection/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-PAIRED-TRANSFER", "M4-SCHEDULER-SELECTION", "PO-M4-CONTEXT", "PO-M4-SMP"]
+    },
+    {
+      "id": "M4-PAIRED-TRANSFER",
+      "profiles": ["paired"],
+      "call_sites": [
+        {"path": "kernel/linux/src/paired.rs", "anchor": ".transfer_pair(remote, here,"},
+        {"path": "kernel/linux/src/pair_bridge.rs", "anchor": "engine.post(remote, table, run.context.1.regs)"},
+        {"path": "kernel/linux/src/pair_bridge.rs", "anchor": "engine.complete(cpu)"},
+        {"path": "kernel/linux/src/pair_bridge.rs", "anchor": "self.recover(cpu, receipt, frame)"}
+      ],
+      "use": "CPU 0 posts the reserved worker frame and leaves the reply unread until its own attachment is gone.",
+      "scope": "kernel/linux/src/pair_bridge.rs, local_cycle.rs and handoff.rs with the paired engine in verification/handoff/bridge.rs",
+      "status": "conditionally_verified",
+      "claim": "For a valid bound pair, the linked dispatcher posts its worker ticket, table and saved frame. Local refusal leaves the mailbox unread and both reservations intact. After local release a missing or mismatched response leaves the root reserved. Only the matching reply returns the original worker context with its new registers and the two distinct sources of timing data. This depends on faithful engine and mailbox operations, frame projections and the supplied tables. It does not imply progress, physical invalidation or hardware publication order.",
+      "check": "python3 -B verification/handoff/verify.py",
+      "depends_on": ["TOOL-VERUS", "M4-LOCAL-WITHDRAWAL", "M4-WORKER-RETURN", "M4-MAILBOX-OWNERSHIP", "PO-M4-SMP", "TRUST-M4-PLATFORM"]
+    },
+    {
       "id": "M4-MAILBOX-OWNERSHIP",
       "profiles": ["linux"],
       "call_sites": [
         {"path": "kernel/linux/src/workers.rs", "anchor": "mail.packet.begin()"},
-        {"path": "kernel/linux/src/x86/workers.rs", "anchor": "mail.packet.begin()"}
+        {"path": "kernel/linux/src/x86/workers.rs", "anchor": "mail.packet.begin()"},
+        {"path": "kernel/linux/src/worker_cycle.rs", "anchor": "engine.reply(work)"},
+        {"path": "kernel/linux/src/worker_queue.rs", "anchor": "work.finish()"}
       ],
-      "use": "The user-mode worker takes a packet from CPU 0. The conditional result depends on the atomic and cell adapters. It leaves root switches and hardware ordering open.",
-      "scope": "kernel/linux/src/exchange.rs, shared packet operations and their Verus atomic and cell adapters in verification/exchange/proof.rs",
+      "use": "Both secondary CPU loops use the same code to run a claimed request and return the saved registers after observing their idle table again.",
+      "scope": "kernel/linux/src/{exchange.rs,worker_cycle.rs} with atomic, cell and worker adapters in verification/exchange/{proof.rs,cycle.rs}",
       "status": "conditionally_verified",
-      "claim": "For a well-formed exchange, successful claim transfers the unique cell permission to a private permit. Only an initialized cell can be read, only an uninitialized one written, and publication restores the permission with the right initialization. Each successful claim obtains the exact value in the corresponding published request or response. This assumes the raw sequentially consistent atomic and cell adapters implement the checked operations. No progress, payload identity across a worker execution, or architectural ordering claim.",
+      "claim": "Each successful claim transfers the unique permission and the exact published value. Only initialized cells are read and only uninitialized ones written. Starting with a fresh engine and the claimed packet, the worker checks CPU and table identity, enters with the requested frame and replies on the same cell only after observing its idle table again. The reply preserves the ticket and table and carries the returned frame, trap and timestamps. Failed checks publish nothing. This assumes faithful atomic, cell, timer, register and table adapters. Progress, hardware ordering and local invalidation remain open.",
       "check": "python3 -B verification/exchange/verify.py",
       "depends_on": ["TOOL-VERUS", "PO-M4-SMP", "TRUST-M4-PLATFORM"]
+    },
+    {
+      "id": "M4-SCHEDULER-PRIORITY",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/priority.rs", "anchor": "weighted_turn(tasks, blocked, free).commit(tasks)"},
+        {"path": "kernel/linux/src/scheduler.rs", "anchor": "crate::priority::charge("},
+        {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "priority::weighted_turn("},
+        {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "priority::commit_winner("}
+      ],
+      "use": "A live niced task enables weighted selection. A second turn reuses the first turn's updated balances and commits only on admission. Server and optional paired images can use the second turn.",
+      "scope": "kernel/linux/src/priority/weights.rs, eligibility, credit updates and one winner debit on the 16- and 32-slot task tables",
+      "status": "verified",
+      "claim": "Only eligible slots earn 20 minus nice. All and only slots with the highest resulting eligible balance remain eligible. An accepted slot pays the sum of eligible weights once, with separate saturation on earning and charging. A masked or out-of-range slot cannot commit any balances. The transition preserves every other projected task field and conserves the sum of balances when no clipping is necessary. The proof starts from current task observations and a proposed slot. It excludes the syscall that sets nice, dispatcher ordering and long-run CPU-time fairness.",
+      "check": "python3 -B verification/priority/verify.py",
+      "depends_on": ["TOOL-VERUS"]
     },
     {
       "id": "M4-SCHEDULER-SELECTION",
@@ -789,12 +854,12 @@
         {"path": "kernel/linux/src/scheduler.rs", "anchor": "selection::pick(&self.tasks"},
         {"path": "kernel/linux/src/scheduler.rs", "anchor": "selection::place(&self.tasks"},
         {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "selection::pick_peer("},
-        {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "selection::pending_return("}
+        {"path": "kernel/linux/src/scheduler/return_pair.rs", "anchor": "if pending_return("}
       ],
       "use": "The scheduler picks among eligible slots after priority filtering. Selection bounds count choices, without bounding syscall time. Paired entry checks the next choice and the second trap.",
       "scope": "kernel/linux/src/selection.rs and recipient.rs, selection and revalidation over the projected task fields, blocked flags, cursor and free masks",
       "status": "verified",
-      "claim": "Selection returns the first eligible slot in cyclic order and advances one past it, or preserves the cursor when no slot is eligible. Over one table length of decisions (16 or 32) using each previous result's cursor, every continuously eligible slot wins. The winner carries the selected slot identity from the same snapshot. Placement requires a matching live identity, a local context and no pending call. It applies the local peer preference and first permitted free worker policy to the later affinity and free mask. A selected nonretry slot has a placement given a four-CPU free mask and unchanged view. In paired mode the second choice must be the next cyclic winner. It requires distinct slots, matching group and VM identifiers, current saved continuations, no pending calls, one allowed free worker and one allowed local CPU, and no unmasked signal in the supplied peer observations. Refusal preserves the input cursor. The second trap passes only on exact identity after the first service turn. The bound counts decisions, without any time or whole-scheduler progress claim.",
+      "claim": "Selection returns the first eligible slot in cyclic order and advances one past it, or preserves the cursor when no slot is eligible. Over one table length of decisions (16 or 32) using each previous result's cursor, every continuously eligible slot wins. The winner carries the selected slot identity from the same snapshot. Placement requires a matching live identity, a local context and no pending call. It applies the local peer preference and first permitted free worker policy to the later affinity and free mask. A selected nonretry slot has a placement given a four-CPU free mask and unchanged view. In paired mode the second choice must be the next cyclic winner. It requires distinct slots, matching group and VM identifiers, current saved continuations, no pending calls, one allowed free worker and one allowed local CPU, and no unmasked signal in the supplied peer observations. For two eligible siblings either allowed split between CPU 0 and a worker is sufficient at the placement step. The first thread gets the worker when both arrangements fit. Refusal preserves the input cursor. The second trap passes only on exact identity after the first service turn. The bound counts decisions, without any time or whole-scheduler progress claim.",
       "check": "python3 -B verification/selection/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },
@@ -922,7 +987,7 @@
       "profiles": ["linux"],
       "call_sites": [
         {"path": "kernel/linux/src/futex/arguments.rs", "anchor": "enroll(&mut tasks[slot]"},
-        {"path": "kernel/linux/src/futex.rs", "anchor": "enrollment::resume("},
+        {"path": "kernel/linux/src/futex/entry.rs", "anchor": "return resume("},
         {"path": "kernel/linux/src/futex.rs", "anchor": "enrollment::cancel("}
       ],
       "use": "The wait path works from a copied word and clock samples. The caller controls copying, signal delivery and serialization.",
@@ -979,13 +1044,16 @@
       "id": "M4-FUTEX-ARGUMENTS",
       "profiles": ["linux"],
       "call_sites": [
-        {"path": "kernel/linux/src/futex.rs", "anchor": "arguments::prepare("},
-        {"path": "kernel/linux/src/futex.rs", "anchor": "arguments::apply("}
+        {"path": "kernel/linux/src/futex.rs", "anchor": "enter(self, a, memory::USER_LIMIT)"},
+        {"path": "kernel/linux/src/futex/entry.rs", "anchor": "let request = prepare("},
+        {"path": "kernel/linux/src/futex/entry.rs", "anchor": "apply(&mut k.tasks"},
+        {"path": "kernel/linux/src/futex/arguments.rs", "anchor": "wake_op_queues(tasks, one, two"},
+        {"path": "kernel/linux/src/futex/wake_op.rs", "anchor": "ops.store(second, next)?"}
       ],
-      "use": "CPU 0 prepares a fresh request after the retry check. The table update uses only the prepared request and one clock sample.",
-      "scope": "kernel/linux/src/futex/arguments.rs for both task limits with a fixed VM input snapshot and an empty wait slot",
+      "use": "CPU 0 resumes a saved wait before inspecting a fresh request. The observed slot and counter belong to the same turn as the preparation and update.",
+      "scope": "kernel/linux/src/futex/{entry,arguments,wake_op}.rs for both task limits with an exclusive turn, input snapshot, store adapter and supplied clock",
       "status": "verified",
-      "claim": "For arbitrary argument registers, verify the exact sequence of word and timespec reads, the decoding and error order for the supported commands, masks, clocks, signed counts, queue identities and comparison. Applying a preparation error leaves the table and sequence unchanged. Applying a successful request follows the enrollment, wake or transfer contract on the indicated slot and keys. The caller supplies the same prepared value, stable inputs and exclusive access.",
+      "claim": "For all six registers and any in-bounds current slot, a saved wait resumes without fetching user data, changing other slots or advancing the sequence. A fresh request performs the prescribed reads and store requests in order, including failures. One clock sample follows them. A wake-op requests the exact update before comparing the old signed word and completing disjoint ordered batches even on the same queue. Their count equals the number of newly completed slots. The result, table and counter obey the retry rule or the application of that exact preparation, including masks, signed counts, queue identities, comparisons and error precedence. The reader, store, key and clock adapters must implement the modeled observations and preserve the rest of the kernel.",
       "check": "python3 -B verification/futex-wake/verify.py",
       "depends_on": ["TOOL-VERUS", "M4-FUTEX-WAIT", "M4-FUTEX-WAKE", "M4-FUTEX-REQUEUE"]
     },
@@ -1480,7 +1548,7 @@
     {
       "id": "PO-M4-SMP",
       "state": "open",
-      "scope": "kernel/linux/src/{entry.S,workers.rs,exchange.rs,scheduler.rs,scheduler/paired.rs,selection.rs,platform.rs,memory.rs,paired.rs,x86} and crates/arch-aarch64",
+      "scope": "kernel/linux/src/{entry.S,workers.rs,exchange.rs,scheduler.rs,scheduler/paired.rs,selection.rs,platform.rs,memory.rs,paired.rs,pair_bridge.rs,local_cycle.rs,x86} and crates/arch-aarch64",
       "detail": "Show that the dispatcher moves the right live context into the verified reservation table and restores the recovered context to the same task. Connect the register and address-space projections in recovery to the actual machine state. Link the selection inputs and cursor to actual service state through signal delivery, retries and slot reuse. Relate the raw atomic and UnsafeCell operations to the verified mailbox adapters. Relate actual packet publication and acquisition to the checked value transfers. Link the request to the response across worker execution, actual CPU identity, one EL0 entry, completed stores and local translation invalidation before acknowledgement. For paired entry, link each receipt to actual withdrawal and both trap decisions to the original continuations, including exec and exit. Establish wakeup, timer and shutdown progress and show that no worker retains access when frames are reused."
     },
     {
@@ -1499,7 +1567,7 @@
       "id": "PO-M4-FUTEX",
       "state": "open",
       "scope": "kernel/linux/src/{futex,blocking,process/threads}.rs and compat/threads",
-      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Show the global sequence and live table agree. Prove that the VM adapter supplies accurate timespec and word results, that raw registers reach preparation unchanged, and that the caller passes its exact result to the checked table update. Connect this pair to retry, signal delivery, timeout sampling, exit, clear_child_tid and slot reuse. Relate the checked robust list operations to the registration, retiring TID and old address space across exit and exec. Show successful cursor publication, word stability, shared key selection and agreement of actual access and wake effects with the checked ordering."
+      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Connect the wake-op store to the actual user word and prove exclusive access across every alias through both wake batches. Show the global sequence and live table agree. Prove that the VM adapter supplies accurate timespec and word results, that raw registers and the correct user limit reach entry unchanged, and that the clock adapter records an accurate sample without side effects on the table or reader. Connect successive checked turns to blocking, retry, signal delivery, timeout sampling, exit, clear_child_tid and slot reuse. Relate the checked robust list operations to the registration, retiring TID and old address space across exit and exec. Show successful cursor publication, word stability, shared key selection and agreement of actual access and wake effects with the checked ordering."
     },
     {
       "id": "PO-M4-SPARSE",

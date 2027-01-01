@@ -33,6 +33,7 @@ V19_SUITES = (*V18_SUITES, 'nice')
 V20_SUITES = (*V19_SUITES, 'policy')
 V21_SUITES = (*V20_SUITES, 'itimer')
 V22_SUITES = (*V21_SUITES, 'fault')
+V23_SUITES = (*V22_SUITES, 'fenv', 'wake-op')
 # Pin each generation's suite list, boot and case counts and timer setting.
 COVERAGE = {
     'keruba-thread-gate/3': (V3_SUITES, 32, 48, False),
@@ -55,6 +56,7 @@ COVERAGE = {
     'keruba-thread-gate/20': (V20_SUITES, 108, 148, True),
     'keruba-thread-gate/21': (V21_SUITES, 112, 151, True),
     'keruba-thread-gate/22': (V22_SUITES, 116, 153, True),
+    'keruba-thread-gate/23': (V23_SUITES, 124, 158, True),
 }
 SHA256 = re.compile(r'[0-9a-f]{64}')
 require = gate.require

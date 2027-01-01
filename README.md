@@ -36,7 +36,7 @@ tests at 09:02 UTC. It compares the main branch with the Server candidate.
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 153 cases on 1 and 4 CPUs | 153 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 158 cases on 1 and 4 CPUs | 158 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -52,15 +52,21 @@ tests at 09:02 UTC. It compares the main branch with the Server candidate.
 runs as root. The test machines have 512 MiB of RAM. Keruba has room for
 16 task slots by default and 32 in the Server build. Processes and
 threads draw from this same pool. CPU 0 handles system calls and devices.
-Processes with separate address spaces can run in parallel. By default,
-threads sharing an address space take turns and can move between CPUs.
-An experimental [`--paired` build](docs/smp.md#paired-user-entry)
-can run two threads from one process together. Both must stop before
-the kernel handles either system call. In the [first 24 boots](compat/thread-pair/README.md#first-observations),
+Processes with separate address spaces can run in parallel.
+On Server, CPU 0 and a second CPU can now [run two threads from
+one process together](docs/smp.md#paired-user-entry) by default.
+Both threads must stop before Keruba handles either one's system call.
+Smaller builds let siblings take turns unless built with `--paired`.
+That option also prints timings at shutdown. In the [first 24 boots](compat/thread-pair/README.md#first-observations),
 both architectures showed overlapping user intervals for the two
 pthreads at two, three and four CPUs. The one-CPU controls showed none.
 
 ## What works with threads
+
+The [312-boot comparison](compat/results/README.md#combined-thread-comparisons)
+at `276814f` added checks that threads keep their own floating-point
+settings and that a single futex operation can update a value and wake
+waiters on two queues. It passed on Arm and x86-64.
 
 - [Ubuntu and Alpine](compat/threads/README.md) run native pthread
   programs. Workers can join, block, time out, handle signals and
@@ -349,8 +355,8 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **51 verified
-claims, 3 conditional claims and 18 specified without proof**. There are
+The [proof inventory](docs/progress.md#proof-status) records **52 verified
+claims, 6 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
 or follow the [verification guide](docs/verification.md) to rerun the proofs.
@@ -370,13 +376,33 @@ also checks when to stop, even if the list loops back on itself, and
 when to handle a pending lock. These checks assume accurate memory
 access results and the right thread identity.
 
+A worker can hand registers back only after it sees its idle page table
+again. The [mailbox proof](verification/exchange/README.md#returning-a-saved-frame)
+checks which registers go in, which come out and which thread gets
+named on the reply. It assumes the processor reports the active table
+correctly. Clearing stale translations still needs a hardware argument.
+
+[CPU 0 checks its own table](verification/handoff/README.md#checking-the-local-page-table)
+before user entry, on return and after switching back to idle. If
+the hardware observation and the selected slot disagree, neither
+thread can release the shared address space.
+
 The [worker return proof](verification/handoff/README.md#returning-to-a-live-thread)
 checks a worker's reply against the saved thread and address space.
 On a mismatch the reservation stays intact. If two threads used the
 same page tables together, CPU 0 has to stop using them before it can
-accept the returned registers. A separate check restores the result
+accept the returned registers. The [paired dispatcher](verification/handoff/README.md#collecting-a-paired-reply)
+leaves even an early worker reply unread if the local check fails.
+A separate check restores the result
 only to the same live owner. The proof relies on accurate identities
 and on the platform saving the right registers.
+
+Once both threads return, CPU 0
+[accounts for both intervals](verification/selection/README.md#serving-the-two-traps)
+before handling either trap. If one thread replaces the program, the
+other thread’s old syscall must never run in the new program. Verus
+checks that decision for any task table left by the first handler.
+The proof assumes accurate task identities and trap classification.
 
 A process tracks the exact slots occupied by its threads. When a worker
 replaces the program with `exec`, it takes the leader's slot and releases

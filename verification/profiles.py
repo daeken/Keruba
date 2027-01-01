@@ -25,6 +25,7 @@ LINUX = {
     'shared': 'Large and Server',
     'server-root': 'Server',
     'network': 'Network',
+    'paired': 'Paired user entry',
 }
 LABELS = {**NON_LINUX, **LINUX}
 for feature, label in LINUX.items():
@@ -34,7 +35,7 @@ STATUS = {'verified': 'Verified', 'conditionally_verified': 'Conditional',
           'specified_unverified': 'Specified', 'unspecified': 'Unspecified'}
 
 
-def selected(arch, root, network):
+def selected(arch, root, network, paired=False):
     """Translate linux_build.sh image selection into the applicable tags."""
     if arch not in ARCHES or root not in ROOTS:
         raise ValueError('unknown Linux profile')
@@ -49,6 +50,8 @@ def selected(arch, root, network):
         tags.add('server-root')
     if network:
         tags.add('network')
+    if paired or root == 'server-root':
+        tags.add('paired')
     return tags | {f'{tag}-{arch}' for tag in tags}
 
 
@@ -80,12 +83,14 @@ def validate(claims):
                 raise ValueError(f'{name} has a stale source anchor in {path}: {anchor!r}')
 
 
-def render(claims, arch=None, root='initramfs', network=False):
+def render(claims, arch=None, root='initramfs', network=False, paired=False):
     validate(claims)
     if arch:
-        tags = selected(arch, root, network)
+        tags = selected(arch, root, network, paired)
         claims = [c for c in claims if tags.intersection(c['profiles'])]
         title = f'{arch} {root}' + (' with networking' if network else '')
+        if 'paired' in tags:
+            title += ' · paired user entry'
     else:
         title = 'All profiles'
     lines = [
@@ -95,7 +100,9 @@ def render(claims, arch=None, root='initramfs', network=False):
         'can have additional assumptions and open obligations.', '',
         'All Linux images can share anonymous pages through fork. Disk '
         'includes large-root and server-root, which also support shared files. '
-        'Server also has immutable text. Network is an independent option. '
+        'Server also has immutable text and paired user entry. For smaller '
+        'profiles select paired entry with `--paired`. '
+        'Network is an independent option. '
         'Multiple profile labels indicate alternative uses. Host programs, '
         'boot probes and standalone contracts have their own entries.', '',
         'The source links give representative calls or entry points. The '
@@ -121,12 +128,13 @@ def main():
     cli.add_argument('--arch', choices=ARCHES, help='restrict to one Linux guest architecture')
     cli.add_argument('--root', choices=ROOTS, help='Linux root profile, defaults to initramfs')
     cli.add_argument('--network', action='store_true', help='include the network provider')
+    cli.add_argument('--paired', action='store_true', help='include paired user entry (implied by Server)')
     args = cli.parse_args()
-    if not args.arch and (args.root or args.network):
-        cli.error('choose --arch with a Linux root or network option')
+    if not args.arch and (args.root or args.network or args.paired):
+        cli.error('choose --arch with a Linux build option')
     try:
         claims = json.loads((HERE / 'inventory.json').read_bytes())['claims']
-        print(render(claims, args.arch, args.root or 'initramfs', args.network), end='')
+        print(render(claims, args.arch, args.root or 'initramfs', args.network, args.paired), end='')
     except (OSError, ValueError, TypeError, KeyError) as error:
         cli.error(str(error))
 

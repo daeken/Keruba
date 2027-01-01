@@ -102,16 +102,83 @@ for the exact receipt. Neither ticket can be consumed twice. Across
 steps a stale local receipt stays stale, including after CPU and root
 reuse.
 
-This verifies the software gate given the supplied choices and counts.
-Issuing the local acknowledgement only after switching to idle and
-acquiring a worker reply only after its invalidation are platform
-obligations. The proof does not model instruction execution, timestamps,
-TLB behavior or the worker transport.
+## Checking the local page table
+
+[The same local step](../../kernel/linux/src/local_cycle.rs) runs in
+both ports and in Verus. It checks the exact held ticket and requires
+distinct user and idle tables. CPU 0 makes three observations of the
+selected slot and the installed translation table.
+
+| Point | Slot | Installed table |
+| --- | --- | --- |
+| Before arming the timer | Ticket slot | User |
+| Back from the trap, timer stopped | Ticket slot | User |
+| After requesting local withdrawal | None | Idle |
+
+AArch64 reads the first descriptor of CPU 0's root. x86-64 reads CR3.
+Changing the software slot alone cannot satisfy the final check.
+[The engine model](local.rs) permits the slot and table to disagree at
+any of the three observations. It also provides an arbitrary trap,
+saved frame and timestamps. The proof checks the order of calls,
+interrupt acknowledgement and exactly which frame and readings return.
+
+The `checked_pair_cycle` proof reserves both tickets and offers the
+worker's exact reply too early. A failed local check keeps the entire
+reservation table unchanged, so the reply is still refused and the
+root remains unavailable. After a successful local step the worker
+still owns the root. Its exact return restores the saved context with
+the supplied worker frame. A duplicate cannot replace it. The
+[host tests](../../kernel/linux/src/local_cycle_tests.rs) run this path
+with a response already waiting in a real mailbox. One test supplies
+the wrong table on CPU 0's final readback during `Memory::run_pair`.
+It checks that the kernel stops before collecting the worker's reply.
+A separate successful run sends two frames with different PCs and TLS
+values. Distinct timestamp sequences identify the two returned slices.
+The verifier requires all five named tests.
+
+This depends on the supplied table addresses and accurate timer,
+register and translation adapters. The [worker proof](../exchange/README.md#returning-a-saved-frame)
+separately checks the response publication. Neither proof shows that
+the hardware completed a TLB invalidation, drained earlier accesses or
+saved the right registers. A failed check is terminal in the kernel.
+
+## Collecting a paired reply
+
+A worker can stop while CPU 0 is still in user mode. Reading the
+mailbox removes the response. A check after the read would be too
+late to keep that response available.
+
+[The dispatcher](../../kernel/linux/src/pair_bridge.rs) posts the
+worker ticket, table and the frame held in the worker reservation.
+It runs the local check before waiting for and collecting a response.
+[The proof](bridge.rs) connects this same code to `issue_pair` and
+`recover`. The reply can be ready at posting, arrive during the wait
+or be missing. Its ticket, registers and timing record are independent
+inputs.
+
+| Observation | Mailbox after the step | Reservations left |
+| --- | --- | --- |
+| A local check failed | Unread, including an early reply | Both |
+| CPU 0 withdrew, no reply supplied | Read attempted | Worker |
+| CPU 0 withdrew, ticket mismatch | Wrong reply consumed | Worker |
+| CPU 0 withdrew, exact reply | Reply consumed | None |
+
+Only the last row returns successfully. CPU 0 keeps its own trap frame.
+The worker keeps its original identity and root, with only its register
+frame replaced. Both timing records retain their origin. In all three
+failure cases the caller stops before either thread can edit the root.
+
+The model checks calls to the engine. It assumes that the engine
+publishes and collects what it is given, and that the CPU and table
+identities are accurate. The [mailbox proof](../exchange/README.md)
+checks a separate layer. Relating its atomic accesses to these calls
+and proving the worker eventually returns are open.
 
 ## Installing the returned registers
 
-[Memory::collect](../../kernel/linux/src/memory.rs) calls the linked
-`recover` method for both ordinary and paired dispatch. Before releasing
+[Memory::collect](../../kernel/linux/src/memory.rs) and the
+[paired dispatcher](../../kernel/linux/src/pair_bridge.rs) both call
+the linked `recover` method. Before releasing
 a slot, it compares the saved CPU and task, execution principal, binding
 slot and generation, and the owned root's slot and generation with the
 receipt. The resulting check uses the stored reservation, the saved

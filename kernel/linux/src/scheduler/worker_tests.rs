@@ -40,7 +40,9 @@ fn worker_checks_every_vm_key_before_taking_the_context_or_root() {
     // Model a publication that missed its increment after selection.
     k.tasks[TASKS - 1].mm = mm;
     assert!(catch_unwind(AssertUnwindSafe(|| k.dispatch_worker(placed))).is_err());
-    assert_eq!(k.tasks[0].choice(0), Some(placed));
+    assert_eq!(k.tasks[0].choice(0), winner);
+    assert!(!k.tasks[0].has_run);
+    assert_eq!(k.stats.migrations, 0);
     assert!(k.tasks[0].context.is_some() && k.spaces[mm].space.is_some());
     assert_eq!(k.memory.free_cpus(), 3);
     assert!(k.stats.cores[1].dispatched.is_none());
@@ -530,18 +532,18 @@ mod paired {
         }
     }
 
-    fn winner(k: &mut Kernel<'_>, slot: usize) -> (usize, Choice) {
+    fn winner(k: &mut Kernel<'_>, slot: usize) -> (usize, Choice, Choice) {
         let mut blocked = [false; TASKS];
         let (cursor, choice) = selection::pick(&k.tasks, &blocked, slot, k.memory.free_cpus());
         let first = k
             .prepare_turn(choice.unwrap(), 0, memory::nanos(), &mut blocked)
             .unwrap();
         assert_eq!(first.owner.task, slot);
-        (cursor, first)
+        (cursor, choice.unwrap(), first)
     }
 
     fn run(k: &mut Kernel<'_>, slot: usize) {
-        let (mut cursor, first) = winner(k, slot);
+        let (mut cursor, first, _) = winner(k, slot);
         let before = k.tick.stops;
         assert!(k.try_pair(first, &mut cursor, &mut [false; TASKS], 0));
         assert_eq!(cursor, if slot == 0 { 2 } else { 1 });
@@ -780,24 +782,71 @@ mod paired {
             .unwrap();
         k.processes[k.tasks[0].group].alarm = Some(memory::nanos());
         load(&mut k.tasks[0], (178, 186), 0);
-        let (mut cursor, first) = winner(&mut k, 0);
+        let (mut cursor, first, solo) = winner(&mut k, 0);
         assert_eq!(k.process().alarm, None);
         assert_eq!(k.process().dispositions.shared.pending(), alarm);
         let mut blocked = [false; TASKS];
         assert!(!k.try_pair(first, &mut cursor, &mut blocked, 0));
         assert_eq!(cursor, 1);
         assert!(!k.tasks[1].has_run);
-        k.dispatch_worker(first);
+        k.dispatch_worker(solo);
         let (slot, slice) = k.collect(1).unwrap();
         assert_eq!(slot, 0);
         k.memory.activate(k.spaces[mm].space());
         k.trap(slice, &mut blocked);
         assert_eq!(k.tasks[0].ctx().regs.x[0], 1);
-        let (_, next) = winner(&mut k, cursor);
+        let (_, _, next) = winner(&mut k, cursor);
         assert_eq!(next.owner.cpu, 0);
         assert_eq!(k.process().dispositions.shared.pending(), 0);
         assert_eq!(k.tasks[1].ctx().regs.pc, handler);
         finish(&mut k);
+    }
+
+    #[test]
+    fn a_flexible_lead_keeps_both_winners_and_leaves_the_worker_to_its_peer() {
+        for weighted in [false, true] {
+            let mut arena = [0; 4096];
+            let mut k = siblings(&mut arena);
+            assert_eq!(
+                k.process_call(220, [0x9_0f00, USER + 2048, 0, USER + 256, 0, 0]),
+                Ok(3)
+            );
+            // Thread 3 makes CPU 0 an attractive place for other work.
+            // The next winner, thread 2, can only run on CPU 1.
+            for (i, mask) in [3, 2, 1].into_iter().enumerate() {
+                k.tasks[i].affinity = mask;
+                load(&mut k.tasks[i], (178, 186), 99);
+            }
+            k.tasks[0].has_run = true;
+            k.tasks[0].last_cpu = 0;
+            k.tasks[1].has_run = true;
+            k.tasks[1].last_cpu = 1;
+            if weighted {
+                assert_eq!(k.priority_call(true, [0, 2, 10, 0, 0, 0]), Ok(0));
+                assert_eq!(k.priority_call(true, [0, 3, 19, 0, 0, 0]), Ok(0));
+            }
+            let mut blocked = [false; TASKS];
+            let free = k.memory.free_cpus();
+            let (mask, cost) = crate::priority::candidates(&mut k.tasks, &blocked, free);
+            assert_eq!(cost, if weighted { 31 } else { 0 });
+            let (mut cursor, selected) = selection::pick(&k.tasks, &mask, 0, free);
+            let first = selected.unwrap();
+            let solo = k
+                .prepare_turn(first, cost, memory::nanos(), &mut blocked)
+                .unwrap();
+            assert_eq!((solo.owner.task, solo.owner.cpu), (0, 1));
+            assert_eq!(k.tasks[0].choice(0), selected);
+            assert!(k.try_pair(first, &mut cursor, &mut blocked, cost));
+            assert_eq!(cursor, 2);
+            assert_eq!(k.stats.migrations, 0);
+            assert_eq!((k.tasks[0].last_cpu, k.tasks[1].last_cpu), (0, 1));
+            assert_eq!(k.tasks[0].ctx().regs.x[0], 1);
+            assert_eq!(k.tasks[1].ctx().regs.x[0], 2);
+            assert!(!k.tasks[2].has_run);
+            assert_eq!(k.memory.free_cpus(), free);
+            k.assert_task_ownership();
+            finish(&mut k);
+        }
     }
 
     #[test]
@@ -808,22 +857,70 @@ mod paired {
         k.tasks[1].affinity = 1;
         assert_eq!(k.priority_call(true, [0, 2, 10, 0, 0, 0]), Ok(0));
         let mut cursor = 0;
-        let mut turns = [0; 2];
-        for _ in 0..12 {
+        // With weights 20:10 the ideal sequence is 0,1,0. Pair the
+        // first two turns but never skip a repeat winner to make a pair.
+        for iteration in 0..8 {
+            for task in &mut k.tasks[..2] {
+                load(task, (178, 186), 99);
+            }
             let mut blocked = [false; TASKS];
             let free = k.memory.free_cpus();
             let (mask, cost) = crate::priority::candidates(&mut k.tasks, &blocked, free);
             assert_eq!(cost, 30);
             let (next, chosen) = selection::pick(&k.tasks, &mask, cursor, free);
             cursor = next;
-            let first = k
-                .prepare_turn(chosen.unwrap(), cost, memory::nanos(), &mut blocked)
+            let first = chosen.unwrap();
+            let solo = k
+                .prepare_turn(first, cost, memory::nanos(), &mut blocked)
                 .unwrap();
-            turns[first.owner.task] += 1;
-            assert!(!k.try_pair(first, &mut cursor, &mut blocked, cost));
-            assert_eq!(cursor, next);
+            assert_eq!(first.owner.task, 0);
+            let paired = k.try_pair(first, &mut cursor, &mut blocked, cost);
+            assert_eq!(paired, iteration % 2 == 0);
+            if paired {
+                assert_eq!(cursor, 2);
+                assert_eq!(k.tasks[1].ctx().regs.x[0], 2);
+            } else {
+                assert_eq!(cursor, next);
+                k.dispatch_worker(solo);
+                let (slot, slice) = k.collect(1).unwrap();
+                assert_eq!(slot, 0);
+                k.memory.activate(k.spaces[k.tasks[0].mm].space());
+                k.trap(slice, &mut blocked);
+            }
+            assert_eq!(k.tasks[0].ctx().regs.x[0], 1);
         }
-        assert_eq!(turns, [8, 4]);
+        assert_eq!(k.stats.cores[1].runs, 8);
+        assert_eq!(k.stats.cores[0].runs, 4);
+        finish(&mut k);
+    }
+
+    #[test]
+    fn refusing_a_weighted_turn_does_not_pay_or_advance_it() {
+        let mut arena = [0; 4096];
+        let mut k = siblings(&mut arena);
+        k.tasks[0].affinity = 2;
+        k.tasks[1].affinity = 2;
+        assert_eq!(k.priority_call(true, [0, 2, 10, 0, 0, 0]), Ok(0));
+        for task in &mut k.tasks[..2] {
+            load(task, (178, 186), 99);
+        }
+        let mut blocked = [false; TASKS];
+        let (mask, cost) = crate::priority::candidates(&mut k.tasks, &blocked, 15);
+        let (mut cursor, chosen) = selection::pick(&k.tasks, &mask, 0, 15);
+        let first = chosen.unwrap();
+        k.prepare_turn(first, cost, memory::nanos(), &mut blocked)
+            .unwrap();
+        let before = k.tasks.each_ref().map(|t| t.priority);
+        for _ in 0..4 {
+            assert!(!k.try_pair(first, &mut cursor, &mut blocked, cost));
+            assert_eq!(k.tasks.each_ref().map(|t| t.priority), before);
+            assert_eq!(cursor, 1);
+            assert!(!k.tasks[1].has_run);
+        }
+        k.tasks[1].affinity = 1;
+        assert!(k.try_pair(first, &mut cursor, &mut blocked, cost));
+        assert_eq!(cursor, 2);
+        assert_eq!(k.tasks[1].ctx().regs.x[0], 2);
         finish(&mut k);
     }
 
@@ -832,7 +929,7 @@ mod paired {
         let mut arena = [0; 4096];
         let mut k = siblings(&mut arena);
         k.tasks[0].affinity = 2;
-        let (mut cursor, first) = winner(&mut k, 0);
+        let (mut cursor, first, solo) = winner(&mut k, 0);
         let mut blocked = [false; TASKS];
         k.tasks[1].affinity = 4;
         assert!(!k.try_pair(first, &mut cursor, &mut blocked, 0));
@@ -850,7 +947,7 @@ mod paired {
         assert!(!k.try_pair(first, &mut cursor, &mut blocked, 0));
         assert_eq!(cursor, 1);
         assert!(!k.tasks[1].has_run);
-        assert!(k.dispatch_worker(first));
+        assert!(k.dispatch_worker(solo));
         assert_eq!(k.collect(1).unwrap().0, 0);
         finish(&mut k);
     }

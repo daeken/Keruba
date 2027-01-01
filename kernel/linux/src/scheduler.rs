@@ -11,6 +11,10 @@ use keruba_linux::signal::SignalInfo;
 #[path = "selection.rs"]
 mod selection;
 
+#[cfg(any(test, feature = "pair-stats"))]
+#[path = "scheduler/pair_stats.rs"]
+mod pair_stats;
+
 #[cfg(any(test, feature = "paired"))]
 #[path = "scheduler/paired.rs"]
 mod paired;
@@ -49,8 +53,8 @@ pub(super) struct Stats {
     workers_online: u64,
     migrations: u64,
     overlap_ns: u64,
-    #[cfg(any(test, feature = "paired"))]
-    pairs: paired::Measurements,
+    #[cfg(any(test, feature = "pair-stats"))]
+    pairs: pair_stats::Measurements,
 }
 
 impl Stats {
@@ -200,7 +204,8 @@ impl Kernel<'_> {
             self.memory.can_enter(placed, space, self.spaces.refs(mm)),
             "cannot reserve the selected execution"
         );
-        self.stats.enter(&mut self.tasks[i], placed.owner.cpu);
+        // The next winner may need this worker. Record migration only
+        // once we know the final CPU assignment for the turn.
         Some(placed)
     }
 
@@ -211,6 +216,7 @@ impl Kernel<'_> {
         let i = placed.owner.task;
         let owners = self.spaces.users(&self.tasks, i);
         let task = &mut self.tasks[i];
+        self.stats.enter(task, cpu);
         assert_eq!(task.choice(i), Some(placed));
         let mm = task.mm;
         let (_, thread, root) = Recipient::take(
@@ -304,7 +310,7 @@ impl Kernel<'_> {
                 self.stats.overlap_ns
             ));
         }
-        #[cfg(any(test, feature = "paired"))]
+        #[cfg(any(test, feature = "pair-stats"))]
         self.stats.pairs.write(&mut self.uart);
     }
 
@@ -351,7 +357,7 @@ impl Kernel<'_> {
                 continue;
             };
             #[cfg(any(test, feature = "paired"))]
-            if self.try_pair(placed, &mut cursor, &mut blocked, cost) {
+            if self.try_pair(winner, &mut cursor, &mut blocked, cost) {
                 continue;
             }
             let i = placed.owner.task;
@@ -369,6 +375,7 @@ impl Kernel<'_> {
                 }
                 continue;
             }
+            self.stats.enter(&mut self.tasks[i], cpu);
             if self.cpus > 1 {
                 self.tick.arm_quantum()
             }
