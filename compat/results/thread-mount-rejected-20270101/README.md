@@ -33,6 +33,29 @@ also records the mean queue length and mean I/O time in milliseconds.
 All three measures describe the whole array. They cannot tell us how
 long any one request waited or establish why a guest timed out.
 
+### Successful boots in the same period
+
+[Five earlier boots](nearby-boots.json.gz) on this array reached
+Ubuntu systemd and powered off. Each used the same QEMU settings as
+the corresponding failed boot, with file paths normalized.
+
+- Three x86-64 runs at `5bdd9ab` used the same kernel and starting
+  disk hashes as the four-CPU failure. They ran Python, a thread
+  pool and a service. The failed boot stopped before it could receive
+  the commands for its SQLite workload.
+- At `5858c7a` the Arm SQLite writer booted a pristine image.
+  The handoff started from Linux's output and failed. Both fell
+  in the same 99.51% busy interval.
+- The x86-64 compression control at `203fcd0` booted the same disk
+  bytes and received the same commands. The timed-out run used an
+  instrumented kernel. Both fell in the same 100% busy interval.
+
+These are selected comparisons. They show that the original x86-64
+root could boot and that high array activity alone did not predict
+the outcome. Neither observation isolates the reason for an individual
+timeout. The [offline checks](../../diagnostics/test_mount_repeat.py)
+compare the inputs and replay the five consoles through shutdown.
+
 ## Three four-CPU timeouts
 
 Each four-CPU guest reported `Keruba boot refused ext4 errno 110`

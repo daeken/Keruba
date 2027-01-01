@@ -2,6 +2,7 @@
 """Replay the plans without access to a VM, RAID device or local roots."""
 from datetime import datetime
 import gzip
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -75,6 +76,42 @@ class MountRepeat(unittest.TestCase):
                 self.assertLessEqual(console, end)
                 self.assertTrue(595 <= (end - start).total_seconds() <= 605)
                 self.assertTrue(97 <= sample['util_pct'] <= 100)
+
+    def test_successes_near_the_failures_do_not_identify_a_single_cause(self):
+        raw = gzip.decompress((ROOT / 'nearby-boots.json.gz').read_bytes())
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), '93ac585c018aa611af8b9c6004c4c6ee1f4f80a72ef5b0b2a3e42610f482ab70')
+        nearby = json.loads(raw)
+        self.assertEqual(nearby['schema'], 'keruba-mount-neighbors/1')
+        self.assertEqual(set(nearby['runs']), {'compression', 'wal-writer', 'python', 'pool', 'service'})
+        history = M['read'](ROOT / 'host-samples.json')['runs']
+        table = M['cases']()
+        for job, boot in nearby['runs'].items():
+            with self.subTest(job=job):
+                name = boot['comparison']
+                failed = table[name]
+                self.assertEqual(boot['argv'], M['portable'](failed['argv']))
+                self.assertEqual((boot['filesystem'], boot['storage']), ('ext4', 'raid10'))
+                self.assertEqual(boot['qemu_sha256'], failed['qemu_sha256'])
+                for key, differs in [('kernel_sha256', 'compression'), ('disk_before_sha256', 'wal-writer')]:
+                    self.assertEqual(boot[key] != failed[key], job == differs)
+                self.assertEqual(boot['planned_input_sha256'] == failed['planned_input_sha256'],
+                                 job == 'compression')
+                self.assertEqual(boot['qemu_status'], 0)
+                console = boot['serial'].encode()
+                self.assertEqual(hashlib.sha256(console).hexdigest(), boot['serial_sha256'])
+                platform = CHECK['ARM'] if failed['arch'] == 'aarch64' else WORK['AMD']['NATIVE']
+                seen = CHECK['check_serial'](console, 'keruba', failed['cpus'], True, platform=platform)
+                self.assertIn('pid1=systemd', seen['observations'])
+                self.assertEqual(console.splitlines()[-1], b'Keruba power down')
+                samples = boot['host_samples']
+                self.assertLessEqual(samples[0]['start'], boot['launch_mtime_utc'])
+                self.assertGreaterEqual(samples[-1]['end'], boot['serial_mtime_utc'])
+                self.assertLess(boot['serial_mtime_utc'], history[name]['launch_mtime_utc'])
+                if job in ('compression', 'wal-writer'):
+                    original = history[name]
+                    self.assertEqual(samples, [dict(start=original['sample_start_utc'],
+                                                    end=original['sample_end_utc'],
+                                                    util_pct=original['util_pct'])])
 
     def test_changed_launch_disk_or_console_is_rejected(self):
         row = M['cases']()['aarch64-5858c7a']
