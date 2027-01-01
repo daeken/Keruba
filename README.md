@@ -48,10 +48,10 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 runs as root. The test machines have 512 MiB of RAM. Keruba has room for
 16 task slots by default and 32 in the Server build. Processes and
 threads draw from this same pool. CPU 0 handles system calls and devices.
-Processes with separate address spaces can run in parallel. By default,
-threads sharing an address space take turns and can move between CPUs.
-An experimental [`--paired` build](docs/smp.md#paired-user-entry)
-can run two threads from one process together. Both must stop before
+Processes with separate address spaces can run in parallel.
+The Server build can also [run two threads from one process together](docs/smp.md#paired-user-entry).
+Smaller builds take turns unless built with `--paired`, which also
+prints timings at shutdown. Both threads must stop before
 the kernel handles either system call. In the [first 24 boots](compat/thread-pair/README.md#first-observations),
 both architectures showed overlapping user intervals for the two
 pthreads at two, three and four CPUs. The one-CPU controls showed none.

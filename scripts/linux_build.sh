@@ -26,7 +26,7 @@ while [[ $# -gt 0 ]]; do
         --server-root) disk=,disk; large=,large-root; server=,server-root ;;
         --trace) trace=,trace ;;
         --diagnostics) diagnostics=,diagnostics ;;
-        --paired) paired=,paired ;;
+        --paired) paired=,pair-stats ;;
         --provenance)
             [[ -z $provenance && -n ${2:-} ]] || usage
             provenance="$2"
@@ -80,7 +80,7 @@ PY
     build+=(--config "$registry_flags")
     if [[ -n $trace ]]; then build+=(--features trace); fi
     if [[ -n $diagnostics ]]; then build+=(--features diagnostics); fi
-    if [[ -n $paired ]]; then build+=(--features paired); fi
+    if [[ -n $paired ]]; then build+=(--features pair-stats); fi
     if [[ -n $disk ]]; then build+=(--features disk); fi
     if [[ -n $large ]]; then build+=(--features large-root); fi
     if [[ -n $server ]]; then build+=(--features server-root); fi
