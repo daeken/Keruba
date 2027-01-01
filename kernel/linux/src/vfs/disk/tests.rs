@@ -1351,3 +1351,166 @@ fn detached_directories_hold_their_disk_number_until_last_release() {
     assert_eq!(fs.stat(old), Err(ENOENT));
     fs.finish_ext4(&mut disk, &mut staging).unwrap();
 }
+
+#[cfg(keruba_dynamic_disk)]
+fn test_heap_bytes() -> (u64, u64) {
+    (64 << 20, 64 << 20)
+}
+
+#[cfg(keruba_dynamic_disk)]
+fn heap_tmpfs(fs: &mut Vfs<'_>, root: Node, options: &[u8]) -> Node {
+    let covered = fs.mkdir(root, b"run", 0o755, 0).unwrap();
+    fs.mount_tmpfs(
+        covered,
+        b"tmpfs",
+        0,
+        tmpfs::Options::parse(options).unwrap(),
+    )
+    .unwrap();
+    fs.chdir(root, b"run").unwrap()
+}
+
+#[cfg(keruba_dynamic_disk)]
+#[test]
+fn tmpfs_heap_exceeds_the_legacy_arena_and_releases_its_bytes() {
+    use crate::layout::{FILE_ARENA, PAGE};
+    let mut disk = image(256);
+    let mut fs = Vfs::new_disk_heap(test_heap_bytes);
+    let root = mounted(&mut fs, &mut disk);
+    let tmp = heap_tmpfs(&mut fs, root, b"size=32m");
+    let empty = fs.statfs(tmp).unwrap();
+    assert_eq!(empty.blocks as usize * PAGE, 32 << 20);
+
+    let file = create(&mut fs, tmp, b"wide").unwrap();
+    let block = [0xab; PAGE];
+    let total = FILE_ARENA + 3 * PAGE;
+    for offset in (0..total).step_by(PAGE) {
+        assert_eq!(
+            fs.write(file, offset as u64, &block, false),
+            Ok((PAGE, (offset + PAGE) as u64))
+        );
+    }
+    assert_eq!(fs.regular(file).unwrap().len(), total);
+    assert_eq!(fs.regular(file).unwrap()[total - PAGE..], block);
+    assert_eq!(fs.blocks(file), Ok((total / 512) as u64));
+    let occupied = fs.statfs(tmp).unwrap();
+    assert_eq!(empty.free - occupied.free, (total / PAGE) as u32);
+
+    fs.unlink(tmp, b"wide", false).unwrap();
+    assert_eq!(fs.statfs(tmp).unwrap(), occupied);
+    let mut output = [0u8; 4];
+    assert_eq!(
+        fs.read_at(file, (total - output.len()) as u64, &mut output),
+        Ok(4)
+    );
+    assert_eq!(output, [0xab; 4]);
+    fs.release(file).unwrap();
+    assert_eq!(fs.stat(file), Err(ENOENT));
+    assert_eq!(fs.statfs(tmp).unwrap(), empty);
+}
+
+#[cfg(keruba_dynamic_disk)]
+#[test]
+fn tmpfs_heap_allocation_failure_preserves_contents_and_unwritten_state() {
+    use crate::layout::{FILE_ARENA, PAGE};
+    let mut disk = image(256);
+    let mut fs = Vfs::new_disk_heap(test_heap_bytes);
+    let root = mounted(&mut fs, &mut disk);
+    let tmp = heap_tmpfs(&mut fs, root, b"size=32m");
+    let file = create(&mut fs, tmp, b"file").unwrap();
+    assert_eq!(fs.write(file, 0, b"kept", false), Ok((4, 4)));
+    let before = fs.stat(file).unwrap();
+    let room = fs.statfs(tmp).unwrap();
+    dynamic::fail_after(0);
+    assert_eq!(fs.truncate(file, (2 * PAGE) as u64), Err(ENOSPC));
+    assert_eq!(fs.stat(file), Ok(before));
+    assert_eq!(fs.statfs(tmp), Ok(room));
+    dynamic::fail_after(0);
+    assert_eq!(fs.write(file, PAGE as u64, b"x", false), Err(ENOSPC));
+    assert_eq!(fs.regular(file), Ok(&b"kept"[..]));
+    assert_eq!(fs.blocks(file), Ok(8));
+
+    let offset = (FILE_ARENA + PAGE) as i64;
+    fs.fallocate_tmpfs(file, 1, offset, PAGE as i64).unwrap();
+    assert_eq!(fs.stat(file).unwrap().size, 4);
+    assert_eq!(fs.blocks(file), Ok(16));
+    fs.truncate(file, (offset as usize + PAGE) as u64).unwrap();
+    assert_eq!(fs.seek(file, 0, offset, 3), Err(ENXIO));
+    let mut output = [0xab; 4];
+    assert_eq!(
+        fs.read_at(file, offset as u64, &mut output),
+        Ok(output.len())
+    );
+    assert_eq!(output, [0; 4]);
+    assert_eq!(
+        fs.write(file, offset as u64, b"data", false),
+        Ok((4, offset as u64 + 4))
+    );
+    assert_eq!(fs.blocks(file), Ok(16));
+    assert_eq!(fs.seek(file, 0, offset, 3), Ok(offset as u64));
+    assert_eq!(
+        fs.read_at(file, offset as u64, &mut output),
+        Ok(output.len())
+    );
+    assert_eq!(&output, b"data");
+    fs.truncate(file, 0).unwrap();
+    assert_eq!(fs.blocks(file), Ok(0));
+    fs.release(file).unwrap();
+}
+
+#[cfg(keruba_dynamic_disk)]
+#[test]
+fn disk_heap_cache_round_trips_and_failed_fill_leaves_the_inode_unloaded() {
+    let mut disk = image(256);
+    let mut fs = Vfs::new_disk_heap(test_heap_bytes);
+    let root = mounted(&mut fs, &mut disk);
+    let file = create(&mut fs, root, b"file").unwrap();
+    fs.write(file, 0, b"persistent", false).unwrap();
+    fs.release(file).unwrap();
+    fs.symlink(b"file", root, b"alias").unwrap();
+    let mut staging = vec![[0; BLOCK_SIZE]; 32];
+    fs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    fs.mount_ext4_cached(root, &mut disk, true).unwrap();
+    let file = fs.lookup(root, b"alias", true).unwrap();
+    assert!(fs.ext4_unloaded(file));
+    assert!(!fs.ext4_fits(file, Some(crate::layout::FILE_ARENA as u64 + 1)));
+    dynamic::fail_after(0);
+    assert_eq!(fs.cache_ext4_file(file, &mut disk), Err(ENOSPC));
+    assert!(fs.ext4_unloaded(file));
+    assert_eq!(fs.regular(file), Err(ENOSPC));
+    fs.cache_ext4_file(file, &mut disk).unwrap();
+    assert_eq!(fs.regular(file), Ok(&b"persistent"[..]));
+    assert_eq!(fs.blocks(file), Ok(8));
+    fs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+    assert_eq!(fs.stat(file), Err(ENOENT));
+}
+
+#[cfg(keruba_dynamic_disk)]
+#[test]
+fn large_ext4_ranges_preserve_data_without_a_resident_heap_extent() {
+    let mut disk = image(256);
+    let mut fs = Vfs::new_disk_heap(test_heap_bytes);
+    let root = mounted(&mut fs, &mut disk);
+    let file = create(&mut fs, root, b"file").unwrap();
+    fs.write(file, 0, b"head", false).unwrap();
+    assert!(fs.inodes.disk_bytes_held() > 0);
+    let offset = (crate::layout::FILE_ARENA + crate::layout::PAGE) as u64;
+    assert!(!fs.ext4_fits(file, Some(offset + 4)));
+    let mut staging = vec![[0; BLOCK_SIZE]; 32];
+    assert_eq!(
+        fs.write_ext4_range(file, offset, b"tail", &mut disk, &mut staging),
+        Ok((4, offset + 4))
+    );
+    assert!(fs.ext4_unloaded(file));
+    assert_eq!(fs.inodes.disk_bytes_held(), 0);
+    let mut bytes = [0; 6];
+    assert_eq!(fs.read_ext4_range(file, &mut disk, 0, &mut bytes), Ok(6));
+    assert_eq!(&bytes, b"head\0\0");
+    assert_eq!(
+        fs.read_ext4_range(file, &mut disk, offset - 2, &mut bytes),
+        Ok(6)
+    );
+    assert_eq!(&bytes, b"\0\0tail");
+    fs.release(file).unwrap();
+    fs.umount_ext4(root, &mut disk, &mut staging).unwrap();
+}

@@ -483,3 +483,46 @@ fn directory_batch_preserves_cookies_across_gaps_and_other_parents() {
     }
     assert!(fs.dirents_from(parent, u64::MAX).unwrap().next().is_none());
 }
+
+#[cfg(not(keruba_dynamic_disk))]
+#[test]
+fn short_writes_stay_inline_and_truncate_releases_sparse_page_index_capacity() {
+    let mut fs = Vfs::new_heap(memory_bytes);
+    import(&mut fs, b"small", b"").unwrap();
+    let small = fs.lookup(ROOT, b"small", true).unwrap();
+    fail_after(0);
+    assert_eq!(fs.write(small, 0, b"12345678", false), Ok((8, 8)));
+    assert_eq!(fs.write(small, 16, b"overflow", false), Err(ENOSPC));
+    assert!(matches!(
+        fs.inodes.contents(small.index),
+        HeapFile::Inline { .. }
+    ));
+    fs.truncate(small, 2).unwrap();
+    fs.write(small, 7, b"8", false).unwrap();
+    assert_eq!(fs.regular(small), Ok(b"12\0\0\0\0\08".as_slice()));
+    fs.write(small, 16, b"spill", false).unwrap();
+    assert_eq!(
+        fs.regular(small).unwrap(),
+        b"12\0\0\0\0\08\0\0\0\0\0\0\0\0spill"
+    );
+
+    import(&mut fs, b"sparse", b"").unwrap();
+    let sparse = fs.lookup(ROOT, b"sparse", true).unwrap();
+    let start = 16 * PAGE;
+    let data = std::vec![0x45; 65 * PAGE];
+    fs.write(sparse, start as u64, &data, false).unwrap();
+    let HeapFile::Sparse { pages, .. } = fs.inodes.contents(sparse.index) else {
+        panic!()
+    };
+    let peak = pages.capacity();
+    fs.truncate(sparse, (start + 3) as u64).unwrap();
+    let HeapFile::Sparse { pages, .. } = fs.inodes.contents(sparse.index) else {
+        panic!()
+    };
+    assert_eq!(pages.len(), 1);
+    assert!(pages.capacity() < peak / 2);
+    fs.truncate(sparse, (start + PAGE) as u64).unwrap();
+    let mut bytes = [0xff; 4];
+    assert_eq!(fs.read_at(sparse, start as u64, &mut bytes), Ok(4));
+    assert_eq!(bytes, [0x45, 0x45, 0x45, 0]);
+}

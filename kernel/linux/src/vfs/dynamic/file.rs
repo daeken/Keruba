@@ -8,23 +8,76 @@ pub(in crate::vfs) struct Page {
     bytes: Vec<u8>,
 }
 
+const INLINE_BYTES: usize = 16;
+
 pub(in crate::vfs) enum HeapFile {
+    Inline { bytes: [u8; INLINE_BYTES], len: u8 },
     Dense(Vec<u8>),
     Sparse { prefix: Vec<u8>, pages: Vec<Page> },
 }
 
 impl HeapFile {
-    pub(in crate::vfs) const EMPTY: Self = Self::Dense(Vec::new());
+    // The disk cache borrows a contiguous extent even for empty files.
+    pub(in crate::vfs) const EMPTY: Self = if cfg!(keruba_dynamic_disk) {
+        Self::Dense(Vec::new())
+    } else {
+        Self::Inline {
+            bytes: [0; INLINE_BYTES],
+            len: 0,
+        }
+    };
 
     pub(in crate::vfs) fn new(data: &[u8]) -> Result<Self> {
+        if data.is_empty() {
+            return Ok(Self::EMPTY);
+        }
         let mut bytes = Vec::new();
         reserve(&mut bytes, data.len())?;
         bytes.extend_from_slice(data);
         Ok(Self::Dense(bytes))
     }
 
+    #[cfg(keruba_dynamic_disk)]
+    pub(in crate::vfs) fn zeroed(len: usize) -> Result<Self> {
+        Ok(Self::Dense(super::zeroed(len)?))
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(in crate::vfs) fn dense(&self) -> &[u8] {
+        let Self::Dense(bytes) = self else {
+            unreachable!("disk extent is contiguous")
+        };
+        bytes
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(in crate::vfs) fn dense_mut(&mut self) -> &mut [u8] {
+        let Self::Dense(bytes) = self else {
+            unreachable!("disk extent is contiguous")
+        };
+        bytes
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(in crate::vfs) fn grow_dense(&mut self, requested: usize, minimum: usize) -> Result<usize> {
+        let Self::Dense(bytes) = self else {
+            unreachable!("disk extent is contiguous")
+        };
+        let available = if reserve(bytes, requested.saturating_sub(bytes.len())).is_ok() {
+            requested
+        } else {
+            requested.min(bytes.capacity())
+        };
+        if available < minimum {
+            return Err(ENOSPC);
+        }
+        bytes.resize(bytes.len().max(available), 0);
+        Ok(available)
+    }
+
     fn parts(&self) -> (&[u8], &[Page]) {
         match self {
+            Self::Inline { bytes, len } => (&bytes[..usize::from(*len)], &[]),
             Self::Dense(bytes) => (bytes, &[]),
             Self::Sparse { prefix, pages } => (prefix, pages),
         }
@@ -63,6 +116,35 @@ impl HeapFile {
     }
 
     pub(in crate::vfs) fn write(&mut self, offset: usize, input: &[u8]) -> Result<usize> {
+        if let Self::Inline { bytes, len } = self {
+            let current = usize::from(*len);
+            let requested = offset + input.len();
+            if requested > INLINE_BYTES {
+                let mut dense = Vec::new();
+                let capacity = if offset / PAGE <= current.div_ceil(PAGE) {
+                    requested
+                } else {
+                    current
+                };
+                if reserve(&mut dense, capacity).is_ok() {
+                    dense.extend_from_slice(&bytes[..current]);
+                    *self = Self::Dense(dense);
+                }
+            }
+        }
+        if let Self::Inline { bytes, len } = self {
+            let end = (offset + input.len()).min(INLINE_BYTES);
+            if end <= offset {
+                return Err(ENOSPC);
+            }
+            let current = usize::from(*len);
+            if current < offset {
+                bytes[current..offset].fill(0);
+            }
+            bytes[offset..end].copy_from_slice(&input[..end - offset]);
+            *len = end.max(current) as u8;
+            return Ok(end - offset);
+        }
         if let Self::Dense(bytes) = self {
             if offset / PAGE <= bytes.len().div_ceil(PAGE) {
                 let requested = offset + input.len();
@@ -120,10 +202,11 @@ impl HeapFile {
             return;
         }
         match self {
+            Self::Inline { len: stored, .. } => *stored = len.min(usize::from(*stored)) as u8,
             Self::Dense(bytes) => shrink(bytes, len),
             Self::Sparse { prefix, pages } => {
                 let kept = pages.partition_point(|page| page.index < len.div_ceil(PAGE));
-                pages.truncate(kept);
+                shrink(pages, kept);
                 if let Some(last) = pages.last_mut() {
                     let end = len - last.index * PAGE;
                     if end < PAGE {
@@ -186,13 +269,13 @@ fn writable_page(pages: &mut Vec<Page>, index: usize) -> Result<&mut [u8]> {
 
 // A truncate always succeeds once its metadata is valid. Release a major
 // excess allocation if a smaller copy fits alongside the existing one.
-fn shrink(bytes: &mut Vec<u8>, len: usize) {
-    bytes.truncate(len);
-    if bytes.len() < bytes.capacity() / 2 {
+fn shrink<T>(items: &mut Vec<T>, len: usize) {
+    items.truncate(len);
+    if items.len() < items.capacity() / 2 {
         let mut smaller = Vec::new();
-        if reserve(&mut smaller, bytes.len()).is_ok() {
-            smaller.extend_from_slice(bytes);
-            *bytes = smaller;
+        if reserve(&mut smaller, items.len()).is_ok() {
+            smaller.append(items);
+            *items = smaller;
         }
     }
 }

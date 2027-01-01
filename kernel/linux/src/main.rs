@@ -184,19 +184,7 @@ fn start(boot: memory::Boot) -> ! {
     #[cfg(all(keruba_runtime, not(keruba_dynamic_disk)))]
     let mut fs = Vfs::new_heap(memory::pool_bytes);
     #[cfg(keruba_dynamic_disk)]
-    let mut files = {
-        extern crate alloc;
-        let mut data = alloc::vec::Vec::new();
-        let len = keruba_linux::layout::FILE_ARENA;
-        if memory::pool_bytes().1 < len as u64 || data.try_reserve_exact(len).is_err() {
-            boot.uart.write_line("Keruba boot refused disk file arena");
-            memory::poweroff();
-        }
-        data.resize(len, 0);
-        data
-    };
-    #[cfg(keruba_dynamic_disk)]
-    let mut fs = Vfs::new(&mut files);
+    let mut fs = Vfs::new_disk_heap(memory::pool_bytes);
     #[cfg(not(keruba_runtime))]
     let mut fs = Vfs::new(
         boot.files,

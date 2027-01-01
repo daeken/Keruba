@@ -245,7 +245,7 @@ impl Vfs<'_> {
         if inode.kind() == S_IFDIR {
             return self.write_directory(i, root, volume, dev, b.on_disk, meta);
         }
-        let data = self.data(inode);
+        let data = self.extent_bytes(i);
         let data_page = |page: u32| self.pages.initialized(i, page as usize);
         if b.on_disk {
             volume.replace_with_blocks(dev, ino, meta, data, data_page)?;

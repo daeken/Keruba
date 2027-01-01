@@ -260,12 +260,18 @@ impl Vfs<'_> {
         }
         let label = Name::new(if label.is_empty() { b"tmpfs" } else { label })?;
         let mode = options.mode.unwrap_or(0o1777);
+        #[cfg(keruba_dynamic_disk)]
+        let bytes = self.heap_memory.map_or(self.ram.len(), |memory| {
+            usize::try_from(memory().0).unwrap_or(usize::MAX)
+        });
+        #[cfg(not(keruba_dynamic_disk))]
+        let bytes = self.ram.len();
         let pages = options
             .bytes
             .filter(|&n| n != 0)
-            .unwrap_or(self.ram.len())
+            .unwrap_or(bytes)
             .div_ceil(PAGE)
-            .min(self.ram.len() / PAGE);
+            .min(bytes / PAGE);
         #[cfg(not(keruba_dynamic_disk))]
         let inodes = options
             .inodes
@@ -544,10 +550,15 @@ impl Vfs<'_> {
     pub(super) fn tmpfs_capacity(&self, m: &Mount) -> (usize, usize) {
         let (used_inodes, used_pages) = self.tmpfs_used(m.slot, None);
         #[cfg(keruba_dynamic_disk)]
-        let ram_bytes = self.inodes.bytes_held();
+        let ram_free = self.heap_memory.map_or_else(
+            || (self.ram.len() - self.inodes.bytes_held()) / PAGE,
+            |memory| usize::try_from(memory().1 / PAGE as u64).unwrap_or(usize::MAX),
+        );
         #[cfg(not(keruba_dynamic_disk))]
-        let ram_bytes = self.inodes.iter().map(|i| i.data.capacity).sum::<usize>();
-        let ram_free = (self.ram.len() - ram_bytes) / PAGE;
+        let ram_free = {
+            let ram_bytes = self.inodes.iter().map(|i| i.data.capacity).sum::<usize>();
+            (self.ram.len() - ram_bytes) / PAGE
+        };
         #[cfg(keruba_dynamic_disk)]
         let free_inodes = if m.inodes == usize::MAX {
             0

@@ -62,6 +62,8 @@ pub(super) struct Inodes {
     regular: Slabs<InodeSlot>,
     extents: Tree,
     bytes_held: usize,
+    #[cfg(keruba_dynamic_disk)]
+    disk_bytes_held: usize,
 }
 
 impl Inodes {
@@ -74,6 +76,8 @@ impl Inodes {
         regular: Slabs::EMPTY,
         extents: Tree::EMPTY,
         bytes_held: 0,
+        #[cfg(keruba_dynamic_disk)]
+        disk_bytes_held: 0,
     };
 
     pub(super) fn reserve_slot(&mut self, generation: InodeGeneration) -> Result<(usize, Node)> {
@@ -117,6 +121,15 @@ impl Inodes {
         let mut extents = self.extents;
         if repositioned && old.capacity != 0 {
             extents.remove(self, (), index);
+        }
+        #[cfg(keruba_dynamic_disk)]
+        {
+            if self[index].backing.is_some() {
+                self.disk_bytes_held -= old.capacity;
+            }
+            if inode.backing.is_some() {
+                self.disk_bytes_held += new.capacity;
+            }
         }
         self[index] = inode;
         if repositioned && new.capacity != 0 {
@@ -209,6 +222,11 @@ impl Inodes {
         } else {
             &mut self.regular[index - 1].attrs
         }
+    }
+
+    #[cfg(keruba_dynamic_disk)]
+    pub(super) fn disk_bytes_held(&self) -> usize {
+        self.disk_bytes_held
     }
 
     pub(super) fn bytes_held(&self) -> usize {

@@ -385,11 +385,26 @@ impl Vfs<'_> {
         };
         let i = usize::from(node.index);
         let kind = metadata.mode & S_IFMT;
+        #[cfg(keruba_dynamic_disk)]
+        let mut heap = None;
+        #[cfg(keruba_dynamic_disk)]
+        let heap_backed = self.heap_memory.is_some();
+        #[cfg(not(keruba_dynamic_disk))]
+        let heap_backed = false;
         let data = if kind == S_IFDIR || (DEMAND && kind == S_IFREG) {
             Extent::EMPTY
         } else {
             let len = usize::try_from(meta.size).map_err(|_| ENOSPC)?;
-            let start = if let Some(start) = import.packed {
+            let start = if heap_backed {
+                #[cfg(keruba_dynamic_disk)]
+                {
+                    if self.inodes.disk_bytes_held() + len > self.ext4_cache_capacity() {
+                        return Err(ENOSPC);
+                    }
+                    heap = Some(HeapFile::zeroed(len)?);
+                }
+                0
+            } else if let Some(start) = import.packed {
                 let end = start
                     .checked_add(len)
                     .filter(|&n| n <= self.ram.len())
@@ -399,6 +414,11 @@ impl Vfs<'_> {
             } else {
                 self.find_gap(len, None)?
             };
+            #[cfg(keruba_dynamic_disk)]
+            let out = heap
+                .as_mut()
+                .map_or_else(|| &mut self.ram[start..start + len], HeapFile::dense_mut);
+            #[cfg(not(keruba_dynamic_disk))]
             let out = &mut self.ram[start..start + len];
             if vol.read(import.device, ino, 0, out)? != len {
                 return Err(EIO);
@@ -440,6 +460,10 @@ impl Vfs<'_> {
         #[cfg(not(keruba_dynamic_disk))]
         self.set_inode(i, inode);
         *self.disk_attr_mut(i) = attrs;
+        #[cfg(keruba_dynamic_disk)]
+        if let Some(heap) = heap {
+            *self.inodes.contents_mut(i) = heap;
+        }
         if kind == S_IFREG {
             self.pages.resize(i, data.len);
         }

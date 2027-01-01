@@ -22,12 +22,12 @@ impl Vfs<'_> {
         let index = self.inode_index(node)?;
         check_regular(&self.inodes[index])?;
         let end = usize::try_from(end).map_err(|_| ENOSPC)?;
-        if end > self.ram.len() {
+        if end > self.data_length_limit(index) {
             return Err(ENOSPC);
         }
 
-        // The arena keeps one contiguous span per file. The page map records
-        // which pages in that span have been allocated or written.
+        // File bytes occupy one contiguous span. The page map distinguishes
+        // unwritten reservations from writes.
         let capacity = end.next_multiple_of(PAGE);
         self.grow_extent(index, capacity, capacity)?;
         let extent = self.inodes[index].data;
@@ -36,7 +36,7 @@ impl Vfs<'_> {
         } else {
             extent.len
         };
-        self.ram[extent.start + extent.len..extent.start + file_len].fill(0);
+        self.extent_bytes_mut(index)[extent.len..file_len].fill(0);
         self.set_len(index, file_len);
         self.pages.reserve(index, offset as usize, end);
         self.notify_file(node, inotify::MODIFY, None);
