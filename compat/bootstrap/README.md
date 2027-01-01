@@ -166,6 +166,39 @@ The proofs cover [recorded contracts](../../verification/profiles.md).
 The [host gate](../../docs/verification.md) also runs native tests and
 checks that intentionally incorrect variants fail verification.
 
+## Clone the full history and check the results
+
+The normal cycle uses a shallow clone. For the [full-history run](../results/bootstrap-20270101/history/README.md)
+we booted the kernel from the empty-cache `e98c618` cycle on another
+empty disk. The guest cloned all of main, selected `e1bfe32` and
+rebuilt the kernel. Both revisions have the same kernel sources.
+A second offline boot ran the recorded-results checker from the
+new checkout, including its Git object checks. The host compared
+the entire report to Linux.
+
+For an x86-64 replay, use the `cold-x86` directory and `cold.img`
+from the [empty-cache cycle](#start-with-an-empty-cargo-home) at
+[`e98c618`](../results/bootstrap-20270101/cold/README.md#reproduce-the-comparison).
+Run the following from the current checkout. The commit, tree,
+reachable commit count and Linux output refer to the later checkout.
+The SHA-256 value identifies the kernel used to boot it.
+
+```sh
+python3 -B compat/bootstrap/history.py cold-x86 cold.img full-x86 \
+  e1bfe321df043c03b9ab89a53aed4be0563567ff \
+  17b8cd64743b0a58dc54bcad275165323c6beba9 822 \
+  compat/results/bootstrap-20270101/history/linux.txt \
+  --sha256 a45e60155077b74a18802e40bf9a5abe036a4fc834ee0d3bb3d5071e503937c2 \
+  --accel kvm --outbound
+```
+
+For Arm, use the corresponding Arm cycle and image, a fresh output
+directory, the Arm release SHA-256 from its cycle record and
+`--accel hvf` on Apple silicon. The script checks both releases,
+the persisted crate archives, the two disk checks, every command,
+the Git history and the final report. The original disks stay intact.
+Use a trusted public checkout. The first boot has outbound access.
+
 ## Work in the rebuilt kernel
 
 The [interactive shell](shell.py) boots the actual second kernel on
@@ -286,7 +319,7 @@ ignored tests and boots the resulting journal snapshots.
 Run the offline regression checks with the following command.
 
 ```sh
-python3 -B -m unittest compat.bootstrap.test_bootstrap compat.bootstrap.test_ext4_cases compat.bootstrap.test_edit compat.bootstrap.test_gate compat.bootstrap.test_shell compat.bootstrap.test_provenance
+python3 -B -m unittest compat.bootstrap.test_bootstrap compat.bootstrap.test_ext4_cases compat.bootstrap.test_edit compat.bootstrap.test_gate compat.bootstrap.test_shell compat.bootstrap.test_provenance compat.bootstrap.test_history
 ```
 
 The tests check both kernel identities. They reject a

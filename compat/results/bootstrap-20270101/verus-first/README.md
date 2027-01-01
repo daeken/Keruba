@@ -32,7 +32,7 @@ descriptor proof is absent from this first run.
 
 These results cover the specified contracts. They rely on the toolchain,
 solver, VM and hardware. The host runs the separate mutation and native
-test gates. The [proof inventory](../../../verification/profiles.md)
+test gates. The [proof inventory](../../../../verification/profiles.md)
 describes which contracts are linked and where assumptions remain.
 
 The published logs use LF and omit trailing whitespace. Host filenames

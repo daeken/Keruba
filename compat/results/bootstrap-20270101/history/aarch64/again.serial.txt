@@ -1,0 +1,65 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba EL0 /sbin/init entry=0x400640 sp=0x3feffe70
+builder# set -e
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# sha256sum /work/kernel
+f4e618af31a88fadd6353eed47d9048b380a1f3d77560c3790f961e3b142ef5b  /work/kernel
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git rev-parse HEAD 'HEAD^{tree}' --is-shallow-repository
+e1bfe321df043c03b9ab89a53aed4be0563567ff
+17b8cd64743b0a58dc54bcad275165323c6beba9
+false
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git rev-list --count HEAD
+822
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# python3 -B compat/results/bootstrap-20270101/check.py --git
+Linux control, 51 proof configurations, 2146 verified
+aarch64 1011712 bytes, two matching generations, proofs match, 560 tests passed, 15 ignored, both executables match
+aarch64 15 additional ext4 tests, 575 distinct tests passed
+x86_64 1235432 bytes, two matching generations, proofs match, 568 tests passed, 15 ignored, both executables match
+x86_64 15 additional ext4 tests, 583 distinct tests passed
+11 identical ext4 outputs across both architectures and Linux controls
+14 clean x86-64 recovery boots
+5 memory suites, 35 mutations rejected, 147 native tests passed, all case names match
+52 standalone Rust tests, 33 tool tests, 13 compiler checks
+3f38da8 cached 51 configurations, 2146 verified including repeats
+x86_64 1235432 bytes, two matching rebuilds, 0 crates fetched per build, all proof configurations match Linux
+x86_64 Keruba rebuild 010bdc8f44135464 booted, restored and booted the original bytes
+d2cdfb4 cold 51 configurations, 2146 verified including repeats
+x86_64 1253016 bytes, two matching rebuilds, 8 crates fetched per build, all proof configurations match Linux
+e98c618 cold 52 configurations, 2154 verified including repeats
+aarch64 1024000 bytes, two matching rebuilds, 8 crates fetched per build, all proof configurations match Linux
+aarch64 Keruba rebuild f5d3013e103ef2ca booted, restored and booted the original bytes
+aarch64 569 named passes plus 15 fixture tests, 11 matching images, both binaries match
+x86_64 1253016 bytes, two matching rebuilds, 8 crates fetched per build, all proof configurations match Linux
+Git objects, source trees, locked inputs and version edits match the recorded builds
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

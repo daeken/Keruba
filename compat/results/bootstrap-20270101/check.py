@@ -10,6 +10,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / 'bootstrap'))
 import edit
 import ext4_cases
+import history
 from fixture import digest
 import linked
 import native
@@ -27,6 +28,25 @@ MACHINES = {
     'aarch64': ('2b036c3e598c2d2ad5acadb5abd5de7ec6ef3a64d100beff24cf8015ea8056b2', 560),
     'x86_64': ('e94813cc8ddc491a13f65176fd3fa3804b08f83d42021dcd7e6d3ebb25a22b53', 568),
 }
+
+
+HISTORY_COMMIT = 'e1bfe321df043c03b9ab89a53aed4be0563567ff'
+HISTORY_TREE = '17b8cd64743b0a58dc54bcad275165323c6beba9'
+HISTORY_CONTROL = 'afd0821857522d43acba6197b611a5ed5c773292c3d887a91cd1630d36e8ae81'
+HISTORY_RECORDS = {
+    'aarch64': '8746fbabafc0f463451864ee3e6a175e0933f9f847b69a3b9d3df901e075ac74',
+}
+
+
+def check_history(directory, source, git):
+    arch = source['arch']
+    require(digest(directory / 'linux.txt') == HISTORY_CONTROL, 'changed Linux Git report')
+    require(digest(directory / arch / 'record.json') == HISTORY_RECORDS[arch], 'changed history record')
+    control = (directory / 'linux.txt').read_text()
+    history.check(directory / arch, source, HISTORY_COMMIT, HISTORY_TREE, 822, control)
+    if git:
+        provenance.check_revision(HISTORY_COMMIT, HISTORY_TREE, count=822)
+    print(arch, HISTORY_COMMIT[:7], 'full 822-commit clone, identical kernel, guest Git review matches Linux')
 
 
 def compare(directory, commit, tree, control, machines, *, cold, git=False, totals=None, edits=None):
@@ -47,6 +67,8 @@ def compare(directory, commit, tree, control, machines, *, cold, git=False, tota
         require(source['runs']['boot']['verified'] == expected, 'guest counts differ from Linux')
         if git:
             provenance.check_source(source, json.loads((machine / 'cycle/tools.json').read_text()))
+        if commit == 'e98c618c523ce6a0142e4c22cc13b94c0eefd1c3' and arch in HISTORY_RECORDS:
+            check_history(directory.parent / 'history', source, git)
         fetched = len(source['runs']['second'].get('crates', ()))
         print(arch, source['bytes'], 'bytes, two matching rebuilds,', fetched,
               'crates fetched per build, all proof configurations match Linux')

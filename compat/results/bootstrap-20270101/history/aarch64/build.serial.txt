@@ -1,0 +1,113 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba EL0 /sbin/init entry=0x400640 sp=0x3feffe70
+builder# set -e
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# test ! -e Keruba && test ! -e "$CARGO_HOME/registry" && cat /etc/hosts
+127.0.0.1 localhost
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git clone --quiet https://github.com/daeken/Keruba.git
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git checkout --quiet --detach e1bfe321df043c03b9ab89a53aed4be0563567ff
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git remote get-url origin
+https://github.com/daeken/Keruba.git
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git rev-parse HEAD 'HEAD^{tree}' --is-shallow-repository
+e1bfe321df043c03b9ab89a53aed4be0563567ff
+17b8cd64743b0a58dc54bcad275165323c6beba9
+false
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git rev-list --count HEAD
+822
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git fsck --no-progress --no-dangling --full
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cargo fetch --locked --manifest-path kernel/linux-net/Cargo.toml
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded managed v0.8.0
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded hash32 v0.3.1
+  Downloaded byteorder v1.5.1
+  Downloaded heapless v0.9.4
+  Downloaded cfg-if v1.0.5
+  Downloaded smoltcp v0.14.0
+  Downloaded bitflags v1.3.2
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# sha256sum /opt/cargo/registry/cache/*/*.crate
+bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/bitflags-1.3.2.crate
+34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/byteorder-1.5.1.crate
+4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/cfg-if-1.0.5.crate
+47d60b12902ba28e2730cd37e95b8c9223af2808df9e902d4df49588d1470606  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/hash32-0.3.1.crate
+411fdef4df93751117bd9ef8caa0e7f99c65dafec5bd84313eb8e2fdd75e32f2  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/heapless-0.9.4.crate
+0ca88d725a0a943b096803bd34e73a4437208b6077654cc4ecb2947a5f91618d  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/managed-0.8.0.crate
+b6f8b28ad56c6e35524a37dd492af5d1a47e31e1a4d175cd12f89c075f01980f  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/smoltcp-0.14.0.crate
+6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596  /opt/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/stable_deref_trait-1.2.1.crate
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# out=$(bash scripts/linux_build.sh --bootstrap) && echo "$out"
+   Compiling heapless v0.9.4
+   Compiling byteorder v1.5.1
+   Compiling hash32 v0.3.1
+   Compiling smoltcp v0.14.0
+   Compiling stable_deref_trait v1.2.1
+   Compiling managed v0.8.0
+   Compiling keruba-network v0.1.0 (/work/Keruba/kernel/linux-net)
+   Compiling bitflags v1.3.2
+   Compiling cfg-if v1.0.5
+   Compiling arch-aarch64 v0.1.0 (/work/Keruba/kernel/linux-net/arch-aarch64)
+    Finished `release` profile [optimized] target(s) in 56.62s
+/work/Keruba/target/linux/network,disk,large-root,server-root,bootstrap/Image
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cp "$out" /work/kernel && sync && sha256sum /work/kernel
+f4e618af31a88fadd6353eed47d9048b380a1f3d77560c3790f961e3b142ef5b  /work/kernel
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

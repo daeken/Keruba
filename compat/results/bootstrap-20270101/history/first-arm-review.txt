@@ -1,0 +1,65 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba EL0 /sbin/init entry=0x400640 sp=0x3feffe70
+builder# set -e
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# sha256sum /work/kernel
+f4e618af31a88fadd6353eed47d9048b380a1f3d77560c3790f961e3b142ef5b  /work/kernel
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git rev-parse HEAD 'HEAD^{tree}' --is-shallow-repository
+b2c29f3b526a098a7a0f7cec8fbb17aa3be9b9a5
+9eb0a66bfc111ff650c5db3e3ad340265e23341f
+false
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git rev-list --count HEAD
+820
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# python3 -B compat/results/bootstrap-20270101/check.py --git
+Linux control, 51 proof configurations, 2146 verified
+Traceback (most recent call last):
+  File "/work/Keruba/compat/results/bootstrap-20270101/check.py", line 175, in <module>
+    check(git=parser.parse_args().git)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/work/Keruba/compat/results/bootstrap-20270101/check.py", line 87, in check
+    source = review(machine / 'cycle', COMMIT, TREE, kernel, expected_arch=arch,
+                    expected_proofs='all')
+  File "/work/Keruba/compat/bootstrap/review.py", line 241, in review
+    expected = dict(argv=machine(f'qemu-system-{arch}', '/boot/kernel', Path('/root.img'),
+                         ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                 stage != 'boot', arch, accel),
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/work/Keruba/compat/bootstrap/run.py", line 34, in machine
+    command = runpy.run_path(str(HERE.parent / 'ubuntu/console.py'))['command']
+              ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen runpy>", line 287, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "/work/Keruba/compat/ubuntu/console.py", line 17, in <module>
+    NETWORK = runpy.run_path(str(HERE.parent / 'dropbear/run-ssh-reference.py'))
+  File "<frozen runpy>", line 287, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "/work/Keruba/compat/dropbear/run-ssh-reference.py", line 8, in <module>
+    import ctypes
+  File "/usr/lib/python3.14/ctypes/__init__.py", line 10, in <module>
+    from _ctypes import Union, Structure, Array
+MemoryError
+Keruba power down

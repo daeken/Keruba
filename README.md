@@ -90,6 +90,11 @@ At `e98c618` both generations matched Linux byte for byte, producing
 a 1,024,000-byte Arm kernel and a 1,253,016-byte x86-64 kernel. Both
 rebuilt kernels matched Linux on all 52 positive proof configurations.
 The Arm guest also passed all 584 Rust tests, including 15 ext4 cases.
+
+We also tested a [full Git clone inside Keruba](compat/results/bootstrap-20270101/history/README.md).
+The Arm guest checked all 822 commits reachable at `e1bfe32`, rebuilt
+the same kernel and booted it offline. It ran the project’s evidence
+checker against its own checkout. Every line of output matched Linux.
 | [Rebuilds at `4f701da`](compat/results/bootstrap-20270101/README.md) | Matching release bytes | Proofs matched Linux | Rust tests passed |
 | --- | ---: | ---: | ---: |
 | [AArch64 on Apple silicon](compat/results/bootstrap-20270101/aarch64/cycle/boot.serial.txt) | 1,011,712 | 51 / 51 | [575 / 575](compat/results/bootstrap-20270101/aarch64/ext4/README.md) |

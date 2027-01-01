@@ -24,12 +24,18 @@ def fsck():
     git('fsck', '--full', '--no-dangling', '--no-progress')
 
 
+def check_revision(revision, tree, *, count=None):
+    require(COMMIT.fullmatch(revision), 'expected full commit ID')
+    first = git('cat-file', 'commit', revision).splitlines()[0]
+    require(first == b'tree ' + tree.encode(), 'wrong Git root tree')
+    if count is not None:
+        require(int(git('rev-list', '--count', revision)) == count, 'different Git history length')
+
+
 def check_source(source, tools, *, builder=None):
     """Match the commit, its root tree and the inputs outside the checkout."""
     revision = source['commit']
-    require(COMMIT.fullmatch(revision), 'expected full commit ID')
-    tree = git('cat-file', 'commit', revision).splitlines()[0]
-    require(tree == b'tree ' + source['tree'].encode(), 'wrong Git root tree')
+    check_revision(revision, source['tree'])
 
     def blob(name, commit=revision):
         return git('cat-file', 'blob', f'{commit}:{name}')

@@ -34,7 +34,7 @@ Verus runs use a disk that also contains the verifier and solver.
   `293d0fc52fec77db5d479191d05344aa393066575144fe6a51ff9c332947a166`.
 - The macOS cross-build used to start the first Keruba guest has a
   different hash, `cf62ade075fdc625b2c48a7c9e3f214587d2e8742df1a87302e4ea186dd6bea5`.
-  The [replay runner](../../bootstrap/README.md) boots the Linux guest's
+  The [replay runner](../../../bootstrap/README.md) boots the Linux guest's
   output directly to keep the compiler host platform fixed.
 
 [Record](record.json) includes the actual chain of kernel and disk

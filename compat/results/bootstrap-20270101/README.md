@@ -62,6 +62,10 @@ source and booted the result. Git and Cargo running inside that kernel
 restored the original version and reproduced the original bytes.
 The modified and restored boot logs are part of the offline check.
 
+The [full-history run](history/README.md) used the self-built Arm kernel
+to clone all 822 commits, rebuild once more and run this checker inside
+the guest. It reproduced the Linux report on the earlier results.
+
 ## Check the evidence offline
 
 From the repository root, with Python 3.11 or newer, run

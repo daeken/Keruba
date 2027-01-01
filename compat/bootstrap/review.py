@@ -92,31 +92,38 @@ def archives():
     return {f'{name}-{version}.crate': sha for name, version, sha in registry_sources(LOCK)}
 
 
-def check_downloads(lines):
+def check_downloads(lines, *, checksums=None):
     """Check the registry paths, every digest and Cargo's own download list."""
     packages = list(registry_sources(LOCK))
     downloaded = [line.strip() for line in lines if line.strip().startswith('Downloaded ')]
     expected = [f'Downloaded {name} v{version}' for name, version, _ in packages]
     require(packages and sorted(downloaded) == sorted(expected), 'wrong Cargo downloads')
-    hashes = [line for line in lines if '.crate' in line and '  /' in line]
-    require(sorted(hashes) == sorted(f'{sha}  {CACHE}{name}' for name, sha in archives().items()),
+    # The original builder combined the two commands in one output block.
+    if checksums is None:
+        checksums = [line for line in lines if '.crate' in line and '  /' in line]
+    require(sorted(checksums) == sorted(f'{sha}  {CACHE}{name}' for name, sha in archives().items()),
             'wrong crate checksums')
 
 
-def check_compilation(output, arch, kernel):
-    """Check the complete package list between the build and its finished release."""
+def compiled_packages(output, arch):
+    """Check the complete package list and final release message."""
     expected = [f'Compiling {name} v{version}' for name, version, _ in registry_sources(LOCK)]
     package = '/work/Keruba/kernel/linux-net'
     expected.append(f'Compiling keruba-network v0.1.0 ({package})')
     if arch == 'aarch64':
         expected.append(f'Compiling arch-aarch64 v0.1.0 ({package}/arch-aarch64)')
-    begin = output.index('== building Keruba ==')
-    end = output.index(kernel + '  /work/kernel')
-    build = output[begin + 1:end]
     observed = [line.strip() for line in output if line.lstrip().startswith(('Compiling ', 'Finished '))]
     require(observed and re.fullmatch(r'Finished `release` profile \[optimized\] target\(s\) in .+', observed[-1]),
             'no finished release build')
     require(sorted(observed[:-1]) == sorted(expected), 'different packages compiled')
+    return observed
+
+
+def check_compilation(output, arch, kernel):
+    observed = compiled_packages(output, arch)
+    begin = output.index('== building Keruba ==')
+    end = output.index(kernel + '  /work/kernel')
+    build = output[begin + 1:end]
     require([line.strip() for line in build
              if line.lstrip().startswith(('Compiling ', 'Finished '))] == observed,
             'compiler output outside the build')
