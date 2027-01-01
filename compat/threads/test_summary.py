@@ -148,13 +148,14 @@ class SummaryTests(unittest.TestCase):
                                                            'server_boots': 32, 'glibc_cases': 48, 'musl_cases': 6})
 
     def test_newer_reports_require_each_added_suite_and_the_offline_timer_mask(self):
-        probes = ('cpu', 'affinity', 'limits', 'release', 'files', 'tid', 'vm', 'robust')
+        probes = ('cpu', 'affinity', 'limits', 'release', 'files', 'tid', 'vm', 'robust', 'wake')
         for arch in ('aarch64', 'x86_64'):
             for version, last, boots, glibc in ((7, 'release', 48, 69),
                                                  (8, 'files', 52, 75),
                                                  (9, 'tid', 56, 80),
                                                  (10, 'vm', 60, 86),
-                                                 (11, 'robust', 64, 92)):
+                                                 (11, 'robust', 64, 92),
+                                                 (12, 'wake', 68, 98)):
                 with self.subTest(arch=arch, version=version):
                     report = make_report(arch)
                     report['schema'] = f'keruba-thread-gate/{version}'
@@ -168,6 +169,17 @@ class SummaryTests(unittest.TestCase):
                         for row in workload.values():
                             for boot in row['boots']:
                                 boot['masked_timer'] = 'fwupd-refresh.timer'
+                    if version >= 12:
+                        with self.assertRaisesRegex(ValueError, 'unreviewed Server warnings'):
+                            summary.validate(report)
+                        for row in report['server']['python'].values():
+                            for boot in row['boots']:
+                                boot['warning_changes'] = {'new': []}
+                        changes = report['server']['python']['4']['boots'][1]['warning_changes']
+                        changes['new'] = ['new console warning']
+                        with self.assertRaisesRegex(ValueError, 'unreviewed Server warnings'):
+                            summary.validate(report)
+                        changes['new'] = []
                     self.assertEqual(summary.validate(report), {
                         'arch': arch, 'native_boots': boots, 'server_boots': 32,
                         'glibc_cases': glibc, 'musl_cases': 6,

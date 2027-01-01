@@ -340,6 +340,18 @@ replacement program alive while its parent checked the old lock after
 `exec`. The [eight captures](../compat/results/thread-robust-20270101/robust.json)
 include ten observations per boot. Thread gate version 11 adds the suite.
 
+## Waking a private waiter after a protection change
+
+Linux can wake a private futex without reading its word. At `e025172`
+Keruba tried to read the word first and returned `EFAULT` on a temporarily
+protected page. Every [original guest](../compat/results/thread-wake-20270101/initial.json)
+failed the same three cases. At `91cf068` the kernel checks alignment
+and address range, then wakes by VM identity and virtual address.
+A private wait still compares the word. Non-private wakes still require
+a readable mapping. Both ABIs matched all [six cases](../compat/thread-wake/README.md)
+at one and four CPUs, including masks and requeue. Version 12 of the
+thread gate adds these cases and checks new Python console warnings.
+
 ## Selecting a thread for user entry
 
 A turn now records the winning thread, group, logical VM, execution

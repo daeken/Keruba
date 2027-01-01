@@ -8,14 +8,15 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 GUEST = HERE / 'python_guest.py'
-WORK = runpy.run_path(str(HERE.parent / 'ubuntu/workload.py'))
+TARGET = '/run/keruba-threads.py'
+SERVICE = runpy.run_path(str(HERE.parent / 'ubuntu/service_check.py'))
+WORK = SERVICE['WORK']
 require = WORK['require']
 
 
 def drive(cpus):
-    target = '/run/keruba-threads.py'
-    send = WORK['send_text'](GUEST.read_text(), target)
-    return send + WORK['console']([f'/usr/bin/python3 -I -S {target} {cpus}; echo "THREAD-CHECK exit=$?"'])
+    send = WORK['send_text'](GUEST.read_text(), TARGET)
+    return send + WORK['console']([f'/usr/bin/python3 -I -S {TARGET} {cpus}; echo "THREAD-CHECK exit=$?"'])
 
 
 def observations(lines, cpus):
@@ -24,6 +25,16 @@ def observations(lines, cpus):
     actual = WORK['active_output'](lines, 'THREAD-CHECK ')
     require(actual == expected, f'unexpected Python thread results {actual!r}')
     return actual
+
+
+def run(vm):
+    extra = drive(vm.cpus)
+    for system in ('linux', 'keruba'):
+        record, lines = vm.boot(system, system, extra)
+        record['threads'] = observations(lines, vm.cpus)
+        record['warning_changes'] = SERVICE['warnings'](record, vm.reference, vm.cpus,
+                                                        guest=GUEST, target=TARGET, raw=vm.serial)
+    vm.finish('threads', GUEST)
 
 
 def main():
@@ -37,14 +48,10 @@ def main():
     WORK['timer_option'](parser)
     args = parser.parse_args()
     try:
-        extra = drive(args.cpus)
         vm = WORK['Server'](args.cloud_run.resolve(strict=True), args.out.resolve(), args.kernel,
                             args.cpus, args.review, args.timeout,
                             mask_fwupd_timer=args.mask_fwupd_timer)
-        for system in ('linux', 'keruba'):
-            record, lines = vm.boot(system, system, extra)
-            record['threads'] = observations(lines, args.cpus)
-        vm.finish('threads', GUEST)
+        run(vm)
     except (ValueError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         parser.exit(1, f'Ubuntu thread check error: {exc}\n')
 

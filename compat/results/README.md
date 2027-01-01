@@ -359,6 +359,12 @@ four-CPU x86-64 alarm. Run
 `python3 -B -m unittest compat.threads.test_affinity` to check both the
 failures and the eight passing boots.
 
+The [private wake archive](thread-wake-20270101/wake.json) records
+[six cases](../thread-wake/README.md) at `91cf068`. Keruba matched Linux
+on both architectures with one and four CPUs. The [four earlier boots](thread-wake-20270101/initial.json)
+at `e025172` returned `EFAULT` for three private wake cases each.
+Run `python3 -B -m unittest compat.threads.test_wake` to recheck all 12 captures.
+
 The [robust list archive](thread-robust-20270101/robust.json) records
 [six cases](../thread-robust/README.md) at `e025172`. Both architectures
 matched Linux in all eight boots at one and four CPUs. The parent checked

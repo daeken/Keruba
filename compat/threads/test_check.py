@@ -4,6 +4,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import tempfile
+from unittest.mock import Mock
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -25,6 +26,28 @@ def console(cpus=4):
 
 
 class ServerThreadTests(unittest.TestCase):
+    def test_python_compares_console_warnings_for_the_same_kernel_and_cpu_count(self):
+        vm = Mock(cpus=4, serial=b'')
+        vm.reference = {'boots': [
+            {'system': 'linux', 'cpus': 4, 'warnings': ['Linux only']},
+            {'system': 'keruba', 'cpus': 4, 'warnings': ['old']},
+            {'system': 'keruba', 'cpus': 1, 'warnings': ['new']},
+        ]}
+        linux = {'system': 'linux', 'warnings': []}
+        keruba = {'system': 'keruba', 'warnings': ['old', 'old']}
+        vm.boot.side_effect = [(linux, console()), (keruba, console())]
+        CHECK['run'](vm)
+        self.assertEqual(linux['warning_changes']['removed'], ['Linux only'])
+        self.assertEqual(keruba['warning_changes']['repeated'], {'old': 1})
+        vm.finish.assert_called_once_with('threads', CHECK['GUEST'])
+        for new in ('new', 'Linux only'):
+            with self.subTest(new=new):
+                vm.finish.reset_mock()
+                vm.boot.side_effect = [(linux, console()), ({'system': 'keruba', 'warnings': [new]}, console())]
+                with self.assertRaisesRegex(ValueError, 'unreviewed system warnings'):
+                    CHECK['run'](vm)
+                vm.finish.assert_not_called()
+
     def test_send_text_is_literal_and_matches_the_entire_guest(self):
         for text in [CHECK['GUEST'].read_text(), "\n'hi!'\n\n$HOME ' $(false)\n\n"]:
             with tempfile.TemporaryDirectory() as folder:

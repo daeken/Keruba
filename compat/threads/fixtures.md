@@ -1,7 +1,7 @@
 # Prepare thread gate fixtures offline
 
 Run the fixture builder from the repository root on the macOS development
-host. It creates fifteen Ubuntu Base images and one Alpine image for a single
+host. It creates sixteen Ubuntu Base images and one Alpine image for a single
 guest architecture. The gate uses the same inputs for both kernels.
 
 ## Cached inputs and tools
@@ -38,14 +38,14 @@ python3 -B compat/threads/fixtures.py "$arch" "$fixtures"
 
 The output contains `native.img`, `exit.img`, `sync.img`, `process.img`,
 `requeue.img`, `procfs.img`, `ioprio.img`, `cpu.img`, `affinity.img`, `limits.img`,
-`release.img`, `files.img`, `tid.img`, `vm.img`, `robust.img` and `musl.img`. Each is
-read-only. The command prints its SHA-256 hash when all sixteen builds succeed. A builder
+`release.img`, `files.img`, `tid.img`, `vm.img`, `robust.img`, `wake.img` and `musl.img`. Each is
+read-only. The command prints its SHA-256 hash when all seventeen builds succeed. A builder
 failure stops the sequence and leaves the output directory empty. Use a
 new destination on retry.
 
 ## Transfer to the QEMU host
 
-Create a new destination directory on the QEMU host. Copy the sixteen
+Create a new destination directory on the QEMU host. Copy the seventeen
 images together, keeping their names and read-only modes. For example,
 set `QEMU_HOST` and `QEMU_FIXTURES` to that host and directory.
 
@@ -56,4 +56,4 @@ rsync -aS "$fixtures/" "$QEMU_HOST:$QEMU_FIXTURES/"
 On the QEMU host, run `(cd "$QEMU_FIXTURES" && sha256sum *.img)` and
 compare each digest to the preparation output. Pass that directory as
 `--fixtures` to [the thread gate](gate.py) for the same architecture. Use
-`--part native` to run the sixteen fixture suites independently.
+`--part native` to run the seventeen fixture suites independently.

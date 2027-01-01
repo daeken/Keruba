@@ -22,6 +22,7 @@ V8_SUITES = (*V7_SUITES, 'files')
 V9_SUITES = (*V8_SUITES, 'tid')
 V10_SUITES = (*V9_SUITES, 'vm')
 V11_SUITES = (*V10_SUITES, 'robust')
+V12_SUITES = (*V11_SUITES, 'wake')
 # Pin each generation's suite list, boot and case counts and timer setting.
 COVERAGE = {
     'keruba-thread-gate/3': (V3_SUITES, 32, 48, False),
@@ -33,6 +34,7 @@ COVERAGE = {
     'keruba-thread-gate/9': (V9_SUITES, 56, 80, True),
     'keruba-thread-gate/10': (V10_SUITES, 60, 86, True),
     'keruba-thread-gate/11': (V11_SUITES, 64, 92, True),
+    'keruba-thread-gate/12': (V12_SUITES, 68, 98, True),
 }
 SHA256 = re.compile(r'[0-9a-f]{64}')
 require = gate.require
@@ -145,10 +147,11 @@ def check_service(result, script, prior):
             'wrong service summary or journal digest')
 
 
-def check_workload(name, script, boot, cpus, prior):
+def check_workload(name, script, boot, cpus, prior, *, python_warnings):
     observe = script['observations']
-    if name != 'python':
-        require(boot['warning_changes']['new'] == [], 'unreviewed Server warnings')
+    if name != 'python' or python_warnings or 'warning_changes' in boot:
+        changes = boot.get('warning_changes')
+        require(isinstance(changes, dict) and changes.get('new') == [], 'unreviewed Server warnings')
     if name == 'python':
         observe(recorded_output('THREAD-CHECK ', boot['threads']), cpus)
     elif name == 'cleanup':
@@ -177,7 +180,7 @@ def check_fsck(value):
     require(0 < files <= inodes and 0 < blocks <= capacity, 'invalid Server e2fsck totals')
 
 
-def check_server(reports, inputs, *, mask_fwupd_timer):
+def check_server(reports, inputs, *, mask_fwupd_timer, python_warnings):
     fields(reports, gate.SERVER, 'Server workloads')
     pristine = reports['python']['1']['disk_sha256']
     check_hash(pristine, 'pristine Server disk')
@@ -200,7 +203,8 @@ def check_server(reports, inputs, *, mask_fwupd_timer):
                     expected = server_observations(script['WORK'], inputs['arch'], boot['system'])
                     require(boot['observations'] == expected, 'wrong Server boot observations')
                     require(text_lines(boot['warnings']), 'invalid Server warning list')
-                    check_workload(name, script, boot, cpus, boots[index - 2] if index >= 2 else None)
+                    prior = boots[index - 2] if index >= 2 else None
+                    check_workload(name, script, boot, cpus, prior, python_warnings=python_warnings)
                 total += len(boots)
             except (ValueError, KeyError, IndexError, TypeError) as exc:
                 raise ValueError(f'{name} Server {cpus} CPUs: {exc}') from exc
@@ -231,7 +235,8 @@ def validate(report):
         musl_cases = len(native['musl']['cases'])
         require((native_boots, glibc_cases, musl_cases) == (expected_boots, expected_glibc, 6),
                 'wrong native gate coverage')
-        server_boots = check_server(report['server'], inputs, mask_fwupd_timer=mask_timer)
+        server_boots = check_server(report['server'], inputs, mask_fwupd_timer=mask_timer,
+                                    python_warnings=int(schema.split('/')[1]) >= 12)
         require(server_boots == 32, 'wrong Server gate coverage')
     except (KeyError, IndexError, TypeError) as exc:
         raise ValueError(f'malformed thread gate summary: {exc}') from exc

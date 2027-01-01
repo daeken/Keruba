@@ -414,10 +414,35 @@ ROBUST = Suite(
     binary='rob1/pthread-{deb}', kernel='splitPin-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
+WAKE = Suite(
+    name='wake', result=HERE.parent / 'results/thread-wake-20270101',
+    revision='91cf06803725716a61e2082a81124627c53f808b',
+    cases=case_map('private-wake-protected', 'private-wait-protected', 'shared-wake-protected',
+                   'private-requeue-protected', 'private-bitset-protected', 'private-wake-restored'),
+    inputs=input_map({
+        'aarch64': {
+            **SYNC.inputs['aarch64'],
+            'qemu_executable_sha256': '69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37',
+            'disk_sha256': '619d121e1c08037fd12c6869326f9f9b76243c2e8d2b4277d03a0421f0d5a83e',
+            'pthread_sha256': 'ba6b92948647f47ae027fba4ea926bff32789826089c2eb4fbcce7acea8ff905',
+            'keruba_sha256': 'aaa26f58f8391c7b45f4e0f9ed910058a71324c9ab2c2efe2ceeac8a4bd02f22',
+        },
+        'x86_64': {
+            **SYNC.inputs['x86_64'],
+            'disk_sha256': '6476d90502e37efc56f04124089f62e486be9068f3ef9ee991037a3133cde9b7',
+            'pthread_sha256': '8eee9709d574d238e6ed0553834909bd161c0cfce1139545bc2bd9910638e603',
+            'keruba_sha256': '3f2f127607673311508a8fae20cce68ba08976985937db5617d3c32b63c388b1',
+        },
+    }),
+    payload_sha='7303a5b4f25c160298b1bb27e1811e237aa13627c822e247823c9f73be64b96b',
+    capture_prefix='wkp1', capture_candidate='keruba', disk='wkp1/{deb}/root.img',
+    binary='wkp1/pthread-{deb}', kernel='wakePin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
 SUITES = MappingProxyType({
     suite.name: suite for suite in (
         NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES,
-        TID, VM, ROBUST,
+        TID, VM, ROBUST, WAKE,
     )
 })
 

@@ -27,6 +27,7 @@ GLIBC = {
     'tid': 'threads',
     'vm': 'threads',
     'robust': 'threads',
+    'wake': 'threads',
 }
 
 
