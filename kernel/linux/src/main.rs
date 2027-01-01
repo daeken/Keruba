@@ -248,7 +248,7 @@ fn start(boot: memory::Boot) -> ! {
                 rng.stop();
             }
             #[cfg(feature = "disk")]
-            if let Err(err) = disk.shutdown(&mut fs) {
+            if let Err(err) = disk.shutdown(&mut fs, &boot.uart) {
                 boot.uart
                     .write_args(format_args!("Keruba disk shutdown errno {err}\n"));
             }
@@ -290,7 +290,7 @@ fn start(boot: memory::Boot) -> ! {
             #[cfg(keruba_network)]
             net.stop();
             #[cfg(feature = "disk")]
-            if let Err(err) = disk.shutdown(&mut fs) {
+            if let Err(err) = disk.shutdown(&mut fs, &boot.uart) {
                 boot.uart
                     .write_args(format_args!("Keruba disk shutdown errno {err}\n"));
             }

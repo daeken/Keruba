@@ -107,7 +107,7 @@ def drive(phase, *, legacy=False):
 def serial_observation(raw, system, cpus, *, entry='EL0'):
     text = raw.decode().replace('\r', '')
     lines = text.splitlines()
-    diagnostics = ('Kernel panic', 'panicked at', 'Oops:', ' BUG: ', 'Keruba disk shutdown errno',
+    diagnostics = ('Kernel panic', 'panicked at', 'Oops:', ' BUG: ', 'Keruba disk shutdown errno', 'Keruba block timeout',
                    'cannot set terminal process group', 'no job control in this shell',
                    'error while loading shared libraries')
     require(not any(message in text for message in diagnostics), 'unexpected guest diagnostic')

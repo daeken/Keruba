@@ -118,6 +118,10 @@ class Diagnostics(unittest.TestCase):
         with self.assertRaises(ValueError):
             TEST['classify'](DIAG['decode'](raw(words)))
 
+    def test_block_timeout_rejects_even_an_otherwise_clean_run(self):
+        with self.assertRaisesRegex(ValueError, 'block timeout'):
+            TEST['check_terminal']([b'Keruba block timeout op=write', b'Keruba power down'], 'fd-limit')
+
     def test_failures_end_with_exact_error_and_never_publish_clean_poweroff(self):
         check = TEST['check_terminal']
         clean = b'Keruba power down'

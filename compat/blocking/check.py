@@ -35,7 +35,7 @@ SHUTDOWN = {
 DIAGNOSTIC = re.compile(
     rb"Kernel panic|Attempted to kill init|Unable to handle kernel|Internal error:|Call trace:|"
     rb"\bOops:|\bBUG:|WARNING: CPU:|panicked at|reboot: Restarting system|"
-    rb"Keruba disk shutdown errno|Keruba init wait status",
+    rb"Keruba disk shutdown errno|Keruba block timeout|Keruba init wait status",
     re.IGNORECASE,
 )
 EXPECTED = {

@@ -10,6 +10,7 @@ struct MediaLog {
     flushes: usize,
     partial: bool,
     failed: bool,
+    timeout: Option<crate::virtio::BlockTimeout>,
     #[cfg(feature = "server-root")]
     read_runs: std::vec::Vec<(u32, usize)>,
     #[cfg(feature = "server-root")]
@@ -25,6 +26,10 @@ impl Media for MediaLog {
 
     fn readonly(&self) -> bool {
         false
+    }
+
+    fn timeout(&self) -> Option<crate::virtio::BlockTimeout> {
+        self.timeout
     }
 
     fn stop(&mut self) {
@@ -226,5 +231,34 @@ fn sequential_writes_update_hits_and_invalidate_after_partial_media_failure() {
         }
         assert_eq!(dev.write_runs, [(8, 3)]);
         assert_eq!(dev.flushes, 0);
+    }
+}
+
+#[test]
+fn stopping_a_cached_disk_preserves_the_first_timeout_and_refuses_success() {
+    let expired = crate::virtio::BlockTimeout {
+        operation: "write",
+        sector: 72,
+        bytes: 4096,
+        elapsed_ns: 2_000_000_011,
+        allowance_ns: 2_000_000_000,
+    };
+    for timeout in [None, Some(expired)] {
+        let mut dev = MediaLog {
+            timeout,
+            ..Default::default()
+        };
+        let mut store = storage();
+        let mut cached = Cached::new(&mut dev, &mut store);
+        let mut disk = crate::disk::Disk {
+            media: &mut cached,
+            staging: &mut [],
+        };
+        assert_eq!(
+            disk.stop(&crate::Uart),
+            if timeout.is_some() { Err(110) } else { Ok(()) }
+        );
+        assert_eq!(disk.media.timeout(), timeout);
+        assert!(dev.failed);
     }
 }

@@ -64,7 +64,7 @@ LARGE_MAP = (b"/usr/bin/python3 -I -S -c 'import mmap,os; "
              b"print(\"CLOUD-CHECK shared=\"+str(len(m)), m[:4].hex(), "
              b"m[-4096:]==os.pread(f.fileno(),4096,len(m)-4096))'")
 WARNINGS = re.compile(r'\b(?:failed|warning|warn|ignored|ignoring|not supported|not implemented|timed out)\b', re.I)
-FATAL = ('Kernel panic', 'panicked at', 'Oops:', ' BUG: ', 'EXT4-fs error', 'Keruba disk shutdown errno')
+FATAL = ('Kernel panic', 'panicked at', 'Oops:', ' BUG: ', 'EXT4-fs error', 'Keruba disk shutdown errno', 'Keruba block timeout')
 
 
 @dataclass(frozen=True)

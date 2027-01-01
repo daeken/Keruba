@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Recognize Keruba's disk shutdown diagnostic in a raw serial capture."""
+"""Recognize disk shutdown failures and unanswered block requests."""
 import re
 
 
@@ -8,8 +8,9 @@ ERROR = re.compile(
     rb'(?:, (?:shared writeback failed, )?offline check required)?\r?$',
     re.M,
 )
+TIMEOUT = re.compile(rb'^Keruba block timeout\b[^\r\n]*\r?$', re.M)
 
 
 def disk_shutdown_error(serial: bytes) -> str | None:
-    match = ERROR.search(serial)
-    return match.group().rstrip(b'\r').decode('ascii') if match else None
+    match = ERROR.search(serial) or TIMEOUT.search(serial)
+    return match.group().rstrip(b'\r').decode('ascii', errors='replace') if match else None

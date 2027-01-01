@@ -98,6 +98,7 @@ def serial(path):
     lower = data.lower()
     REQUIRE(not any(error in lower for error in (
         b"kernel panic", b"oops:", b"bug:", b"keruba boot refused", b"keruba disk shutdown errno",
+        b"keruba block timeout",
     )), "serial capture contains a guest failure")
     return data
 

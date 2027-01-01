@@ -173,6 +173,10 @@ impl Media for Cached<'_> {
         self.media.readonly()
     }
 
+    fn timeout(&self) -> Option<crate::virtio::BlockTimeout> {
+        self.media.timeout()
+    }
+
     fn stop(&mut self) {
         invalidate(self.store);
         self.media.stop()

@@ -535,7 +535,7 @@ impl Kernel<'_> {
             // report the failure instead of publishing a clean shutdown.
             #[cfg(feature = "diagnostics")]
             crate::diagnostics::shutdown(false);
-            self.disk.media.stop();
+            let _ = self.disk.stop(&self.uart);
             #[cfg(keruba_network)]
             self.net.stop();
             self.uart.write_args(format_args!(
@@ -545,7 +545,7 @@ impl Kernel<'_> {
         }
         self.fs.assert_drained();
         #[cfg(feature = "disk")]
-        let disk_status = self.disk.shutdown(&mut self.fs);
+        let disk_status = self.disk.shutdown(&mut self.fs, &self.uart);
         self.memory.assert_drained();
         #[cfg(feature = "diagnostics")]
         crate::diagnostics::drained();

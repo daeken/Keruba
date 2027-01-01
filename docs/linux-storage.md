@@ -135,7 +135,16 @@ volume formatted by a different tool can carry unsupported features.
    Reads and writes have a two-second deadline. Flushes can take up to
    30 seconds because the first barrier can include a newly copied
    multi-gigabyte disk on the host. A timeout still stops the device
-   for the rest of the boot.
+   for the rest of the boot. After stopping submissions the kernel
+   reports the first request that exceeded its deadline, even when the
+   mount failed before PID 1 could run. The serial line gives the
+   operation, starting 512-byte sector, byte count, observed wait and
+   allowed wait in nanoseconds. It carries no file content or guest
+   pointers. A flush has sector and byte count zero. The times cover
+   the wait after notification, including time the guest spends off
+   CPU if its clock keeps advancing. They cannot identify why the
+   device missed its deadline. A timed-out disk cannot report a clean
+   shutdown.
 
 ## Visibility and recovery
 

@@ -12,7 +12,33 @@ ERRORS = (
 )
 
 
+def shared_read(shared):
+    start = b'Keruba arm64 / FDT 0x48200000\nKeruba EL0 /init entry=0x210000 sp=0x3feffea0\n'
+    marker = shared['PREFIX']
+    body = b''.join(marker + b'STAGE ' + stage + b'\n' for stage in shared['STAGES']['read'])
+    result = start + body + marker + b'READ-PASS\nKeruba power down\n'
+    shared['check_serial'](result, 'keruba', 1, 'read')
+    return result
+
+
 class DiskShutdownTests(unittest.TestCase):
+    def test_timeout_survives_late_success_marker_and_truncated_detail(self):
+        check = runpy.run_path(str(HERE / 'disk_shutdown.py'))['disk_shutdown_error']
+        timeout = b'Keruba block timeout op=read sector=0 bytes=4096 elapsed_ns=2000000010 allowance_ns=2000000000'
+        for line in (timeout, b'Keruba block timeout'):
+            self.assertEqual(check(line + b'\r\nKeruba power down\r\n'), line.decode())
+        self.assertIsNone(check(b'$ echo ' + timeout + b'\r\n'))
+        self.assertIsNone(check(b'Keruba block timeouts=0\r\n'))
+        self.assertIn('block timeout', check(b'Keruba block timeout op=\xff'))
+        self.assertEqual(check(timeout + b'\n' + ERRORS[0]), ERRORS[0].decode())
+
+    def test_shared_disk_rejects_timeout_despite_a_clean_workload_and_terminal_marker(self):
+        shared = runpy.run_path(str(HERE / 'ubuntu/shared_disk.py'))
+        result = shared_read(shared).replace(
+            b'Keruba power down', b'Keruba block timeout op=write\nKeruba power down')
+        with self.assertRaisesRegex(RuntimeError, 'block timeout'):
+            shared['check_serial'](result, 'keruba', 1, 'read')
+
     def test_diagnostic_is_recognized_as_it_appears_in_serial(self):
         check = runpy.run_path(str(HERE / 'disk_shutdown.py'))['disk_shutdown_error']
         for line in ERRORS:
@@ -49,10 +75,7 @@ class DiskShutdownTests(unittest.TestCase):
 
     def test_shared_disk_rejects_error_even_before_the_workload_markers(self):
         shared = runpy.run_path(str(HERE / 'ubuntu/shared_disk.py'))
-        marker = shared['PREFIX']
-        result = b''.join(marker + b'STAGE ' + stage + b'\n' for stage in shared['STAGES']['read'])
-        result += marker + b'READ-PASS\nKeruba power down\n'
-        shared['check_serial'](result, 'keruba', 1, 'read')
+        result = shared_read(shared)
         with self.assertRaisesRegex(RuntimeError, 'disk shutdown errno'):
             shared['check_serial'](ERRORS[0] + b'\n' + result, 'keruba', 1, 'read')
 

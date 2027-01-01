@@ -38,7 +38,7 @@ def one_line(lines, pattern, message):
 def check_serial(raw, system, cpus, *, probe=PROBE, entry='EL0', uuid=SERVER['UUID']):
     lines = serial_lines(raw)
     diagnostics = ('Kernel panic', 'panicked at', 'Oops:', ' BUG: ', 'EXT4-fs error',
-                   'Keruba disk shutdown errno', 'Failed to start Journal Service')
+                   'Keruba disk shutdown errno', 'Keruba block timeout', 'Failed to start Journal Service')
     require(not any(message in line for line in lines for message in diagnostics),
             'unexpected kernel or journal diagnostic')
     startup = one_line(lines, rf'systemd {re.escape(SYSTEMD_VERSION)} running in system mode \(.+\)',

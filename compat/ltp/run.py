@@ -31,7 +31,7 @@ COUNTERS = ('passed', 'failed', 'broken', 'skipped', 'warnings')
 FAIL, BROK, WARN, CONF = 1, 2, 4, 32
 SUMMARY = re.compile(r'(?m)^Summary:\n' + '\n'.join(field + r'\s+(\d+)' for field in COUNTERS) + '$')
 SIGNAL = re.compile(r'\b(TPASS|TFAIL|TBROK|TWARN|TCONF)\b')
-PANIC = ('Kernel panic', 'panicked at', 'Keruba boot refused', 'Keruba disk shutdown errno',
+PANIC = ('Kernel panic', 'panicked at', 'Keruba boot refused', 'Keruba disk shutdown errno', 'Keruba block timeout',
          'Oops:', ' BUG: ', 'EXT4-fs error')
 
 

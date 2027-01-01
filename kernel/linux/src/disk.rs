@@ -14,6 +14,7 @@ pub(crate) trait Media: Device {
     fn ready(&mut self) -> Result<()>;
     fn readonly(&self) -> bool;
     fn stop(&mut self);
+    fn timeout(&self) -> Option<crate::virtio::BlockTimeout>;
 }
 
 #[cfg(not(test))]
@@ -57,6 +58,9 @@ impl Media for crate::virtio::Block {
     }
     fn stop(&mut self) {
         self.stop()
+    }
+    fn timeout(&self) -> Option<crate::virtio::BlockTimeout> {
+        self.timeout()
     }
 }
 
@@ -143,9 +147,19 @@ impl Disk<'_> {
         fs.umount_ext4(root, self.media, self.staging)
     }
 
-    pub(crate) fn shutdown(&mut self, fs: &mut Vfs<'_>) -> Result<()> {
-        let result = fs.finish_ext4(self.media, self.staging);
+    /// Print only after submission is disabled. A failed mount, an
+    /// unmounted volume or a later cleanup error can hide the first error.
+    pub(crate) fn stop(&mut self, uart: &crate::Uart) -> Result<()> {
         self.media.stop();
-        result
+        if let Some(timeout) = self.media.timeout() {
+            uart.write_args(format_args!("{timeout}\n"));
+            return Err(110); // ETIMEDOUT
+        }
+        Ok(())
+    }
+
+    pub(crate) fn shutdown(&mut self, fs: &mut Vfs<'_>, uart: &crate::Uart) -> Result<()> {
+        let result = fs.finish_ext4(self.media, self.staging);
+        result.and(self.stop(uart))
     }
 }

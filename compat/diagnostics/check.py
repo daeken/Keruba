@@ -110,6 +110,7 @@ def check_terminal(serial, case):
     """The last line alone must distinguish a flush error from clean poweroff."""
     errors = [line for line in serial if b'Keruba disk shutdown errno ' in line]
     require(not any(b'Keruba panic' in line for line in serial), 'unexpected guest panic')
+    require(not any(b'Keruba block timeout' in line for line in serial), 'unexpected block timeout')
     clean = b'Keruba power down'
     if case.endswith('-failure'):
         stage = b'shared writeback failed, ' if case == 'deferred-failure' else b''

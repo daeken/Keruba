@@ -42,16 +42,54 @@ enum Operation {
     Flush = 4,
 }
 
+/// The first unanswered request. No payload, address or queue reference
+/// survives in the report. Reset cannot clear it or re-enable the device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BlockTimeout {
+    pub(crate) operation: &'static str,
+    pub(crate) sector: u64,
+    pub(crate) bytes: usize,
+    pub(crate) elapsed_ns: u64,
+    pub(crate) allowance_ns: u64,
+}
+
+impl core::fmt::Display for BlockTimeout {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Keruba block timeout op={} sector={} bytes={} elapsed_ns={} allowance_ns={}",
+            self.operation, self.sector, self.bytes, self.elapsed_ns, self.allowance_ns
+        )
+    }
+}
+
 impl Operation {
-    fn deadline(self, now: u64) -> u64 {
+    fn allowance(self) -> u64 {
         // Flush may have to make an entire newly populated disk durable.
         // The first barrier on a 2 GiB raw HDD image can take several
         // seconds. Keep transfers, configuration and reset on short waits.
-        let allowance = match self {
+        match self {
             Self::Flush => 30_000_000_000,
             Self::Read | Self::Write => super::WAIT_NS,
-        };
-        now.saturating_add(allowance)
+        }
+    }
+
+    fn deadline(self, now: u64) -> u64 {
+        now.saturating_add(self.allowance())
+    }
+
+    fn timeout(self, sector: u64, bytes: usize, start: u64, end: u64) -> BlockTimeout {
+        BlockTimeout {
+            operation: match self {
+                Self::Read => "read",
+                Self::Write => "write",
+                Self::Flush => "flush",
+            },
+            sector,
+            bytes,
+            elapsed_ns: end.saturating_sub(start),
+            allowance_ns: self.allowance(),
+        }
     }
 }
 
@@ -218,6 +256,7 @@ pub(crate) struct Block {
     capacity: u64,
     generation: u32,
     features: u32,
+    timeout: Option<BlockTimeout>,
 }
 
 #[cfg(not(test))]
@@ -261,6 +300,10 @@ impl Block {
             return self.check_ready();
         }
         self.request(0, Transfer::Flush)
+    }
+
+    pub(crate) fn timeout(&self) -> Option<BlockTimeout> {
+        self.timeout
     }
 
     pub(crate) fn stop(&mut self) {
@@ -321,7 +364,8 @@ impl Block {
         };
         self.queue.post(operation, sector, len)?;
         self.device.notify(QUEUE);
-        let limit = operation.deadline(crate::memory::nanos());
+        let started = crate::memory::nanos();
+        let limit = operation.deadline(started);
         loop {
             self.check_live()?;
             if let Some(completion) = self.queue.complete(operation, len)? {
@@ -336,7 +380,17 @@ impl Block {
                 }
                 return Ok(completion);
             }
-            wait_step(limit)?;
+            if let Err(error) = wait_step(limit) {
+                if error == super::ETIMEDOUT {
+                    self.timeout.get_or_insert(operation.timeout(
+                        sector,
+                        len,
+                        started,
+                        crate::memory::nanos(),
+                    ));
+                }
+                return Err(error);
+            }
         }
     }
 }
@@ -412,6 +466,7 @@ pub(crate) unsafe fn claim_block() -> Result<Block, i32> {
             capacity,
             generation,
             features,
+            timeout: None,
         }),
         Err(error) => {
             let _ = device.reset(&[QUEUE]);
@@ -450,6 +505,26 @@ mod tests {
         assert_eq!(Operation::Flush.deadline(10), 30_000_000_010);
         for op in [Operation::Read, Operation::Write, Operation::Flush] {
             assert_eq!(op.deadline(u64::MAX - 1), u64::MAX);
+        }
+    }
+
+    #[test]
+    fn report_records_the_unanswered_chunk_and_its_own_deadline() {
+        for (op, name, sector, len, limit) in [
+            (Operation::Read, "read", 8, 4096, 2_000_000_000),
+            (Operation::Write, "write", 257, 512, 2_000_000_000),
+            (Operation::Flush, "flush", 0, 0, 30_000_000_000),
+        ] {
+            let timeout = op.timeout(sector, len, 700, op.deadline(700) + 9);
+            assert_eq!(timeout.allowance_ns, limit);
+            assert_eq!(timeout.elapsed_ns, limit + 9);
+            assert_eq!(
+                format!("{timeout}"),
+                format!(
+                    "Keruba block timeout op={name} sector={sector} bytes={len} elapsed_ns={} allowance_ns={limit}",
+                    limit + 9
+                )
+            );
         }
     }
 

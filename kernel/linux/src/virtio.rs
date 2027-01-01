@@ -19,6 +19,8 @@ use cursor::{Cursor, QUEUE_SIZE};
 #[cfg(any(feature = "disk", test))]
 #[path = "virtio_block.rs"]
 mod block;
+#[cfg(feature = "disk")]
+pub(crate) use block::BlockTimeout;
 #[cfg(all(feature = "disk", not(test)))]
 pub(crate) use block::{Block, claim_block};
 
