@@ -45,7 +45,36 @@ def install_verus(root, archive, asset, lock=PIN):
     return expected
 
 
+def registry_sources(lock):
+    for package in tomllib.loads(lock.read_text())['package']:
+        if 'source' not in package:
+            continue
+        if package['source'] != 'registry+https://github.com/rust-lang/crates.io-index':
+            raise ValueError('only public crates.io dependencies are supported')
+        name, version = package['name'], package['version']
+        if not re.fullmatch(r'[a-z0-9_-]+', name) or not re.fullmatch(r'[A-Za-z0-9.+-]+', version):
+            raise ValueError(f'unexpected crate identity: {name} {version}')
+        if not re.fullmatch(r'[0-9a-f]{64}', package['checksum']):
+            raise ValueError(f'invalid checksum for {name}')
+        yield name, version, package['checksum']
+
+
+def cache_options(parser):
+    cache = parser.add_mutually_exclusive_group(required=True)
+    cache.add_argument('--registry', type=Path, help='public Cargo registry cache')
+    cache.add_argument('--cold', action='store_true',
+                       help='leave Cargo empty and use guest DNS to fetch Git and crates.io dependencies')
+
+
 def install_registry(root, registry, lock):
+    if registry is None:
+        # Reject a private or malformed dependency before making the disk.
+        if not list(registry_sources(lock)):
+            raise ValueError('cold build requires at least one locked crate')
+        (root / 'opt/cargo').mkdir(parents=True)
+        return
+
+
     def copy(relative, expected=None):
         src = registry / relative
         if expected and digest(src) != expected:
@@ -55,14 +84,7 @@ def install_registry(root, registry, lock):
         shutil.copyfile(src, dest)
 
     copy(Path('index') / INDEX / 'config.json')
-    for package in tomllib.loads(lock.read_text())['package']:
-        if 'source' not in package:
-            continue
-        if package['source'] != 'registry+https://github.com/rust-lang/crates.io-index':
-            raise ValueError('only public crates.io dependencies are supported')
-        name, version = package['name'], package['version']
-        if not re.fullmatch(r'[a-z0-9_-]+', name) or not re.fullmatch(r'[A-Za-z0-9.+-]+', version):
-            raise ValueError(f'unexpected crate identity: {name} {version}')
+    for name, version, checksum in registry_sources(lock):
         if len(name) < 3:
             prefix = str(len(name))
         elif len(name) == 3:
@@ -70,7 +92,7 @@ def install_registry(root, registry, lock):
         else:
             prefix = f'{name[:2]}/{name[2:4]}'
         copy(Path('index') / INDEX / '.cache' / prefix / name)
-        copy(Path('cache') / INDEX / f'{name}-{version}.crate', package['checksum'])
+        copy(Path('cache') / INDEX / f'{name}-{version}.crate', checksum)
 
 
 def make_disk(root, disk):

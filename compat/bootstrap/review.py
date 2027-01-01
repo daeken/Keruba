@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from arm_image import RUST_COMPONENTS
-from fixture import HERE, PIN, digest
+from fixture import HERE, INDEX, PIN, digest, registry_sources
 from image import TARGET
 from prove import RESULT, cases
 from run import ACCELS, check_exit, clean_fs, dialogue, machine, outputs
@@ -19,6 +19,14 @@ BUILD = '/work/Keruba/target/linux/network,disk,large-root,server-root,bootstrap
 TARGETS = {'x86_64': BUILD + f'x86_64/{TARGET}/release/keruba-linux',
            'aarch64': BUILD + 'Image'}
 STAGES = ('linux', 'first', 'second', 'boot')
+LOCK = HERE.parents[1] / 'kernel/linux-net/Cargo.lock'
+# The original public records predate --cold. Never use the earlier
+# builder to validate a network dependency fetch.
+ORIGINAL_BUILDER = 'cd0e076a4e5fb665e38a5f487a58c64b760bf698e68fcb940e998dfc38b36b39'
+CACHE = f'/opt/cargo/registry/cache/{INDEX}/'
+EMPTY = '== guest DNS and empty Cargo registry =='
+FETCH = '== fetching locked crates =='
+OFFLINE = '== back offline =='
 SAMPLE = """echo 'fn main(){println!("Hello from Rust on {}!", std::env::consts::ARCH)}' >/work/hello.rs"""
 GUEST_RELEASE = 'Linux keruba 6.12.121-keruba Keruba Linux personality {} GNU/Linux'
 
@@ -28,9 +36,10 @@ def require(value, message):
         raise ValueError(message)
 
 
-def commands(stage, revision, proofs):
+def commands(stage, revision, proofs, *, cold=False):
     if stage != 'boot':
-        return ['bash /opt/build.sh ' + revision]
+        suffix = ' --cold ' + digest(LOCK) if cold else ''
+        return ['bash /opt/build.sh ' + revision + suffix]
     steps = ['uname -a', 'cat /proc/version', 'git --version', 'rustc -V', SAMPLE,
              'rustc /work/hello.rs -o /work/hello && /work/hello',
              "cd /work/Keruba && git fsck --no-progress --full && git rev-parse HEAD 'HEAD^{tree}'"]
@@ -79,9 +88,24 @@ def proof_results(serial, mode):
     return rows
 
 
-def check_serial(text, stage, commit, tree, kernel, proofs, arch):
+def archives():
+    return {f'{name}-{version}.crate': sha for name, version, sha in registry_sources(LOCK)}
+
+
+def check_downloads(lines):
+    """Check the registry paths, every digest and Cargo's own download list."""
+    packages = list(registry_sources(LOCK))
+    downloaded = [line.strip() for line in lines if line.strip().startswith('Downloaded ')]
+    expected = [f'Downloaded {name} v{version}' for name, version, _ in packages]
+    require(packages and sorted(downloaded) == sorted(expected), 'wrong Cargo downloads')
+    hashes = [line for line in lines if '.crate' in line and '  /' in line]
+    require(sorted(hashes) == sorted(f'{sha}  {CACHE}{name}' for name, sha in archives().items()),
+            'wrong crate checksums')
+
+
+def check_serial(text, stage, commit, tree, kernel, proofs, arch, *, cold=False):
     linux = stage == 'linux'
-    steps = commands(stage, commit, proofs)
+    steps = commands(stage, commit, proofs, cold=cold)
     check_exit(text, steps, linux, arch)
     lines = text.splitlines()
     blocks = outputs(text, steps)
@@ -111,6 +135,14 @@ def check_serial(text, stage, commit, tree, kernel, proofs, arch):
         '   Compiling keruba-network v0.1.0 (/work/Keruba/kernel/linux-net)',
         kernel + '  /work/kernel', '== clean build complete ==',
     ]
+    if cold:
+        locked = digest(LOCK) + '  kernel/linux-net/Cargo.lock'
+        marks = [EMPTY, *marks[:4], FETCH, locked, OFFLINE, *marks[4:]]
+        output = blocks[0].splitlines()
+        require(locked in output and OFFLINE in output, 'missing cold build evidence')
+        check_downloads(output[output.index(locked) + 1:output.index(OFFLINE)])
+    else:
+        require(not set((EMPTY, FETCH, OFFLINE)).intersection(lines), 'unexpected cold build')
     require([line for line in blocks[0].splitlines() if line in marks] == marks,
             'missing or reordered build evidence')
     require(any('Finished ' in s and 'release' in s and '[optimized]' in s for s in blocks[0].splitlines()),
@@ -120,7 +152,9 @@ def check_serial(text, stage, commit, tree, kernel, proofs, arch):
 
 def check_tools(tools, arch, proofs):
     require(HASH.fullmatch(tools['image']), 'missing base disk hash')
-    require(digest(HERE.parents[1] / 'kernel/linux-net/Cargo.lock') == tools['lock'],
+    cold = tools.get('cold', False)
+    require(type(cold) is bool and cold == (tools['github'] is None), 'inconsistent DNS mode')
+    require(digest(LOCK) == tools['lock'],
             'different Cargo lock')
     asset = 'arm64-linux' if arch == 'aarch64' else 'x86-linux'
     verus = json.loads(PIN.read_text())['verus']['assets_sha256'][asset]
@@ -134,12 +168,18 @@ def check_tools(tools, arch, proofs):
     else:
         require(not any(p.startswith('work/') for p in (*tools['files'], *tools['symlinks'])),
                 'base disk lists files under /work')
+        if cold:
+            require(not any(p.startswith('opt/cargo/') for p in (*tools['files'], *tools['symlinks'])),
+                    'preloaded Cargo home')
         scripts = {k[4:]: v for k, v in tools['files'].items() if k.startswith('opt/')}
     for name in ('build.sh', 'console.sh'):
+        if name == 'build.sh' and 'cold' not in tools and scripts.get(name) == ORIGINAL_BUILDER:
+            continue
         require(digest(HERE / name) == scripts.get(name), f'base image uses a different {name}')
 
 
-def review(directory, commit, tree, expected_hash=None, *, expected_arch=None, expected_proofs=None):
+def review(directory, commit, tree, expected_hash=None, *, expected_arch=None, expected_proofs=None,
+           expected_cold=None):
     record = json.loads((directory / 'record.json').read_text())
     require(COMMIT.fullmatch(commit) and COMMIT.fullmatch(tree) and
             (commit, tree) == (record['commit'], record['tree']), 'wrong source revision')
@@ -157,6 +197,8 @@ def review(directory, commit, tree, expected_hash=None, *, expected_arch=None, e
     require(expected_arch is None or expected_arch == arch, 'wrong architecture')
     require(expected_proofs is None or expected_proofs == proofs, 'wrong proof mode')
     check_tools(tools, arch, proofs)
+    cold = tools.get('cold', False)
+    require(expected_cold is None or cold == expected_cold, 'wrong dependency mode')
     for stage in STAGES:
         row = record['runs'][stage]
         require(HASH.fullmatch(row['input']), 'invalid boot input')
@@ -168,17 +210,19 @@ def review(directory, commit, tree, expected_hash=None, *, expected_arch=None, e
         require(row['disk_before'] == root and HASH.fullmatch(row['disk_after']),
                 f'wrong initial media for {stage}')
         if stage != 'boot':
+            if cold:
+                require(row.get('crates') == archives(), f'{stage} persisted different crates')
             require(row['output'] == row['target'] == kernel and row['bytes'] == record['bytes'],
                     'different compiler output')
         expected = dict(argv=machine(f'qemu-system-{arch}', '/boot/kernel', Path('/root.img'),
                                      stage != 'boot', arch, accel),
-                        lines=dialogue(commands(stage, commit, proofs)))
+                        lines=dialogue(commands(stage, commit, proofs, cold=cold)))
         require(row['launch'] == expected, f'unexpected {stage} machine or commands')
         for name in ('serial', 'e2fsck'):
             require(digest(directory / f'{stage}.{name}.txt') == row[name], f'{stage} {name} changed')
         require(clean_fs((directory / f'{stage}.e2fsck.txt').read_text()), f'{stage} ext4 errors')
         results = check_serial((directory / f'{stage}.serial.txt').read_text(), stage, commit, tree,
-                               kernel, proofs, arch)
+                               kernel, proofs, arch, cold=cold)
         require(row['verified'] == results, 'solver counts changed')
     return record
 
@@ -191,8 +235,9 @@ if __name__ == '__main__':
     parser.add_argument('--sha256')
     parser.add_argument('--arch', choices=ACCELS)
     parser.add_argument('--proofs', choices=('none', 'memory', 'all'))
+    parser.add_argument('--cold', action='store_true', default=None, help='require guest DNS and an empty Cargo home')
     args = parser.parse_args()
     result = review(args.directory, args.commit, args.tree, args.sha256,
-                    expected_arch=args.arch, expected_proofs=args.proofs)
+                    expected_arch=args.arch, expected_proofs=args.proofs, expected_cold=args.cold)
     print('Reviewed', result['commit'], result['kernel'], result['bytes'], 'bytes,',
           len(result['runs']['boot']['verified']), 'proof runs')

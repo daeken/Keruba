@@ -120,6 +120,8 @@ Only this profile enables outbound TCP over the QEMU user network.
 It also supports [guest DNS](compat/bootstrap/DNS.md). In an x86-64
 trial with an empty Cargo cache, Keruba resolved GitHub and crates.io,
 downloaded all eight locked dependencies and reproduced the Linux build.
+Use [`--cold`](compat/bootstrap/README.md#start-with-an-empty-cargo-home)
+to start with DNS and an empty Cargo home on either architecture.
 The VM needs explicit permission for outbound connections. The standard
 test launchers keep their network restrictions.
 

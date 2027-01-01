@@ -12,8 +12,8 @@ import socket
 import subprocess
 import tempfile
 
-from fixture import (HERE, PIN, RUST_VERSION, digest, install_registry, install_verus, make_disk,
-                     publish)
+from fixture import (HERE, PIN, RUST_VERSION, cache_options, digest, install_registry, install_verus,
+                     make_disk, publish)
 
 
 HOST = 'x86_64-unknown-linux-gnu'
@@ -131,10 +131,13 @@ def installed(staging, args):
     text('etc/group', 'root:x:0:\n')
     text('etc/nsswitch.conf', 'passwd: files\ngroup: files\nhosts: files dns\n')
     text('etc/resolv.conf', 'nameserver 10.0.2.3\n')
-    ip = ipaddress.IPv4Address(socket.gethostbyname('github.com'))
-    if not ip.is_global:
-        raise ValueError('expected a public GitHub address')
-    text('etc/hosts', f'127.0.0.1 localhost\n{ip} github.com\n')
+    ip = None
+    if not args.cold:
+        address = ipaddress.IPv4Address(socket.gethostbyname('github.com'))
+        if not address.is_global:
+            raise ValueError('expected a public GitHub address')
+        ip = str(address)
+    text('etc/hosts', '127.0.0.1 localhost\n' + (f'{ip} github.com\n' if ip else ''))
     text('etc/inittab', """::sysinit:/bin/busybox mount -n -t proc proc /proc
 ttyS0::wait:/bin/busybox sh /opt/console.sh
 ::wait:/bin/busybox sync
@@ -143,7 +146,7 @@ ttyS0::wait:/bin/busybox sh /opt/console.sh
 """)
     put(HERE / 'console.sh', 'opt/console.sh')
     put(HERE / 'build.sh', 'opt/build.sh')
-    return str(ip)
+    return ip
 
 
 def build(args):
@@ -160,7 +163,7 @@ def build(args):
                  if not f.is_symlink() and f.is_file()}
         links = {str(f.relative_to(root)): os.readlink(f) for f in sorted(root.rglob('*'))
                  if f.is_symlink()}
-        manifest = dict(image=digest(image), github=ip, files=files, symlinks=links,
+        manifest = dict(image=digest(image), github=ip, cold=args.cold, files=files, symlinks=links,
                         lock=digest(args.lock), verus=digest(args.verus_zip) if args.verus_zip else None,
                         verus_lock=digest(PIN) if args.verus_zip else None)
         publish(image, dest, manifest)
@@ -170,7 +173,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
     parser.add_argument('--rust', type=Path, required=True, help='trusted Linux Rust toolchain prefix')
-    parser.add_argument('--registry', type=Path, required=True, help='trusted public Cargo registry directory')
+    cache_options(parser)
     parser.add_argument('--lock', type=Path, default=HERE.parents[1] / 'kernel/linux-net/Cargo.lock')
     parser.add_argument('--gcc', type=Path, default=Path('/usr/bin/gcc'))
     parser.add_argument('--busybox', type=Path, required=True)

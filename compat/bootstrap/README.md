@@ -37,11 +37,11 @@ It needs Python 3.11+, `e2fsck`, `debugfs` and QEMU. Run it as an
 ordinary user with access to hardware virtualization. Use trusted input
 tools and fresh filenames. Everyone in the developer guest is root.
 
-The assembler copies only the public registry index entries and checked
+With `--registry`, the assembler copies only the public registry index entries and checked
 crate archives named by [Cargo.lock](../../kernel/linux-net/Cargo.lock).
 The image contains no Keruba source, SSH key or Git credentials. Git
 uses the public HTTPS URL and checks the certificate. The assembler
-records the IPv4 address it resolved for GitHub. Rebuild the image if
+records the IPv4 address it resolved for GitHub in cached mode. Rebuild the image if
 that address goes stale. The guest must have a current clock.
 
 ### x86-64
@@ -83,6 +83,35 @@ built in. The Mac runs the guest with Apple's Hypervisor.framework.
 The control uses native Linux tools in the same VM as the two rebuilds.
 A macOS cross-build can have different bytes.
 
+## Start with an empty Cargo home
+
+For a [developer kernel with DNS](DNS.md), replace `--registry "$registry"`
+on either image assembler with `--cold`. Skip the host `cargo fetch` step.
+Use the same flag on the cycle and review commands. Use fresh names for
+the disk and the output directory. For example, on x86-64 run
+
+```sh
+python3 -B compat/bootstrap/image.py cold.img --cold \
+  --rust "$(rustc +1.100.1 --print sysroot)" --busybox "$BUSYBOX_STATIC" \
+  --verus-zip "$VERUS_X86_ZIP"
+python3 -B compat/bootstrap/cycle.py "$LINUX_BZIMAGE" cold.img cold-x86 \
+  "$commit" "$tree" --cold --outbound --proofs all --build-timeout 2100 --proof-timeout 7200
+```
+
+The initial disk must have an empty `/opt/cargo`, a localhost-only
+hosts file and QEMU's resolver. The runner checks the actual disk before
+launch. In each of the three build VMs, Git and Cargo resolve their own
+hosts. Cargo gets network access only for `cargo fetch --locked`, after
+checking the committed lockfile digest. It downloads the public crates
+through HTTPS and builds offline. The host reads every downloaded
+archive back from ext4 and compares its hash to the lockfile. The last
+boot still has outbound networking disabled. The compiler, Git, CA
+certificates and optional verifier are installed on the initial disk.
+
+Cold builds need working guest DNS and HTTPS access to GitHub,
+`index.crates.io` and `static.crates.io`. The cached command remains
+available for older source revisions and runs with less network traffic.
+
 ## What counts as a pass
 
 1. The host verifies the base image hash, empty work directory, build
@@ -93,7 +122,7 @@ A macOS cross-build can have different bytes.
    the requested commit if main moved, checks the object graph, prints
    the commit and tree and rejects pre-existing build output. It runs
    [the regular build](../../scripts/linux_build.sh) with `--bootstrap`
-   and locked offline Cargo dependencies. The checkout must remain clean.
+   and locked dependencies in offline mode. The checkout must remain clean.
 3. After each shutdown the host checks all five passes of read-only
    `e2fsck`. It checks the persisted Git HEAD and origin and extracts
    both the actual release output and the copy in `/work/kernel`.

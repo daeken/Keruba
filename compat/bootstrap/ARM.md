@@ -31,6 +31,14 @@ address for the guest's hosts file. Pass `--github` with a verified
 public address to reproduce that selection. The guest uses the shared
 `/opt/console.sh` and `/opt/build.sh <public-commit>` entry points.
 
+## Empty Cargo home
+
+With the developer DNS changes, use `--cold` in place of `--registry`
+and omit `--github`. This leaves the guest's Cargo home empty and
+puts only localhost in its hosts file. Run the
+[full cycle](README.md#start-with-an-empty-cargo-home) with `--arch aarch64`,
+`--cold` and `--outbound` to fetch the source and locked crates.
+
 ## Optional verifier
 
 Add `--verus-zip /path/to/verus-0.2026.12.06.d8ac11a-arm64-linux.zip` to

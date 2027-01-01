@@ -140,6 +140,49 @@ class ProofTests(unittest.TestCase):
             review.check_tools(tools, 'aarch64', 'all')
 
 
+class ColdTests(unittest.TestCase):
+    def test_registry_has_no_config_or_packages(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            fixture.install_registry(path, None, review.LOCK)
+            self.assertEqual(list((path / 'opt/cargo').iterdir()), [])
+
+    def test_cached_records_cannot_be_presented_as_cold(self):
+        folder = SAVED / 'x86_64/cycle'
+        record = json.loads((folder / 'record.json').read_text())
+        with self.assertRaisesRegex(ValueError, 'dependency mode'):
+            review.review(folder, record['commit'], record['tree'], expected_cold=True)
+        tools = json.loads((folder / 'tools.json').read_text())
+        tools['cold'] = True
+        with self.assertRaisesRegex(ValueError, 'DNS mode'):
+            review.check_tools(tools, 'x86_64', 'all')
+        tools['github'] = None
+        with self.assertRaisesRegex(ValueError, 'preloaded'):
+            review.check_tools(tools, 'x86_64', 'all')
+
+    def test_fetch_requires_every_download_and_locked_checksum(self):
+        packages = list(fixture.registry_sources(review.LOCK))
+        downloads = [f'  Downloaded {name} v{version}' for name, version, _ in packages]
+        hashes = [f'{sha}  {review.CACHE}{name}' for name, sha in review.archives().items()]
+        review.check_downloads(downloads[::-1] + hashes)
+        for changed in (downloads + hashes[1:], downloads[1:] + hashes,
+                        downloads + hashes + hashes[:1], downloads + downloads[:1] + hashes,
+                        downloads + [hashes[0].replace('/opt/', '/other/')] + hashes[1:],
+                        downloads + ['0' * 64 + hashes[0][64:]] + hashes[1:]):
+            with self.assertRaises(ValueError):
+                review.check_downloads(changed)
+
+    def test_network_mode_must_be_explicit_and_only_applies_to_builds(self):
+        for stage in review.STAGES:
+            plain = review.commands(stage, FIRST['revision'], 'all')
+            cold = review.commands(stage, FIRST['revision'], 'all', cold=True)
+            if stage == 'boot':
+                self.assertEqual(cold, plain)
+            else:
+                self.assertEqual(cold, [plain[0] + ' --cold ' + fixture.digest(review.LOCK)])
+                self.assertLess(len(cold[0]) + len(run.PROMPT), 160)
+
+
 class Inputs(unittest.TestCase):
     def test_cargo_copies_only_the_selected_archives_and_checksums(self):
         with TemporaryDirectory() as tmp:

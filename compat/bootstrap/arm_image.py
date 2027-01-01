@@ -13,8 +13,8 @@ import socket
 import subprocess
 import tempfile
 
-from fixture import (HERE, PIN, RUST_VERSION, digest, install_registry, install_verus, make_disk,
-                     publish)
+from fixture import (HERE, PIN, RUST_VERSION, cache_options, digest, install_registry, install_verus,
+                     make_disk, publish)
 
 
 RUST_RELEASE = 'https://static.rust-lang.org/dist/2026-11-27'
@@ -174,7 +174,7 @@ def configure(root, github):
     text(root, 'etc/group', 'root:x:0:\n')
     text(root, 'etc/nsswitch.conf', 'passwd: files\ngroup: files\nhosts: files dns\n')
     text(root, 'etc/resolv.conf', 'nameserver 10.0.2.3\n')
-    text(root, 'etc/hosts', f'127.0.0.1 localhost\n{github} github.com\n')
+    text(root, 'etc/hosts', '127.0.0.1 localhost\n' + (f'{github} github.com\n' if github else ''))
     certificates = sorted((root / 'usr/share/ca-certificates/mozilla').glob('*.crt'))
     if not certificates:
         raise ValueError('Ubuntu Mozilla certificate bundle is missing')
@@ -211,9 +211,14 @@ def build(args):
     for path in (image, manifest):
         if path.exists() or path.is_symlink():
             raise FileExistsError(path)
-    github = ipaddress.IPv4Address(args.github or socket.gethostbyname('github.com'))
-    if not github.is_global:
-        raise ValueError('github.com must use a public IPv4 address')
+    if args.cold and args.github:
+        raise ValueError('a cold build must resolve GitHub in the guest')
+    github = None
+    if not args.cold:
+        address = ipaddress.IPv4Address(args.github or socket.gethostbyname('github.com'))
+        if not address.is_global:
+            raise ValueError('github.com must use a public IPv4 address')
+        github = str(address)
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     keyring = args.keyring.resolve(strict=True)
@@ -230,7 +235,7 @@ def build(args):
         validate_root(root)
         staged = temporary / 'root.img'
         make_disk(root, staged)
-        report = {'image': digest(staged), 'github': str(github), 'packages': packages,
+        report = {'image': digest(staged), 'github': github, 'cold': args.cold, 'packages': packages,
                   'rust': RUST_COMPONENTS, 'lock': digest(args.lock), 'verus': verus,
                   'verus_lock': digest(args.verus_lock) if verus else None,
                   'ubuntu': {'suites': UBUNTU_SUITES, 'keyring': digest(keyring)},
@@ -242,7 +247,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
     parser.add_argument('--work', type=Path, required=True, help='APT and Rust download cache')
-    parser.add_argument('--registry', type=Path, required=True, help='public Cargo registry cache')
+    cache_options(parser)
     parser.add_argument('--lock', type=Path, default=HERE.parents[1] / 'kernel/linux-net/Cargo.lock')
     parser.add_argument('--keyring', type=Path,
                         default=Path('/usr/share/keyrings/ubuntu-archive-keyring.gpg'))
