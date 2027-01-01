@@ -313,6 +313,10 @@ two successful pilots. Full comparisons at `203fcd0` and `e7c85ad` measured abou
 The replay retains the two failures. The x86-64 one-CPU measurement is
 a repeat after the mount timeout described below.
 
+[Per-thread floating-point state](../thread-fenv/README.md) matched
+on [all eight boots](thread-fenv-20270101/fenv.json). Three rounding
+modes survived barrier waits, CPU changes and signal delivery.
+
 The [Rust standard library comparison](../thread-rust/README.md)
 runs a scoped worker pool with bounded channels and a reusable barrier.
 All [eight Ubuntu Base boots](thread-rust-20270101/rust.json) checked

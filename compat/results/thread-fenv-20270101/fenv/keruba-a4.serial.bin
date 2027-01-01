@@ -1,0 +1,24 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready aarch64 01
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN fenv
+K-FENV online=4
+KERUBA-PTHREAD 01 STEP 01 both workers inherited the creation environment
+KERUBA-PTHREAD 01 STEP 02 three modes and two flag states survived eight rounds
+KERUBA-PTHREAD 01 STEP 03 sixteen directed signals returned to the original modes
+KERUBA-PTHREAD 01 PASS fenv
+
+K-THREADS end 01 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1193 timer=13
+Keruba SMP cpu=1 runs=44 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=74 timer=0
+Keruba SMP parked=3 migrations=58 overlap_ns=950064
+Keruba power down

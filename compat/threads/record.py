@@ -757,6 +757,27 @@ RUST = Suite(
     linux_x86=SYNC.linux_x86, init_may_run=True,
 )
 
+FENV = Suite(
+    name='fenv', result=HERE.parent / 'results/thread-fenv-20270101',
+    revision=RUST.revision, cases=case_map('fenv'),
+    inputs=input_map({
+        'aarch64': {
+            **RUST.inputs['aarch64'],
+            'disk_sha256': 'bc0c64527dd9949132d99eadc12e8dc261bda0039cf06f7972ccd8614f6aee8c',
+            'pthread_sha256': '3ade2056d2f036b10fb294b811b1a9f4a1c15a95003078b6193144c7c970c5cf',
+        },
+        'x86_64': {
+            **RUST.inputs['x86_64'],
+            'disk_sha256': 'e6088197cdf21b33863c45000dd1bb9a10f78835c0f98d46e99953f4b42125e5',
+            'pthread_sha256': '248571ab1db9d3f2f2507121feb2d39db82fdaecbe26f11ca521afa6b1ff0d6a',
+        },
+    }),
+    payload_sha='0d835d7bc508f0252f1a78fa3ab98c91c987f31a38fc8b138d12ebac012c64e0',
+    capture_prefix='env1', capture_candidate='keruba', disk='env1/{deb}/root.img',
+    binary='env1/pthread-{deb}', kernel=RUST.kernel,
+    linux_x86=SYNC.linux_x86, init_may_run=True,
+)
+
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -857,6 +878,11 @@ def check_boot(raw, stderr, status, arch, cpus, system, *, suite=NATIVE, init_ma
     expected = [f'KERUBA-PTHREAD {case} {event} {name}'.encode()
                 for case, name in suite.cases.items() for event in ('BEGIN', 'PASS')]
     require(markers == expected, 'wrong pthread case numbers or names')
+    if suite.name == 'fenv':
+        online = [line for line in lines if line.startswith(b'K-FENV ')]
+        require(online == [f'K-FENV online={cpus}'.encode()], 'unexpected floating-point CPU count')
+        require(lines.index(markers[0]) < lines.index(online[0]) < lines.index(markers[1]),
+                'CPU count outside the floating-point case')
     if suite.name == 'wake-placed':
         masks = [line for line in lines if line.startswith(b'K-WAKE ')]
         require(masks == [b'K-WAKE 04 caller=0 waiter=0', b'K-WAKE 05 caller=0 waiter=0'],
@@ -1018,7 +1044,7 @@ def main(argv=None):
     make.add_argument('source', type=Path)
     make.add_argument('out', type=Path)
     make.add_argument('--x86-linux', type=Path, help='path to the pinned x86 Linux bzImage')
-    archives = {**SUITES, PLACED_WAKE.name: PLACED_WAKE, RUST.name: RUST}
+    archives = {**SUITES, PLACED_WAKE.name: PLACED_WAKE, RUST.name: RUST, FENV.name: FENV}
     for parser in (check, make):
         parser.add_argument('--suite', choices=archives, default=NATIVE.name, help='baseline suite (default: native)')
     args = cli.parse_args(argv)

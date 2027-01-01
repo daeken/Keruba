@@ -95,6 +95,10 @@ variables, timeouts, signals, and starting a new program from a worker.
 One case creates and joins 128 workers in groups of four. Another has
 the main thread exit while a worker stays alive.
 
+In a [floating-point test](compat/thread-fenv/README.md), the parent
+rounded toward zero while its two workers rounded up and down. The
+workers kept their own results across CPU changes and signal delivery.
+
 A [Rust program](compat/thread-rust/README.md) also runs on both
 architectures. It starts three workers at a time, passes jobs through
 bounded channels and checks every answer. After each group joins,

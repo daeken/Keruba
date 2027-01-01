@@ -12,6 +12,26 @@ def checker(suite):
     return runpy.run_path(str(record.HERE.parent / f'thread-{suite.name}/check.py'))
 
 
+class EnvironmentArchiveTests(unittest.TestCase):
+    def test_thread_environments(self):
+        suite = record.FENV
+        self.assertEqual(record.review(suite.result, suite=suite), 8)
+        source = record.HERE.parent / 'thread-fenv/pthread.c'
+        self.assertEqual(record.sha(source.read_bytes()),
+                         '7928be8c866d5cfb85a8c78f6bb8f11fe5a7ea6c2d90ee67ab830e31866b7287')
+        self.assertEqual(record.sha((suite.result / 'fenv.json').read_bytes()),
+                         '054190102ce019a9869dbb5d8c0f0384a7da3e898114830eff8f3170aa6311aa')
+        check = checker(suite)
+        for key, arch, cpus, system in record.profiles():
+            with self.subTest(boot=key):
+                raw = (suite.result / suite.name / f'{key}.serial.bin').read_bytes()
+                check['payload'](raw, ['01'])
+                changed = raw.replace(f'K-FENV online={cpus}'.encode(), b'K-FENV online=2')
+                with self.assertRaisesRegex(ValueError, 'floating-point CPU count'):
+                    record.check_boot(changed, b'', 0, arch, cpus, system, suite=suite,
+                                      init_may_run=suite.init_may_run)
+
+
 class ScopedRustArchiveTests(unittest.TestCase):
     def test_each_boot_matches_the_rust_reference_calculation(self):
         suite = record.RUST

@@ -47,11 +47,20 @@ export PATH="$root/usr/bin:$PATH"
 export LD_LIBRARY_PATH="$root/usr/lib/$tuple"
 cd /build
 test "$(gcc-12 -dumpfullversion)" = 12.2.0
+link_math="$2"
+set --
+if test "$link_math" = yes; then
+    cp -L "/lib/$tuple/libm.so.6" "$root/lib/$tuple/"
+    set -- -frounding-math -fno-builtin-nearbyint "$root/lib/$tuple/libm.so.6"
+fi
 gcc-12 --sysroot="$root" -std=c17 -O2 -Wall -Wextra -Werror -fPIE -pie \
-    -Wl,--build-id=none -pthread /pthread.c -o pthread
+    -Wl,--build-id=none -pthread /pthread.c "$@" -o pthread
 readelf -h pthread | grep 'Machine:'
 readelf -l pthread | grep -F "Requesting program interpreter: $loader"
 readelf -d pthread | grep -F 'Shared library: [libc.so.6]'
+if test "$link_math" = yes; then
+    readelf -d pthread | grep -F 'Shared library: [libm.so.6]'
+fi
 install -m 0755 pthread /out/pthread
 """
 
@@ -65,7 +74,7 @@ def bind(source, destination, *, writable=False):
     return ['--mount', result.getvalue()]
 
 
-def build(arch, cache, output, source=HERE / 'pthread.c'):
+def build(arch, cache, output, source=HERE / 'pthread.c', *, link_math=False):
     debs = (cache / f'{arch}-debs').resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix=f'build-{arch}-', dir=output) as directory:
         work = Path(directory)
@@ -75,7 +84,7 @@ def build(arch, cache, output, source=HERE / 'pthread.c'):
             *bind(RECIPE / f'{arch}.sha256', '/pin'),
             *bind(debs, '/debs'), *bind(source, '/pthread.c'),
             *bind(work, '/out', writable=True), CONTAINERS[arch], 'sh', '-c',
-            COMPILE, 'build-pthread', arch,
+            COMPILE, 'build-pthread', arch, 'yes' if link_math else 'no',
         ]
         subprocess.run(command, check=True)
         target = output / f'pthread-{arch}'
@@ -92,7 +101,7 @@ def main():
     parser.add_argument('--probe', choices=('native', 'ioprio', 'cpu', 'affinity', 'limits', 'release',
                                             'files', 'tid', 'vm', 'robust', 'wake', 'failed', 'interrupt',
                                             'arguments', 'fdshare', 'locks', 'clone3', 'atfork', 'capacity', 'nice', 'policy', 'itimer', 'fault',
-                                            'pair', 'phase'), default='native')
+                                            'pair', 'phase', 'fenv'), default='native')
     args = parser.parse_args()
     try:
         output = args.out.expanduser().resolve()
@@ -104,7 +113,7 @@ def main():
             output.mkdir(parents=True, mode=0o700)
         arches = CONTAINERS if args.arch == 'all' else (args.arch,)
         for arch in arches:
-            build(arch, args.toolchains.expanduser(), output, source)
+            build(arch, args.toolchains.expanduser(), output, source, link_math=args.probe == 'fenv')
     except (OSError, subprocess.SubprocessError) as exc:
         parser.exit(1, f'pthread build failed: {exc}\n')
 
