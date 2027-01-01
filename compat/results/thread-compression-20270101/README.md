@@ -30,6 +30,28 @@ the two native thread IDs. The interval is the intersection of one
 recorded pair with both calls. It tells us when the threads ran together.
 It cannot quantify speedup.
 
+## Full comparisons
+
+At `203fcd0`, each row below used Linux, the ordinary Server build
+and a measured Server build. Each boot used a fresh disk copy.
+
+| Guest | CPUs | Slices for these two TIDs | Overlap inside both calls |
+| --- | ---: | ---: | ---: |
+| AArch64 TCG | 1 | 0 | 0 ns |
+| AArch64 TCG | 4 | 71 | 2,047,040 ns |
+| x86-64 KVM | 1 | 0 | 0 ns |
+| x86-64 KVM | 4 | 19 | 1,998,573 ns |
+
+The first measured x86-64 boot with one CPU stopped at a
+[flush timeout](../thread-mount-rejected-20270101/README.md#a-later-flush-timeout-on-one-cpu)
+before starting user space. The table uses a complete three-boot repeat.
+[The replay test](../../thread-compression/test_mount.py) matches its
+kernel, input disk and QEMU hashes to the failed boot. The cause of
+the timeout remains open.
+
+`pair_runs` in the index counts all paired entries across the boot.
+The table counts only entries for the two compression workers.
+
 ## Replay
 
 ```sh

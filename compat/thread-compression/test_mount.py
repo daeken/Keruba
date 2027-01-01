@@ -22,6 +22,15 @@ def digest(file):
 
 
 class FlushAtMount(unittest.TestCase):
+    def test_repeat_used_the_same_inputs(self):
+        failure = load(CASE / 'report.json')
+        index = load(ROOT.parent / 'thread-compression-20270101/index.json')
+        repeat = index['comparisons']['weighted-x86_64-1.json.gz']
+        for key, saved in [('measured', 'kernel_sha256'), ('disk', 'disk_before_sha256'),
+                           ('qemu', 'qemu_sha256'), ('revision', 'revision')]:
+            self.assertEqual(repeat[key], failure[saved])
+        self.assertEqual((repeat['outcome'], repeat['boots'], repeat['pair_runs']), ('pass', 3, 0))
+
     def test_timeout_before_the_first_command(self):
         result = load(CASE / 'report.json')
         self.assertEqual((result['arch'], result['cpus'], result['suite'], result['step']),

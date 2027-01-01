@@ -21,8 +21,9 @@ NO_PAIR = 'missing slice for the exact TIDs on CPU 0 and the last CPU'
 STAGES = {
     'first': ('76094375b2f23663a25338953780f8a75fa683a0', (4,)),
     'pilot': ('203fcd08a27adbc2cc986ff7a5cc0c08fa92cffc', (4,)),
+    'weighted': ('203fcd08a27adbc2cc986ff7a5cc0c08fa92cffc', (1, 4)),
 }
-INDEX = '2ba200a8b840ea1eeb183218799d9eb80a273f707e0787e9401cccbea87f36e9'
+INDEX = '21b1f2530b4af57a3c7eaf90b8998a6bb4373e2027e019e473ac2a86a6424fc9'
 
 
 def digest(data):

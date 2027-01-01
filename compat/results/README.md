@@ -308,7 +308,10 @@ comparison below.
 
 [Python compression on Ubuntu Server](thread-compression-20270101/README.md)
 shows the first failure to overlap under weighted scheduling and the
-two successful pilots. Both failures remain in the offline replay.
+two successful pilots. Full comparisons at `203fcd0` then measured about
+2 ms of overlap on four CPUs and none on one CPU on both architectures.
+The replay retains the two failures. The x86-64 one-CPU measurement is
+a repeat after the mount timeout described below.
 
 ## Combined thread comparisons
 
