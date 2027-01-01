@@ -30,12 +30,12 @@ out leaks. A host RAM disk does not test persistence after power loss.
 
 ## Disk-backed comparisons
 
-We ran 24 boots on the same host's local RAID10 array. In each group of
+We ran 32 boots on the same host's local RAID10 array. In each group of
 four, Linux and Keruba wrote their own database and each read the other
 kernel's data and journal after a clean shutdown. The test used
 [the same guest code](../../threads/steady.md) for every row.
-All 12 writers returned to one thread and their original three
-descriptors at the end of every batch. All 12 handoffs preserved
+All 16 writers returned to one thread and their original three
+descriptors at the end of every batch. All 16 handoffs preserved
 the 256 committed rows and the 66 journal entries. Every private disk
 passed its offline filesystem checks.
 
@@ -49,6 +49,8 @@ passed its offline filesystem checks.
 | [x86-64, 1 CPU](raid-plain-x1.json.gz) | Off | 60.51 s | 180 KiB | 167.86 s | 8 KiB |
 | [Arm, 1 CPU](raid-plain-a1.json.gz) | Off | 46.49 s | 264 KiB | 316.66 s | 0 KiB |
 | [Arm, 1 CPU](raid-timed-a1.json.gz) | On | 46.24 s | 252 KiB | 280.81 s | 0 KiB |
+| [Arm, 4 CPUs](raid-timed-a4.json.gz) | On | 64.63 s | 240 KiB | 384.18 s | 0 KiB |
+| [Arm, 4 CPUs](raid-plain-a4.json.gz) | Off | 62.51 s | 244 KiB | 381.49 s | 0 KiB |
 
 The times come from inside each writer. They include the worker
 threads and SQLite checks. Boot, shutdown and the next kernel's
@@ -67,14 +69,14 @@ monitor.
 ### Virtual disk activity
 
 The [monitor](../../diagnostics/block_latency.py) counted requests over
-all 12 timed boots, including the readers. Other services also ran
+all 16 timed boots, including the readers. Other services also ran
 on these disks, so we cannot attribute the requests to SQLite alone.
 
 | Request | Completions | At least 1 second | Slowest nonempty interval |
 | --- | ---: | ---: | --- |
-| Read | 141,123 | 0 | 10–100 ms |
-| Write | 113,151 | 0 | 10–100 ms |
-| Flush | 19,074 | 0 | 100 ms–1 s |
+| Read | 189,674 | 0 | 10–100 ms |
+| Write | 152,330 | 0 | 10–100 ms |
+| Flush | 25,749 | 0 | 100 ms–1 s |
 
 ### Flushes per boot
 
@@ -88,6 +90,7 @@ writes durable.
 | [x86-64, 4 CPUs](raid-timed-x4.json.gz) | 944 | 5,121 | 156 | 40 |
 | [x86-64, 1 CPU](raid-timed-x1.json.gz) | 868 | 5,104 | 155 | 34 |
 | [Arm, 1 CPU](raid-timed-a1.json.gz) | 932 | 5,364 | 298 | 58 |
+| [Arm, 4 CPUs](raid-timed-a4.json.gz) | 947 | 5,398 | 275 | 55 |
 
 Keruba's [ext4 journal](../../../kernel/linux/src/ext4/journal/commit/order.rs)
 uses five flushes to publish a nonempty transaction. It flushes the

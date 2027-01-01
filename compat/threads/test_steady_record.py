@@ -16,13 +16,31 @@ ROOT = S['ROOT']
 class RepeatedServiceTests(unittest.TestCase):
     def test_all_comparisons(self):
         results = S['review']()
+        expected = {f'raid-{mode}-{machine}{cpus}' for machine in ('a', 'x')
+                    for cpus in (1, 4) for mode in ('plain', 'timed')}
+        self.assertEqual(set(results), expected | {'ram-plain-x4'})
         for name, run in results.items():
             with self.subTest(name=name):
                 for writer in ('keruba', 'linux'):
                     stats = run['writers'][writer]
                     self.assertEqual(stats['rows'], 256)
+                    self.assertEqual(stats['fds'], 3)
                     self.assertGreater(stats['elapsed_ns'], 0)
                     self.assertLessEqual(stats['peak_growth_kib'], 4096)
+
+    def test_timing_data_is_bound_to_its_own_launch(self):
+        ref = json.loads((ROOT.parent / 'thread-compression-20270101/references.json').read_bytes())
+        for machine, arch in (('x', 'x86_64'), ('a', 'aarch64')):
+            data = json.loads(gzip.decompress((ROOT / f'raid-timed-{machine}4.json.gz').read_bytes()))
+            for mode in ('another-boot', 'launch'):
+                with self.subTest(arch=arch, mode=mode), self.assertRaises(ValueError):
+                    changed = copy.deepcopy(data)
+                    target = changed['logs']['linux']
+                    if mode == 'another-boot':
+                        target['latency'] = changed['logs']['keruba']['latency']
+                    else:
+                        target['launch_sha256'] = 'e' * 64
+                    S['replay'](changed, arch, 4, True, ref[arch])
 
     def test_a_clean_exit_cannot_replace_an_observation(self):
         pilot = json.loads(gzip.decompress((ROOT / 'ram-plain-x4.json.gz').read_bytes()))
