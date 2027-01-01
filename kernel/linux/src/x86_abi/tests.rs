@@ -94,12 +94,17 @@ fn native_clone_places_child_tid_and_tls_in_the_x86_operands() {
         k.dispatch_x86(56, [clone_settls_child_settid, 0, 0, ctid, tls, 0]),
         Ok(2)
     );
-    let child = k.tasks[1].ctx();
+    // The syscall returned with the caller active. Check its private
+    // word before explicitly selecting the child to inspect the store.
     let mut tid = [0; 4];
-    k.memory
-        .read(k.spaces[k.tasks[1].mm].space(), ctid, &mut tid)
-        .unwrap();
+    k.copyin(ctid, &mut tid).unwrap();
+    assert_eq!(i32::from_le_bytes(tid), 0);
+    let child = k.tasks[1].ctx();
+    let space = k.spaces[k.tasks[1].mm].space();
+    k.memory.activate(space);
+    k.memory.read(space, ctid, &mut tid).unwrap();
     assert_eq!(i32::from_le_bytes(tid), 2);
+    k.memory.activate(k.spaces[k.tasks[0].mm].space());
     assert_eq!(child.regs.tls, tls);
     assert_eq!(child.regs.x[15], gs);
     assert_eq!(child.regs.x[0], 0);

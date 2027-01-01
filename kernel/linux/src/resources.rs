@@ -176,6 +176,7 @@ impl<T> Pool<T> {
         key
     }
 
+    #[cfg(test)]
     pub fn release(&mut self, key: Key<T>) -> Option<T> {
         self.entries[key.slot].release(key.generation)
     }
