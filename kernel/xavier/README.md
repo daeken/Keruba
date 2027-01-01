@@ -170,3 +170,20 @@ places the M.2 Key M slot on C0. The protocol references are the
 and [Tegra194 PCIe registers](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/controller/dwc/pcie-tegra194.c).
 An EL2 exception stops the probe, prints a diagnostic and requests
 a PSCI reset. Use a separate menu entry and retain a bootable fallback.
+
+### Storage protocol tests
+
+```sh
+rustc --edition 2024 --test -Dwarnings kernel/xavier/emmc.rs -o target/emmc-tests
+target/emmc-tests
+python3 -B kernel/xavier/nvme_qtest.py
+```
+
+The [SDMMC4 reader](emmc.rs) uses PIO and legacy one-bit transfers.
+It only accepts a sector-addressed eMMC card in its user area.
+The [NVMe reader](nvme.rs) polls one queue pair and reserves five
+4 KiB pages for queues and data. It requires a 512-byte LBA format
+with no extra metadata. Both have bounded waits. The hosted tests
+exercise register ordering and failures. The NVMe test also runs
+the same Rust queue code against an emulated PCI device and checks
+a disposable read-only fixture before and after the run.

@@ -1,0 +1,553 @@
+extern crate std;
+
+use self::std::vec::Vec;
+use super::*;
+
+const INPUT_HZ: u32 = 204_000_000;
+const SECTORS: u32 = 60_014_592;
+const BOOT_CONFIG: u8 = 0x48;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum State {
+    Firmware,
+    Idle,
+    Ready,
+    Identifying,
+    Standby,
+    Transfer,
+}
+
+#[derive(Clone, Copy)]
+enum Fault {
+    None,
+    NoInterrupt(u8),
+    ReadNotReady,
+    NoTransferDone,
+    CrcAfterData,
+    CardStatus,
+}
+
+struct Host {
+    state: State,
+    version: u16,
+    caps: u32,
+    power: u8,
+    clock: u16,
+    control: u8,
+    control2: u16,
+    cqe: u32,
+    reset: u8,
+    reset_stuck: bool,
+    clock_unstable: bool,
+    present: u32,
+    intr: u32,
+    enabled: u32,
+    argument: u32,
+    reply: u32,
+    block: u32,
+    pending: [u8; SECTOR_BYTES],
+    position: usize,
+    partition: u8,
+    retain_partition: bool,
+    sector_size: u8,
+    sectors: u32,
+    voltage_ocr: u32,
+    negotiates_sectors: bool,
+    ready_in: u32,
+    sends_busy_irq: bool,
+    holds_dat0_low: bool,
+    op_calls: u32,
+    fault: Fault,
+    delay: u64,
+    mmio_writes: usize,
+    commands: Vec<(u8, u32, u32)>,
+    events: Vec<Event>,
+    reads: usize,
+}
+
+impl Host {
+    fn firmware() -> Self {
+        Self {
+            state: State::Firmware,
+            version: 0x0204,
+            caps: 0x1fef_0000,
+            power: 0x0b,
+            clock: 7,
+            control: 0xfe,
+            control2: 0xb0cf,
+            cqe: 0,
+            reset: 0,
+            reset_stuck: false,
+            clock_unstable: false,
+            present: DAT0_HIGH | INHIBIT_CMD | INHIBIT_DAT | BUFFER_READ,
+            intr: CMD_DONE | TRANSFER_DONE | READ_READY,
+            enabled: u32::MAX,
+            argument: 0,
+            reply: 0,
+            block: 0,
+            pending: [0; SECTOR_BYTES],
+            position: 0,
+            partition: BOOT_CONFIG | 1,
+            retain_partition: false,
+            sector_size: 0,
+            sectors: SECTORS,
+            voltage_ocr: OCR_VOLTAGES,
+            negotiates_sectors: true,
+            ready_in: 2,
+            sends_busy_irq: true,
+            holds_dat0_low: false,
+            op_calls: 0,
+            fault: Fault::None,
+            delay: 0,
+            mmio_writes: 0,
+            commands: Vec::new(),
+            events: Vec::new(),
+            reads: 0,
+        }
+    }
+
+    fn issue(&mut self, word: u32) {
+        let cmd = (word >> 24) as u8;
+        let arg = self.argument;
+        self.commands.push((cmd, arg, word));
+        assert_eq!(self.clock & CLOCK_CARD_ENABLE, CLOCK_CARD_ENABLE);
+        assert_eq!(self.control & WIDTH_SPEED_DMA, 0);
+        assert_eq!(self.control2 & MODE_TUNING_PRESET_V4, 0);
+        let low_flags = (word >> 16) & 0xff;
+        assert_eq!(word & 0xffff, if matches!(cmd, 8 | 17) { 0x10 } else { 0 });
+        assert_eq!(
+            low_flags,
+            match cmd {
+                0 => 0,
+                1 => 2,
+                2 => 9,
+                3 | 13 => 0x1a,
+                7 => 0x1b,
+                8 | 17 => 0x3a,
+                _ => panic!("unexpected MMC command {cmd}"),
+            }
+        );
+        if matches!(self.fault, Fault::NoInterrupt(failed) if failed == cmd) {
+            return;
+        }
+        self.intr |= CMD_DONE;
+        self.reply = 0;
+        match cmd {
+            0 => {
+                assert_eq!(arg, 0);
+                if !self.retain_partition {
+                    self.partition &= !7;
+                }
+                self.state = State::Idle;
+            }
+            1 => {
+                assert_eq!(self.state, State::Idle);
+                self.reply = self.voltage_ocr;
+                if arg != 0 {
+                    assert_eq!(arg, OCR_SECTOR | self.voltage_ocr);
+                    self.op_calls += 1;
+                    if self.op_calls >= self.ready_in {
+                        self.reply |= OCR_READY;
+                        if self.negotiates_sectors {
+                            self.reply |= OCR_SECTOR;
+                        }
+                        self.state = State::Ready;
+                    }
+                }
+            }
+            2 => {
+                assert_eq!(self.state, State::Ready);
+                assert_eq!(arg, 0);
+                self.state = State::Identifying;
+            }
+            3 => {
+                assert_eq!(self.state, State::Identifying);
+                assert_eq!(arg, RCA_ARG);
+                self.state = State::Standby;
+            }
+            7 => {
+                assert_eq!(self.state, State::Standby);
+                assert_eq!(arg, RCA_ARG);
+                self.state = State::Transfer;
+                if self.holds_dat0_low {
+                    self.present = (self.present & !DAT0_HIGH) | INHIBIT_DAT;
+                } else if self.sends_busy_irq {
+                    self.intr |= TRANSFER_DONE;
+                }
+            }
+            13 => {
+                assert_eq!(self.state, State::Transfer);
+                assert_eq!(arg, RCA_ARG);
+                self.reply = R1_TRANSFER | R1_READY;
+            }
+            8 | 17 => {
+                assert_eq!(self.state, State::Transfer);
+                assert_eq!(self.block, 0x1_0200);
+                if cmd == 8 {
+                    assert_eq!(arg, 0);
+                    self.pending.fill(0);
+                    self.pending[61] = self.sector_size;
+                    self.pending[179] = self.partition;
+                    self.pending[212..216].copy_from_slice(&self.sectors.to_le_bytes());
+                } else {
+                    assert!(arg < self.sectors);
+                    if matches!(self.fault, Fault::CardStatus) {
+                        self.reply = 1 << 31;
+                        return;
+                    }
+                    self.pending = sector(arg);
+                }
+                self.position = 0;
+                self.present |= INHIBIT_DAT;
+                self.intr |= READ_READY;
+                if !matches!(self.fault, Fault::ReadNotReady) {
+                    self.present |= BUFFER_READ;
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+fn sector(lba: u32) -> [u8; SECTOR_BYTES] {
+    core::array::from_fn(|index| (lba as usize * 83 + index * 17 + index / 64) as u8)
+}
+
+impl Io for Host {
+    fn read8(&mut self, offset: usize) -> u8 {
+        match offset {
+            HOST_CONTROL => self.control,
+            POWER => self.power,
+            RESET => self.reset,
+            _ => panic!("unexpected byte read at {offset:#x}"),
+        }
+    }
+
+    fn read16(&mut self, offset: usize) -> u16 {
+        match offset {
+            CLOCK => self.clock,
+            VERSION => self.version,
+            HOST_CONTROL2 => self.control2,
+            _ => panic!("unexpected halfword read at {offset:#x}"),
+        }
+    }
+
+    fn read32(&mut self, offset: usize) -> u32 {
+        match offset {
+            PRESENT => self.present,
+            CAPABILITIES => self.caps,
+            CQE_CONFIG => self.cqe,
+            INT_STATUS => self.intr & self.enabled,
+            RESPONSE => {
+                assert!(matches!(
+                    self.commands.last(),
+                    Some((1 | 3 | 7 | 8 | 13 | 17, _, _))
+                ));
+                self.reply
+            }
+            DATA_PORT => {
+                assert!(self.present & BUFFER_READ != 0);
+                assert_eq!(self.intr & READ_READY, 0);
+                let word = u32::from_le_bytes(
+                    self.pending[self.position..self.position + 4]
+                        .try_into()
+                        .unwrap(),
+                );
+                self.position += 4;
+                self.reads += 1;
+                if self.position == SECTOR_BYTES {
+                    self.present &= !(BUFFER_READ | INHIBIT_DAT);
+                    if !matches!(self.fault, Fault::NoTransferDone) {
+                        self.intr |= TRANSFER_DONE;
+                    }
+                    if matches!(self.fault, Fault::CrcAfterData) {
+                        self.intr |= (1 << 21) | (1 << 15);
+                    }
+                }
+                word
+            }
+            _ => panic!("unexpected word read at {offset:#x}"),
+        }
+    }
+
+    fn write8(&mut self, offset: usize, value: u8) {
+        self.mmio_writes += 1;
+        match offset {
+            HOST_CONTROL => self.control = value,
+            TIMEOUT => assert_eq!(value, 0x0e),
+            RESET => {
+                assert_eq!(value, 6);
+                if self.reset_stuck {
+                    self.reset = value;
+                } else {
+                    self.reset = 0;
+                    self.present &= !(INHIBIT_CMD | INHIBIT_DAT | BUFFER_READ);
+                }
+            }
+            _ => panic!("unexpected byte write at {offset:#x}"),
+        }
+    }
+
+    fn write16(&mut self, offset: usize, value: u16) {
+        self.mmio_writes += 1;
+        match offset {
+            CLOCK => {
+                self.clock = value & !CLOCK_INT_STABLE;
+                if value & CLOCK_INT_ENABLE != 0 && !self.clock_unstable {
+                    self.clock |= CLOCK_INT_STABLE;
+                }
+            }
+            HOST_CONTROL2 => {
+                assert_eq!(self.clock & CLOCK_CARD_ENABLE, 0);
+                self.control2 = value;
+            }
+            _ => panic!("unexpected halfword write at {offset:#x}"),
+        }
+    }
+
+    fn write32(&mut self, offset: usize, value: u32) {
+        self.mmio_writes += 1;
+        match offset {
+            INT_ENABLE => self.enabled = value | (1 << 15),
+            INT_SIGNAL => assert_eq!(value, 0),
+            INT_STATUS => {
+                assert_eq!(value & (1 << 15), 0);
+                self.intr &= !value;
+                if self.intr & 0xffff_0000 == 0 {
+                    self.intr &= !(1 << 15);
+                }
+            }
+            ARG => self.argument = value,
+            BLOCK_SIZE_COUNT => self.block = value,
+            TRANSFER_COMMAND => self.issue(value),
+            _ => panic!("unexpected word write at {offset:#x}"),
+        }
+    }
+
+    fn delay_us(&mut self, us: u32) {
+        self.delay += u64::from(us);
+    }
+
+    fn trace(&mut self, event: Event) {
+        self.events.push(event);
+    }
+}
+
+#[test]
+fn probe_is_read_only_and_rejects_an_unavailable_controller() {
+    let mut io = Host::firmware();
+    let status = probe(&mut io).unwrap();
+    assert_eq!(status.version, 0x0204);
+    assert_eq!(status.power, 0x0b);
+    assert_eq!(status.cqe_config, Some(0));
+    assert_eq!(status.capabilities, 0x1fef_0000);
+    assert_eq!(io.mmio_writes, 0);
+    assert!(io.commands.is_empty());
+    io.version = u16::MAX;
+    assert_eq!(probe(&mut io), Err(Error::HostUnavailable));
+    assert_eq!(io.mmio_writes, 0);
+}
+
+#[test]
+fn initializes_from_firmware_and_reads_user_lbas_zero_and_one() {
+    let mut io = Host::firmware();
+    let card = Card::initialize(&mut io, INPUT_HZ).unwrap();
+    assert_eq!(card.sectors(), SECTORS);
+    assert_eq!(card.clock_hz(), 17_000_000);
+    assert_eq!(io.partition, BOOT_CONFIG);
+    assert_eq!(io.power, 0x0b);
+    assert_eq!(io.control2 & 8, 8);
+    assert_eq!(io.op_calls, 2);
+    assert_eq!(
+        io.commands
+            .iter()
+            .map(|command| command.0)
+            .collect::<Vec<_>>(),
+        [0, 1, 1, 1, 2, 3, 7, 13, 8]
+    );
+    assert_eq!(io.events.first(), Some(&Event::Clock(400_000)));
+    assert_eq!(io.events.last(), Some(&Event::Ready(SECTORS)));
+    let mut out = [0; SECTOR_BYTES];
+    for lba in [0, 1, SECTORS - 1] {
+        card.read_sector(&mut io, u64::from(lba), &mut out).unwrap();
+        assert_eq!(out, sector(lba));
+        assert!(matches!(io.commands.last(), Some(&(17, arg, _)) if arg == lba));
+    }
+    assert_eq!(io.reads, 4 * SECTOR_BYTES / 4);
+    let commands = io.commands.len();
+    let unchanged = out;
+    for lba in [u64::from(SECTORS), u64::MAX] {
+        assert_eq!(
+            card.read_sector(&mut io, lba, &mut out),
+            Err(Error::OutOfRange)
+        );
+    }
+    assert_eq!(io.commands.len(), commands);
+    assert_eq!(out, unchanged);
+}
+
+#[test]
+fn checks_clock_rate_rounding_and_admits_a_slow_transfer_clock() {
+    let clk = CardClock::new(816_000_000, 400_000).unwrap();
+    assert_eq!(clk.divider, 0xfcc0);
+    assert_eq!(clk.hz, 400_000);
+    assert!(matches!(
+        CardClock::new(820_000_000, 400_000),
+        Err(Error::ClockRate)
+    ));
+    assert_eq!(CardClock::new(399_999, 400_000).unwrap().divider, 0);
+    let mut io = Host::firmware();
+    io.sends_busy_irq = false;
+    let card = Card::initialize_at(&mut io, INPUT_HZ, 400_000).unwrap();
+    assert_eq!(card.clock_hz(), 400_000);
+    assert!(io.delay < 100_000);
+}
+
+#[test]
+fn checks_host_preconditions_without_disturbing_firmware() {
+    let mut io = Host::firmware();
+    io.cqe = 1;
+    assert_eq!(
+        Card::initialize(&mut io, INPUT_HZ),
+        Err(Error::HostQueueActive)
+    );
+    io.cqe = 0;
+    io.power = 0;
+    assert_eq!(
+        Card::initialize(&mut io, INPUT_HZ),
+        Err(Error::HostPowerOff)
+    );
+    assert_eq!(Card::initialize(&mut io, 0), Err(Error::ClockRate));
+    assert_eq!(io.mmio_writes, 0);
+    assert!(io.commands.is_empty());
+}
+
+#[test]
+fn rejects_an_unverified_partition_or_sector_format() {
+    let mut io = Host::firmware();
+    io.retain_partition = true;
+    assert_eq!(
+        Card::initialize(&mut io, INPUT_HZ),
+        Err(Error::NonUserPartition(1))
+    );
+    assert!(
+        io.commands
+            .iter()
+            .all(|entry| !matches!(entry.0, 6 | 17 | 24))
+    );
+    let mut io = Host::firmware();
+    io.sector_size = 1;
+    assert_eq!(
+        Card::initialize(&mut io, INPUT_HZ),
+        Err(Error::UnsupportedSectorSize(1))
+    );
+    let mut io = Host::firmware();
+    io.sectors = 0;
+    assert_eq!(
+        Card::initialize(&mut io, INPUT_HZ),
+        Err(Error::InvalidCapacity)
+    );
+}
+
+#[test]
+fn times_out_reset_clock_and_card_initialization() {
+    let mut io = Host::firmware();
+    io.reset_stuck = true;
+    assert_eq!(
+        Card::initialize(&mut io, INPUT_HZ),
+        Err(Error::Timeout(Wait::Reset))
+    );
+    assert_eq!(io.delay, u64::from(HOST_TIMEOUT_US));
+
+    let mut io = Host::firmware();
+    io.clock_unstable = true;
+    assert_eq!(
+        Card::initialize(&mut io, INPUT_HZ),
+        Err(Error::Timeout(Wait::Clock))
+    );
+    assert_eq!(io.delay, u64::from(HOST_TIMEOUT_US));
+    assert_eq!(io.clock & CLOCK_CARD_ENABLE, 0);
+
+    let mut io = Host::firmware();
+    io.fault = Fault::NoInterrupt(1);
+    assert_eq!(
+        Card::initialize(&mut io, INPUT_HZ),
+        Err(Error::Timeout(Wait::Command))
+    );
+    assert!(io.delay <= u64::from(HOST_TIMEOUT_US) + 2000);
+
+    let mut io = Host::firmware();
+    io.ready_in = u32::MAX;
+    assert_eq!(
+        Card::initialize(&mut io, INPUT_HZ),
+        Err(Error::Timeout(Wait::OpCond))
+    );
+    assert_eq!(io.op_calls, OP_COND_ATTEMPTS);
+    assert_eq!(
+        io.delay,
+        u64::from(OP_COND_ATTEMPTS * STATUS_INTERVAL_US + 2000)
+    );
+
+    let mut io = Host::firmware();
+    io.holds_dat0_low = true;
+    assert_eq!(
+        Card::initialize(&mut io, INPUT_HZ),
+        Err(Error::Timeout(Wait::Busy))
+    );
+    assert!(io.delay >= u64::from(DATA_TIMEOUT_US));
+
+    let mut io = Host::firmware();
+    io.negotiates_sectors = false;
+    assert_eq!(
+        Card::initialize(&mut io, INPUT_HZ),
+        Err(Error::UnsupportedOcr(OCR_READY | OCR_VOLTAGES))
+    );
+}
+
+#[test]
+fn an_inhibited_command_never_touches_the_sector_buffer() {
+    let mut io = Host::firmware();
+    let card = Card::initialize(&mut io, INPUT_HZ).unwrap();
+    io.present |= INHIBIT_CMD;
+    let old = io.commands.len();
+    let mut sector = [0x7c; SECTOR_BYTES];
+    assert_eq!(
+        card.read_sector(&mut io, 0, &mut sector),
+        Err(Error::Timeout(Wait::Inhibit))
+    );
+    assert_eq!(io.commands.len(), old);
+    assert_eq!(sector, [0x7c; SECTOR_BYTES]);
+}
+
+#[test]
+fn failures_do_not_publish_partial_or_unverified_data() {
+    for (fault, expected) in [
+        (Fault::NoInterrupt(17), Error::Timeout(Wait::Command)),
+        (Fault::ReadNotReady, Error::Timeout(Wait::ReadBuffer)),
+        (Fault::NoTransferDone, Error::Timeout(Wait::Transfer)),
+        (
+            Fault::CrcAfterData,
+            Error::Interrupt(TRANSFER_DONE | (1 << 21) | (1 << 15)),
+        ),
+        (
+            Fault::CardStatus,
+            Error::CardStatus {
+                command: 17,
+                status: 1 << 31,
+            },
+        ),
+    ] {
+        let mut io = Host::firmware();
+        let card = Card::initialize(&mut io, INPUT_HZ).unwrap();
+        io.fault = fault;
+        let before = io.delay;
+        let mut out = [0xa5; SECTOR_BYTES];
+        assert_eq!(card.read_sector(&mut io, 1, &mut out), Err(expected));
+        assert_eq!(out, [0xa5; SECTOR_BYTES]);
+        assert!(io.delay - before <= u64::from(DATA_TIMEOUT_US));
+        assert_eq!(io.events.last(), Some(&Event::Failure(expected)));
+        io.fault = Fault::None;
+        card.read_sector(&mut io, 0, &mut out).unwrap();
+        assert_eq!(out, sector(0));
+    }
+}

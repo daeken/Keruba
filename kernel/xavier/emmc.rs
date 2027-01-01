@@ -1,0 +1,558 @@
+//! Read-only eMMC USER-area access on Tegra194 SDMMC4.
+//!
+//! The caller supplies ordered, little-endian MMIO and an exclusive,
+//! powered host with its reset deasserted and its pads, rails and clocks
+//! set up. In particular, the input clock is the actual clock before the
+//! SDHCI divider. The caller must quiesce any previous owner.
+//!
+//! Register and protocol references:
+//! - SD Association, SD Host Controller Simplified Specification (Part A2)
+//!   <https://www.sdcard.org/downloads/pls/archives/>
+//! - JEDEC JESD84-B51, eMMC 5.1, device identification and partition access
+//!   <https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/791/JESD84_2D00_B51-_2800_1_2900_.pdf>
+//! - Linux Tegra SDHCI match data and host reset quirks
+//!   <https://github.com/torvalds/linux/blob/v6.12/drivers/mmc/host/sdhci-tegra.c>
+
+pub const BASE: usize = 0x0346_0000;
+pub const SECTOR_BYTES: usize = 512;
+const IDENT_HZ: u32 = 400_000;
+const DEFAULT_TRANSFER_HZ: u32 = 20_000_000;
+
+const BLOCK_SIZE_COUNT: usize = 0x04;
+const ARG: usize = 0x08;
+const TRANSFER_COMMAND: usize = 0x0c;
+const RESPONSE: usize = 0x10;
+const DATA_PORT: usize = 0x20;
+const PRESENT: usize = 0x24;
+const HOST_CONTROL: usize = 0x28;
+const POWER: usize = 0x29;
+const CLOCK: usize = 0x2c;
+const TIMEOUT: usize = 0x2e;
+const RESET: usize = 0x2f;
+const INT_STATUS: usize = 0x30;
+const INT_ENABLE: usize = 0x34;
+const INT_SIGNAL: usize = 0x38;
+const HOST_CONTROL2: usize = 0x3e;
+const CAPABILITIES: usize = 0x40;
+const VERSION: usize = 0xfe;
+const CQE_CONFIG: usize = 0xf008;
+
+const INHIBIT_CMD: u32 = 1 << 0;
+const INHIBIT_DAT: u32 = 1 << 1;
+const BUFFER_READ: u32 = 1 << 11;
+const DAT0_HIGH: u32 = 1 << 20;
+const POWER_ON: u8 = 1;
+const CQE_ENABLE: u32 = 1;
+const WIDTH_SPEED_DMA: u8 = 0x3e;
+const MODE_TUNING_PRESET_V4: u16 = 0xb0c7;
+const CLOCK_INT_ENABLE: u16 = 1 << 0;
+const CLOCK_INT_STABLE: u16 = 1 << 1;
+const CLOCK_CARD_ENABLE: u16 = 1 << 2;
+const RESET_CMD_DAT: u8 = (1 << 1) | (1 << 2);
+const CMD_DONE: u32 = 1 << 0;
+const TRANSFER_DONE: u32 = 1 << 1;
+const READ_READY: u32 = 1 << 5;
+const INT_ERRORS: u32 = 0xffff_8000;
+const INT_EVENTS: u32 = CMD_DONE | TRANSFER_DONE | READ_READY;
+const INT_CMD_DAT_ERRORS: u32 = 0x007f_0000;
+const TRANSFER_READ: u32 = 1 << 4;
+
+const POLL_US: u32 = 20;
+const HOST_TIMEOUT_US: u32 = 100_000;
+const DATA_TIMEOUT_US: u32 = 500_000;
+const OP_COND_ATTEMPTS: u32 = 1000;
+const STATUS_ATTEMPTS: u32 = 250;
+const STATUS_INTERVAL_US: u32 = 1_000;
+
+const OCR_READY: u32 = 1 << 31;
+const OCR_SECTOR: u32 = 2 << 29;
+const OCR_ACCESS: u32 = 3 << 29;
+const OCR_VOLTAGES: u32 = 0x00ff_8080;
+const R1_FATAL: u32 = 0xfff9_a080;
+const R1_STATE: u32 = 0x1e00;
+const R1_TRANSFER: u32 = 4 << 9;
+const R1_READY: u32 = 1 << 8;
+const RCA_ARG: u32 = 1 << 16;
+
+const EXT_DATA_SECTOR: usize = 61;
+const EXT_PART_CONFIG: usize = 179;
+const EXT_BUS_WIDTH: usize = 183;
+const EXT_HS_TIMING: usize = 185;
+const EXT_SECTORS: usize = 212;
+
+/// Offsets are relative to [BASE]. Use matching MMIO widths, volatile
+/// accessors, and Device memory mappings. A relaxed write must still reach
+/// the controller in program order. `delay_us` must measure real time.
+pub trait Io {
+    fn read8(&mut self, offset: usize) -> u8;
+    fn read16(&mut self, offset: usize) -> u16;
+    fn read32(&mut self, offset: usize) -> u32;
+    fn write8(&mut self, offset: usize, value: u8);
+    fn write16(&mut self, offset: usize, value: u16);
+    fn write32(&mut self, offset: usize, value: u32);
+    fn delay_us(&mut self, us: u32);
+
+    fn trace(&mut self, _event: Event) {}
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Wait {
+    Reset,
+    Clock,
+    Inhibit,
+    Command,
+    Busy,
+    ReadBuffer,
+    Transfer,
+    OpCond,
+    CardReady,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    HostUnavailable,
+    UnsupportedHost(u16),
+    HostPowerOff,
+    HostQueueActive,
+    ClockRate,
+    Timeout(Wait),
+    Interrupt(u32),
+    CardStatus { command: u8, status: u32 },
+    UnsupportedOcr(u32),
+    NonUserPartition(u8),
+    UnsupportedSectorSize(u8),
+    UnexpectedTiming { bus_width: u8, hs_timing: u8 },
+    InvalidCapacity,
+    OutOfRange,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Event {
+    Clock(u32),
+    Command(u8),
+    Ready(u32),
+    Failure(Error),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Probe {
+    pub version: u16,
+    pub capabilities: u32,
+    pub present: u32,
+    pub power: u8,
+    pub clock: u16,
+    pub host_control: u8,
+    pub host_control2: u16,
+    pub cqe_config: Option<u32>,
+}
+
+/// Inspect host registers without issuing a command or writing MMIO.
+/// MMIO must already be safe to access, even on a failed probe.
+pub fn probe(io: &mut impl Io) -> Result<Probe, Error> {
+    let version = io.read16(VERSION);
+    let capabilities = io.read32(CAPABILITIES);
+    if version == u16::MAX || capabilities == u32::MAX {
+        return Err(Error::HostUnavailable);
+    }
+    let spec = version as u8;
+    if spec < 2 {
+        return Err(Error::UnsupportedHost(version));
+    }
+    let snapshot = Probe {
+        version,
+        capabilities,
+        present: io.read32(PRESENT),
+        power: io.read8(POWER),
+        clock: io.read16(CLOCK),
+        host_control: io.read8(HOST_CONTROL),
+        host_control2: io.read16(HOST_CONTROL2),
+        cqe_config: if spec >= 4 {
+            Some(io.read32(CQE_CONFIG))
+        } else {
+            None
+        },
+    };
+    if snapshot.present == u32::MAX {
+        return Err(Error::HostUnavailable);
+    }
+    Ok(snapshot)
+}
+
+/// A sector-addressed eMMC card identified on this exclusive host.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Card {
+    sectors: u32,
+    clock_hz: u32,
+}
+
+impl Card {
+    /// Identify at up to 400 kHz and transfer at up to 20 MHz in legacy
+    /// one-bit mode. This takes over clock division and interrupt masks.
+    pub fn initialize(io: &mut impl Io, input_clock_hz: u32) -> Result<Self, Error> {
+        Self::initialize_at(io, input_clock_hz, DEFAULT_TRANSFER_HZ)
+    }
+
+    /// Set a lower maximum transfer clock, for example 400 kHz for
+    /// bring-up diagnostics. Input-clock and transfer-rate limits are in Hz.
+    pub fn initialize_at(
+        io: &mut impl Io,
+        input_clock_hz: u32,
+        max_transfer_hz: u32,
+    ) -> Result<Self, Error> {
+        let result = identify(io, input_clock_hz, max_transfer_hz);
+        if let Err(error) = result {
+            io.trace(Event::Failure(error));
+        }
+        result
+    }
+
+    pub fn sectors(&self) -> u32 {
+        self.sectors
+    }
+
+    pub fn clock_hz(&self) -> u32 {
+        self.clock_hz
+    }
+
+    /// Read a single 512-byte USER-area sector. On failure, `out` is
+    /// unchanged. Reinitialize the card if the command/data reset does
+    /// not leave it ready for another command.
+    pub fn read_sector(
+        &self,
+        io: &mut impl Io,
+        lba: u64,
+        out: &mut [u8; SECTOR_BYTES],
+    ) -> Result<(), Error> {
+        if lba >= u64::from(self.sectors) {
+            return Err(Error::OutOfRange);
+        }
+        let mut block = [0; SECTOR_BYTES];
+        if let Err(error) = read_block(io, 17, lba as u32, &mut block) {
+            io.trace(Event::Failure(error));
+            let _ = reset_lines(io);
+            return Err(error);
+        }
+        *out = block;
+        Ok(())
+    }
+}
+
+fn identify(io: &mut impl Io, input_clock_hz: u32, max_transfer_hz: u32) -> Result<Card, Error> {
+    if !(1..=DEFAULT_TRANSFER_HZ).contains(&max_transfer_hz) {
+        return Err(Error::ClockRate);
+    }
+    let identify_clock = CardClock::new(input_clock_hz, IDENT_HZ)?;
+    let transfer_clock = CardClock::new(input_clock_hz, max_transfer_hz)?;
+    let host = probe(io)?;
+    if host.power & POWER_ON == 0 {
+        return Err(Error::HostPowerOff);
+    }
+    // CQE, if implemented and enabled, belongs to the previous owner.
+    if host
+        .cqe_config
+        .is_some_and(|cqe| cqe != u32::MAX && cqe & CQE_ENABLE != 0)
+    {
+        return Err(Error::HostQueueActive);
+    }
+
+    io.write32(INT_SIGNAL, 0);
+    reset_lines(io)?;
+    io.write16(CLOCK, host.clock & !CLOCK_CARD_ENABLE);
+    // Keep signal voltage, pin detection preferences and board power.
+    io.write8(HOST_CONTROL, host.host_control & !WIDTH_SPEED_DMA);
+    io.write16(HOST_CONTROL2, host.host_control2 & !MODE_TUNING_PRESET_V4);
+    io.write8(TIMEOUT, 0x0e);
+    io.write32(INT_ENABLE, INT_EVENTS | INT_CMD_DAT_ERRORS);
+    identify_clock.apply(io)?;
+
+    // At least 80 clocks before CMD0, including a low input-clock setup.
+    io.delay_us(80_000_000u32.div_ceil(identify_clock.hz).max(1000));
+    let result = identify_card(io, transfer_clock);
+    if result.is_err() {
+        let _ = reset_lines(io);
+    }
+    result
+}
+
+fn identify_card(io: &mut impl Io, transfer_clock: CardClock) -> Result<Card, Error> {
+    command(io, 0, 0, Response::None, false)?;
+    io.delay_us(STATUS_INTERVAL_US);
+    let offered = command(io, 1, 0, Response::Ocr, false)?;
+    let voltage = offered & OCR_VOLTAGES;
+    if voltage == 0 {
+        return Err(Error::UnsupportedOcr(offered));
+    }
+    let mut ready = None;
+    for _ in 0..OP_COND_ATTEMPTS {
+        let ocr = command(io, 1, OCR_SECTOR | voltage, Response::Ocr, false)?;
+        if ocr & OCR_READY != 0 {
+            ready = Some(ocr);
+            break;
+        }
+        io.delay_us(STATUS_INTERVAL_US);
+    }
+    let ocr = ready.ok_or(Error::Timeout(Wait::OpCond))?;
+    if ocr & OCR_ACCESS != OCR_SECTOR || ocr & voltage == 0 {
+        return Err(Error::UnsupportedOcr(ocr));
+    }
+
+    // CMD2 is required for the state transition. Its CID is not consumed.
+    command(io, 2, 0, Response::Long, false)?;
+    command(io, 3, RCA_ARG, Response::Status, false)?;
+    command(io, 7, RCA_ARG, Response::Busy, false)?;
+    let mut transfer = false;
+    for _ in 0..STATUS_ATTEMPTS {
+        let status = command(io, 13, RCA_ARG, Response::Status, false)?;
+        if status & (R1_STATE | R1_READY) == (R1_TRANSFER | R1_READY) {
+            transfer = true;
+            break;
+        }
+        io.delay_us(STATUS_INTERVAL_US);
+    }
+    if !transfer {
+        return Err(Error::Timeout(Wait::CardReady));
+    }
+
+    let mut ext = [0; SECTOR_BYTES];
+    read_block(io, 8, 0, &mut ext)?;
+    let partition = ext[EXT_PART_CONFIG] & 7;
+    if partition != 0 {
+        return Err(Error::NonUserPartition(partition));
+    }
+    if ext[EXT_DATA_SECTOR] != 0 {
+        return Err(Error::UnsupportedSectorSize(ext[EXT_DATA_SECTOR]));
+    }
+    let bus_width = ext[EXT_BUS_WIDTH];
+    let hs_timing = ext[EXT_HS_TIMING] & 0xf;
+    if bus_width != 0 || hs_timing != 0 {
+        return Err(Error::UnexpectedTiming {
+            bus_width,
+            hs_timing,
+        });
+    }
+    let sectors = u32::from_le_bytes([
+        ext[EXT_SECTORS],
+        ext[EXT_SECTORS + 1],
+        ext[EXT_SECTORS + 2],
+        ext[EXT_SECTORS + 3],
+    ]);
+    if sectors == 0 {
+        return Err(Error::InvalidCapacity);
+    }
+    transfer_clock.apply(io)?;
+    io.trace(Event::Ready(sectors));
+    Ok(Card {
+        sectors,
+        clock_hz: transfer_clock.hz,
+    })
+}
+
+#[derive(Clone, Copy)]
+struct CardClock {
+    divider: u16,
+    hz: u32,
+}
+
+impl CardClock {
+    fn new(input_hz: u32, ceiling_hz: u32) -> Result<Self, Error> {
+        if input_hz < 100_000 {
+            return Err(Error::ClockRate);
+        }
+        // SDHCI 3+ allows divide-by-one (encoded as zero) or an even
+        // 2..=2046 divisor, encoded in units of two.
+        let half = if input_hz <= ceiling_hz {
+            0
+        } else {
+            input_hz.div_ceil(2 * ceiling_hz)
+        };
+        if half > 1023 {
+            return Err(Error::ClockRate);
+        }
+        let divider = ((half & 0xff) << 8) | ((half & 0x300) >> 2);
+        Ok(Self {
+            divider: divider as u16,
+            hz: input_hz / (2 * half).max(1),
+        })
+    }
+
+    fn apply(self, io: &mut impl Io) -> Result<(), Error> {
+        wait_lines(io, INHIBIT_CMD | INHIBIT_DAT)?;
+        let old = io.read16(CLOCK);
+        io.write16(CLOCK, old & !CLOCK_CARD_ENABLE);
+        io.write16(CLOCK, 0);
+        let clock = self.divider | CLOCK_INT_ENABLE;
+        io.write16(CLOCK, clock);
+        for _ in 0..HOST_TIMEOUT_US / POLL_US {
+            let status = io.read16(CLOCK);
+            if status == u16::MAX {
+                return Err(Error::HostUnavailable);
+            }
+            if status & CLOCK_INT_STABLE != 0 {
+                io.write16(CLOCK, clock | CLOCK_CARD_ENABLE);
+                io.trace(Event::Clock(self.hz));
+                return Ok(());
+            }
+            io.delay_us(POLL_US);
+        }
+        Err(Error::Timeout(Wait::Clock))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Response {
+    None,
+    Ocr,
+    Long,
+    Status,
+    Busy,
+}
+
+impl Response {
+    fn command_bits(self) -> u32 {
+        const CRC: u32 = 1 << 3;
+        const INDEX: u32 = 1 << 4;
+        match self {
+            Self::None => 0,
+            Self::Ocr => 2,
+            Self::Long => 1 | CRC,
+            Self::Status => 2 | CRC | INDEX,
+            Self::Busy => 3 | CRC | INDEX,
+        }
+    }
+}
+
+fn command(
+    io: &mut impl Io,
+    index: u8,
+    arg: u32,
+    response: Response,
+    data: bool,
+) -> Result<u32, Error> {
+    let uses_dat = data || matches!(response, Response::Busy);
+    wait_lines(io, INHIBIT_CMD | if uses_dat { INHIBIT_DAT } else { 0 })?;
+    clear_transfer_status(io)?;
+    if data {
+        io.write32(BLOCK_SIZE_COUNT, (1 << 16) | SECTOR_BYTES as u32);
+    }
+    io.write32(ARG, arg);
+    let flags = (u32::from(index) << 8) | response.command_bits() | (u32::from(data) << 5);
+    let transfer = if data { TRANSFER_READ } else { 0 };
+    io.trace(Event::Command(index));
+    io.write32(TRANSFER_COMMAND, (flags << 16) | transfer);
+    wait_interrupt(io, CMD_DONE, Wait::Command, HOST_TIMEOUT_US)?;
+
+    let reply = match response {
+        Response::None | Response::Long => 0,
+        _ => io.read32(RESPONSE),
+    };
+    if matches!(response, Response::Status | Response::Busy) && reply & R1_FATAL != 0 {
+        return Err(Error::CardStatus {
+            command: index,
+            status: reply,
+        });
+    }
+    if matches!(response, Response::Busy) {
+        wait_interrupt(io, TRANSFER_DONE, Wait::Busy, DATA_TIMEOUT_US)?;
+    }
+    Ok(reply)
+}
+
+fn read_block(
+    io: &mut impl Io,
+    index: u8,
+    arg: u32,
+    out: &mut [u8; SECTOR_BYTES],
+) -> Result<(), Error> {
+    command(io, index, arg, Response::Status, true)?;
+    wait_interrupt(io, READ_READY, Wait::ReadBuffer, DATA_TIMEOUT_US)?;
+    for word in out.chunks_exact_mut(4) {
+        word.copy_from_slice(&io.read32(DATA_PORT).to_le_bytes());
+    }
+    wait_interrupt(io, TRANSFER_DONE, Wait::Transfer, DATA_TIMEOUT_US)
+}
+
+fn reset_lines(io: &mut impl Io) -> Result<(), Error> {
+    // Tegra194 inherits the quirk requiring these two resets together.
+    // Resetting the whole host would discard firmware's vendor state.
+    io.write8(RESET, RESET_CMD_DAT);
+    for _ in 0..HOST_TIMEOUT_US / POLL_US {
+        let status = io.read8(RESET);
+        if status == u8::MAX {
+            return Err(Error::HostUnavailable);
+        }
+        if status & RESET_CMD_DAT == 0 {
+            clear_transfer_status(io)?;
+            return Ok(());
+        }
+        io.delay_us(POLL_US);
+    }
+    Err(Error::Timeout(Wait::Reset))
+}
+
+fn clear_transfer_status(io: &mut impl Io) -> Result<(), Error> {
+    let status = io.read32(INT_STATUS);
+    if status == u32::MAX {
+        return Err(Error::HostUnavailable);
+    }
+    io.write32(INT_STATUS, status & (INT_EVENTS | 0xffff_0000));
+    Ok(())
+}
+
+fn wait_lines(io: &mut impl Io, mask: u32) -> Result<(), Error> {
+    for _ in 0..HOST_TIMEOUT_US / POLL_US {
+        let status = io.read32(PRESENT);
+        if status == u32::MAX {
+            return Err(Error::HostUnavailable);
+        }
+        if status & mask == 0 {
+            return Ok(());
+        }
+        io.delay_us(POLL_US);
+    }
+    Err(Error::Timeout(Wait::Inhibit))
+}
+
+fn wait_interrupt(io: &mut impl Io, wanted: u32, phase: Wait, limit_us: u32) -> Result<(), Error> {
+    for _ in 0..limit_us / POLL_US {
+        let status = io.read32(INT_STATUS);
+        if status == u32::MAX {
+            return Err(Error::HostUnavailable);
+        }
+        if status & INT_ERRORS != 0 {
+            return Err(Error::Interrupt(status));
+        }
+        let ready = status & wanted != 0;
+        match phase {
+            Wait::ReadBuffer if ready => {
+                let present = io.read32(PRESENT);
+                if present == u32::MAX {
+                    return Err(Error::HostUnavailable);
+                }
+                if present & BUFFER_READ == 0 {
+                    io.delay_us(POLL_US);
+                    continue;
+                }
+            }
+            Wait::Busy if !ready => {
+                let present = io.read32(PRESENT);
+                if present == u32::MAX {
+                    return Err(Error::HostUnavailable);
+                }
+                if present & (DAT0_HIGH | INHIBIT_DAT) == DAT0_HIGH {
+                    return Ok(());
+                }
+            }
+            _ => {}
+        }
+        if ready {
+            io.write32(INT_STATUS, wanted);
+            return Ok(());
+        }
+        io.delay_us(POLL_US);
+    }
+    Err(Error::Timeout(phase))
+}
+
+#[cfg(test)]
+#[path = "emmc/tests.rs"]
+mod tests;
