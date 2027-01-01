@@ -7,6 +7,11 @@
 #[path = "../../kernel/linux/src/exchange.rs"]
 mod production;
 
+#[macro_use]
+#[allow(unused_macros)]
+#[path = "../../kernel/linux/src/worker_cycle.rs"]
+mod production_cycle;
+
 mod checked {
     use vstd::prelude::*;
     use vstd::atomic_ghost::{AtomicInvariantPredicate, AtomicUsize};
@@ -36,8 +41,16 @@ mod checked {
     }
 
     exchange_source!(checked_data, checked_methods, snapshot);
+    include!("cycle.rs");
 
     verus! {
+
+    struct Delivery<T> {
+        cell: CellId,
+        phase: usize,
+        value: Option<T>,
+    }
+    type Release<T> = Ghost<Delivery<T>>;
 
     tracked struct Published<T> {
         tracked permission: Option<PointsTo<T>>,
@@ -168,7 +181,7 @@ mod checked {
             self.slot.cell.take(Tracked(self.perm.borrow_mut()))
         }
 
-        fn publish(self, next: usize, evidence: Ghost<Option<T>>)
+        fn publish(self, next: usize, evidence: Ghost<Option<T>>) -> (sent: Release<T>)
             requires
                 self.wf(),
                 (self.origin@ == EMPTY && next == REQUEST
@@ -179,6 +192,10 @@ mod checked {
                 } else {
                     self.perm@.is_init() && evidence@ == Some(self.perm@.value())
                 },
+            ensures
+                sent@.cell == self.slot.cell.id(),
+                sent@.phase == next,
+                sent@.value == if next == EMPTY { None } else { evidence@ },
         {
             let tracked mut p = self.perm.get();
             atomic_with_ghost!(&self.slot.state => store(next);
@@ -195,6 +212,10 @@ mod checked {
                     };
                 }
             );
+            Ghost(Delivery {
+                cell: self.slot.cell.id(), phase: next,
+                value: if next == EMPTY { None } else { evidence@ },
+            })
         }
     }
 

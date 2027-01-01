@@ -1574,10 +1574,12 @@ The next steps depend on the [open obligations](../verification/inventory.json).
   checked against actual VM keys. Shared exec preserves all peer keys.
   Linking the new context to its root and proving how those identities
   survive signal delivery, the full exec path and retirement remain open.
-- The platform owner can connect `workers::switch` to the return receipt.
-  This needs the platform ordering and local invalidation contracts for
-  AArch64 and x86-64. The mailbox proof alone cannot establish that an
-  old translation is gone.
+- The [worker step](../verification/exchange/README.md#returning-a-saved-frame)
+  now connects the claimed packet to a response on the same cell. It
+  checks the user table before entry and the idle table before release.
+  The platform still needs ordering and local invalidation contracts on
+  both architectures. A matching descriptor or CR3 value alone cannot
+  establish that an old translation is gone.
 - The memory owner can relate the MMU adapter to `PO-M4-COPY-VIEW`.
   The filesystem owner can model the parent references held by removed
   directories. Shutdown checks that all such references have drained.

@@ -101,13 +101,19 @@ macro_rules! exchange_source {
 
         $methods! {
             impl ['a, T] Work<'a, T> {
-                pub fn finish(self) -> (result: ())
-                [requires self.ready(),]
+                pub fn finish(self) -> (result: Release<T>)
+                [
+                    requires self.ready(),
+                    ensures
+                        result@.phase == RESPONSE,
+                        result@.cell == self.permit.slot.cell.id(),
+                        result@.value == Some(self.value),
+                ]
                 {
                     let Work { mut permit, value } = self;
                     let publication = $snapshot!(Some(value));
                     permit.put(value);
-                    permit.publish(RESPONSE, publication);
+                    permit.publish(RESPONSE, publication)
                 }
             }
         }
@@ -133,6 +139,10 @@ macro_rules! erase_snapshot {
         ()
     };
 }
+
+// The verifier carries the published value and the identity of the
+// cell past the release store. Native code carries no extra payload.
+type Release<T> = core::marker::PhantomData<fn() -> T>;
 
 exchange_source!(data, methods, erase_snapshot);
 
@@ -189,7 +199,8 @@ impl<T> Permit<'_, T> {
         unsafe { (*self.slot.cell.get()).assume_init_read() }
     }
 
-    fn publish(self, next: usize, _: ()) {
+    fn publish(self, next: usize, _: ()) -> Release<T> {
         self.slot.state.store(next, SeqCst);
+        core::marker::PhantomData
     }
 }

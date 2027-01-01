@@ -773,12 +773,14 @@
       "profiles": ["linux"],
       "call_sites": [
         {"path": "kernel/linux/src/workers.rs", "anchor": "mail.packet.begin()"},
-        {"path": "kernel/linux/src/x86/workers.rs", "anchor": "mail.packet.begin()"}
+        {"path": "kernel/linux/src/x86/workers.rs", "anchor": "mail.packet.begin()"},
+        {"path": "kernel/linux/src/worker_cycle.rs", "anchor": "engine.reply(work)"},
+        {"path": "kernel/linux/src/worker_queue.rs", "anchor": "work.finish()"}
       ],
-      "use": "The user-mode worker takes a packet from CPU 0. The conditional result depends on the atomic and cell adapters. It leaves root switches and hardware ordering open.",
-      "scope": "kernel/linux/src/exchange.rs, shared packet operations and their Verus atomic and cell adapters in verification/exchange/proof.rs",
+      "use": "Both secondary CPU loops use the same code to run a claimed request and return the saved registers after observing their idle table again.",
+      "scope": "kernel/linux/src/{exchange.rs,worker_cycle.rs} with atomic, cell and worker adapters in verification/exchange/{proof.rs,cycle.rs}",
       "status": "conditionally_verified",
-      "claim": "For a well-formed exchange, successful claim transfers the unique cell permission to a private permit. Only an initialized cell can be read, only an uninitialized one written, and publication restores the permission with the right initialization. Each successful claim obtains the exact value in the corresponding published request or response. This assumes the raw sequentially consistent atomic and cell adapters implement the checked operations. No progress, payload identity across a worker execution, or architectural ordering claim.",
+      "claim": "Each successful claim transfers the unique permission and the exact published value. Only initialized cells are read and only uninitialized ones written. Starting with a fresh engine and the claimed packet, the worker checks CPU and table identity, enters with the requested frame and replies on the same cell only after observing its idle table again. The reply preserves the ticket and table and carries the returned frame, trap and timestamps. Failed checks publish nothing. This assumes faithful atomic, cell, timer, register and table adapters. Progress, hardware ordering and local invalidation remain open.",
       "check": "python3 -B verification/exchange/verify.py",
       "depends_on": ["TOOL-VERUS", "PO-M4-SMP", "TRUST-M4-PLATFORM"]
     },

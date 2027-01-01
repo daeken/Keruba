@@ -20,6 +20,9 @@ mod handoff;
 mod paired;
 #[cfg(any(test, feature = "paired"))]
 pub(crate) use paired::Pair;
+#[macro_use]
+#[path = "worker_cycle.rs"]
+mod worker_cycle;
 #[cfg(all(not(test), not(keruba_x86)))]
 #[path = "platform.rs"]
 mod platform;

@@ -309,10 +309,14 @@ checks that a pass without new dispatches clears the table exactly when
 no local ticket remains and all occupied workers are online and supply
 matching replies. The
 [mailbox proof](../verification/exchange/README.md) checks exclusive
-ownership, initialization and the value carried on each transfer. It
-assumes the raw atomic and cell operations implement their adapters.
-It leaves the work done between the two transfers unproved. Connecting
-the software decisions to the assembly and memory ordering remains open.
+ownership, initialization and the value carried on each transfer. The
+[worker step](../verification/exchange/README.md#returning-a-saved-frame)
+connects the claimed request to the reply. Both ports use the same
+checks. An Arm worker reads its first root descriptor and an x86-64
+worker reads CR3. A mismatch before entry or after withdrawal stops
+the worker without publishing a response. This assumes accurate
+observations and faithful atomic, cell and execution adapters. Proving
+the assembly and the effects of invalidation remains open.
 See `PO-M4-SMP` in the
 [inventory](../verification/inventory.json).
 

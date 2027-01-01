@@ -536,6 +536,12 @@ also checks when to stop, even if the list loops back on itself, and
 when to handle a pending lock. These checks assume accurate memory
 access results and the right thread identity.
 
+A worker can hand registers back only after it sees its idle page table
+again. The [mailbox proof](verification/exchange/README.md#returning-a-saved-frame)
+checks which registers go in, which come out and which thread gets
+named on the reply. It assumes the processor reports the active table
+correctly. Clearing stale translations still needs a hardware argument.
+
 The [worker return proof](verification/handoff/README.md#returning-to-a-live-thread)
 checks a worker's reply against the saved thread and address space.
 On a mismatch the reservation stays intact. If two threads used the

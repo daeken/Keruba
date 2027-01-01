@@ -47,13 +47,40 @@ it returns against the claimed response before releasing the empty slot.
 This works for arbitrary `T` without copying the payload. The snapshots
 erase to unit in the kernel.
 
-The runner requires successful verification with `--no-cheating`. It then
-checks that twelve edits to the shared bodies and five to the checked
-adapters fail verification in temporary copies, including substitutions
-that keep the phase and cell initialization intact. A compile error alone
-does not count. Native tests use the kernel atomics and cell. They compete
-for each phase from six threads, abandon one request and round trip 8,192
-multiword packets across two threads.
+## Returning a saved frame
+
+The kernel and Verus also expand the same [worker loop body](../../kernel/linux/src/worker_cycle.rs).
+[The device model](cycle.rs) supplies arbitrary samples for the active page
+table after each switch, the saved registers, the trap kind and three
+clock readings. Its phases enforce the order of the calls. Given the
+just-claimed packet and a fresh engine, the worker must
+
+1. Check the secondary CPU number, the ticket, a distinct user table and
+   the initial idle table. Request that user table and check the result.
+2. Arm the timer, sample the start, enter with the claimed register image
+   and sample the end. Acknowledge exactly the interrupt case.
+3. Stop the timer, request the idle table and check it before taking the
+   release sample and publishing the response.
+
+On success the response carries the original ticket and table, the
+registers returned by user entry, the trap kind and all three samples
+in order. The proof uses the actual exchange operation. Its ghost
+receipt identifies the cell and value published by this call, even if
+CPU 0 immediately collects them. That receipt takes no space in the image.
+If any check fails, no response is published. The worker stops with
+the slot held. Recovery from such a failure is outside this protocol.
+
+## Checks
+
+The runner requires successful verification with `--no-cheating`.
+Seventeen edits exercise the original cell and atomic checks. Another
+25 change worker admission, entry, withdrawal or publication. Each must
+fail a proof obligation in a temporary copy. A compile error alone does
+not count. Three native tests compete for each phase from six threads,
+abandon one request and round trip 8,192 multiword packets across two
+threads. [Four more](../../kernel/linux/src/worker_cycle_tests.rs)
+exercise rejected packets, failed switches in each direction and exact
+returns from interrupts and system calls using the hosted engine.
 
 ## Assumptions
 
@@ -62,9 +89,11 @@ and [permissioned cell](https://github.com/verus-lang/verus/blob/d8ac11accc6e297
 model the kernel's sequentially consistent `AtomicUsize` operations and
 moves through `UnsafeCell<MaybeUninit<T>>`. Their correspondence, the
 unsafe `Sync` implementation and the target's memory behavior remain
-trusted. The proof checks permitted access, publication and the value
-carried by each transfer. Worker execution, progress, the relation between
-a request and its response, and translation invalidation before return
-remain outside the proof. The separate boot and stop channel, wakeups and
-the scheduler's use of this protocol remain in
-[`PO-M4-SMP`](../inventory.json).
+trusted. On Arm the worker observes its first root descriptor. On x86-64
+it reads CR3. The platform must make these observations accurate and
+implement the modeled timer, register and switch operations. A matching
+idle value cannot establish that old translations were invalidated or
+that all earlier accesses finished. The proof gives no clock accuracy,
+progress or assembly guarantee. CPU 0's local entry, the separate boot
+and stop channel, wakeups and the scheduler's use of the protocol remain
+in [`PO-M4-SMP`](../inventory.json).

@@ -4,11 +4,42 @@ const ONLINE: usize = 2;
 const STOP: usize = 3;
 const PARKED: usize = 4;
 
-struct Packet {
-    ticket: Ticket,
-    table: u64,
-    regs: Registers,
-    slice: Slice,
+use exchange::Work;
+worker_cycle_source!(worker_data, worker_step);
+
+struct Engine<'a> {
+    tick: &'a mut crate::Tick,
+    #[cfg(not(keruba_x86))]
+    root: &'a mut Table,
+}
+
+impl Engine<'_> {
+    fn arm(&mut self) {
+        self.tick.arm_quantum();
+    }
+
+    fn now(&self) -> u64 {
+        nanos()
+    }
+
+    fn enter(&mut self, regs: &mut Registers) -> bool {
+        // SAFETY: the worker has installed the table from the request.
+        // CPU 0 holds the reservation. Any paired entry has distinct
+        // registers and nobody edits translations until collection.
+        unsafe { run_user(regs) }
+    }
+
+    fn acknowledge(&mut self) {
+        self.tick.acknowledge();
+    }
+
+    fn stop(&mut self) {
+        self.tick.stop();
+    }
+
+    fn reply(&mut self, work: Work<'_, Packet>) {
+        work.finish();
+    }
 }
 
 #[repr(align(128))]
