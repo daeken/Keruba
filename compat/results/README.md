@@ -403,6 +403,14 @@ on both architectures with one and four CPUs. The [four earlier boots](thread-wa
 at `e025172` returned `EFAULT` for three private wake cases each.
 Run `python3 -B -m unittest compat.threads.test_wake` to recheck all 12 captures.
 
+One later x86-64 Linux reference run failed the matching wake in
+case 05. [Three diagnostic trials](thread-wake-placement-20270101/reference/README.md)
+counted 217 misses in 3,000 unrestricted repetitions and none in
+3,000 repetitions with both participants on CPU 0. The
+[updated placement check](thread-wake-placement-20270101/wake-placed.json)
+passed eight paired boots on both architectures. Recheck all 13 new
+captures with `python3 -B -m unittest compat.threads.test_wake_placement`.
+
 The [robust list archive](thread-robust-20270101/robust.json) records
 [six cases](../thread-robust/README.md) at `e025172`. Both architectures
 matched Linux in all eight boots at one and four CPUs. The parent checked

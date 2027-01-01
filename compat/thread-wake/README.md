@@ -33,7 +33,8 @@ Recheck the original failures and the eight matching boots with
 
 ## Requeue and CPU placement
 
-In one four-CPU x86-64 KVM comparison Linux passed the move and the
+The [reference captures](../results/thread-wake-placement-20270101/reference/README.md)
+include a four-CPU x86-64 KVM run where Linux passed the move and the
 disjoint wake in case 05, then returned zero to the matching wake.
 In three more Linux boots we repeated case 05 with and without logging
 inside the wait interval. The matching wake missed 217 times in 3,000
