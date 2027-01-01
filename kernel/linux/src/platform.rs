@@ -680,6 +680,34 @@ const _: () = {
     }
 };
 
+/// Withdraw one 4 KiB mapping, leaving unrelated translations intact.
+/// Keep the full invalidation for clearing a table or switching roots.
+#[cfg(keruba_runtime)]
+fn clear_leaf(table: &mut Table, va: usize) {
+    const _: () = assert!(PAGE == 1 << 12);
+    assert!(va.is_multiple_of(PAGE) && va < 1 << 39);
+    let page = va / PAGE;
+    let index = page % 512;
+    // SAFETY: the scratch and heap apertures are private to CPU 0.
+    // Editing a user leaf requires all other owners to have withdrawn
+    // their roots and completed local invalidations. VAAE1 uses VA[55:12]
+    // for every ASID on this PE. Complete the invalidation before the
+    // caller can publish the same VA or return its frame to the pool.
+    unsafe { asm!("dsb ish", options(nostack)) };
+    table.set(index, 0);
+    unsafe {
+        asm!(
+            "dsb ishst",
+            "tlbi vaae1, {page}",
+            "dsb ish",
+            "isb",
+            page = in(reg) page,
+            options(nostack)
+        )
+    }
+    assert_eq!(table.get(index), 0);
+}
+
 fn clear(table: &mut Table, i: usize) {
     // SAFETY: mask held. Only this CPU can use its top-level slot.
     // Clearing a shared lower-level slot requires all its users idle.

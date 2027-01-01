@@ -8,7 +8,7 @@ use super::super::{
     slabs::Slabs,
     virtual_buddy::Buddy,
 };
-use super::{KERNEL, PAGE, Table, clear, publish};
+use super::{KERNEL, PAGE, Table, clear_leaf, publish};
 use core::{
     alloc::{GlobalAlloc, Layout},
     cell::UnsafeCell,
@@ -140,7 +140,7 @@ impl Pages {
             let word = table.get(page % 512);
             assert_eq!(word & !PHYSICAL, KERNEL | 3);
             let frame = self.frames.frame(word & PHYSICAL).expect("physical frame");
-            clear(table, page % 512);
+            clear_leaf(table, HEAP + page * PAGE);
             // Kernel allocations are always returned dirty. A subsequent
             // user lease must initialize the entire page before publication.
             assert!(self.pool.release_heap(frame));

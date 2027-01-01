@@ -7,7 +7,7 @@ use super::super::shared::Entry;
 use super::RO;
 #[cfg(not(keruba_runtime))]
 use super::{KERNEL, Perm, layout};
-use super::{Mmu, PAGE, clear, publish};
+use super::{Mmu, PAGE, clear_leaf, publish};
 
 impl Mmu {
     #[cfg(keruba_x86)]
@@ -116,7 +116,7 @@ impl Mmu {
         entry: Entry,
     ) {
         self.verify_alias(slot, region, va, entry);
-        clear(&mut self.tables.users[slot].leaves[region], va / PAGE % 512);
+        clear_leaf(&mut self.tables.users[slot].leaves[region], va);
     }
 
     #[cfg(keruba_shared)]

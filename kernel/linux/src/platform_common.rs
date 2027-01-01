@@ -247,6 +247,11 @@ const USER_DIRECTORY_BYTES: usize = 512 * BLOCK;
 const HIGH_USER_DIRECTORIES: core::ops::Range<usize> =
     (super::HIGH_USER_START / USER_DIRECTORY_BYTES)..(super::USER_LIMIT / USER_DIRECTORY_BYTES);
 
+#[cfg(any(not(keruba_runtime), keruba_x86))]
+fn clear_leaf(table: &mut Table, va: usize) {
+    clear(table, va / PAGE % 512);
+}
+
 impl UserTables {
     #[cfg(any(feature = "bootstrap", keruba_runtime))]
     fn high_directory(va: usize) -> Option<usize> {
@@ -325,10 +330,7 @@ impl Mmu {
     }
     pub(super) fn withdraw(&mut self, e: Effect, r: usize) -> Withdrawal {
         self.verify(e, r);
-        clear(
-            &mut self.tables.users[e.space.slot].leaves[r],
-            e.va / PAGE % 512,
-        );
+        clear_leaf(&mut self.tables.users[e.space.slot].leaves[r], e.va);
         Withdrawal(e)
     }
     fn scratch(&mut self, e: Effect, op: impl FnOnce(&mut [u8; PAGE])) {
@@ -344,7 +346,8 @@ impl Mmu {
         // page may reach this private method. The bounded reference is
         // exclusive for this call and cannot be returned to a client.
         op(unsafe { &mut *(SCRATCH as *mut [u8; PAGE]) });
-        clear(&mut self.tables.scratch, 0);
+        const _: () = assert!(SCRATCH.is_multiple_of(BLOCK));
+        clear_leaf(&mut self.tables.scratch, SCRATCH);
     }
     pub(super) fn initialize(&mut self, e: Effect, bytes: &[u8], clean: bool) {
         if !clean || !bytes.is_empty() {
