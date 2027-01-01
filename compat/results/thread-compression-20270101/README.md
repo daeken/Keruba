@@ -45,10 +45,21 @@ and a measured Server build. Each boot used a fresh disk copy.
 | `e7c85ad` | AArch64 TCG | 4 | 56 | 2,039,072 ns |
 | `e7c85ad` | x86-64 KVM | 1 | 0 | 0 ns |
 | `e7c85ad` | x86-64 KVM | 4 | 13 | 1,990,399 ns |
+| `4860947` | AArch64 TCG | 1 | 0 | 0 ns |
+| `4860947` | AArch64 TCG | 4 | 74 | 2,049,520 ns |
+| `4860947` | x86-64 KVM | 1 | 0 | 0 ns |
+| `4860947` | x86-64 KVM | 4 | 19 | 2,002,801 ns |
 
 The second revision checks the worker's active page table before
 entering user space, on return and after switching back to idle.
-All twelve boots completed and the disk reviewer accepted each one.
+The third also checks CPU 0's table and the order of the two trap
+handlers. All twelve boots of each revision in this table completed
+and passed the disk review.
+
+For `4860947` the one-CPU runs used RAM-backed disk copies on the
+QEMU host. The four-CPU runs used its local ext4 volume. These controls
+check data and thread placement. The change in disk location makes
+elapsed boot times unsuitable for comparison.
 
 The first measured x86-64 boot with one CPU stopped at a
 [flush timeout](../thread-mount-rejected-20270101/README.md#a-later-flush-timeout-on-one-cpu)
