@@ -33,6 +33,11 @@ def console(runs, samples=(), omitted=0, tracked=None):
 
 
 class TraceChecks(unittest.TestCase):
+    def test_one_sample_cannot_establish_two_cases(self):
+        placements = {**PINNED, '02': (5, 4, -1, -1)}
+        with self.assertRaisesRegex(ValueError, 'worker TID reused'):
+            TRACE['observe'](console(16, (sample(),)), placements, 2)
+
     def test_one_cpu_requires_an_empty_summary(self):
         result = TRACE['observe'](console(0), {'01': (4, 5, 0, 0)}, 1)
         self.assertEqual(result, {'runs': 0, 'tracked': 0, 'omitted': 0, 'pairs': [], 'cases': {'01': None}})

@@ -52,7 +52,9 @@ Processes with separate address spaces can run in parallel. By default,
 threads sharing an address space take turns and can move between CPUs.
 An experimental [`--paired` build](docs/smp.md#paired-user-entry)
 can run two threads from one process together. Both must stop before
-the kernel handles either system call.
+the kernel handles either system call. In the [first 24 boots](compat/thread-pair/README.md#first-observations),
+both architectures showed overlapping user intervals for the two
+pthreads at two, three and four CPUs. The one-CPU controls showed none.
 [The scheduler](docs/smp.md#ownership-and-ordering) checks the thread,
 process and page tables before handing over the registers and again on
 return. Before sending a worker, the kernel [counts the tasks using

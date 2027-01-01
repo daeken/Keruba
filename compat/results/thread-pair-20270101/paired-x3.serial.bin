@@ -1,0 +1,45 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+Keruba SMP online=3
+
+K-THREADS ready x86_64 01,02,03
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN pair-pinned
+K-PAIR 01 tid0=9 tid1=10 pin0=0 pin1=1
+KERUBA-PTHREAD 01 STEP 01 both workers completed all 256 arithmetic chunks under the expected masks
+KERUBA-PTHREAD 01 STEP 02 both workers observed the peer result and kept independent TLS
+KERUBA-PTHREAD 01 PASS pair-pinned
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN pair-unpinned
+K-PAIR 02 tid0=12 tid1=13 pin0=-1 pin1=-1
+KERUBA-PTHREAD 02 STEP 01 both workers completed all 256 arithmetic chunks under the expected masks
+KERUBA-PTHREAD 02 STEP 02 both workers observed the peer result and kept independent TLS
+KERUBA-PTHREAD 02 PASS pair-unpinned
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN pair-mappings
+K-PAIR 03 tid0=15 tid1=16 pin0=0 pin1=1
+KERUBA-PTHREAD 03 STEP 01 both workers preserved their page data across sixteen mapping cycles
+KERUBA-PTHREAD 03 STEP 02 both workers observed the peer result and kept independent TLS
+KERUBA-PTHREAD 03 PASS pair-mappings
+
+K-THREADS end 03 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1405 timer=28
+Keruba SMP cpu=1 runs=215 timer=16
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP parked=2 migrations=47 overlap_ns=2001611
+Keruba pairs runs=152 tracked=6 omitted=0
+Keruba pair cpu=1 local=9 worker=8 pid=8 epoch=30 vm=3 root=10601 runs=8 start0=2226107184 end0=2226108623 idle0=2226110651 start1=2226107893 end1=2226110341 idle1=2226112170 overlap_ns=730
+Keruba pair cpu=1 local=9 worker=10 pid=8 epoch=47 vm=3 root=10601 runs=14 start0=2242030067 end0=2244032617 idle0=2244038213 start1=2242031056 end1=2244033167 idle1=2244038553 overlap_ns=2001561
+Keruba pair cpu=1 local=12 worker=11 pid=11 epoch=62 vm=4 root=13359 runs=6 start0=2259214633 end0=2259216581 idle0=2259218540 start1=2259215562 end1=2259217211 idle1=2259219239 overlap_ns=1019
+Keruba pair cpu=1 local=13 worker=12 pid=11 epoch=73 vm=4 root=13359 runs=14 start0=2269013918 end0=2271016548 idle0=2271022234 start1=2269014937 end1=2271017088 idle1=2271022684 overlap_ns=2001611
+Keruba pair cpu=1 local=15 worker=14 pid=14 epoch=96 vm=5 root=16117 runs=8 start0=2293688719 end0=2293690418 idle0=2293692436 start1=2293689459 end1=2293692027 idle1=2293693875 overlap_ns=959
+Keruba pair cpu=1 local=15 worker=16 pid=14 epoch=202 vm=5 root=16117 runs=102 start0=2302770160 end0=2302837712 idle0=2302839710 start1=2302771000 end1=2302838221 idle1=2302840050 overlap_ns=66712
+Keruba power down

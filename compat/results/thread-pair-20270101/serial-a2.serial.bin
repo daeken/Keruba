@@ -1,0 +1,37 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+Keruba SMP online=2
+
+K-THREADS ready aarch64 01,02,03
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN pair-pinned
+K-PAIR 01 tid0=9 tid1=10 pin0=0 pin1=1
+KERUBA-PTHREAD 01 STEP 01 both workers completed all 256 arithmetic chunks under the expected masks
+KERUBA-PTHREAD 01 STEP 02 both workers observed the peer result and kept independent TLS
+KERUBA-PTHREAD 01 PASS pair-pinned
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN pair-unpinned
+K-PAIR 02 tid0=12 tid1=13 pin0=-1 pin1=-1
+KERUBA-PTHREAD 02 STEP 01 both workers completed all 256 arithmetic chunks under the expected masks
+KERUBA-PTHREAD 02 STEP 02 both workers observed the peer result and kept independent TLS
+KERUBA-PTHREAD 02 PASS pair-unpinned
+
+K-THREADS end 02 0
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN pair-mappings
+K-PAIR 03 tid0=15 tid1=16 pin0=0 pin1=1
+KERUBA-PTHREAD 03 STEP 01 both workers preserved their page data across sixteen mapping cycles
+KERUBA-PTHREAD 03 STEP 02 both workers observed the peer result and kept independent TLS
+KERUBA-PTHREAD 03 PASS pair-mappings
+
+K-THREADS end 03 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1404 timer=45
+Keruba SMP cpu=1 runs=290 timer=82
+Keruba SMP parked=1 migrations=49 overlap_ns=189008
+Keruba power down

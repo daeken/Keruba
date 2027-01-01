@@ -295,6 +295,14 @@ using a process-shared mutex and condition variable, and joined 16
 new threads. Run `python3 -B compat/shared-anon/record.py review` to
 [replay the archive](../shared-anon/README.md#replay-the-archive).
 
+## First shared-root user overlap
+
+The [first 24 captures](thread-pair-20270101/report.json) compare
+Linux, standard Keruba and the first paired build at one through four
+CPUs on AArch64 TCG and x86-64 KVM. [The table and replay](../thread-pair/README.md#first-observations)
+use the two TIDs printed by each program and check both user intervals.
+These three cases are separate from the standard comparison below.
+
 ## Combined thread comparisons
 
 [Three Server boots](thread-mount-rejected-20270101/README.md)

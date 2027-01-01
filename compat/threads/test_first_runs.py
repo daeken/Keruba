@@ -12,6 +12,27 @@ def checker(suite):
     return runpy.run_path(str(record.HERE.parent / f'thread-{suite.name}/check.py'))
 
 
+class PairArchiveTests(unittest.TestCase):
+    def test_first_paired_user_entries(self):
+        reader = runpy.run_path(str(record.HERE.parent / 'thread-pair/archive.py'))
+        folder = reader['RESULT']
+        self.assertEqual(record.sha((folder / 'report.json').read_bytes()),
+                         '90c7e6ace1c975d82af55da66f24dc5ba67993c831aa2588d230ae90081cc406')
+        boots = reader['review'](folder)
+        self.assertEqual(len(boots), 24)
+        for short in 'ax':
+            for count in range(1, 5):
+                key = f'paired-{short}{count}'
+                with self.subTest(key=key):
+                    boot = boots[key]
+                    self.assertEqual(boot['smp']['parked'], count - 1)
+                    for sample in boot['trace']['cases'].values():
+                        if count == 1:
+                            self.assertIsNone(sample)
+                        else:
+                            self.assertGreater(sample['overlap_ns'], 0)
+
+
 def before_fork_cancellation():
     digests = {
         'aarch64': '0c4490ab7cbb7312aa8f0cd58d3b8a3bbfc5b7ead3b020f907f3bb79adf631af',

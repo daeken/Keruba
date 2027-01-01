@@ -27,6 +27,37 @@ and teardown. The checker reports the recorded CPU assignment of the
 pinned arithmetic pair separately. Guest interval overlap neither
 measures a speedup nor identifies a particular instruction.
 
+## First observations
+
+At `dd8b091` both architectures ran the two worker TIDs together.
+[The first archive](../results/thread-pair-20270101/report.json)
+contains 24 boots across Linux 6.12.121, standard Keruba at `e849168`
+and the paired image. Every boot passed all three cases. Linux and
+Keruba used the same root image per architecture. The table shows peak
+guest overlap in nanoseconds for each **specific pair of workers**.
+It excludes samples with the initial thread of the test process.
+
+| Architecture | CPUs | Pinned | Inherited | Mapping changes |
+| --- | ---: | ---: | ---: | ---: |
+| AArch64 TCG | 1 | No pairs | No pairs | No pairs |
+| AArch64 TCG | 2 | 2,030,720 | 2,020,704 | 787,040 |
+| AArch64 TCG | 3 | 2,037,584 | 2,022,256 | 784,032 |
+| AArch64 TCG | 4 | 2,024,880 | 2,040,448 | 800,320 |
+| x86-64 KVM | 1 | No pairs | No pairs | No pairs |
+| x86-64 KVM | 2 | 2,002,990 | 2,002,789 | 69,265 |
+| x86-64 KVM | 3 | 2,001,561 | 2,001,611 | 66,712 |
+| x86-64 KVM | 4 | 2,002,985 | 2,002,346 | 76,843 |
+
+Each pinned arithmetic maximum matched CPU 0 and CPU 1. No trace
+entries were omitted. Each CPU returned its translations before the
+reservation was released according to the software timestamps. These
+observations do not independently verify hardware invalidation.
+
+Run `python3 -B compat/thread-pair/archive.py` to replay the saved serial
+data, launch arguments, hashes, shutdown and correlation checks. The
+Linux banner's build account is redacted. The report records both
+serial hashes. Disk and executable digests identify the original inputs.
+
 ## Reproduce
 
 Use the [offline glibc toolchains and Ubuntu Base inputs](../threads/README.md).

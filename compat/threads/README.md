@@ -37,7 +37,9 @@ The [first native record](../results/threads-20261231/native.json) covers
 `cdfbd2d` passed all 13 on each architecture at one and four CPUs.
 All four-CPU Keruba runs parked three workers with no outstanding
 contexts. Siblings share memory and can run on different CPUs over time.
-Execution within each address space remains serialized.
+That build ran one thread per address space at a time. A separate
+[paired-entry comparison](../thread-pair/README.md) measures two
+siblings running together in an experimental build.
 
 Replay the eight stored boots without booting a VM.
 

@@ -1,0 +1,3257 @@
+{
+  "boots": {
+    "linux-a1": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=single",
+          "-smp",
+          "1",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 1,
+        "disk_sha256": "a06cbb83bf38332121ee4f69a1057523646e89be4d2705d0bc8ae87a3b0ec191",
+        "kernel_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+        "system": "linux"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "e34a1d994a5f575749282620c4f341ddfa53fbb629ce9bb04072ed84f6c9eb3d",
+      "serial_retained_sha256": "8ab99140a36b83f64fe37ee5c1ce446f0c923e8799a56024fd96e697dfb0f13b",
+      "smp": null,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          61,
+          62,
+          0,
+          0
+        ],
+        "02": [
+          64,
+          65,
+          -1,
+          -1
+        ],
+        "03": [
+          67,
+          68,
+          0,
+          0
+        ]
+      }
+    },
+    "linux-a2": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=multi",
+          "-smp",
+          "2",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 2,
+        "disk_sha256": "a06cbb83bf38332121ee4f69a1057523646e89be4d2705d0bc8ae87a3b0ec191",
+        "kernel_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+        "system": "linux"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "adb86578d21bfea522b6c60a5046b1d1066af50bb04155f71619afa4b94faa14",
+      "serial_retained_sha256": "0ce0145e846ac0d0f0446024b55f40d39e88785a77320083cf6648658d39991e",
+      "smp": null,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          70,
+          71,
+          0,
+          1
+        ],
+        "02": [
+          73,
+          74,
+          -1,
+          -1
+        ],
+        "03": [
+          76,
+          77,
+          0,
+          1
+        ]
+      }
+    },
+    "linux-a3": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=multi",
+          "-smp",
+          "3",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 3,
+        "disk_sha256": "a06cbb83bf38332121ee4f69a1057523646e89be4d2705d0bc8ae87a3b0ec191",
+        "kernel_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+        "system": "linux"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "78e46963168655950cfd3bb6a0139636e1c6f383b4394abc855af492a6e3e954",
+      "serial_retained_sha256": "c2e168dec4f163c7e2a73750dcc7b76768598812c74b3d9bc75c3586b9bb1dfd",
+      "smp": null,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          79,
+          80,
+          0,
+          1
+        ],
+        "02": [
+          82,
+          83,
+          -1,
+          -1
+        ],
+        "03": [
+          85,
+          86,
+          0,
+          1
+        ]
+      }
+    },
+    "linux-a4": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=multi",
+          "-smp",
+          "4",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 4,
+        "disk_sha256": "a06cbb83bf38332121ee4f69a1057523646e89be4d2705d0bc8ae87a3b0ec191",
+        "kernel_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+        "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+        "system": "linux"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "a543b3070e281a3335eae7e305d4814d4c9240924b7776ff88bcd8c6fd80de5a",
+      "serial_retained_sha256": "1049b4639d117789e6e4a90c1274d1ab0c4740346537450876e5b50c765e996c",
+      "smp": null,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          87,
+          88,
+          0,
+          1
+        ],
+        "02": [
+          90,
+          91,
+          -1,
+          -1
+        ],
+        "03": [
+          93,
+          94,
+          0,
+          1
+        ]
+      }
+    },
+    "linux-x1": {
+      "launch": {
+        "arch": "x86_64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "pc-q35-9.2",
+          "-accel",
+          "kvm",
+          "-cpu",
+          "host,-x2apic",
+          "-smp",
+          "1",
+          "-m",
+          "512M",
+          "-no-user-config",
+          "-nodefaults",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-pci,disable-legacy=on,rng=rng0",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+          "-append",
+          "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 1,
+        "disk_sha256": "aabefc3b4b9814da51a349715421b3b37a0c4069ae381c7b428c01e2fafdcdb9",
+        "kernel_sha256": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+        "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "system": "linux"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "27785bb19fbe7872646f783363bdb2dbac62f9e334e07db41d6e15fcbf8b7599",
+      "serial_retained_sha256": "4784d4188b4d7838ec8790fb46888bf3e606a8c58ec94852f149a9b384d86387",
+      "smp": null,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          46,
+          47,
+          0,
+          0
+        ],
+        "02": [
+          49,
+          50,
+          -1,
+          -1
+        ],
+        "03": [
+          52,
+          53,
+          0,
+          0
+        ]
+      }
+    },
+    "linux-x2": {
+      "launch": {
+        "arch": "x86_64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "pc-q35-9.2",
+          "-accel",
+          "kvm",
+          "-cpu",
+          "host,-x2apic",
+          "-smp",
+          "2",
+          "-m",
+          "512M",
+          "-no-user-config",
+          "-nodefaults",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-pci,disable-legacy=on,rng=rng0",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+          "-append",
+          "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 2,
+        "disk_sha256": "aabefc3b4b9814da51a349715421b3b37a0c4069ae381c7b428c01e2fafdcdb9",
+        "kernel_sha256": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+        "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "system": "linux"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "6a9bf2f26a272306820619dc5b55269489582208722dcd24b2d7a28e64bd5915",
+      "serial_retained_sha256": "ee513f398fab14dd07ee7127e9c8afc2347752fe832b3c0c976a93d6822afaf6",
+      "smp": null,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          51,
+          52,
+          0,
+          1
+        ],
+        "02": [
+          54,
+          55,
+          -1,
+          -1
+        ],
+        "03": [
+          57,
+          58,
+          0,
+          1
+        ]
+      }
+    },
+    "linux-x3": {
+      "launch": {
+        "arch": "x86_64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "pc-q35-9.2",
+          "-accel",
+          "kvm",
+          "-cpu",
+          "host,-x2apic",
+          "-smp",
+          "3",
+          "-m",
+          "512M",
+          "-no-user-config",
+          "-nodefaults",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-pci,disable-legacy=on,rng=rng0",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+          "-append",
+          "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 3,
+        "disk_sha256": "aabefc3b4b9814da51a349715421b3b37a0c4069ae381c7b428c01e2fafdcdb9",
+        "kernel_sha256": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+        "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "system": "linux"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "80a2301442702def9d6009e664d67b08caa4abf64eb1f5c28afb89c2f1672e48",
+      "serial_retained_sha256": "05f4f4fc32f55e18c7c3b28424965f3046b026f1a92022c7b879269a120d6286",
+      "smp": null,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          58,
+          59,
+          0,
+          1
+        ],
+        "02": [
+          61,
+          62,
+          -1,
+          -1
+        ],
+        "03": [
+          64,
+          65,
+          0,
+          1
+        ]
+      }
+    },
+    "linux-x4": {
+      "launch": {
+        "arch": "x86_64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "pc-q35-9.2",
+          "-accel",
+          "kvm",
+          "-cpu",
+          "host,-x2apic",
+          "-smp",
+          "4",
+          "-m",
+          "512M",
+          "-no-user-config",
+          "-nodefaults",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-pci,disable-legacy=on,rng=rng0",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+          "-append",
+          "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 4,
+        "disk_sha256": "aabefc3b4b9814da51a349715421b3b37a0c4069ae381c7b428c01e2fafdcdb9",
+        "kernel_sha256": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+        "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "system": "linux"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "4af41843ee5aa202b5645b0022171e6356f597cfaefbd4bf8cd6f57ab877ac11",
+      "serial_retained_sha256": "e4197a3703ff0398e3c67a8117fd92ab874fd352f65de88721432e7c5dda969f",
+      "smp": null,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          66,
+          67,
+          0,
+          1
+        ],
+        "02": [
+          69,
+          70,
+          -1,
+          -1
+        ],
+        "03": [
+          72,
+          73,
+          0,
+          1
+        ]
+      }
+    },
+    "paired-a1": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=single",
+          "-smp",
+          "1",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 1,
+        "disk_sha256": "a06cbb83bf38332121ee4f69a1057523646e89be4d2705d0bc8ae87a3b0ec191",
+        "kernel_sha256": "2610a229838bfba3e7b40064e0748a56fc67c436a8e53fa8379cf175f6272b19",
+        "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "61b4da8da1944e9a9cdf5307211c48c22125a215211eaac49351e9efbeb53fbf",
+      "serial_retained_sha256": "61b4da8da1944e9a9cdf5307211c48c22125a215211eaac49351e9efbeb53fbf",
+      "smp": {
+        "parked": 0
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": {
+        "cases": {
+          "01": null,
+          "02": null,
+          "03": null
+        },
+        "omitted": 0,
+        "pairs": [],
+        "runs": 0,
+        "tracked": 0
+      },
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          0
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          0
+        ]
+      }
+    },
+    "paired-a2": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=multi",
+          "-smp",
+          "2",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 2,
+        "disk_sha256": "a06cbb83bf38332121ee4f69a1057523646e89be4d2705d0bc8ae87a3b0ec191",
+        "kernel_sha256": "2610a229838bfba3e7b40064e0748a56fc67c436a8e53fa8379cf175f6272b19",
+        "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "74e2b31661f8727bf4047756667ad5eb20f2ffb7be2869e28cb08a460e029808",
+      "serial_retained_sha256": "74e2b31661f8727bf4047756667ad5eb20f2ffb7be2869e28cb08a460e029808",
+      "smp": {
+        "migrations": 49,
+        "outstanding_at_stop": 0,
+        "overlap_ns": 2030720,
+        "parked": 1,
+        "per_cpu": [
+          {
+            "runs": 1444,
+            "timer": 71
+          },
+          {
+            "runs": 254,
+            "timer": 60
+          }
+        ]
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": {
+        "cases": {
+          "01": {
+            "cpu": 1,
+            "end0": 3957549520,
+            "end1": 3957556800,
+            "epoch": 60,
+            "idle0": 3957589584,
+            "idle1": 3957566560,
+            "local": 9,
+            "overlap_ns": 2030720,
+            "pid": 8,
+            "pinned_placement": true,
+            "root": 10414,
+            "runs": 31,
+            "start0": 3955507936,
+            "start1": 3955518800,
+            "vm": 3,
+            "worker": 10
+          },
+          "02": {
+            "cpu": 1,
+            "end0": 4205448576,
+            "end1": 4205478096,
+            "epoch": 115,
+            "idle0": 4205461136,
+            "idle1": 4205494112,
+            "local": 13,
+            "overlap_ns": 2020704,
+            "pid": 11,
+            "root": 12866,
+            "runs": 32,
+            "start0": 4203414464,
+            "start1": 4203427872,
+            "vm": 4,
+            "worker": 12
+          },
+          "03": {
+            "cpu": 1,
+            "end0": 4486407648,
+            "end1": 4486399184,
+            "epoch": 244,
+            "idle0": 4486413408,
+            "idle1": 4486407168,
+            "local": 15,
+            "overlap_ns": 787040,
+            "pid": 14,
+            "root": 15318,
+            "runs": 102,
+            "start0": 4485603232,
+            "start1": 4485612144,
+            "vm": 5,
+            "worker": 16
+          }
+        },
+        "omitted": 0,
+        "pairs": [
+          {
+            "cpu": 1,
+            "end0": 3883200544,
+            "end1": 3883327280,
+            "epoch": 28,
+            "idle0": 3883205920,
+            "idle1": 3883333392,
+            "local": 9,
+            "overlap_ns": 177712,
+            "pid": 8,
+            "root": 10414,
+            "runs": 8,
+            "start0": 3883013712,
+            "start1": 3883022832,
+            "vm": 3,
+            "worker": 8
+          },
+          {
+            "cpu": 1,
+            "end0": 3957549520,
+            "end1": 3957556800,
+            "epoch": 60,
+            "idle0": 3957589584,
+            "idle1": 3957566560,
+            "local": 9,
+            "overlap_ns": 2030720,
+            "pid": 8,
+            "root": 10414,
+            "runs": 31,
+            "start0": 3955507936,
+            "start1": 3955518800,
+            "vm": 3,
+            "worker": 10
+          },
+          {
+            "cpu": 1,
+            "end0": 4122788144,
+            "end1": 4122852352,
+            "epoch": 81,
+            "idle0": 4122794048,
+            "idle1": 4122858160,
+            "local": 12,
+            "overlap_ns": 124592,
+            "pid": 11,
+            "root": 12866,
+            "runs": 6,
+            "start0": 4122651920,
+            "start1": 4122663552,
+            "vm": 4,
+            "worker": 11
+          },
+          {
+            "cpu": 1,
+            "end0": 4205448576,
+            "end1": 4205478096,
+            "epoch": 115,
+            "idle0": 4205461136,
+            "idle1": 4205494112,
+            "local": 13,
+            "overlap_ns": 2020704,
+            "pid": 11,
+            "root": 12866,
+            "runs": 32,
+            "start0": 4203414464,
+            "start1": 4203427872,
+            "vm": 4,
+            "worker": 12
+          },
+          {
+            "cpu": 1,
+            "end0": 4372416880,
+            "end1": 4372493760,
+            "epoch": 135,
+            "idle0": 4372422048,
+            "idle1": 4372498608,
+            "local": 15,
+            "overlap_ns": 171440,
+            "pid": 14,
+            "root": 15318,
+            "runs": 8,
+            "start0": 4372238464,
+            "start1": 4372245440,
+            "vm": 5,
+            "worker": 14
+          },
+          {
+            "cpu": 1,
+            "end0": 4486407648,
+            "end1": 4486399184,
+            "epoch": 244,
+            "idle0": 4486413408,
+            "idle1": 4486407168,
+            "local": 15,
+            "overlap_ns": 787040,
+            "pid": 14,
+            "root": 15318,
+            "runs": 102,
+            "start0": 4485603232,
+            "start1": 4485612144,
+            "vm": 5,
+            "worker": 16
+          }
+        ],
+        "runs": 187,
+        "tracked": 6
+      },
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          1
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          1
+        ]
+      }
+    },
+    "paired-a3": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=multi",
+          "-smp",
+          "3",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 3,
+        "disk_sha256": "a06cbb83bf38332121ee4f69a1057523646e89be4d2705d0bc8ae87a3b0ec191",
+        "kernel_sha256": "2610a229838bfba3e7b40064e0748a56fc67c436a8e53fa8379cf175f6272b19",
+        "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "85285722e1d79bfc70aaf221fde309fef7ad24d41d65d665b87576de4a1968c9",
+      "serial_retained_sha256": "85285722e1d79bfc70aaf221fde309fef7ad24d41d65d665b87576de4a1968c9",
+      "smp": {
+        "migrations": 53,
+        "outstanding_at_stop": 0,
+        "overlap_ns": 2037584,
+        "parked": 2,
+        "per_cpu": [
+          {
+            "runs": 1446,
+            "timer": 78
+          },
+          {
+            "runs": 256,
+            "timer": 57
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ]
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": {
+        "cases": {
+          "01": {
+            "cpu": 1,
+            "end0": 3864588864,
+            "end1": 3864599568,
+            "epoch": 48,
+            "idle0": 3864644352,
+            "idle1": 3864617760,
+            "local": 9,
+            "overlap_ns": 2037584,
+            "pid": 8,
+            "pinned_placement": true,
+            "root": 10414,
+            "runs": 33,
+            "start0": 3862545104,
+            "start1": 3862551280,
+            "vm": 3,
+            "worker": 10
+          },
+          "02": {
+            "cpu": 1,
+            "end0": 4162125120,
+            "end1": 4162146448,
+            "epoch": 105,
+            "idle0": 4162137424,
+            "idle1": 4162157824,
+            "local": 13,
+            "overlap_ns": 2022256,
+            "pid": 11,
+            "root": 12866,
+            "runs": 33,
+            "start0": 4160096240,
+            "start1": 4160102864,
+            "vm": 4,
+            "worker": 12
+          },
+          "03": {
+            "cpu": 1,
+            "end0": 4490991264,
+            "end1": 4491009760,
+            "epoch": 246,
+            "idle0": 4491016816,
+            "idle1": 4491015232,
+            "local": 15,
+            "overlap_ns": 784032,
+            "pid": 14,
+            "root": 15318,
+            "runs": 102,
+            "start0": 4490186688,
+            "start1": 4490207232,
+            "vm": 5,
+            "worker": 16
+          }
+        },
+        "omitted": 0,
+        "pairs": [
+          {
+            "cpu": 1,
+            "end0": 3828318656,
+            "end1": 3828425264,
+            "epoch": 31,
+            "idle0": 3828325248,
+            "idle1": 3828429792,
+            "local": 9,
+            "overlap_ns": 185984,
+            "pid": 8,
+            "root": 10414,
+            "runs": 8,
+            "start0": 3828109696,
+            "start1": 3828132672,
+            "vm": 3,
+            "worker": 8
+          },
+          {
+            "cpu": 1,
+            "end0": 3864588864,
+            "end1": 3864599568,
+            "epoch": 48,
+            "idle0": 3864644352,
+            "idle1": 3864617760,
+            "local": 9,
+            "overlap_ns": 2037584,
+            "pid": 8,
+            "root": 10414,
+            "runs": 33,
+            "start0": 3862545104,
+            "start1": 3862551280,
+            "vm": 3,
+            "worker": 10
+          },
+          {
+            "cpu": 1,
+            "end0": 4106260112,
+            "end1": 4106324000,
+            "epoch": 81,
+            "idle0": 4106265680,
+            "idle1": 4106329232,
+            "local": 12,
+            "overlap_ns": 147904,
+            "pid": 11,
+            "root": 12866,
+            "runs": 6,
+            "start0": 4106096848,
+            "start1": 4106112208,
+            "vm": 4,
+            "worker": 11
+          },
+          {
+            "cpu": 1,
+            "end0": 4162125120,
+            "end1": 4162146448,
+            "epoch": 105,
+            "idle0": 4162137424,
+            "idle1": 4162157824,
+            "local": 13,
+            "overlap_ns": 2022256,
+            "pid": 11,
+            "root": 12866,
+            "runs": 33,
+            "start0": 4160096240,
+            "start1": 4160102864,
+            "vm": 4,
+            "worker": 12
+          },
+          {
+            "cpu": 1,
+            "end0": 4360110912,
+            "end1": 4360229504,
+            "epoch": 137,
+            "idle0": 4360116096,
+            "idle1": 4360238864,
+            "local": 15,
+            "overlap_ns": 158032,
+            "pid": 14,
+            "root": 15318,
+            "runs": 8,
+            "start0": 4359943984,
+            "start1": 4359952880,
+            "vm": 5,
+            "worker": 14
+          },
+          {
+            "cpu": 1,
+            "end0": 4490991264,
+            "end1": 4491009760,
+            "epoch": 246,
+            "idle0": 4491016816,
+            "idle1": 4491015232,
+            "local": 15,
+            "overlap_ns": 784032,
+            "pid": 14,
+            "root": 15318,
+            "runs": 102,
+            "start0": 4490186688,
+            "start1": 4490207232,
+            "vm": 5,
+            "worker": 16
+          }
+        ],
+        "runs": 190,
+        "tracked": 6
+      },
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          1
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          1
+        ]
+      }
+    },
+    "paired-a4": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=multi",
+          "-smp",
+          "4",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 4,
+        "disk_sha256": "a06cbb83bf38332121ee4f69a1057523646e89be4d2705d0bc8ae87a3b0ec191",
+        "kernel_sha256": "2610a229838bfba3e7b40064e0748a56fc67c436a8e53fa8379cf175f6272b19",
+        "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "5be7d34ec69c9c19f310613fa8a269b438ec1415207116362c0e6bd9945c7bbd",
+      "serial_retained_sha256": "5be7d34ec69c9c19f310613fa8a269b438ec1415207116362c0e6bd9945c7bbd",
+      "smp": {
+        "migrations": 54,
+        "outstanding_at_stop": 0,
+        "overlap_ns": 2040448,
+        "parked": 3,
+        "per_cpu": [
+          {
+            "runs": 1443,
+            "timer": 76
+          },
+          {
+            "runs": 256,
+            "timer": 56
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ]
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": {
+        "cases": {
+          "01": {
+            "cpu": 1,
+            "end0": 4515083744,
+            "end1": 4515096576,
+            "epoch": 42,
+            "idle0": 4515095408,
+            "idle1": 4515117888,
+            "local": 9,
+            "overlap_ns": 2024880,
+            "pid": 8,
+            "pinned_placement": true,
+            "root": 10414,
+            "runs": 34,
+            "start0": 4513048608,
+            "start1": 4513058864,
+            "vm": 3,
+            "worker": 10
+          },
+          "02": {
+            "cpu": 1,
+            "end0": 4783530704,
+            "end1": 4783538304,
+            "epoch": 96,
+            "idle0": 4783594384,
+            "idle1": 4783572048,
+            "local": 13,
+            "overlap_ns": 2040448,
+            "pid": 11,
+            "root": 12866,
+            "runs": 33,
+            "start0": 4781482672,
+            "start1": 4781490256,
+            "vm": 4,
+            "worker": 12
+          },
+          "03": {
+            "cpu": 1,
+            "end0": 5149663664,
+            "end1": 5149671184,
+            "epoch": 245,
+            "idle0": 5149669968,
+            "idle1": 5149677184,
+            "local": 15,
+            "overlap_ns": 800320,
+            "pid": 14,
+            "root": 15318,
+            "runs": 102,
+            "start0": 5148851824,
+            "start1": 5148863344,
+            "vm": 5,
+            "worker": 16
+          }
+        },
+        "omitted": 0,
+        "pairs": [
+          {
+            "cpu": 1,
+            "end0": 4495221152,
+            "end1": 4495477200,
+            "epoch": 30,
+            "idle0": 4495226832,
+            "idle1": 4495487248,
+            "local": 9,
+            "overlap_ns": 163184,
+            "pid": 8,
+            "root": 10414,
+            "runs": 8,
+            "start0": 4495012288,
+            "start1": 4495057968,
+            "vm": 3,
+            "worker": 8
+          },
+          {
+            "cpu": 1,
+            "end0": 4515083744,
+            "end1": 4515096576,
+            "epoch": 42,
+            "idle0": 4515095408,
+            "idle1": 4515117888,
+            "local": 9,
+            "overlap_ns": 2024880,
+            "pid": 8,
+            "root": 10414,
+            "runs": 34,
+            "start0": 4513048608,
+            "start1": 4513058864,
+            "vm": 3,
+            "worker": 10
+          },
+          {
+            "cpu": 1,
+            "end0": 4748263104,
+            "end1": 4748340016,
+            "epoch": 80,
+            "idle0": 4748268576,
+            "idle1": 4748347360,
+            "local": 12,
+            "overlap_ns": 118976,
+            "pid": 11,
+            "root": 12866,
+            "runs": 6,
+            "start0": 4748130272,
+            "start1": 4748144128,
+            "vm": 4,
+            "worker": 11
+          },
+          {
+            "cpu": 1,
+            "end0": 4783530704,
+            "end1": 4783538304,
+            "epoch": 96,
+            "idle0": 4783594384,
+            "idle1": 4783572048,
+            "local": 13,
+            "overlap_ns": 2040448,
+            "pid": 11,
+            "root": 12866,
+            "runs": 33,
+            "start0": 4781482672,
+            "start1": 4781490256,
+            "vm": 4,
+            "worker": 12
+          },
+          {
+            "cpu": 1,
+            "end0": 5021278416,
+            "end1": 5021555520,
+            "epoch": 136,
+            "idle0": 5021284736,
+            "idle1": 5021562896,
+            "local": 15,
+            "overlap_ns": 216096,
+            "pid": 14,
+            "root": 15318,
+            "runs": 8,
+            "start0": 5021043552,
+            "start1": 5021062320,
+            "vm": 5,
+            "worker": 14
+          },
+          {
+            "cpu": 1,
+            "end0": 5149663664,
+            "end1": 5149671184,
+            "epoch": 245,
+            "idle0": 5149669968,
+            "idle1": 5149677184,
+            "local": 15,
+            "overlap_ns": 800320,
+            "pid": 14,
+            "root": 15318,
+            "runs": 102,
+            "start0": 5148851824,
+            "start1": 5148863344,
+            "vm": 5,
+            "worker": 16
+          }
+        ],
+        "runs": 191,
+        "tracked": 6
+      },
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          1
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          1
+        ]
+      }
+    },
+    "paired-x1": {
+      "launch": {
+        "arch": "x86_64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "pc-q35-9.2",
+          "-accel",
+          "kvm",
+          "-cpu",
+          "host,-x2apic",
+          "-smp",
+          "1",
+          "-m",
+          "512M",
+          "-no-user-config",
+          "-nodefaults",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-pci,disable-legacy=on,rng=rng0",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+          "-append",
+          "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 1,
+        "disk_sha256": "aabefc3b4b9814da51a349715421b3b37a0c4069ae381c7b428c01e2fafdcdb9",
+        "kernel_sha256": "31cc3540e560da0f3b2b33babdf86c92f2ba1a270c969dee4d96edfae8aea126",
+        "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "663795c3ac80f79651a84180d3556389e8d2dbeca615c452e6422f7816a295c5",
+      "serial_retained_sha256": "663795c3ac80f79651a84180d3556389e8d2dbeca615c452e6422f7816a295c5",
+      "smp": {
+        "parked": 0
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": {
+        "cases": {
+          "01": null,
+          "02": null,
+          "03": null
+        },
+        "omitted": 0,
+        "pairs": [],
+        "runs": 0,
+        "tracked": 0
+      },
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          0
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          0
+        ]
+      }
+    },
+    "paired-x2": {
+      "launch": {
+        "arch": "x86_64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "pc-q35-9.2",
+          "-accel",
+          "kvm",
+          "-cpu",
+          "host,-x2apic",
+          "-smp",
+          "2",
+          "-m",
+          "512M",
+          "-no-user-config",
+          "-nodefaults",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-pci,disable-legacy=on,rng=rng0",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+          "-append",
+          "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 2,
+        "disk_sha256": "aabefc3b4b9814da51a349715421b3b37a0c4069ae381c7b428c01e2fafdcdb9",
+        "kernel_sha256": "31cc3540e560da0f3b2b33babdf86c92f2ba1a270c969dee4d96edfae8aea126",
+        "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "deaf84d481199ed253bcf3d0f0267a9fdef9a5c249bc03145f66316d73a84171",
+      "serial_retained_sha256": "deaf84d481199ed253bcf3d0f0267a9fdef9a5c249bc03145f66316d73a84171",
+      "smp": {
+        "migrations": 47,
+        "outstanding_at_stop": 0,
+        "overlap_ns": 2002990,
+        "parked": 1,
+        "per_cpu": [
+          {
+            "runs": 1398,
+            "timer": 20
+          },
+          {
+            "runs": 214,
+            "timer": 16
+          }
+        ]
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": {
+        "cases": {
+          "01": {
+            "cpu": 1,
+            "end0": 1891281165,
+            "end1": 1891280076,
+            "epoch": 45,
+            "idle0": 1891286710,
+            "idle1": 1891285461,
+            "local": 9,
+            "overlap_ns": 2002990,
+            "pid": 8,
+            "pinned_placement": true,
+            "root": 10601,
+            "runs": 14,
+            "start0": 1889275957,
+            "start1": 1889277086,
+            "vm": 3,
+            "worker": 10
+          },
+          "02": {
+            "cpu": 1,
+            "end0": 1918890799,
+            "end1": 1918891139,
+            "epoch": 72,
+            "idle0": 1918896425,
+            "idle1": 1918896575,
+            "local": 13,
+            "overlap_ns": 2002789,
+            "pid": 11,
+            "root": 13359,
+            "runs": 14,
+            "start0": 1916887260,
+            "start1": 1916888010,
+            "vm": 4,
+            "worker": 12
+          },
+          "03": {
+            "cpu": 1,
+            "end0": 1944833984,
+            "end1": 1944852938,
+            "epoch": 147,
+            "idle0": 1944835982,
+            "idle1": 1944855267,
+            "local": 15,
+            "overlap_ns": 69265,
+            "pid": 14,
+            "root": 16117,
+            "runs": 102,
+            "start0": 1944763251,
+            "start1": 1944764719,
+            "vm": 5,
+            "worker": 16
+          }
+        },
+        "omitted": 0,
+        "pairs": [
+          {
+            "cpu": 1,
+            "end0": 1875320166,
+            "end1": 1875321625,
+            "epoch": 29,
+            "idle0": 1875322154,
+            "idle1": 1875323463,
+            "local": 9,
+            "overlap_ns": 1039,
+            "pid": 8,
+            "root": 10601,
+            "runs": 8,
+            "start0": 1875318377,
+            "start1": 1875319127,
+            "vm": 3,
+            "worker": 8
+          },
+          {
+            "cpu": 1,
+            "end0": 1891281165,
+            "end1": 1891280076,
+            "epoch": 45,
+            "idle0": 1891286710,
+            "idle1": 1891285461,
+            "local": 9,
+            "overlap_ns": 2002990,
+            "pid": 8,
+            "root": 10601,
+            "runs": 14,
+            "start0": 1889275957,
+            "start1": 1889277086,
+            "vm": 3,
+            "worker": 10
+          },
+          {
+            "cpu": 1,
+            "end0": 1907032782,
+            "end1": 1907034491,
+            "epoch": 61,
+            "idle0": 1907034781,
+            "idle1": 1907036329,
+            "local": 12,
+            "overlap_ns": 1419,
+            "pid": 11,
+            "root": 13359,
+            "runs": 6,
+            "start0": 1907030594,
+            "start1": 1907031363,
+            "vm": 4,
+            "worker": 11
+          },
+          {
+            "cpu": 1,
+            "end0": 1918890799,
+            "end1": 1918891139,
+            "epoch": 72,
+            "idle0": 1918896425,
+            "idle1": 1918896575,
+            "local": 13,
+            "overlap_ns": 2002789,
+            "pid": 11,
+            "root": 13359,
+            "runs": 14,
+            "start0": 1916887260,
+            "start1": 1916888010,
+            "vm": 4,
+            "worker": 12
+          },
+          {
+            "cpu": 1,
+            "end0": 1939475062,
+            "end1": 1939475322,
+            "epoch": 94,
+            "idle0": 1939477050,
+            "idle1": 1939477520,
+            "local": 15,
+            "overlap_ns": 370,
+            "pid": 14,
+            "root": 16117,
+            "runs": 8,
+            "start0": 1939473293,
+            "start1": 1939474692,
+            "vm": 5,
+            "worker": 14
+          },
+          {
+            "cpu": 1,
+            "end0": 1944833984,
+            "end1": 1944852938,
+            "epoch": 147,
+            "idle0": 1944835982,
+            "idle1": 1944855267,
+            "local": 15,
+            "overlap_ns": 69265,
+            "pid": 14,
+            "root": 16117,
+            "runs": 102,
+            "start0": 1944763251,
+            "start1": 1944764719,
+            "vm": 5,
+            "worker": 16
+          }
+        ],
+        "runs": 152,
+        "tracked": 6
+      },
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          1
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          1
+        ]
+      }
+    },
+    "paired-x3": {
+      "launch": {
+        "arch": "x86_64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "pc-q35-9.2",
+          "-accel",
+          "kvm",
+          "-cpu",
+          "host,-x2apic",
+          "-smp",
+          "3",
+          "-m",
+          "512M",
+          "-no-user-config",
+          "-nodefaults",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-pci,disable-legacy=on,rng=rng0",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+          "-append",
+          "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 3,
+        "disk_sha256": "aabefc3b4b9814da51a349715421b3b37a0c4069ae381c7b428c01e2fafdcdb9",
+        "kernel_sha256": "31cc3540e560da0f3b2b33babdf86c92f2ba1a270c969dee4d96edfae8aea126",
+        "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "01c73e854a75b29d092e7e714a0de6f6b80232cb7df8fc514db4ad718229d301",
+      "serial_retained_sha256": "01c73e854a75b29d092e7e714a0de6f6b80232cb7df8fc514db4ad718229d301",
+      "smp": {
+        "migrations": 47,
+        "outstanding_at_stop": 0,
+        "overlap_ns": 2001611,
+        "parked": 2,
+        "per_cpu": [
+          {
+            "runs": 1405,
+            "timer": 28
+          },
+          {
+            "runs": 215,
+            "timer": 16
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ]
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": {
+        "cases": {
+          "01": {
+            "cpu": 1,
+            "end0": 2244032617,
+            "end1": 2244033167,
+            "epoch": 47,
+            "idle0": 2244038213,
+            "idle1": 2244038553,
+            "local": 9,
+            "overlap_ns": 2001561,
+            "pid": 8,
+            "pinned_placement": true,
+            "root": 10601,
+            "runs": 14,
+            "start0": 2242030067,
+            "start1": 2242031056,
+            "vm": 3,
+            "worker": 10
+          },
+          "02": {
+            "cpu": 1,
+            "end0": 2271016548,
+            "end1": 2271017088,
+            "epoch": 73,
+            "idle0": 2271022234,
+            "idle1": 2271022684,
+            "local": 13,
+            "overlap_ns": 2001611,
+            "pid": 11,
+            "root": 13359,
+            "runs": 14,
+            "start0": 2269013918,
+            "start1": 2269014937,
+            "vm": 4,
+            "worker": 12
+          },
+          "03": {
+            "cpu": 1,
+            "end0": 2302837712,
+            "end1": 2302838221,
+            "epoch": 202,
+            "idle0": 2302839710,
+            "idle1": 2302840050,
+            "local": 15,
+            "overlap_ns": 66712,
+            "pid": 14,
+            "root": 16117,
+            "runs": 102,
+            "start0": 2302770160,
+            "start1": 2302771000,
+            "vm": 5,
+            "worker": 16
+          }
+        },
+        "omitted": 0,
+        "pairs": [
+          {
+            "cpu": 1,
+            "end0": 2226108623,
+            "end1": 2226110341,
+            "epoch": 30,
+            "idle0": 2226110651,
+            "idle1": 2226112170,
+            "local": 9,
+            "overlap_ns": 730,
+            "pid": 8,
+            "root": 10601,
+            "runs": 8,
+            "start0": 2226107184,
+            "start1": 2226107893,
+            "vm": 3,
+            "worker": 8
+          },
+          {
+            "cpu": 1,
+            "end0": 2244032617,
+            "end1": 2244033167,
+            "epoch": 47,
+            "idle0": 2244038213,
+            "idle1": 2244038553,
+            "local": 9,
+            "overlap_ns": 2001561,
+            "pid": 8,
+            "root": 10601,
+            "runs": 14,
+            "start0": 2242030067,
+            "start1": 2242031056,
+            "vm": 3,
+            "worker": 10
+          },
+          {
+            "cpu": 1,
+            "end0": 2259216581,
+            "end1": 2259217211,
+            "epoch": 62,
+            "idle0": 2259218540,
+            "idle1": 2259219239,
+            "local": 12,
+            "overlap_ns": 1019,
+            "pid": 11,
+            "root": 13359,
+            "runs": 6,
+            "start0": 2259214633,
+            "start1": 2259215562,
+            "vm": 4,
+            "worker": 11
+          },
+          {
+            "cpu": 1,
+            "end0": 2271016548,
+            "end1": 2271017088,
+            "epoch": 73,
+            "idle0": 2271022234,
+            "idle1": 2271022684,
+            "local": 13,
+            "overlap_ns": 2001611,
+            "pid": 11,
+            "root": 13359,
+            "runs": 14,
+            "start0": 2269013918,
+            "start1": 2269014937,
+            "vm": 4,
+            "worker": 12
+          },
+          {
+            "cpu": 1,
+            "end0": 2293690418,
+            "end1": 2293692027,
+            "epoch": 96,
+            "idle0": 2293692436,
+            "idle1": 2293693875,
+            "local": 15,
+            "overlap_ns": 959,
+            "pid": 14,
+            "root": 16117,
+            "runs": 8,
+            "start0": 2293688719,
+            "start1": 2293689459,
+            "vm": 5,
+            "worker": 14
+          },
+          {
+            "cpu": 1,
+            "end0": 2302837712,
+            "end1": 2302838221,
+            "epoch": 202,
+            "idle0": 2302839710,
+            "idle1": 2302840050,
+            "local": 15,
+            "overlap_ns": 66712,
+            "pid": 14,
+            "root": 16117,
+            "runs": 102,
+            "start0": 2302770160,
+            "start1": 2302771000,
+            "vm": 5,
+            "worker": 16
+          }
+        ],
+        "runs": 152,
+        "tracked": 6
+      },
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          1
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          1
+        ]
+      }
+    },
+    "paired-x4": {
+      "launch": {
+        "arch": "x86_64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "pc-q35-9.2",
+          "-accel",
+          "kvm",
+          "-cpu",
+          "host,-x2apic",
+          "-smp",
+          "4",
+          "-m",
+          "512M",
+          "-no-user-config",
+          "-nodefaults",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-pci,disable-legacy=on,rng=rng0",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+          "-append",
+          "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 4,
+        "disk_sha256": "aabefc3b4b9814da51a349715421b3b37a0c4069ae381c7b428c01e2fafdcdb9",
+        "kernel_sha256": "31cc3540e560da0f3b2b33babdf86c92f2ba1a270c969dee4d96edfae8aea126",
+        "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "1cd8aa0f45297e1eb9e671cd3e401c8f47eca8a3769dcfadbbf679242b5ca37c",
+      "serial_retained_sha256": "1cd8aa0f45297e1eb9e671cd3e401c8f47eca8a3769dcfadbbf679242b5ca37c",
+      "smp": {
+        "migrations": 49,
+        "outstanding_at_stop": 0,
+        "overlap_ns": 2002985,
+        "parked": 3,
+        "per_cpu": [
+          {
+            "runs": 1403,
+            "timer": 27
+          },
+          {
+            "runs": 217,
+            "timer": 16
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ]
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": {
+        "cases": {
+          "01": {
+            "cpu": 1,
+            "end0": 2697343228,
+            "end1": 2697343708,
+            "epoch": 43,
+            "idle0": 2697349042,
+            "idle1": 2697349842,
+            "local": 9,
+            "overlap_ns": 2002985,
+            "pid": 8,
+            "pinned_placement": true,
+            "root": 10601,
+            "runs": 14,
+            "start0": 2695339324,
+            "start1": 2695340243,
+            "vm": 3,
+            "worker": 10
+          },
+          "02": {
+            "cpu": 1,
+            "end0": 2735562343,
+            "end1": 2735563411,
+            "epoch": 75,
+            "idle0": 2735568147,
+            "idle1": 2735569535,
+            "local": 13,
+            "overlap_ns": 2002346,
+            "pid": 11,
+            "root": 13359,
+            "runs": 14,
+            "start0": 2733558518,
+            "start1": 2733559997,
+            "vm": 4,
+            "worker": 12
+          },
+          "03": {
+            "cpu": 1,
+            "end0": 2759696176,
+            "end1": 2759700871,
+            "epoch": 172,
+            "idle0": 2759698334,
+            "idle1": 2759703878,
+            "local": 15,
+            "overlap_ns": 76843,
+            "pid": 14,
+            "root": 16117,
+            "runs": 102,
+            "start0": 2759617006,
+            "start1": 2759619333,
+            "vm": 5,
+            "worker": 16
+          }
+        },
+        "omitted": 0,
+        "pairs": [
+          {
+            "cpu": 1,
+            "end0": 2683278756,
+            "end1": 2683279116,
+            "epoch": 26,
+            "idle0": 2683280914,
+            "idle1": 2683281483,
+            "local": 9,
+            "overlap_ns": 290,
+            "pid": 8,
+            "root": 10601,
+            "runs": 8,
+            "start0": 2683276139,
+            "start1": 2683278466,
+            "vm": 3,
+            "worker": 8
+          },
+          {
+            "cpu": 1,
+            "end0": 2697343228,
+            "end1": 2697343708,
+            "epoch": 43,
+            "idle0": 2697349042,
+            "idle1": 2697349842,
+            "local": 9,
+            "overlap_ns": 2002985,
+            "pid": 8,
+            "root": 10601,
+            "runs": 14,
+            "start0": 2695339324,
+            "start1": 2695340243,
+            "vm": 3,
+            "worker": 10
+          },
+          {
+            "cpu": 1,
+            "end0": 2717434568,
+            "end1": 2717437105,
+            "epoch": 61,
+            "idle0": 2717436666,
+            "idle1": 2717439513,
+            "local": 12,
+            "overlap_ns": 889,
+            "pid": 11,
+            "root": 13359,
+            "runs": 6,
+            "start0": 2717431901,
+            "start1": 2717433679,
+            "vm": 4,
+            "worker": 11
+          },
+          {
+            "cpu": 1,
+            "end0": 2735562343,
+            "end1": 2735563411,
+            "epoch": 75,
+            "idle0": 2735568147,
+            "idle1": 2735569535,
+            "local": 13,
+            "overlap_ns": 2002346,
+            "pid": 11,
+            "root": 13359,
+            "runs": 14,
+            "start0": 2733558518,
+            "start1": 2733559997,
+            "vm": 4,
+            "worker": 12
+          },
+          {
+            "cpu": 1,
+            "end0": 2752200143,
+            "end1": 2752200563,
+            "epoch": 95,
+            "idle0": 2752202641,
+            "idle1": 2752202971,
+            "local": 15,
+            "overlap_ns": 449,
+            "pid": 14,
+            "root": 16117,
+            "runs": 8,
+            "start0": 2752197596,
+            "start1": 2752199694,
+            "vm": 5,
+            "worker": 14
+          },
+          {
+            "cpu": 1,
+            "end0": 2759696176,
+            "end1": 2759700871,
+            "epoch": 172,
+            "idle0": 2759698334,
+            "idle1": 2759703878,
+            "local": 15,
+            "overlap_ns": 76843,
+            "pid": 14,
+            "root": 16117,
+            "runs": 102,
+            "start0": 2759617006,
+            "start1": 2759619333,
+            "vm": 5,
+            "worker": 16
+          }
+        ],
+        "runs": 152,
+        "tracked": 6
+      },
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          1
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          1
+        ]
+      }
+    },
+    "serial-a1": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=single",
+          "-smp",
+          "1",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 1,
+        "disk_sha256": "a06cbb83bf38332121ee4f69a1057523646e89be4d2705d0bc8ae87a3b0ec191",
+        "kernel_sha256": "234cb2ab979f99b5e973787040ac107134f2c819df329822482e2f1cb3dacb88",
+        "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "5f20d22f5e042d0f1a4a5ba6b92957c73f0d13276854bee3bca00c4105592d45",
+      "serial_retained_sha256": "5f20d22f5e042d0f1a4a5ba6b92957c73f0d13276854bee3bca00c4105592d45",
+      "smp": {
+        "parked": 0
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          0
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          0
+        ]
+      }
+    },
+    "serial-a2": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=multi",
+          "-smp",
+          "2",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 2,
+        "disk_sha256": "a06cbb83bf38332121ee4f69a1057523646e89be4d2705d0bc8ae87a3b0ec191",
+        "kernel_sha256": "234cb2ab979f99b5e973787040ac107134f2c819df329822482e2f1cb3dacb88",
+        "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "13a5cd107a67b3af108b48eaab6fd47e675b8f5b9e41c1b10e6f02ee8db5d257",
+      "serial_retained_sha256": "13a5cd107a67b3af108b48eaab6fd47e675b8f5b9e41c1b10e6f02ee8db5d257",
+      "smp": {
+        "migrations": 49,
+        "outstanding_at_stop": 0,
+        "overlap_ns": 189008,
+        "parked": 1,
+        "per_cpu": [
+          {
+            "runs": 1404,
+            "timer": 45
+          },
+          {
+            "runs": 290,
+            "timer": 82
+          }
+        ]
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          1
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          1
+        ]
+      }
+    },
+    "serial-a3": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=multi",
+          "-smp",
+          "3",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 3,
+        "disk_sha256": "a06cbb83bf38332121ee4f69a1057523646e89be4d2705d0bc8ae87a3b0ec191",
+        "kernel_sha256": "234cb2ab979f99b5e973787040ac107134f2c819df329822482e2f1cb3dacb88",
+        "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "bbe7fc86856ab49d64584220122bac143a50adf0698251027698fcb4f96aa075",
+      "serial_retained_sha256": "bbe7fc86856ab49d64584220122bac143a50adf0698251027698fcb4f96aa075",
+      "smp": {
+        "migrations": 49,
+        "outstanding_at_stop": 0,
+        "overlap_ns": 165600,
+        "parked": 2,
+        "per_cpu": [
+          {
+            "runs": 1403,
+            "timer": 45
+          },
+          {
+            "runs": 296,
+            "timer": 87
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ]
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          1
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          1
+        ]
+      }
+    },
+    "serial-a4": {
+      "launch": {
+        "arch": "aarch64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+          "-global",
+          "fw_cfg_mem.dma_enabled=off",
+          "-no-user-config",
+          "-cpu",
+          "cortex-a72",
+          "-accel",
+          "tcg,thread=multi",
+          "-smp",
+          "4",
+          "-m",
+          "512M",
+          "-nodefaults",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-device,rng=rng0",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-append",
+          "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 keruba.pthread=01,02,03",
+          "-global",
+          "virtio-mmio.force-legacy=false",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-device,drive=rootfs",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 4,
+        "disk_sha256": "a06cbb83bf38332121ee4f69a1057523646e89be4d2705d0bc8ae87a3b0ec191",
+        "kernel_sha256": "234cb2ab979f99b5e973787040ac107134f2c819df329822482e2f1cb3dacb88",
+        "qemu_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "87e4eb5196184e954784f5fb27e05517604b526895836f99fad4e7808dd31eed",
+      "serial_retained_sha256": "87e4eb5196184e954784f5fb27e05517604b526895836f99fad4e7808dd31eed",
+      "smp": {
+        "migrations": 49,
+        "outstanding_at_stop": 0,
+        "overlap_ns": 248640,
+        "parked": 3,
+        "per_cpu": [
+          {
+            "runs": 1409,
+            "timer": 49
+          },
+          {
+            "runs": 293,
+            "timer": 86
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ]
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          1
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          1
+        ]
+      }
+    },
+    "serial-x1": {
+      "launch": {
+        "arch": "x86_64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "pc-q35-9.2",
+          "-accel",
+          "kvm",
+          "-cpu",
+          "host,-x2apic",
+          "-smp",
+          "1",
+          "-m",
+          "512M",
+          "-no-user-config",
+          "-nodefaults",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-pci,disable-legacy=on,rng=rng0",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+          "-append",
+          "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 1,
+        "disk_sha256": "aabefc3b4b9814da51a349715421b3b37a0c4069ae381c7b428c01e2fafdcdb9",
+        "kernel_sha256": "c06d68dba310c35847b31b2790ab5402426ea2bbe62860f20a9c674f6be2f92e",
+        "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "c35efab683d372236550f9542f26e78064de57519ad8cc9278b9a84397106d73",
+      "serial_retained_sha256": "c35efab683d372236550f9542f26e78064de57519ad8cc9278b9a84397106d73",
+      "smp": {
+        "parked": 0
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          0
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          0
+        ]
+      }
+    },
+    "serial-x2": {
+      "launch": {
+        "arch": "x86_64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "pc-q35-9.2",
+          "-accel",
+          "kvm",
+          "-cpu",
+          "host,-x2apic",
+          "-smp",
+          "2",
+          "-m",
+          "512M",
+          "-no-user-config",
+          "-nodefaults",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-pci,disable-legacy=on,rng=rng0",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+          "-append",
+          "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 2,
+        "disk_sha256": "aabefc3b4b9814da51a349715421b3b37a0c4069ae381c7b428c01e2fafdcdb9",
+        "kernel_sha256": "c06d68dba310c35847b31b2790ab5402426ea2bbe62860f20a9c674f6be2f92e",
+        "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "cc05fb88753844fad5dbfa0092a644dff2c7b28f8b1e7a38e8a82c730c3fa50f",
+      "serial_retained_sha256": "cc05fb88753844fad5dbfa0092a644dff2c7b28f8b1e7a38e8a82c730c3fa50f",
+      "smp": {
+        "migrations": 49,
+        "outstanding_at_stop": 0,
+        "overlap_ns": 849,
+        "parked": 1,
+        "per_cpu": [
+          {
+            "runs": 1388,
+            "timer": 17
+          },
+          {
+            "runs": 231,
+            "timer": 26
+          }
+        ]
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          1
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          1
+        ]
+      }
+    },
+    "serial-x3": {
+      "launch": {
+        "arch": "x86_64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "pc-q35-9.2",
+          "-accel",
+          "kvm",
+          "-cpu",
+          "host,-x2apic",
+          "-smp",
+          "3",
+          "-m",
+          "512M",
+          "-no-user-config",
+          "-nodefaults",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-pci,disable-legacy=on,rng=rng0",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+          "-append",
+          "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 3,
+        "disk_sha256": "aabefc3b4b9814da51a349715421b3b37a0c4069ae381c7b428c01e2fafdcdb9",
+        "kernel_sha256": "c06d68dba310c35847b31b2790ab5402426ea2bbe62860f20a9c674f6be2f92e",
+        "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "8d6fa79a5dec767e2aa5ed8d86b9450ea3e09b85e30ce258e62079c59dda6a99",
+      "serial_retained_sha256": "8d6fa79a5dec767e2aa5ed8d86b9450ea3e09b85e30ce258e62079c59dda6a99",
+      "smp": {
+        "migrations": 49,
+        "outstanding_at_stop": 0,
+        "overlap_ns": 1169,
+        "parked": 2,
+        "per_cpu": [
+          {
+            "runs": 1383,
+            "timer": 20
+          },
+          {
+            "runs": 237,
+            "timer": 24
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ]
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          1
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          1
+        ]
+      }
+    },
+    "serial-x4": {
+      "launch": {
+        "arch": "x86_64",
+        "argv": [
+          "$QEMU",
+          "-machine",
+          "pc-q35-9.2",
+          "-accel",
+          "kvm",
+          "-cpu",
+          "host,-x2apic",
+          "-smp",
+          "4",
+          "-m",
+          "512M",
+          "-no-user-config",
+          "-nodefaults",
+          "-display",
+          "none",
+          "-monitor",
+          "none",
+          "-serial",
+          "stdio",
+          "-no-reboot",
+          "-kernel",
+          "$KERNEL",
+          "-netdev",
+          "user,id=net0,restrict=on,ipv6=off",
+          "-device",
+          "virtio-net-pci,disable-legacy=on,netdev=net0,mac=52:54:00:12:34:56",
+          "-object",
+          "rng-random,filename=/dev/urandom,id=rng0",
+          "-device",
+          "virtio-rng-pci,disable-legacy=on,rng=rng0",
+          "-blockdev",
+          "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+          "-device",
+          "virtio-blk-pci,disable-legacy=on,drive=rootfs",
+          "-append",
+          "console=ttyS0,115200 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=-1 keruba.pthread=01,02,03",
+          "-rtc",
+          "base=2025-01-01T00:00:00,clock=vm"
+        ],
+        "cases": [
+          "01",
+          "02",
+          "03"
+        ],
+        "cpus": 4,
+        "disk_sha256": "aabefc3b4b9814da51a349715421b3b37a0c4069ae381c7b428c01e2fafdcdb9",
+        "kernel_sha256": "c06d68dba310c35847b31b2790ab5402426ea2bbe62860f20a9c674f6be2f92e",
+        "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+        "system": "keruba"
+      },
+      "qemu_status": 0,
+      "serial_original_sha256": "8297f4b8114f9a28ec02ce12d9045f55e111b75e4415892dfd8f0edbc8162e7e",
+      "serial_retained_sha256": "8297f4b8114f9a28ec02ce12d9045f55e111b75e4415892dfd8f0edbc8162e7e",
+      "smp": {
+        "migrations": 49,
+        "outstanding_at_stop": 0,
+        "overlap_ns": 798,
+        "parked": 3,
+        "per_cpu": [
+          {
+            "runs": 1385,
+            "timer": 15
+          },
+          {
+            "runs": 232,
+            "timer": 25
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          },
+          {
+            "runs": 0,
+            "timer": 0
+          }
+        ]
+      },
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trace": null,
+      "workers": {
+        "01": [
+          9,
+          10,
+          0,
+          1
+        ],
+        "02": [
+          12,
+          13,
+          -1,
+          -1
+        ],
+        "03": [
+          15,
+          16,
+          0,
+          1
+        ]
+      }
+    }
+  },
+  "inputs": {
+    "aarch64": {
+      "accel": "tcg",
+      "disk_sha256": "a06cbb83bf38332121ee4f69a1057523646e89be4d2705d0bc8ae87a3b0ec191",
+      "keruba_sha256": "234cb2ab979f99b5e973787040ac107134f2c819df329822482e2f1cb3dacb88",
+      "linux_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096",
+      "machine": "virt-10.0",
+      "paired_sha256": "2610a229838bfba3e7b40064e0748a56fc67c436a8e53fa8379cf175f6272b19",
+      "pthread_sha256": "3075fd2882012ec4dd88fe2ad36df626dff19ba87a15d2312f31007a23006592",
+      "qemu_executable_sha256": "69fbb908c063d8bf20f3f1ccaeca33f1f47c822630e8dba255873625382e9e37",
+      "qemu_version": "11.1.4"
+    },
+    "x86_64": {
+      "accel": "kvm",
+      "disk_sha256": "aabefc3b4b9814da51a349715421b3b37a0c4069ae381c7b428c01e2fafdcdb9",
+      "keruba_sha256": "c06d68dba310c35847b31b2790ab5402426ea2bbe62860f20a9c674f6be2f92e",
+      "linux_sha256": "8a666e952fbc3f0a646c3c080f4fa04efff23da1200c13f06b1ae4d8f398d32b",
+      "machine": "pc-q35-9.2",
+      "paired_sha256": "31cc3540e560da0f3b2b33babdf86c92f2ba1a270c969dee4d96edfae8aea126",
+      "pthread_sha256": "d2dcfa24e83f278bb0e59401bc7f0346dcc5d1b4724c68891581525a09008071",
+      "qemu_launcher_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+      "qemu_version": "9.2.1"
+    }
+  },
+  "keruba_revisions": {
+    "paired": "dd8b0916f2b8684dabfa936e89f23fa41d3ef326",
+    "serial": "e849168f56ea87ebb4df5b3f03563fc35910c818"
+  },
+  "linux_release": "6.12.121",
+  "payload_sha256": "c97f39b407d5f44b20a4f5eb5dec3b511a822d9ba01e80c33b4b995e157d3edd",
+  "schema": "keruba-pthread-pair/1",
+  "serial_redaction": "Linux build banner user@host field only",
+  "source_sha256": "659e50d431532bd5fb67905ca8b660edc8ebe884f2b60274a7d68d84d45972fb"
+}

@@ -765,7 +765,7 @@ def check_boot(raw, stderr, status, arch, cpus, system, *, suite=NATIVE, init_ma
         require(boot[0].startswith(machine) and any(line.startswith(b'Keruba ' + level + b' /sbin/init entry=')
                                                    for line in boot), 'wrong Keruba boot identity')
         online = [line for line in boot if line.startswith(b'Keruba SMP online=')]
-        require(online == ([b'Keruba SMP online=4'] if cpus == 4 else []), 'wrong Keruba CPU count')
+        require(online == ([f'Keruba SMP online={cpus}'.encode()] if cpus > 1 else []), 'wrong Keruba CPU count')
         require(shutdown[-1:] == [b'Keruba power down'], 'incomplete Keruba shutdown')
         ref = BASE['ARM']['REF']
         try:

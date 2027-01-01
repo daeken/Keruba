@@ -76,7 +76,10 @@ def observe(raw, placements, cpus):
             'Keruba pair run count disagrees with the sample totals')
 
     cases = {}
+    used_tids = set()
     for case, (tid0, tid1, pin0, pin1) in placements.items():
+        require(not used_tids.intersection((tid0, tid1)), 'worker TID reused between cases')
+        used_tids.update((tid0, tid1))
         sample = pairs.get(tuple(sorted((tid0, tid1))))
         if cpus > 1 and case in ('01', '02'):
             require(sample is not None and sample['overlap_ns'] > 0,
