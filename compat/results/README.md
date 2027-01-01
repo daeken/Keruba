@@ -67,6 +67,19 @@ timeout and two reported I/O errors per machine are expected here.
 
 ## Existing workloads after the thread changes
 
+At `cba3a93` Alpine started OpenRC, installed a package, verified it on
+the other kernel and removed it on the first one. The
+[Arm](thread-regression-cba3a93/arm64-alpine.json) and
+[x86-64](thread-regression-cba3a93/x86_64-alpine.json) summaries cover
+24 boots across both directions and CPU counts. We checked all the disks
+and replayed the recorded boots before saving these summaries.
+[Eight SSH checks](thread-regression-cba3a93/alpine-ssh.json) ran a
+remote command, returned exit status 37 and allocated a terminal.
+Those records retain only the console runner's four status lines per
+boot. The kernel hashes come from the build manifest. To verify the
+summaries offline run
+`python3 -B -m unittest compat.alpine.test_regression_records`.
+
 At `e82dbfe` a fresh [Arm comparison](thread-regression-e82dbfe/arm64.json)
 passed all 45 checks with the original terminal byte order. A separate
 [12-boot SMP run](thread-regression-e82dbfe/arm64-smp.json) used the same

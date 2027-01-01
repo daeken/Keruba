@@ -1,0 +1,204 @@
+{
+  "architecture": "x86_64",
+  "evidence": {
+    "offline_review": "passed",
+    "source_result_sha256": "42f9c53e6d2b143d3b91c4741b195e819e7ab7634552477ddb75d558bdd4cb4d",
+    "type": "reviewed-result-summary"
+  },
+  "fixture": {
+    "alpine_release": "3.25.1",
+    "apk_tools": "3.0.12-r0",
+    "openrc": "0.64.3"
+  },
+  "keruba_build_profile": "disk",
+  "keruba_commit": "cba3a93f975fdd7baa93929e38b53fe5f0c29d40",
+  "keruba_release": "6.12.121-keruba",
+  "linux_release": "6.12.121",
+  "result": {
+    "accel": "kvm",
+    "base_sha256": "8683a325c42f02608936c08260ee3250fe90ec0562c2b0ff903788c8ddc47387",
+    "boots": [
+      {
+        "boot": "1cpu-01-keruba-install",
+        "disk_after": "398d9284bd47f5f817b4c604cc86c8fea1758ebf6bc04846075c1242ad468571",
+        "disk_before": "8683a325c42f02608936c08260ee3250fe90ec0562c2b0ff903788c8ddc47387",
+        "e2fsck": "./image: 787/4096 files (0.1% non-contiguous), 4466/16384 blocks",
+        "observations_sha256": "9f624fca4884009b5cdc93a7c38a2adf74d9300f4fe90b82f2d1afdc1f630d30",
+        "sha256": {
+          "argv.json": "318874d5926fd9fa5e2b1b0b91511a97cf0abe17c7db38ff4182871aef2af8a3",
+          "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "serial.bin": "8d215bd4726a2ce9aa74d11e167458e531244564e16fc44f0c79d14c49272d78",
+          "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+          "stdin.bin": "b0f55594aa1a87000440d38a503434ab9f57bd23b6a6d293a88cb944e94e85a0"
+        }
+      },
+      {
+        "boot": "1cpu-02-keruba-verify",
+        "disk_after": "7e29e05aaf24fe4697d45ed158080adcba9809e51adfc57bacfca60bb776c2b7",
+        "disk_before": "398d9284bd47f5f817b4c604cc86c8fea1758ebf6bc04846075c1242ad468571",
+        "e2fsck": "./image: 787/4096 files (0.1% non-contiguous), 4466/16384 blocks",
+        "observations_sha256": "3afd346ec1f1c3d70ca409bd9910b6850047500ec290ecaf1b3a98f40fbde0bf",
+        "sha256": {
+          "argv.json": "9884a213bbfa55251ccc0848abcc88882d2f7ee56ab512139cb0d108eeb04a0f",
+          "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "serial.bin": "c688e95e34878574c8c23ef9bfd555994a81daf5c2115e6253b0d78eb659de61",
+          "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+          "stdin.bin": "fc8dd40ea7bb5c1b51a91d9aae074fb0f40d263f7fa6a14690d07cafaa106b29"
+        }
+      },
+      {
+        "boot": "1cpu-03-linux-remove",
+        "disk_after": "4fd0087f6e687cc64710f23284d750c0fbe10bacac3fa7f41cdf14642bfd2e0e",
+        "disk_before": "7e29e05aaf24fe4697d45ed158080adcba9809e51adfc57bacfca60bb776c2b7",
+        "e2fsck": "./image: 780/4096 files (0.3% non-contiguous), 4210/16384 blocks",
+        "observations_sha256": "7887d355ecc3a06f97f311e342a5185949a8bf769ee5a2cd483f719b63140160",
+        "sha256": {
+          "argv.json": "f5ce3934d9480399deb98a01e531e3f98658e570e939f8a87b07d1fb583c29ae",
+          "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "serial.bin": "9eafa002dfd5e758bc3f20251f1144480ef44305cabbd69a0b1a62a4340620d8",
+          "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+          "stdin.bin": "08140c0e2684b72fd655635e2ee295479a152a2fbe37ce140d85f9bfb2082fbb"
+        }
+      },
+      {
+        "boot": "1cpu-04-linux-install",
+        "disk_after": "27c455c8a569061c655cf0ca92d142180d3486066b670e40d54396d84c6d83c8",
+        "disk_before": "4fd0087f6e687cc64710f23284d750c0fbe10bacac3fa7f41cdf14642bfd2e0e",
+        "e2fsck": "./image: 787/4096 files (0.3% non-contiguous), 4467/16384 blocks",
+        "observations_sha256": "9d52ef9df41a4c23f5027123528417133a681ee44dff542762a72e530c4d01ad",
+        "sha256": {
+          "argv.json": "6e02613facb9707626ba1b9285ddefcb2bd53e78138c6b145a12ee13935d5ebd",
+          "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "serial.bin": "a4814132ca24eb038f0c9d0bad0f202bcc822693ab0c1caa9940a1b457bf29c5",
+          "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+          "stdin.bin": "29e5a0af40d802cdaabd0d189eddde8ee7ff241f5d97b1ab7792c48eaaddbc54"
+        }
+      },
+      {
+        "boot": "1cpu-05-keruba-remove",
+        "disk_after": "88b367b7f8d3e75ddd4899142ced9e655757a24ee3b083abd9cd3dbbdc958cd9",
+        "disk_before": "27c455c8a569061c655cf0ca92d142180d3486066b670e40d54396d84c6d83c8",
+        "e2fsck": "./image: 780/4096 files (0.3% non-contiguous), 4211/16384 blocks",
+        "observations_sha256": "b7ca1f8de41541dc7f879334776f2c22d1a8e03e99f4719d16da355f9574b9b8",
+        "sha256": {
+          "argv.json": "f7bc08950441cffcad672b81b619b8e2c09aa29514020e3cbcdcc46d1c887a26",
+          "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "serial.bin": "8967d817fc5e723f5f10f689118c296a878d8adc6b66425e2387a35c94dcc8d7",
+          "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+          "stdin.bin": "7314ffeab9fdb3954d2b4f6bbadfa071fa8b466c545d47b539f10582f9018d6e"
+        }
+      },
+      {
+        "boot": "1cpu-06-linux-clean",
+        "disk_after": "b0e2539a6cf917dc77a8356348a2c01cd96e45c1b2f6e1edecdc7ef476e80b6a",
+        "disk_before": "88b367b7f8d3e75ddd4899142ced9e655757a24ee3b083abd9cd3dbbdc958cd9",
+        "e2fsck": "./image: 780/4096 files (0.3% non-contiguous), 4211/16384 blocks",
+        "observations_sha256": "095930e683d31a3bc75306aa743b1ba8c6808b9544462892503382606a3699b8",
+        "sha256": {
+          "argv.json": "dd02977b1d59f8136dc7ab50848f37798286bb2e4653f4c7255985f68aaf5249",
+          "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "serial.bin": "1c03a0b75a57ff7708b95fdea06afdd8d818bc76222977b444ca36097f1e3d71",
+          "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+          "stdin.bin": "877666439617c78f28d91f8028c32788131a9d562b759dc0ee238ef76ae0d844"
+        }
+      },
+      {
+        "boot": "4cpu-01-keruba-install",
+        "disk_after": "b5b32911c8f485d17d33f4a2e33fcc752255b70dddd98bfb88dbda590308d125",
+        "disk_before": "8683a325c42f02608936c08260ee3250fe90ec0562c2b0ff903788c8ddc47387",
+        "e2fsck": "./image: 787/4096 files (0.1% non-contiguous), 4466/16384 blocks",
+        "observations_sha256": "c448001dd04c19bfe40f876ecef8abb8c6216366d087c03528c89b4454075a1d",
+        "sha256": {
+          "argv.json": "40fd608b73f3bce0b4be4fedbb829871995a527bd1dc4a555a1dd2d374cc4b01",
+          "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "serial.bin": "3b714c205f82da81205f42ef650df62d52716bf1aaee773dc32b9547251ee516",
+          "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+          "stdin.bin": "0ec5ec2e8050c824374b9001db7c0383f40bab5c40b562da74fe21f2c8d19c40"
+        }
+      },
+      {
+        "boot": "4cpu-02-keruba-verify",
+        "disk_after": "dc83d23e104789330139c4682ed362049d944c55d7ae9aab142044fbb0f43b81",
+        "disk_before": "b5b32911c8f485d17d33f4a2e33fcc752255b70dddd98bfb88dbda590308d125",
+        "e2fsck": "./image: 787/4096 files (0.1% non-contiguous), 4466/16384 blocks",
+        "observations_sha256": "78d55df2abb3a749927fec3338eb905c89f54fa0203111a3113636a6244375a2",
+        "sha256": {
+          "argv.json": "5bda84c3a9f462defdb930985c0d024e35a4e03e42cf9a3f92f79f5f07a766d7",
+          "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "serial.bin": "9410338b43d513310ac72ec7500bd2336bf13868114e14010a4cbcdf1044cab1",
+          "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+          "stdin.bin": "d3035350af075f6b50594b867718ffca0958cb509a82f81783bfbf394440d873"
+        }
+      },
+      {
+        "boot": "4cpu-03-linux-remove",
+        "disk_after": "ddd8368410e0a220eefe2d65b8018107527b0e2217b2fa1f0b08306c89d9a622",
+        "disk_before": "dc83d23e104789330139c4682ed362049d944c55d7ae9aab142044fbb0f43b81",
+        "e2fsck": "./image: 780/4096 files (0.3% non-contiguous), 4210/16384 blocks",
+        "observations_sha256": "41526b7ec046b8cca9201cd59e5b04e2eb03669686ea67ec89ca4098f87c58c7",
+        "sha256": {
+          "argv.json": "a31994cabef9c623b3652cba70304ca350d36ca3238b94244dd27c2567f31306",
+          "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "serial.bin": "284494c998cca09c995d007dbc44c2b97b641fa7ae173493241070ad9ff5ac3b",
+          "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+          "stdin.bin": "21fde553d9ac6b83820ba2df95c32661feddd0aafb06d0e141196048456da170"
+        }
+      },
+      {
+        "boot": "4cpu-04-linux-install",
+        "disk_after": "730a0de66b944e37dec102e45f0120d0623c45e0aeed45eca46d1a4871dc214c",
+        "disk_before": "ddd8368410e0a220eefe2d65b8018107527b0e2217b2fa1f0b08306c89d9a622",
+        "e2fsck": "./image: 787/4096 files (0.3% non-contiguous), 4467/16384 blocks",
+        "observations_sha256": "b1c5d6eed5dcc45fbd35e5b6e1f37ee913da80d2c3cfd931fda0be2be33803a7",
+        "sha256": {
+          "argv.json": "c945fb99ad1a3188dd2e18606e12e25d22c98c79b601f0723c865c177feef0f4",
+          "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "serial.bin": "e4a9a8f8f28a1fee0f58151066dc381c26b8763c4ca7f9f8f4fe80d08cf07730",
+          "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+          "stdin.bin": "303e471ea6be4131eadb1655c47043fa67e9cf1250257b765704974ee64df8ac"
+        }
+      },
+      {
+        "boot": "4cpu-05-keruba-remove",
+        "disk_after": "2af4470d5b058677683edb13aeae5a145ec012f4af30f0a29130283b9dcf556e",
+        "disk_before": "730a0de66b944e37dec102e45f0120d0623c45e0aeed45eca46d1a4871dc214c",
+        "e2fsck": "./image: 780/4096 files (0.3% non-contiguous), 4211/16384 blocks",
+        "observations_sha256": "a562a9570e146e1de417be7e7ded4791a443200a958ce5ca387ad5f54493dc37",
+        "sha256": {
+          "argv.json": "25240d13168a21526edf31df522be4c8e71ae432a57313d54a8e833885992cda",
+          "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "serial.bin": "b0e5c3bc2e82e40d3d5686419354c08b0f09c36261b86e4e05c32b0ac0268e0e",
+          "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+          "stdin.bin": "0cb6dce67f45044595fe5e310ef5d85415a3488857341ac3ea1db13a2b0c41ba"
+        }
+      },
+      {
+        "boot": "4cpu-06-linux-clean",
+        "disk_after": "de7970aa66b4e6a4918dd0924972ef8e577f35da36d937e6871e9cc7c65a0d62",
+        "disk_before": "2af4470d5b058677683edb13aeae5a145ec012f4af30f0a29130283b9dcf556e",
+        "e2fsck": "./image: 780/4096 files (0.3% non-contiguous), 4211/16384 blocks",
+        "observations_sha256": "5233272c24c888f42d9ad27be7338d85bb52f87c551613b6239833e182f4d54a",
+        "sha256": {
+          "argv.json": "b46be949d1bada7d759dcf3907854efe2a2f4f99635ca8900628d5d38640fd90",
+          "qemu-stderr.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "serial.bin": "786e1fd642717ad5a8e48fc54fdcc3faabbcec8f6f0c5c1fea982a1fbd87f392",
+          "status.json": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+          "stdin.bin": "e666211d4755833575155a925b4a82f724a0337df8b238a74a00e153e9dd91a1"
+        }
+      }
+    ],
+    "cpus": [
+      1,
+      4
+    ],
+    "kernel_sha256": {
+      "keruba": "3f60ce7ad00681e745fba4424a818c8952e919c562e8a372feb24e5c758088d2",
+      "linux": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15"
+    },
+    "qemu_sha256": "88fb2f499f4851e7eb66fbac5f9e9e337202c3d108b482cae010c8d895f66b59",
+    "qemu_version": "QEMU emulator version 9.2.1 (Debian 1:9.2.1+ds-1ubuntu5.2)",
+    "schema": "keruba-x86-alpine/1",
+    "session_sha256": "b9ac3da246c48cfb86c344ed7d763d664b37809c8bc254eda2665613f4abaaff"
+  },
+  "schema": "keruba-alpine-openrc-regression/1"
+}

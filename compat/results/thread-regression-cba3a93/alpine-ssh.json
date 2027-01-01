@@ -1,0 +1,127 @@
+{
+  "evidence": {
+    "keruba_image_hash_source": "build-manifest",
+    "type": "console-check-stdout-summary"
+  },
+  "fixture": {
+    "alpine_release": "3.25.1",
+    "apk_tools": "3.0.12-r0",
+    "dropbear_release": "2026.95",
+    "openrc": "0.64.3",
+    "x86_64_template_sha256": "0b56c1c177b28c152b8f521987fab5ced47fa57197977214fdcbf603e0b19c88"
+  },
+  "kernels": {
+    "arm64": {
+      "keruba_build_sha256": "d656cdc40d633dd72922f519d0bced4de30eb7d82aba589a05cec36f98fdd502",
+      "linux_sha256": "3f7de53d70a08dd6c0e82df9662562bb6165f6d6edb6612dbdbdba9f1ac48096"
+    },
+    "x86_64": {
+      "keruba_build_sha256": "bc8c72d0fb68434dd32287926ec319f7777521200ef6d2b38cdbab50d39736fb",
+      "linux_sha256": "9954d8c2559a05621a177051bb507f8ef4671603e11f736f15eb00c0bf60ce15"
+    }
+  },
+  "keruba_build_profile": "network-and-disk",
+  "keruba_commit": "cba3a93f975fdd7baa93929e38b53fe5f0c29d40",
+  "keruba_release": "6.12.121-keruba",
+  "linux_release": "6.12.121",
+  "schema": "keruba-alpine-ssh-regression/1",
+  "sessions": [
+    {
+      "architecture": "arm64",
+      "cpus": 1,
+      "stdout_sha256": "da92363def6c1da6f4a2be6af83fe2ed85fb39773f33614af33ccb015b49d9b4",
+      "stdout_summary": [
+        "Preparing disposable Alpine on Linux with 1 CPU",
+        "Booting the disk and waiting for OpenRC",
+        "PASS command, exit 37 and /dev/pts/0",
+        "Clean shutdown and filesystem check"
+      ],
+      "system": "linux"
+    },
+    {
+      "architecture": "arm64",
+      "cpus": 1,
+      "stdout_sha256": "69f4a94e464d4328988e42e1c76289b64ecc9b01f1948df73d54519515a5300d",
+      "stdout_summary": [
+        "Preparing disposable Alpine on Keruba with 1 CPU",
+        "Booting the disk and waiting for OpenRC",
+        "PASS command, exit 37 and /dev/pts/0",
+        "Clean shutdown and filesystem check"
+      ],
+      "system": "keruba"
+    },
+    {
+      "architecture": "arm64",
+      "cpus": 4,
+      "stdout_sha256": "0b678b4327558c637d7e85656b0e7541357a11aa7c65bcb8ecb38a892a7e04f1",
+      "stdout_summary": [
+        "Preparing disposable Alpine on Linux with 4 CPUs",
+        "Booting the disk and waiting for OpenRC",
+        "PASS command, exit 37 and /dev/pts/0",
+        "Clean shutdown and filesystem check"
+      ],
+      "system": "linux"
+    },
+    {
+      "architecture": "arm64",
+      "cpus": 4,
+      "stdout_sha256": "02be8a9d6a7dce3e9c3a6a23251335ea70a9e3a1a5a2645ad7592fd29363c2e8",
+      "stdout_summary": [
+        "Preparing disposable Alpine on Keruba with 4 CPUs",
+        "Booting the disk and waiting for OpenRC",
+        "PASS command, exit 37 and /dev/pts/0",
+        "Clean shutdown and filesystem check"
+      ],
+      "system": "keruba"
+    },
+    {
+      "architecture": "x86_64",
+      "cpus": 1,
+      "stdout_sha256": "da92363def6c1da6f4a2be6af83fe2ed85fb39773f33614af33ccb015b49d9b4",
+      "stdout_summary": [
+        "Preparing disposable Alpine on Linux with 1 CPU",
+        "Booting the disk and waiting for OpenRC",
+        "PASS command, exit 37 and /dev/pts/0",
+        "Clean shutdown and filesystem check"
+      ],
+      "system": "linux"
+    },
+    {
+      "architecture": "x86_64",
+      "cpus": 1,
+      "stdout_sha256": "69f4a94e464d4328988e42e1c76289b64ecc9b01f1948df73d54519515a5300d",
+      "stdout_summary": [
+        "Preparing disposable Alpine on Keruba with 1 CPU",
+        "Booting the disk and waiting for OpenRC",
+        "PASS command, exit 37 and /dev/pts/0",
+        "Clean shutdown and filesystem check"
+      ],
+      "system": "keruba"
+    },
+    {
+      "architecture": "x86_64",
+      "cpus": 4,
+      "stdout_sha256": "0b678b4327558c637d7e85656b0e7541357a11aa7c65bcb8ecb38a892a7e04f1",
+      "stdout_summary": [
+        "Preparing disposable Alpine on Linux with 4 CPUs",
+        "Booting the disk and waiting for OpenRC",
+        "PASS command, exit 37 and /dev/pts/0",
+        "Clean shutdown and filesystem check"
+      ],
+      "system": "linux"
+    },
+    {
+      "architecture": "x86_64",
+      "cpus": 4,
+      "stdout_sha256": "02be8a9d6a7dce3e9c3a6a23251335ea70a9e3a1a5a2645ad7592fd29363c2e8",
+      "stdout_summary": [
+        "Preparing disposable Alpine on Keruba with 4 CPUs",
+        "Booting the disk and waiting for OpenRC",
+        "PASS command, exit 37 and /dev/pts/0",
+        "Clean shutdown and filesystem check"
+      ],
+      "system": "keruba"
+    }
+  ],
+  "x86_64_accel": "kvm"
+}
