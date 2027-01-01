@@ -80,7 +80,7 @@ minutes each. This changes only the runner's wall clock limit. The
 solver settings, proof inputs, expected contract failures and compiler
 timeouts stay the same. A timeout always fails the run.
 
-To save a compact [record](../verification/results/b216ca6.json) for a
+To save a compact [record](../verification/results/4f701da.json) for a
 clean checkout, capture both output streams and wait for the full run to
 succeed. Set `VERUS` to the pinned executable as above.
 
@@ -90,6 +90,11 @@ rev=$(git rev-parse HEAD)
 python3 -B verification/verify.py >target/verus.log 2>&1 &&
     python3 -B verification/summary.py target/verus.log --revision "$rev" >target/verus.json
 ```
+
+Add `--cases` to the summary command to keep each Rust test name,
+including repeated invocations, each rejected variant and each
+standalone compiler diagnostic. See the [first bootstrap control](../compat/results/bootstrap-20270101/linux.json)
+and its [guest comparisons](../compat/results/bootstrap-20270101/README.md).
 
 The [summary tool](../verification/summary.py) checks the log for each
 suite in order and the final standalone results. It records the supplied

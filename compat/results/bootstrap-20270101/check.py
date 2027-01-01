@@ -51,6 +51,35 @@ def check_history(directory, source, git):
     print(arch, HISTORY_COMMIT[:7], 'full 822-commit clone, identical kernel, guest Git review matches Linux')
 
 
+def linux_suites(directory, commit, expected_digest):
+    """Bind the detailed case list to the published summary for the same raw log."""
+    linux = directory / 'linux.json'
+    require(digest(linux) == expected_digest, 'changed Linux suite control')
+    detail = json.loads(linux.read_text())
+    requested = linked.available(commit)
+    require(detail['source_revision'] == commit and
+            set(detail['tests']) == set(detail['rejections']) == set(requested) and
+            set(detail['linked']) == set(requested) - {'standalone'}, 'missing or different Linux suites')
+    summary = HERE.parents[2] / 'verification/results' / f'{commit[:7]}.json'
+    require({k: v for k, v in detail.items() if k not in ('tests', 'rejections')}
+            == json.loads(summary.read_text()), 'different Linux verification run')
+    for name, data in detail['linked'].items():
+        require(len(detail['tests'][name]) == data['host_tests_passed'] and
+                len(detail['rejections'][name]) == data['mutations_rejected'], 'incomplete case lists')
+    extra = detail['standalone']
+    require(len(detail['tests']['standalone']) ==
+            sum(extra[k]['host_tests_passed'] for k in ('authority', 'memory_plan')) and
+            len(detail['rejections']['standalone']) == 13, 'incomplete standalone cases')
+    return detail
+
+
+def check_positive(source, control):
+    """Every positive invocation in verify.py also ran on the rebuilt kernel."""
+    for name, data in control['linked'].items():
+        linked.check_counts(name, data, source)
+    linked.check_counts('standalone', control['standalone'], source)
+
+
 def compare(directory, commit, tree, control, machines, *, cold, git=False, totals=None, edits=None):
     """Check a complete chain at a single public revision against native Linux."""
     proof = directory / 'linux-verus.txt'
@@ -122,6 +151,7 @@ def check(here=HERE, *, git=False):
     require(digest(control) == CONTROL, 'Linux proof control changed')
     expected = proof_results(control.read_text(), 'all', COMMIT)
     print('Linux control,', len(expected), 'proof configurations,', sum(expected.values()), 'verified')
+    native_run = linux_suites(here, COMMIT, '240a4d88802fdd4d41556d7fd23ac67ed2b10c0f5e9ae8fdb2bf1ca8f999bae2')
     first_ext4 = None
     for arch, (kernel, passed) in MACHINES.items():
         machine = here / arch
@@ -132,6 +162,7 @@ def check(here=HERE, *, git=False):
             provenance.check_source(source, json.loads((machine / 'cycle/tools.json').read_text()),
                                     builder=FIRST_BUILDER)
         require(source['runs']['boot']['verified'] == expected, f'{arch} differs from Linux')
+        check_positive(source, native_run)
         tests = native.check_record(machine / 'native', source)
         require(sum(row['passed'] for row in tests.values()) == passed and
                 sum(row['ignored'] for row in tests.values()) == 15, 'unexpected native test counts')
@@ -154,15 +185,17 @@ def check(here=HERE, *, git=False):
             require(digest(control_path) == MEMORY, 'Linux memory suite control changed')
             summary = json.loads(control_path.read_text())
             rows = linked.check(folder, source, linked.FOCUS, summary)
+            require(rows == linked.check(folder, source, linked.FOCUS, native_run),
+                    'memory suites differ from full Linux run')
             print(len(rows), 'memory suites,', sum(r['mutations_rejected'] for r in rows.values()),
                   'mutations rejected,', sum(r['host_tests_passed'] for r in rows.values()),
                   'native tests passed, all case names match')
             folder = machine / 'standalone'
             require(digest(folder / 'record.json') == STANDALONE, 'standalone record changed')
-            row = linked.check(folder, source, ['standalone'])['standalone']
+            row = linked.check(folder, source, ['standalone'], native_run)['standalone']
             tests, probes = linked.cases((folder / 'standalone.serial.txt').read_text(), row, True)
             print(len(tests), 'standalone Rust tests,', row['tool_tests_passed'],
-                  'tool tests,', len(probes), 'compiler checks')
+                  'tool tests,', len(probes), 'compiler checks match Linux')
 
     compare(here / 'full',
             '3f38da8568300604958ed229bc2b85a72cde12af',

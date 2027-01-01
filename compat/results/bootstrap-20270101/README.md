@@ -54,6 +54,13 @@ overlap with the runs above. The [standalone scripts](x86_64/standalone/README.m
 on the same kernel passed another 52 Rust tests and 33 tool tests.
 All 13 compiler checks produced the expected Rust diagnostics.
 
+The [full Linux control](../../../verification/results/4f701da.json)
+ran 37 linked suites at the same revision. The Linux verifier counts
+agree with the offline boots on both architectures. Every named case
+in the five x86-64 suites and the standalone checks matches the
+[Linux case lists](linux.json). The other linked suites in this Linux
+run have positive guest results only at this revision.
+
 ## Changing the source inside Keruba
 
 At `3f38da8` a fresh x86-64 bootstrap produced the same release kernel.

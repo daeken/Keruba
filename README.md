@@ -585,8 +585,8 @@ them stable through the copy.
 
 </details>
 
-The [full verification run](verification/results/b216ca6.json) at
-`b216ca6` recorded 1,507 Verus checks across 36 linked suites.
+The [full verification run](verification/results/4f701da.json) at
+`4f701da` recorded 1,794 Verus checks across 37 linked suites.
 These counts include repeated configurations of the same rules.
 The [proof inventory by build](verification/profiles.md) links each
 claim to its callers. The [guide to running code](docs/running-providers.md)

@@ -19,6 +19,10 @@ in [the pinned script](https://github.com/daeken/Keruba/blob/4f701da821f7d87465d
 These probes check which Rust operations are available to an external
 caller. We count them separately from the linked proof mutations.
 
+The [Linux control](../../linux.json) includes every Rust test name
+and expected compiler diagnostic as well as the proof and tooling
+counts. The guest matched them all.
+
 See the [commands and output](standalone.serial.txt), [disk check](standalone.e2fsck.txt)
 and [run record](record.json). [Repeat the run](../../../../bootstrap/README.md#run-the-memory-suites)
 with `--suite standalone`.

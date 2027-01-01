@@ -60,13 +60,28 @@ test result: ok. 4 passed; 0 failed; 0 ignored;
 
     def test_published_totals_include_leaf_and_copy_checks(self):
         root = Path(__file__).resolve().parent / 'results'
-        for name in ('71023b0', '6b25df4', 'a62c714', 'e740d5b', '9e1ddfb', 'e025172', '51754dc', '6760b70', 'd05b126', '2ed9379', '1007908', 'e106a85', '4b8342e', 'e849168', 'dd8b091', 'c5cb096', '48ce6e6', 'e7c85ad', '845e1d8', '4860947', 'bee1222', 'b216ca6'):
-            data = json.loads((root / f'{name}.json').read_bytes())
+        baseline = {
+            '71023b0', '6b25df4', 'a62c714', 'e740d5b', '9e1ddfb', 'e025172',
+            '51754dc', '6760b70', 'd05b126', '2ed9379', '1007908', 'e106a85',
+            '4b8342e', 'e849168', 'dd8b091', 'c5cb096', '48ce6e6', 'e7c85ad',
+            '845e1d8', '4860947', 'bee1222', 'b216ca6',
+        }
+        bootstraps = {'4f701da'}
+        published = {p.stem: p for p in root.glob('*.json')}
+        self.assertFalse((baseline | bootstraps) - published.keys(), 'missing a published verification run')
+        for name, path in sorted(published.items()):
+            self.assertRegex(name, '^[0-9a-f]{7}$')
+            data = json.loads(path.read_bytes())
+            self.assertRegex(data['source_revision'], '^[0-9a-f]{40}$')
             self.assertTrue(data['source_revision'].startswith(name))
             self.assertRegex(data['log_sha256'], '^[0-9a-f]{64}$')
             self.assertEqual(data['schema'], 'keruba-verification-run/1')
             linked = data['linked']
-            self.assertEqual(linked['space']['mutations_rejected'], 14)
+            if name in bootstraps:
+                self.assertEqual(set(linked), set(summary.linked_at(data['source_revision'])))
+            # The developer profile added checks for the supervisor gap
+            # and the two valid bytes immediately outside it.
+            self.assertEqual(linked['space']['mutations_rejected'], 14 if name in baseline else 17)
             self.assertEqual(linked['retirement']['mutations_rejected'], 22)
             self.assertEqual(data['totals'], {
                 'linked_suites': len(linked),
