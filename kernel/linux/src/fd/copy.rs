@@ -1,0 +1,135 @@
+//! A new descriptor table needs one extra reference per live descriptor,
+//! including aliases. Check every index, then all the additions, before
+//! modifying any open file description. The returned table stays unbound
+//! until its caller publishes it with a new record-lock identity.
+
+macro_rules! copy_schema {
+    ($limit:ident, $data:ident) => {
+        $limit!(MAX_FDS, 64, 256);
+        $limit!(MAX_OFD, 256, 1024);
+
+        $data! {
+            #[derive(Clone, Copy)]
+            struct Descriptor {
+                ofd: usize,
+                cloexec: bool,
+            }
+
+            pub struct Fds {
+                entries: [Option<Descriptor>; MAX_FDS],
+                // Files sharing a table share classic POSIX locks. The PID printed by
+                // F_GETLK belongs to the operation that established a range.
+                record_owner: Option<(usize, u64)>,
+            }
+        }
+    };
+}
+
+macro_rules! copy_table_source {
+    ($step:ident, $scan:ident, $facts:ident) => {
+        $step! {
+            fn copy_table(
+                fds: &Fds, ofds: &mut [Option<Ofd>; MAX_OFD],
+            ) -> (out: core::result::Result<Fds, i32>)
+            [
+                ensures
+                    out.is_ok() == admissible(fds, old(ofds)@),
+                    out.is_ok() ==> {
+                        &&& out.unwrap().entries == fds.entries
+                        &&& out.unwrap().record_owner.is_none()
+                        &&& retained(old(ofds)@, final(ofds)@, fds)
+                    },
+                    out.is_err() ==> {
+                        &&& *final(ofds) == *old(ofds)
+                        &&& match out {
+                            Err(code) => failure(fds, old(ofds)@, code),
+                            Ok(_) => false,
+                        }
+                    },
+            ]
+            {
+                let mut counts = [0u32; MAX_OFD];
+                let mut cursor: usize = 0;
+                $scan! {
+                    while (cursor < MAX_FDS)
+                    [
+                        invariant
+                            cursor <= MAX_FDS,
+                            *ofds == *old(ofds),
+                            valid_indices(fds, cursor as nat),
+                            tally(fds, counts@, cursor as nat),
+                        decreases MAX_FDS - cursor,
+                    ]
+                    {
+                        $facts!(snapshot prior, counts);
+                        if let Some(d) = fds.entries[cursor] {
+                            if d.ofd >= MAX_OFD {
+                                $facts! { assert(!valid_indices(fds, MAX_FDS as nat)); }
+                                return Err(EBADF);
+                            }
+                            counts[d.ofd] += 1;
+                        }
+                        $facts! { advance_counts(fds, prior@, counts@, cursor as nat); }
+                        cursor += 1;
+                    }
+                }
+                let mut checked: usize = 0;
+                $scan! {
+                    while (checked < MAX_OFD)
+                    [
+                        invariant
+                            checked <= MAX_OFD,
+                            *ofds == *old(ofds),
+                            valid_indices(fds, MAX_FDS as nat),
+                            tally(fds, counts@, MAX_FDS as nat),
+                            ready(ofds@, fds, checked as nat),
+                        decreases MAX_OFD - checked,
+                    ]
+                    {
+                        let extra = counts[checked];
+                        if extra != 0 {
+                            let Some(current) = &ofds[checked] else {
+                                $facts! { reject(fds, ofds@, checked as int, EBADF); }
+                                return Err(EBADF);
+                            };
+                            if current.refs == 0 {
+                                $facts! { reject(fds, ofds@, checked as int, EBADF); }
+                                return Err(EBADF);
+                            }
+                            if current.refs > u32::MAX - extra {
+                                $facts! { reject(fds, ofds@, checked as int, ENFILE); }
+                                return Err(ENFILE);
+                            }
+                        }
+                        $facts! { assert(fits(ofds@[checked as int], total(fds, checked as int))); }
+                        checked += 1;
+                    }
+                }
+                let mut i: usize = 0;
+                $scan! {
+                    while (i < MAX_OFD)
+                    [
+                        invariant
+                            i <= MAX_OFD,
+                            admissible(fds, old(ofds)@),
+                            tally(fds, counts@, MAX_FDS as nat),
+                            copied_through(old(ofds)@, ofds@, fds, i as nat),
+                        decreases MAX_OFD - i,
+                    ]
+                    {
+                        let extra = counts[i];
+                        $facts! { assert(fits(old(ofds)@[i as int], total(fds, i as int))); }
+                        if extra != 0 {
+                            ofds[i].as_mut().unwrap().refs += extra;
+                        }
+                        i += 1;
+                    }
+                }
+                Ok(Fds {
+                    entries: fds.entries,
+                    record_owner: None,
+                })
+            }
+        }
+    };
+}

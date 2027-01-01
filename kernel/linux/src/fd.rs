@@ -2,6 +2,8 @@
 use super::vfs::{DirectoryEntry, Node, Vfs};
 use event::{ClockSample, Control, Delivery, Events, Key, MAX_WATCHES, Readiness, TimerSpec};
 
+#[macro_use]
+mod copy;
 pub mod event;
 #[cfg(feature = "server-root")]
 mod kmsg;
@@ -46,17 +48,20 @@ const EPERM: i32 = 1;
 const EPIPE: i32 = 32;
 // PID 1 holds service sockets, watchers and a directory hierarchy open
 // together when loading all units from a distribution root.
-pub const MAX_FDS: usize = if cfg!(feature = "server-root") {
-    256
-} else {
-    64
-};
+macro_rules! fd_limit {
+    ($name:ident, $normal:literal, $server:literal) => {
+        pub const $name: usize = if cfg!(feature = "server-root") {
+            $server
+        } else {
+            $normal
+        };
+    };
+}
+macro_rules! fd_data {
+    ($($item:item)*) => { $($item)* };
+}
+copy_schema!(fd_limit, fd_data);
 const _: () = assert!(MAX_FDS <= u16::MAX as usize && MAX_FDS.is_multiple_of(64));
-pub const MAX_OFD: usize = if cfg!(feature = "server-root") {
-    1024
-} else {
-    256
-};
 const MAX_PIPES: usize = if cfg!(feature = "server-root") {
     64
 } else {
@@ -77,11 +82,6 @@ pub enum Target {
     Pty { node: Node, id: usize, master: bool },
     Event(EventTarget),
 }
-#[derive(Clone, Copy)]
-struct Descriptor {
-    ofd: usize,
-    cloexec: bool,
-}
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WholeLock {
     Shared,
@@ -99,6 +99,22 @@ struct Ofd {
     #[cfg(feature = "disk")]
     proc_watch: Option<mount_poll::ProcWatch>,
 }
+macro_rules! copy_step {
+    (fn $name:ident ($($args:tt)*) -> ($out:ident: $ret:ty)
+        [$($contract:tt)*] $body:block) => {
+        fn $name($($args)*) -> $ret $body
+    };
+}
+macro_rules! copy_scan {
+    (while ($cond:expr) [$($invariants:tt)*] $body:block) => {
+        while $cond $body
+    };
+}
+macro_rules! copy_facts {
+    ($($facts:tt)*) => {};
+}
+copy_table_source!(copy_step, copy_scan, copy_facts);
+
 #[derive(Clone, Copy)]
 struct Pipe {
     used: bool,
@@ -249,12 +265,6 @@ pub struct DupTo {
     pub cloexec: bool,
 }
 
-pub struct Fds {
-    entries: [Option<Descriptor>; MAX_FDS],
-    // Files sharing a table share classic POSIX locks. The PID printed by
-    // F_GETLK belongs to the operation that established a range.
-    record_owner: Option<(usize, u64)>,
-}
 macro_rules! bind_step {
     ($vis:vis fn $name:ident ($($args:tt)*) -> ($out:ident : $ret:ty)
         [$($contract:tt)*] $body:block) => {
@@ -629,30 +639,7 @@ impl Files {
         Ok(new)
     }
     pub fn fork(&mut self, fds: &Fds) -> Result<Fds> {
-        // Count multiplicity first: failure cannot leave a partially cloned table.
-        let mut counts = [0u32; MAX_OFD];
-        for d in fds.entries.iter().flatten() {
-            counts[d.ofd] = counts[d.ofd].checked_add(1).ok_or(ENFILE)?;
-        }
-        for (i, &count) in counts.iter().enumerate() {
-            if count != 0 {
-                self.ofds[i]
-                    .as_ref()
-                    .ok_or(EBADF)?
-                    .refs
-                    .checked_add(count)
-                    .ok_or(ENFILE)?;
-            }
-        }
-        for (i, &count) in counts.iter().enumerate() {
-            if count != 0 {
-                self.ofds[i].as_mut().unwrap().refs += count;
-            }
-        }
-        Ok(Fds {
-            entries: fds.entries,
-            record_owner: None,
-        })
+        copy_table(fds, &mut self.ofds)
     }
     pub fn close(
         &mut self,
@@ -1104,6 +1091,9 @@ impl Default for Files {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod copy_tests;
 
 #[cfg(test)]
 mod tests {

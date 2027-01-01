@@ -815,6 +815,22 @@
       "depends_on": ["TOOL-VERUS"]
     },
     {
+      "id": "M4-FILE-COPY",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/process.rs", "anchor": "self.files.fork(&self.tables[parent.fd_table])?"},
+        {"path": "kernel/linux/src/system/local.rs", "anchor": "let mut prepared = Some(self.files.fork(&self.tables[old])?)"},
+        {"path": "kernel/linux/src/fd.rs", "anchor": "copy_table(fds, &mut self.ofds)"},
+        {"path": "kernel/linux/src/fd/copy.rs", "anchor": "ofds[i].as_mut().unwrap().refs += extra;"}
+      ],
+      "use": "Making a private table takes one open file reference per descriptor, including aliases. A refused copy leaves every count alone.",
+      "scope": "kernel/linux/src/fd/copy.rs at 64 and 256 descriptors with 256 and 1024 descriptions. Fields other than the reference count are opaque.",
+      "status": "verified",
+      "claim": "The copy succeeds exactly when all occupied descriptor indices are in bounds and all referenced descriptions are present, live and able to take their full multiplicity. On success it preserves descriptor entries, returns an unbound table and increments only the selected counts by their exact multiplicities. Index or liveness errors return EBADF and overflow returns ENFILE before any mutation. The proof covers the change to the counts, excluding global accounting, publication, later rollback and last close.",
+      "check": "python3 -B verification/file-copy/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-PRIVATE-FILES",
       "profiles": ["linux"],
       "call_sites": [

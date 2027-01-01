@@ -114,7 +114,10 @@ Closing a file in the child closes it in the parent. A successful `exec`
 splits the table before closing marked files. A failed `exec` leaves it shared.
 [A Verus proof](verification/resource-lifetime/README.md#splitting-a-shared-descriptor-table)
 checks that only the caller moves to the new table, with its own record
-lock identity. It starts with a prepared copy of the descriptors.
+lock identity. [A second proof](verification/file-copy/README.md)
+checks the copy itself. If two descriptors point to the same open file,
+copying the table adds two references. If any addition would overflow,
+the kernel leaves every count unchanged.
 [Six lock tests](compat/thread-locks/README.md) show why the distinction
 matters. Two threads in one process can block each other when they have
 separate tables, while two processes sharing a table can unlock each
@@ -486,7 +489,7 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **48 verified
+The [proof inventory](docs/progress.md#proof-status) records **49 verified
 claims, 3 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory

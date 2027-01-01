@@ -113,8 +113,10 @@ The same owner-count argument covers file-table and VM splits. Both
 leave at least one peer with the original payload and generation,
 decrement the source count by one and preserve every previously
 consistent owner count. The prepared descriptors have an opaque label.
-The proof does not establish how the copy was built, how open file
-references or locks are maintained, or when a syscall should split.
+The separate [copy proof](../file-copy/README.md) checks how a new
+table acquires its open file references, including aliases. Neither
+step proves when a syscall should split, how every later rollback
+releases references or how locks are maintained.
 [Hosted cases](../../kernel/linux/src/resources.rs) preserve a marked
 pipe descriptor across refusals, then check it on the new table only.
 
