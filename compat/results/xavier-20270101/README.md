@@ -29,6 +29,9 @@ paths, the other seven cores, video, networking or filesystem drivers.
 Sixteen minutes later the [full kernel reached a BusyBox shell](kernel/README.md)
 on its first attempt. That boot has its own recording and checker mode.
 
+We also saved the [first four-CPU runs](smp/README.md) and
+[Alpine on the same board](alpine/README.md).
+
 ## How to check the capture
 
 The [boot excerpt](first-attempt.txt) includes the menu, load path,

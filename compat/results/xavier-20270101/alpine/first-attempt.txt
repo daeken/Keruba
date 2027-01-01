@@ -1,0 +1,118 @@
+
+Keruba / Jetson AGX Xavier / Tegra194
+Keruba EL2 -> EL1  MIDR 0x4e0f0040  counter 31250000 Hz
+Keruba MMU on / 40-bit PA / boot CPU
+Keruba GICv2 / physical timer PPI 30 acknowledged
+Keruba arm64 / FDT 0x91000000
+Keruba RAM total=34099691520 reserved=756867072 metadata=780140544 managed=32562683904 ranges=10 first=0x12e800000
+Keruba initrd 0x93000000..0x938bec00, 7949874 frames
+Keruba MMU A=2333 B=2334 reissued=2333 stale=denied zero=4096
+Keruba EL0 /init entry=0xc069ddc sp=0x3feffea0
+Keruba CPU 0 affinity=0x0 timer=30
+Keruba CPU 1 affinity=0x1 timer=30
+Keruba CPU 2 affinity=0x100 timer=30
+Keruba CPU 3 affinity=0x101 timer=30
+Keruba SMP online=4
+
+MUSL-THREADS ready aarch64 01,02,03,04,05,06
+MUSL-THREADS start 01
+MUSL-THREAD 01 BEGIN create-join-tls
+MUSL-THREAD 01 STEP 01 two live workers had distinct initialized TLS and errno storage
+MUSL-THREAD 01 STEP 02 both joins returned their own token and kept the leader TLS
+MUSL-THREAD 01 PASS create-join-tls
+
+MUSL-THREADS end 01 0
+MUSL-THREADS start 02
+MUSL-THREAD 02 BEGIN condition-handoff
+MUSL-THREAD 02 STEP 01 condition waiter released its mutex before the leader published
+MUSL-THREAD 02 STEP 02 condition signal delivered the value and waiter acknowledged under the mutex
+MUSL-THREAD 02 PASS condition-handoff
+
+MUSL-THREADS end 02 0
+MUSL-THREADS start 03
+MUSL-THREAD 03 BEGIN condition-broadcast
+MUSL-THREAD 03 STEP 01 three condition waiters released the shared mutex
+MUSL-THREAD 03 STEP 02 every waiter observed all three broadcast generations
+MUSL-THREAD 03 PASS condition-broadcast
+
+MUSL-THREADS end 03 0
+MUSL-THREADS start 04
+MUSL-THREAD 04 BEGIN condition-timeout
+MUSL-THREAD 04 STEP 01 empty condition wait began with an absolute monotonic deadline
+MUSL-THREAD 04 STEP 02 wait returned ETIMEDOUT after the deadline with its mutex reacquired
+MUSL-THREAD 04 PASS condition-timeout
+
+MUSL-THREADS end 04 0
+MUSL-THREADS start 05
+MUSL-THREAD 05 BEGIN worker-fork
+MUSL-THREAD 05 STEP 01 musl worker forked with the original leader still live
+MUSL-THREAD 05 STEP 02 worker reaped its child and joined with the leader TLS intact
+MUSL-THREAD 05 PASS worker-fork
+
+MUSL-THREADS end 05 0
+MUSL-THREADS start 06
+MUSL-THREAD 06 BEGIN repeat-join
+MUSL-THREAD 06 STEP 01 start 128 create and join iterations with fresh TLS
+MUSL-THREAD 06 STEP 02 all natural returns and explicit pthread_exit values reached the joiner
+MUSL-THREAD 06 PASS repeat-join
+
+MUSL-THREADS end 06 0
+MUSL-THREADS done
+
+Alpine Linux 3.25.1 / aarch64
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 Linux
+Type exit to shut down.
+keruba-alpine$ uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 Linux
+keruba-alpine$ cat /etc/alpine-release
+3.25.1
+keruba-alpine$ nproc
+4
+keruba-alpine$ id
+uid=0(root) gid=0(root)
+keruba-alpine$ parallel-sums
+Four sums correct
+keruba-alpine$ stat -f -c "%t %T" / /proc
+1021994 tmpfs
+9fa0 proc
+keruba-alpine$ local_apk add /opt/apks/*.apk; echo status=$?
+ERROR: You tried to add a non-repository package to system, but it would be lost on next reboot. Enable package caching (apk cache --help) or use --force-non-repository if you know what you are doing.
+status=99
+keruba-alpine$ local_apk add --force-non-repository /opt/apks/*.apk
+(1/4) Installing ed (1.22.6-r0)
+(2/4) Installing oniguruma (6.9.10-r0)
+(3/4) Installing jq (1.8.2-r0)
+(4/4) Installing tree (2.3.2-r0)
+Executing busybox-1.38.0-r9.trigger
+OK: 9557 KiB in 20 packages
+keruba-alpine$ jq -M -n "6*7"
+42
+keruba-alpine$ tree -L 1 /opt
+/opt
+`-- apks
+
+2 directories, 0 files
+keruba-alpine$ ram-check 24576
+RAM BEGIN mib=24576 page_size=4096 pages=6291456
+RAM SYSINFO round=0 phase=baseline totalram=32562683904 freeram=32545509376 mem_unit=1
+RAM ZERO_WRITE round=1 pages=6291456
+RAM SYSINFO round=1 phase=resident totalram=32562683904 freeram=6624710656 mem_unit=1
+RAM VERIFY_UNMAP round=1 pages=6291456
+RAM SYSINFO round=1 phase=unmapped totalram=32562683904 freeram=32545509376 mem_unit=1
+RAM ZERO_WRITE round=2 pages=6291456
+RAM SYSINFO round=2 phase=resident totalram=32562683904 freeram=6624710656 mem_unit=1
+RAM VERIFY_UNMAP round=2 pages=6291456
+RAM SYSINFO round=2 phase=unmapped totalram=32562683904 freeram=32545509376 mem_unit=1
+RAM PASS mib=24576 page_size=4096 pages=6291456
+keruba-alpine$ inode-check 150000 /tmp --large
+INODE-CHECK START files=150000
+^C
+keruba-alpine$ exit
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=472501 timer=15970
+Keruba SMP cpu=1 runs=843 timer=227
+Keruba SMP cpu=2 runs=251 timer=217
+Keruba SMP cpu=3 runs=231 timer=216
+Keruba SMP parked=3 migrations=543 overlap_ns=2002240
+Keruba MMU drained=12615479 frame=2868 old=25231585 new=25231600 zero=4096
+Keruba power down

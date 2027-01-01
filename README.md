@@ -17,8 +17,11 @@ loads the files from eMMC. Keruba has no Xavier storage or Ethernet
 driver yet.
 
 We saved the [first serial output](compat/results/xavier-20270101/README.md),
-the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md)
-and [three multicore boots](compat/results/xavier-20270101/smp/README.md).
+the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md),
+[three multicore boots](compat/results/xavier-20270101/smp/README.md)
+and the [first Alpine shell](compat/results/xavier-20270101/alpine/README.md).
+We interrupted the first 150,000-file run after an hour. Its recording
+includes the original Ctrl-C and shutdown.
 The [three-page PDF](output/pdf/keruba-xavier-first-boot-2027-01-01.pdf)
 includes the original serial text as attachments.
 

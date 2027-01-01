@@ -226,8 +226,22 @@ def linux_output(raw, arch):
 
 
 def observe(raw, *, linux=False, physical=False, ram_bytes=None, capacity=None,
-            guest=None, archive_bytes=None, shared=None, map32=False):
+            guest=None, archive_bytes=None, shared=None, map32=False, repeats=()):
+    """Validate a complete boot, including shutdown and any extra physical workloads."""
+    return _observe(raw, linux, physical, ram_bytes, capacity, guest, archive_bytes, shared,
+                    map32, repeats, through_start=False)
+
+
+def first_capacity_prefix(raw, ram_bytes, capacity):
+    """Check the first physical memory run only through the inode probe's START marker."""
+    return _observe(raw, False, True, ram_bytes, capacity, None, None, None, False, (),
+                    through_start=True)
+
+
+def _observe(raw, linux, physical, ram_bytes, capacity, guest, archive_bytes, shared, map32,
+             repeats, *, through_start):
     """Compare every case, command, status and result. Allow only known terminal queries."""
+    check(not repeats or (physical and capacity and shared), 'extra workloads require a full board run')
     check(not (linux and physical), 'Linux is a separate QEMU control')
     check(guest in (None, 'x86_64', 'aarch64') and not (guest and physical), 'unknown guest')
     arch = guest or 'aarch64'
@@ -295,26 +309,39 @@ def observe(raw, *, linux=False, physical=False, ram_bytes=None, capacity=None,
     ]
     pos = 2
     for command, result in zip(COMMANDS, results, strict=True):
-        if command == b'exit' and capacity:
-            first, _ = capacity_commands(*capacity)
-            check(console[pos] in (PROMPT + first, PROMPT + b'\x1b[6n' + first), 'missing capacity check')
-            pos += 1
-            summary['capacity'] = check_capacity(console[pos:pos+12], *capacity,
-                                                 managed=summary.get('ram', {}).get('managed'))
-            pos += 12
-            expected = inode_results(capacity[1])
-            check(console[pos:pos + len(expected)] == expected, 'inode or file readback')
-            pos += len(expected)
-        if command == b'exit' and shared is not None:
-            cmd = f'shared-check {shared}'.encode()
-            check(pos < len(console) and console[pos] in (PROMPT + cmd, PROMPT + b'\x1b[6n' + cmd),
-                  'missing shared-memory test')
-            block = console[pos+1:pos+9]
-            summary['shared'] = observe_shared(b'\n'.join(block), shared, linux=linux)
-            if 'ram' in summary:
-                check(summary['shared']['baseline']['total'] == summary['ram']['managed'],
-                      'shared sysinfo and allocator disagree')
-            pos += 9
+        if command == b'exit':
+            for number, (settings, shared_mib) in enumerate([(capacity, shared), *repeats]):
+                results_for_run = summary if not number else {}
+                if settings:
+                    first, _ = capacity_commands(*settings)
+                    check(pos < len(console) and console[pos] in (PROMPT + first, PROMPT + b'\x1b[6n' + first),
+                          'missing capacity check')
+                    pos += 1
+                    info = check_capacity(console[pos:pos+12], *settings,
+                                          managed=summary.get('ram', {}).get('managed'))
+                    pos += 12
+                    expected = inode_results(settings[1])
+                    if through_start:
+                        check(console[pos:] == [expected[0], b''], 'expected only the inode start marker')
+                        summary['inode_check_started'] = info.pop('files')
+                        summary['memory_check'] = info
+                        return summary
+                    check(console[pos:pos + len(expected)] == expected, 'inode or file readback')
+                    results_for_run['capacity'] = info
+                    pos += len(expected)
+                if shared_mib is not None:
+                    cmd = f'shared-check {shared_mib}'.encode()
+                    check(pos < len(console) and console[pos] in (PROMPT + cmd, PROMPT + b'\x1b[6n' + cmd),
+                          'missing shared-memory test')
+                    block = console[pos+1:pos+9]
+                    counters = observe_shared(b'\n'.join(block), shared_mib, linux=linux)
+                    if 'ram' in summary:
+                        check(counters['baseline']['total'] == summary['ram']['managed'],
+                              'shared sysinfo and allocator disagree')
+                    results_for_run['shared'] = counters
+                    pos += 9
+                if number:
+                    summary.setdefault('repeats', []).append(results_for_run)
         if command == b'exit' and map32:
             check(pos + 1 < len(console) and console[pos] in (PROMPT + b'map32', PROMPT + b'\x1b[6nmap32')
                   and console[pos+1] == b'map32-ok', 'low-address mapping')
@@ -326,6 +353,7 @@ def observe(raw, *, linux=False, physical=False, ram_bytes=None, capacity=None,
         check(console[pos:pos + len(result)] == result, f'wrong output for {command!r}')
         pos += len(result)
     summary['console_commands'] = len(COMMANDS) + (2 if capacity else 0) + (shared is not None) + map32
+    summary['console_commands'] += sum(2 * bool(c) + (s is not None) for c, s in repeats)
     tail = console[pos:-1]
     if linux:
         if arch == 'x86_64' and tail and re.fullmatch(

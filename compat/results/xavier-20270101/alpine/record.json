@@ -1,0 +1,69 @@
+{
+  "commit": "d0eb1f4282eb4fd6f9973fd3790f7e7db1122eba",
+  "tree": "5c86a024686539e28be4725259ee07a730bcdeea",
+  "selected_utc": "2027-01-01T21:18:11Z",
+  "board": "Jetson AGX Xavier (Tegra194)",
+  "image": {
+    "bytes": 614400,
+    "sha256": "4dd05625bc905d5e18932df0a056bd02aff8c32cbcc46e151ed30260c07ae040"
+  },
+  "elf": {
+    "bytes": 751168,
+    "sha256": "a95a8d653f001347cde53de912ccc24b862daa9b4fbb208689f6d263f7a8c829"
+  },
+  "initrd": {
+    "bytes": 9169920,
+    "sha256": "ddc0f1190f42fe47c1e4fe8bc25138d2129a0f15a5c68c35df555ab61bbed59e"
+  },
+  "raw": {
+    "bytes": 87369,
+    "sha256": "eaf22311abe55b92fd3d8190100c3468e1f8a9b260c1b26a7d9fc21bf681882f"
+  },
+  "output": {
+    "start": 44645,
+    "end": 49480,
+    "bytes": 4835,
+    "sha256": "1f44f5acb2aad73717b69c33f3fc5e216d1e6bb25e50f300977a157e9ab9bd29"
+  },
+  "prompt": {
+    "bytes": 2649,
+    "sha256": "388f0e192f36a43550f5496a523cad2bc35f7f33d12938b2e4d489a91d3d6beb"
+  },
+  "excerpt": {
+    "bytes": 4665,
+    "sha256": "9a2c5f6ffbba5d10325a7868303abbc97d215c6837681bc16b7fa420c754330a"
+  },
+  "result": {
+    "ram": {
+      "total": 34099691520,
+      "reserved": 756867072,
+      "metadata": 780140544,
+      "managed": 32562683904,
+      "ranges": 10,
+      "first": 5075107840
+    },
+    "pthread_cases": [
+      "01",
+      "02",
+      "03",
+      "04",
+      "05",
+      "06"
+    ],
+    "inode_check_started": 150000,
+    "memory_check": {
+      "mapping_mib": 24576,
+      "pages_per_pass": 6291456,
+      "total_bytes": 32562683904,
+      "free_bytes": [
+        32545509376,
+        6624710656,
+        32545509376,
+        6624710656,
+        32545509376
+      ]
+    },
+    "inode_result": "interrupted",
+    "shutdown": true
+  }
+}
