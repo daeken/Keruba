@@ -1,23 +1,56 @@
 use super::*;
 
 const QEMU_IP: [u8; 4] = [10, 0, 2, 15];
+#[cfg(feature = "bootstrap")]
 const GATEWAY_IP: [u8; 4] = [10, 0, 2, 2];
 const SERVER_IP: [u8; 4] = [203, 0, 113, 80];
 
+#[cfg(feature = "xavier-ethernet")]
+impl Ethernet for Nic {
+    fn mac(&self) -> [u8; 6] {
+        [0x02, 0, 0, 0, 0, 1]
+    }
+
+    fn receive(&mut self, frame: &mut [u8; 1536]) -> Option<usize> {
+        Nic::receive(self, frame)
+    }
+
+    fn can_transmit(&mut self) -> bool {
+        true
+    }
+
+    fn transmit(&mut self, frame: &[u8]) {
+        Nic::transmit(self, frame)
+    }
+
+    fn stop(&mut self) {
+        Nic::stop(self)
+    }
+}
+
 #[test]
-fn routed_nonblocking_stream_transfers_data_then_reports_fin() {
+fn nonblocking_stream_transfers_data_then_reports_fin() {
     let (nic, peer_nic) = Nic::pair();
     let mut storage = Box::new(Storage::empty());
-    let mut provider = Network::new((nic, Rng::default()), &mut storage);
-    provider.configure(QEMU_IP, MASK, true).unwrap();
+    #[cfg(feature = "bootstrap")]
+    let (local_ip, server_ip) = (QEMU_IP, SERVER_IP);
+    #[cfg(feature = "xavier-ethernet")]
+    let (local_ip, server_ip) = (LOCAL_IP, PEER_IP);
+    #[cfg(feature = "bootstrap")]
+    let devices = (nic, Rng::default());
+    #[cfg(feature = "xavier-ethernet")]
+    let devices = Devices::xavier(Box::leak(Box::new(nic)));
+    let mut provider = Network::new(devices, &mut storage);
+    provider.configure(local_ip, MASK, true).unwrap();
 
     let mut sockets = [SocketStorage::EMPTY];
     let (mut rx, mut tx) = (vec![0; BUFFER], vec![0; TCP_RECEIVE_BUFFER]);
     let mut peer = Peer::new(peer_nic, &mut sockets);
     let server_addr = Address {
-        ip: SERVER_IP,
+        ip: server_ip,
         port: 443,
     };
+    #[cfg(feature = "bootstrap")]
     peer.iface.update_ip_addrs(|ips| {
         ips.clear();
         for (ip, prefix) in [(GATEWAY_IP, 24), (SERVER_IP, 32)] {
@@ -42,7 +75,7 @@ fn routed_nonblocking_stream_transfers_data_then_reports_fin() {
         Err(115)
     );
     let assigned = provider.address(fd, false).unwrap();
-    assert_eq!(assigned.ip, QEMU_IP);
+    assert_eq!(assigned.ip, local_ip);
     assert!(assigned.port >= 49152);
     assert_eq!(provider.address(fd, true), Err(NOT_CONNECTED));
     assert_eq!(provider.ready(fd), 0);
@@ -227,4 +260,43 @@ fn blocking_retry_cannot_start_a_new_connection_after_slot_reuse() {
     let other = provider.open(false).unwrap();
     assert_eq!(provider.resume_connect(other, wait), Err(9));
     assert_eq!(provider.address(other, false), Ok(Address::default()));
+}
+
+#[cfg(feature = "xavier-ethernet")]
+#[test]
+fn xavier_ip_configuration_preserves_an_externally_supplied_gateway() {
+    let (nic, _) = Nic::pair();
+    let mut storage = Box::new(Storage::empty());
+    let mut provider = Network::new((nic, Rng::default()), &mut storage);
+    provider.configure(QEMU_IP, MASK, true).unwrap();
+    assert!(provider.iface.routes().get_default_ipv4_route().is_none());
+
+    let gateway = [10, 0, 2, 1];
+    provider
+        .iface
+        .routes_mut()
+        .add_default_ipv4_route(gateway.into())
+        .unwrap();
+    for up in [true, false, true] {
+        provider.configure(QEMU_IP, MASK, up).unwrap();
+        let route = provider.iface.routes().get_default_ipv4_route().unwrap();
+        assert_eq!(
+            route.via_router,
+            Address {
+                ip: gateway,
+                port: 0
+            }
+            .ip()
+        );
+    }
+
+    let fd = provider.open(false).unwrap();
+    let off_link = Address {
+        ip: SERVER_IP,
+        port: 443,
+    };
+    assert_eq!(
+        provider.connect(fd, off_link, true, memory::nanos()),
+        Err(115)
+    );
 }

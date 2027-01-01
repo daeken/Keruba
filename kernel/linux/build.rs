@@ -1,8 +1,15 @@
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(keruba_network)");
+    println!("cargo:rustc-check-cfg=cfg(keruba_net_client)");
     let mut root = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    if env!("CARGO_PKG_NAME") == "keruba-network" {
+    let network = env!("CARGO_PKG_NAME") == "keruba-network";
+    if network {
         println!("cargo:rustc-cfg=keruba_network");
+        if std::env::var_os("CARGO_FEATURE_BOOTSTRAP").is_some()
+            || std::env::var_os("CARGO_FEATURE_XAVIER_ETHERNET").is_some()
+        {
+            println!("cargo:rustc-cfg=keruba_net_client");
+        }
         root = root.join("../linux");
     }
     println!("cargo:rustc-check-cfg=cfg(keruba_x86)");
@@ -17,11 +24,14 @@ fn main() {
     // The standalone storage probe shares drivers with this image.
     println!("cargo:rustc-check-cfg=cfg(disk_read)");
     println!(
-        "cargo:rustc-check-cfg=cfg(feature, values(\"xavier-storage\", \"xavier-storage-write\"))"
+        "cargo:rustc-check-cfg=cfg(feature, values(\"xavier-storage\", \"xavier-storage-write\", \"xavier-ethernet\"))"
     );
-    println!("cargo:rustc-check-cfg=cfg(feature, values(\"xavier-ethernet\"))");
     let xavier = std::env::var_os("CARGO_FEATURE_XAVIER").is_some();
     if xavier {
+        assert!(
+            !network || std::env::var_os("CARGO_FEATURE_XAVIER_ETHERNET").is_some(),
+            "Xavier networking requires the xavier-ethernet feature"
+        );
         assert!(
             !x86 && (!guest || std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64"))
                 && std::env::var_os("CARGO_FEATURE_DISK").is_none(),
@@ -41,7 +51,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(keruba_high_pci)");
     if x86
         && (std::env::var_os("CARGO_FEATURE_BOOTSTRAP").is_some()
-            || (guest && dynamic && (disk || env!("CARGO_PKG_NAME") == "keruba-network")))
+            || (guest && dynamic && (disk || network)))
     {
         println!("cargo:rustc-cfg=keruba_high_pci");
     }

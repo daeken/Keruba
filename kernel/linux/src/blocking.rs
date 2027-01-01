@@ -92,7 +92,7 @@ pub(crate) struct Pending {
     pub deadline: Option<u64>,
     pub saved_mask: Option<u64>,
     pub futex: Option<futex::Wait>,
-    #[cfg(all(keruba_network, feature = "bootstrap"))]
+    #[cfg(keruba_net_client)]
     pub connect: Option<crate::net::ConnectWait>,
 }
 
@@ -102,7 +102,7 @@ impl Pending {
         deadline: None,
         saved_mask: None,
         futex: None,
-        #[cfg(all(keruba_network, feature = "bootstrap"))]
+        #[cfg(keruba_net_client)]
         connect: None,
     };
 
@@ -181,7 +181,7 @@ impl Kernel<'_> {
         crate::diagnostics::signal(self.current, errno);
         let task = self.task_mut();
         task.pending.deadline = None;
-        #[cfg(all(keruba_network, feature = "bootstrap"))]
+        #[cfg(keruba_net_client)]
         {
             // The socket owns the attempt across the handler. A restarted
             // connect reenters through the common socket state.

@@ -28,6 +28,9 @@ const _: () = {
     assert!(text_leaf::START as usize == layout::TEXT.start);
     assert!(text_leaf::FRAMES * PAGE == layout::TEXT.end - layout::TEXT.start);
 };
+#[cfg(feature = "xavier-ethernet")]
+#[path = "xavier/ethernet.rs"]
+mod ethernet;
 #[cfg(feature = "xavier-storage")]
 #[path = "xavier/ports.rs"]
 mod ports;
@@ -440,18 +443,24 @@ impl Tables {
         }
         #[cfg(any(keruba_network, feature = "disk"))]
         {
-            // Only the 32 fixed MMIO slots. All remain privileged Device-nGnRnE
-            // with PXN and UXN in every address space, including the idle one.
-            const BASE: usize = 0x0a00_0000;
-            const _: () = assert!(BASE + BLOCK <= keruba_linux::elf::INTERP_BASE);
-            for i in 0..4 {
-                self.transports
-                    .set(i, (BASE + i * PAGE) as u64 | DEVICE | 3);
-            }
-            let table = self.transports.descriptor();
-            self.idle.set(BASE / BLOCK, table);
-            for user in &mut self.users {
-                user.l2.set(BASE / BLOCK, table)
+            #[cfg(feature = "xavier-ethernet")]
+            let use_virtio = board == Board::Virt;
+            #[cfg(not(feature = "xavier-ethernet"))]
+            let use_virtio = true;
+            if use_virtio {
+                // Only the 32 fixed MMIO slots. All remain privileged Device-nGnRnE
+                // with PXN and UXN in every address space, including the idle one.
+                const BASE: usize = 0x0a00_0000;
+                const _: () = assert!(BASE + BLOCK <= keruba_linux::elf::INTERP_BASE);
+                for i in 0..4 {
+                    self.transports
+                        .set(i, (BASE + i * PAGE) as u64 | DEVICE | 3);
+                }
+                let table = self.transports.descriptor();
+                self.idle.set(BASE / BLOCK, table);
+                for user in &mut self.users {
+                    user.l2.set(BASE / BLOCK, table)
+                }
             }
         }
         self.root.set(0, self.idle.descriptor());
@@ -540,6 +549,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
     let runtime::Handoff {
         board,
         boot: info,
+        #[cfg(feature = "xavier-ethernet")]
+        ethernet_mac,
         size,
         cpus,
         #[cfg(keruba_runtime)]
@@ -663,6 +674,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
                 cmdline,
                 cpus,
                 audit,
+                #[cfg(feature = "xavier-ethernet")]
+                ethernet_mac,
                 root,
                 #[cfg(keruba_fixed_server)]
                 extra_shared: plan.extra_shared,

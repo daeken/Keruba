@@ -4,6 +4,11 @@
 mod board;
 #[path = "xavier/cpus.rs"]
 mod cpus;
+#[cfg(feature = "xavier-ethernet")]
+#[path = "xavier/ethernet_mac.rs"]
+mod ethernet_mac;
+#[cfg(feature = "xavier-ethernet")]
+pub use ethernet_mac::ethernet_mac;
 #[path = "xavier/frames.rs"]
 mod frames;
 #[cfg(feature = "xavier-storage")]

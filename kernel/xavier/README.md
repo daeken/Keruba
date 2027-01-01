@@ -254,3 +254,27 @@ On the [first physical run](../../compat/results/xavier-20270101/alpine-drives/R
 all 42 eMMC partitions and the single NVMe partition appeared. Both
 invocations passed. The board rebooted to Ubuntu, where the same five
 sample reads matched Keruba byte for byte by SHA-256.
+
+### Onboard Ethernet
+
+```sh
+python3 -B scripts/xavier_alpine.py --ethernet --smoke
+```
+
+This builds `target/xavier/ethernet-alpine/{Image,alpine.cpio}`. It
+includes the storage profile. A physical boot takes over the wired
+port and starts DHCPv4, so use a development network and keep the
+serial console available. The QEMU rehearsal uses a restricted virtual
+network with a VirtIO pair. It does not exercise the real controller.
+
+The [driver](eqos.rs) polls one queue each way. The boot CPU owns
+the descriptor rings and frame buffers in the kernel image. The
+[board check](ethernet_map.rs) requires the R32 register layout,
+coherent DMA, the Marvell PHY on MDIO address zero and GPIO PG.05.
+The factory MAC comes from the chosen node. Firmware must leave DMA
+identity mapped. There is no physical entropy driver in this profile.
+A controller failure leaves the RAM shell and disk readers available.
+
+For the controller layout see the [DWMAC4 DMA definitions](https://github.com/torvalds/linux/blob/v6.12/drivers/net/ethernet/stmicro/stmmac/dwmac4_dma.h),
+[Tegra pad calibration](https://github.com/torvalds/linux/blob/v6.12/drivers/net/ethernet/stmicro/stmmac/dwmac-dwc-qos-eth.c)
+and [U-Boot EQOS implementation](https://github.com/u-boot/u-boot/blob/master/drivers/net/dwc_eth_qos.c).

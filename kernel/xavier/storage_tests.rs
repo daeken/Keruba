@@ -3,6 +3,7 @@
 mod board;
 mod bpmp;
 mod emmc;
+mod eqos;
 mod eqos_ring;
 mod gpt;
 mod nvme;

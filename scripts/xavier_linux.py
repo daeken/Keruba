@@ -118,8 +118,10 @@ def build_images(folder, features, archives):
     folder.mkdir(parents=True, exist_ok=True)
     objcopy, error = llvm_tool('llvm-objcopy')
     check(objcopy, error)
+    package = (['--manifest-path', ROOT / 'kernel/linux-net/Cargo.toml']
+               if 'xavier-ethernet' in features.split(',') else ['-p', 'keruba-linux'])
     subprocess.run(['cargo', 'build', '--offline', '--locked', '--target', TARGET, '--release',
-                    '--target-dir', folder, '-p', 'keruba-linux', '--features', features,
+                    '--target-dir', folder, *package, '--features', features,
                     '--bin', 'keruba-linux'], check=True, cwd=ROOT)
     with tempfile.TemporaryDirectory(dir=folder) as work:
         temp = Path(work)
@@ -140,14 +142,24 @@ def load(path, addr):
     return ['-device', f'loader,file={str(path).replace(",", ",,")},addr={addr:#x},force-raw=on']
 
 
-def rehearsal(qemu, folder, cpus, archive, stem, args, *, memory_mib=2048):
+def rehearsal(qemu, folder, cpus, archive, stem, args, *, memory_mib=2048, ethernet=False):
     """Prepare the device tree and return the EL2 rehearsal command."""
     check(2048 <= memory_mib <= 32768, 'QEMU Xavier RAM size')
     base = [qemu, '-accel', 'tcg', '-cpu', 'cortex-a72', '-m', f'{memory_mib}M', '-smp', str(cpus),
             '-nodefaults', '-display', 'none', '-monitor', 'none', '-nic', 'none',
             '-no-reboot', '-serial', 'stdio']
+    machine = MACHINE
+    if ethernet:
+        machine = MACHINE.replace('virtio-mmio-transports=0', 'virtio-mmio-transports=32')
+        # Rehearse on an isolated virtual network. Neither Tegra hardware nor
+        # the development LAN is required to test the dual-platform image.
+        base.extend(['-global', 'virtio-mmio.force-legacy=false',
+                     '-netdev', 'user,id=net0,restrict=on',
+                     '-device', 'virtio-net-device,netdev=net0,mac=52:54:00:12:34:56',
+                     '-object', 'rng-random,id=rng0,filename=/dev/urandom',
+                     '-device', 'virtio-rng-device,rng=rng0'])
     tree = folder / (stem + '.dtb')
-    subprocess.run(base + ['-machine', f'{MACHINE},dumpdtb={tree}'], check=True, timeout=15)
+    subprocess.run(base + ['-machine', f'{machine},dumpdtb={tree}'], check=True, timeout=15)
     for name, address in [('linux,initrd-start', ARCHIVE),
                           ('linux,initrd-end', ARCHIVE + archive.stat().st_size)]:
         subprocess.run(['fdtput', '-t', 'x', tree, '/chosen', name, '0', hex(address)], check=True)
@@ -157,7 +169,7 @@ def rehearsal(qemu, folder, cpus, archive, stem, args, *, memory_mib=2048):
     jump = folder / (stem + '-entry.bin')
     jump.write_bytes(struct.pack('<III', 0xd2a00000 | ((FDT >> 16) << 5),
                                  0xd2a00001 | ((LOAD >> 16) << 5), 0xd61f0020))
-    return (base + ['-machine', MACHINE, '-kernel', jump] + load(folder / 'Image', LOAD) +
+    return (base + ['-machine', machine, '-kernel', jump] + load(folder / 'Image', LOAD) +
             load(tree, FDT) + load(archive, ARCHIVE))
 
 

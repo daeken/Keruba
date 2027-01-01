@@ -254,7 +254,7 @@ impl Kernel<'_> {
         self.copyout(a[0], &data[..n])?;
         Ok(n)
     }
-    #[cfg(feature = "bootstrap")]
+    #[cfg(keruba_net_client)]
     fn connect_ipv4(&mut self, id: usize, a: [usize; 6], nonblock: bool) -> Result<usize> {
         let addr = self.socket_address(a[1], a[2])?;
         match self.net.connect(id, addr, nonblock, crate::memory::nanos()) {
@@ -277,7 +277,7 @@ impl Kernel<'_> {
         let Target::Socket(id) = self.fd_target(fd)? else {
             return Err(88);
         };
-        #[cfg(feature = "bootstrap")]
+        #[cfg(keruba_net_client)]
         if num == 203
             && let Some(wait) = self.task().pending.connect
         {
@@ -301,9 +301,9 @@ impl Kernel<'_> {
                 202 | 242 => {
                     self.accept_socket(id, a[1], a[2], if num == 242 { a[3] as u32 } else { 0 })
                 }
-                #[cfg(feature = "bootstrap")]
+                #[cfg(keruba_net_client)]
                 203 => self.connect_ipv4(id, a, nonblock),
-                #[cfg(not(feature = "bootstrap"))]
+                #[cfg(not(keruba_net_client))]
                 203 => Err(NOT_SUPPORTED),
                 204 | 205 => {
                     let addr = self.net.address(id, num == 205)?;
@@ -327,7 +327,7 @@ impl Kernel<'_> {
                     let n = self.output_length(a[3], a[4], 4)?;
                     self.copyout(a[3], &value.to_le_bytes()[..n])?;
                     self.copyout(a[4], &(n as i32).to_le_bytes())?;
-                    #[cfg(feature = "bootstrap")]
+                    #[cfg(keruba_net_client)]
                     if (a[1] as i32, a[2] as i32) == (1, 4) {
                         self.net.clear_socket_error(id);
                     }
@@ -418,7 +418,7 @@ impl Kernel<'_> {
             0x8927 => {
                 data[..16].fill(0);
                 data[..2].copy_from_slice(&1u16.to_le_bytes());
-                data[2..8].copy_from_slice(&net::MAC)
+                data[2..8].copy_from_slice(&self.net.mac()?)
             }
             0x8933 => data[..4].copy_from_slice(&1i32.to_le_bytes()),
             _ => unreachable!(),

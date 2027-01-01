@@ -1,18 +1,22 @@
-//! Bounded network provider for the QEMU profiles. The personality
+//! Bounded network provider for the Linux personality. The personality
 //! gets endpoint indices through open descriptions, never device addresses,
 //! DMA references or stack socket handles. One ready connection per listener.
 
-#[cfg(feature = "bootstrap")]
+#[cfg(keruba_net_client)]
 mod client;
-#[cfg(feature = "bootstrap")]
+#[cfg(keruba_net_client)]
 pub(crate) use client::ConnectWait;
+mod link;
+pub(crate) use link::Devices;
+#[cfg(feature = "xavier-ethernet")]
+pub(crate) use link::Ethernet;
+#[cfg(feature = "xavier-ethernet")]
+mod dhcp;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "bootstrap")]
 pub(crate) mod udp_error;
 
-#[cfg(not(test))]
-use crate::virtio::{Nic, Rng};
 use crate::{memory, unix};
 use keruba_linux::{
     fd::{POLLERR, POLLHUP, POLLIN, POLLOUT},
@@ -23,18 +27,16 @@ use smoltcp::{
         Config, Interface, PollIngressSingleResult, PollResult, SocketHandle, SocketSet,
         SocketStorage,
     },
-    phy::{self, Device, DeviceCapabilities, Medium},
     socket::{tcp, udp},
     time::{Duration, Instant},
     wire::{EthernetAddress, IpAddress, IpCidr, IpEndpoint, IpListenEndpoint},
 };
-#[cfg(test)]
-use tests::{Nic, Rng};
 
 const STREAMS: usize = 12;
 const DATAGRAMS: usize = 4;
 const COUNT: usize = STREAMS + DATAGRAMS;
-const PROVIDERS: usize = COUNT + cfg!(feature = "bootstrap") as usize;
+const PROVIDERS: usize =
+    COUNT + cfg!(feature = "bootstrap") as usize + cfg!(feature = "xavier-ethernet") as usize;
 pub(crate) const UNIX_BASE: usize = COUNT;
 const BUFFER: usize = 16384;
 // A larger receive window lets a routed TCP connection keep more than one
@@ -44,48 +46,13 @@ const TCP_RECEIVE_BUFFER: usize = if cfg!(feature = "bootstrap") {
 } else {
     BUFFER
 };
-pub const MAC: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
 const AGAIN: i32 = 11;
+const NO_DEVICE: i32 = 19;
 const INVALID: i32 = 22;
 const NO_BUFFER: i32 = 105;
 const NOT_CONNECTED: i32 = 107;
 const NOT_SUPPORTED: i32 = 95;
 const POLLRDHUP: u16 = 0x2000;
-
-pub(crate) struct Rx([u8; 1536], usize);
-pub(crate) struct Tx<'a>(&'a mut Nic);
-impl phy::RxToken for Rx {
-    fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
-        f(&self.0[..self.1])
-    }
-}
-impl phy::TxToken for Tx<'_> {
-    fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, n: usize, f: F) -> R {
-        let mut frame = [0u8; 1536];
-        let result = f(&mut frame[..n]);
-        self.0.transmit(&frame[..n]);
-        result
-    }
-}
-impl Device for Nic {
-    type RxToken<'a> = Rx;
-    type TxToken<'a> = Tx<'a>;
-    fn receive(&mut self, _: Instant) -> Option<(Rx, Tx<'_>)> {
-        let mut frame = [0; 1536];
-        let n = self.receive(&mut frame)?;
-        Some((Rx(frame, n), Tx(self)))
-    }
-    fn transmit(&mut self, _: Instant) -> Option<Tx<'_>> {
-        Some(Tx(self))
-    }
-    fn capabilities(&self) -> DeviceCapabilities {
-        let mut caps = DeviceCapabilities::default();
-        caps.medium = Medium::Ethernet;
-        caps.max_transmission_unit = 1514;
-        caps.max_burst_size = Some(8);
-        caps
-    }
-}
 
 pub struct Storage<'a> {
     sockets: [SocketStorage<'a>; PROVIDERS],
@@ -145,7 +112,7 @@ enum Role {
     Datagram,
     Listening,
     Accepted,
-    #[cfg(feature = "bootstrap")]
+    #[cfg(keruba_net_client)]
     Client,
     Closing,
 }
@@ -157,7 +124,7 @@ struct Entry {
     reuse: bool,
     nodelay: bool,
     keepalive: bool,
-    #[cfg(feature = "bootstrap")]
+    #[cfg(keruba_net_client)]
     keepidle: Option<u32>,
     #[cfg(feature = "bootstrap")]
     recv_errors: bool,
@@ -167,16 +134,17 @@ struct Entry {
     pending_error: Option<i32>,
     read_closed: bool,
     write_closed: bool,
-    #[cfg(feature = "bootstrap")]
+    #[cfg(keruba_net_client)]
     client: Option<client::Connection>,
 }
 
 pub struct Network<'a> {
     iface: Interface,
-    nic: Nic,
-    rng: Rng,
+    devices: Devices,
     sockets: SocketSet<'a>,
     handles: [SocketHandle; COUNT],
+    #[cfg(feature = "xavier-ethernet")]
+    dhcp: Option<SocketHandle>,
     #[cfg(feature = "bootstrap")]
     datagram_errors: udp_error::Errors<'a>,
     entries: [Entry; COUNT],
@@ -184,7 +152,7 @@ pub struct Network<'a> {
     prefix: u8,
     up: bool,
     next_port: u16,
-    #[cfg(feature = "bootstrap")]
+    #[cfg(keruba_net_client)]
     next_connect: u64,
     pub(crate) unix: unix::Unix<'a>,
 }
@@ -200,12 +168,19 @@ fn now(ns: u64) -> Instant {
 }
 
 impl<'a> Network<'a> {
-    pub fn new((mut nic, mut rng): (Nic, Rng), storage: &'a mut Storage<'a>) -> Self {
-        let mut config = Config::new(EthernetAddress(MAC).into());
+    pub fn new(devices: impl Into<Devices>, storage: &'a mut Storage<'a>) -> Self {
+        let mut devices = devices.into();
+        let mut config = Config::new(EthernetAddress(devices.link.interface_mac()).into());
         let mut seed = [0u8; 8];
-        rng.fill(&mut seed).expect("network entropy");
+        if let Some(rng) = &mut devices.rng {
+            rng.fill(&mut seed).expect("network entropy");
+        } else {
+            // This value only varies the network stack's initial sequences and
+            // ports. It is never supplied to userspace as entropy.
+            seed = memory::nanos().to_le_bytes();
+        }
         config.random_seed = u64::from_le_bytes(seed);
-        let iface = Interface::new(config, &mut nic, now(memory::nanos()));
+        let iface = Interface::new(config, &mut devices.link, now(memory::nanos()));
         let mut sockets = SocketSet::new(&mut storage.sockets[..]);
         let mut packets = storage.packets.iter_mut();
         let mut streams = storage
@@ -234,31 +209,48 @@ impl<'a> Network<'a> {
             #[cfg(feature = "bootstrap")]
             datagram_errors,
             iface,
-            nic,
-            rng,
+            devices,
             sockets,
             handles,
+            #[cfg(feature = "xavier-ethernet")]
+            dhcp: None,
             entries: [Entry::default(); COUNT],
             addr: [0; 4],
             prefix: 24,
             up: false,
             next_port: 49152 + (u16::from_le_bytes([seed[0], seed[1]]) & 0x3fff),
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             next_connect: 1,
             unix: unix::Unix::new(&mut storage.unix),
         }
     }
+    #[cfg(feature = "xavier-ethernet")]
+    pub fn physical(&self) -> bool {
+        matches!(self.devices.link, link::Link::Xavier(_))
+    }
     pub fn entropy(&mut self, out: &mut [u8]) -> Result<()> {
-        self.rng.fill(out)
+        match &mut self.devices.rng {
+            Some(rng) => rng.fill(out),
+            None if out.is_empty() => Ok(()),
+            None => Err(NO_DEVICE),
+        }
     }
     pub fn seed(&mut self) -> Result<Option<[u8; 16]>> {
-        let mut b = [0; 16];
-        self.entropy(&mut b)?;
-        Ok(Some(b))
+        self.devices
+            .rng
+            .as_mut()
+            .map(|rng| {
+                let mut bytes = [0; 16];
+                rng.fill(&mut bytes)?;
+                Ok(bytes)
+            })
+            .transpose()
     }
     pub fn stop(&mut self) {
-        self.nic.stop();
-        self.rng.stop()
+        self.devices.stop()
+    }
+    pub fn mac(&self) -> Result<[u8; 6]> {
+        self.devices.link.mac().ok_or(NO_DEVICE)
     }
     pub fn ip(&self) -> [u8; 4] {
         self.addr
@@ -273,6 +265,10 @@ impl<'a> Network<'a> {
         self.up
     }
     pub fn configure(&mut self, addr: [u8; 4], mask: [u8; 4], up: bool) -> Result<()> {
+        #[cfg(feature = "xavier-ethernet")]
+        if up {
+            self.mac()?;
+        }
         let bits = u32::from_be_bytes(mask);
         let prefix = bits.leading_ones();
         if prefix + bits.trailing_zeros() != 32 || addr[0] >= 224 || addr[0] == 127 {
@@ -283,19 +279,34 @@ impl<'a> Network<'a> {
         {
             return Err(16);
         }
+        #[cfg(feature = "xavier-ethernet")]
+        {
+            // A flags-only ifconfig change keeps DHCP in charge of IPv4.
+            if let Some(handle) = self.dhcp
+                && addr == self.addr
+                && prefix == u32::from(self.prefix)
+            {
+                self.set_dhcp_up(handle, up);
+                return Ok(());
+            }
+            self.stop_dhcp();
+        }
+        self.set_ipv4(addr, prefix as u8, up);
+        #[cfg(feature = "bootstrap")]
+        self.configure_route();
+        Ok(())
+    }
+    fn set_ipv4(&mut self, addr: [u8; 4], prefix: u8, up: bool) {
         self.iface.update_ip_addrs(|ips| {
             ips.clear();
             if up && addr != [0; 4] {
                 let ip = Address { ip: addr, port: 0 }.ip();
-                ips.push(IpCidr::new(ip, prefix as u8)).unwrap();
+                ips.push(IpCidr::new(ip, prefix)).unwrap();
             }
         });
         self.addr = addr;
-        self.prefix = prefix as u8;
+        self.prefix = prefix;
         self.up = up;
-        #[cfg(feature = "bootstrap")]
-        self.configure_route();
-        Ok(())
     }
     fn on_link(&self, ip: [u8; 4]) -> bool {
         (u32::from_be_bytes(self.addr) ^ u32::from_be_bytes(ip)) & u32::from_be_bytes(self.mask())
@@ -323,29 +334,34 @@ impl<'a> Network<'a> {
         for _ in 0..8 {
             if matches!(
                 self.iface
-                    .poll_ingress_single(t, &mut self.nic, &mut self.sockets),
+                    .poll_ingress_single(t, &mut self.devices.link, &mut self.sockets),
                 PollIngressSingleResult::None
             ) {
                 break;
             }
+            #[cfg(keruba_net_client)]
+            self.update_clients(ns);
             #[cfg(feature = "bootstrap")]
-            {
-                self.update_clients(ns);
-                self.collect_datagram_error();
-            }
+            self.collect_datagram_error();
         }
+        #[cfg(keruba_net_client)]
+        self.update_clients(ns);
         #[cfg(feature = "bootstrap")]
         {
-            self.update_clients(ns);
             for i in STREAMS..COUNT {
                 self.filter_datagrams(i);
             }
         }
+        #[cfg(feature = "xavier-ethernet")]
+        self.poll_dhcp();
         for _ in 0..8 {
-            if matches!(
-                self.iface.poll_egress(t, &mut self.nic, &mut self.sockets),
-                PollResult::None
-            ) {
+            let result = self
+                .iface
+                .poll_egress(t, &mut self.devices.link, &mut self.sockets);
+            // Lease expiry is detected during the DHCP socket's dispatch.
+            #[cfg(feature = "xavier-ethernet")]
+            self.poll_dhcp();
+            if matches!(result, PollResult::None) {
                 break;
             }
         }
@@ -397,7 +413,7 @@ impl<'a> Network<'a> {
                 self.datagram_errors.clear(i);
             }
             Role::Stream => {}
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             Role::Client => {
                 self.close_client(i, memory::nanos());
                 return;
@@ -503,7 +519,7 @@ impl<'a> Network<'a> {
     }
     pub fn address(&self, i: usize, peer: bool) -> Result<Address> {
         if peer {
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             if self.entries[i].role == Role::Client && self.tcp(i).state() == tcp::State::Closed {
                 return Err(NOT_CONNECTED);
             }
@@ -534,7 +550,7 @@ impl<'a> Network<'a> {
                 }
             }
             Role::Accepted => self.stream_ready(i),
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             Role::Client => self.client_ready(i),
             Role::Datagram => {
                 let udp = self.udp(i);
@@ -582,7 +598,7 @@ impl<'a> Network<'a> {
             // distinguishes an empty queue from a zero-length datagram.
             Role::Datagram => Ok(self.udp_mut(i).peek().map_or(0, |(packet, _)| packet.len())),
             Role::Accepted => Ok(self.tcp(i).recv_queue()),
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             Role::Client => Ok(self.tcp(i).recv_queue()),
             _ => Err(INVALID),
         }
@@ -610,7 +626,7 @@ impl<'a> Network<'a> {
             }
             return Ok((n, source.into()));
         }
-        #[cfg(feature = "bootstrap")]
+        #[cfg(keruba_net_client)]
         if entry.role == Role::Client {
             self.check_client_transfer(i, false)?;
         }
@@ -657,7 +673,11 @@ impl<'a> Network<'a> {
                 return Err(101);
             }
             let dest = IpEndpoint::new(remote.ip(), remote.port);
-            if self.iface.get_source_address(&dest.addr).is_none() || !self.on_link(remote.ip) {
+            let reachable = self.on_link(remote.ip);
+            #[cfg(feature = "xavier-ethernet")]
+            let reachable = reachable
+                || (self.dhcp.is_some() && self.iface.routes().get_default_ipv4_route().is_some());
+            if self.iface.get_source_address(&dest.addr).is_none() || !reachable {
                 return Err(101);
             }
             self.autobind(i)?;
@@ -675,7 +695,7 @@ impl<'a> Network<'a> {
         }
         match entry.role {
             Role::Accepted => {}
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             Role::Client => self.check_client_transfer(i, true)?,
             _ => return Err(32),
         }
@@ -741,9 +761,9 @@ impl<'a> Network<'a> {
     }
     fn apply_options(&mut self, i: usize) {
         let e = self.entries[i];
-        #[cfg(feature = "bootstrap")]
+        #[cfg(keruba_net_client)]
         let keepidle = e.keepidle.unwrap_or(7200);
-        #[cfg(not(feature = "bootstrap"))]
+        #[cfg(not(keruba_net_client))]
         let keepidle = 7200u32;
         let tcp = self.tcp_mut(i);
         tcp.set_nagle_enabled(!e.nodelay);
@@ -767,7 +787,7 @@ impl<'a> Network<'a> {
             (1, 2) => e.reuse = value != 0,
             (1, 9) if tcp => e.keepalive = value != 0,
             (6, 1) if tcp => e.nodelay = value != 0,
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             (6, 4) if tcp => {
                 if !(1..=32767).contains(&value) {
                     return Err(INVALID);
@@ -788,9 +808,9 @@ impl<'a> Network<'a> {
             (0, 11) if self.datagram(i) => Ok(e.recv_errors as i32),
             (1, 2) => Ok(e.reuse as i32),
             (1, 3) => Ok(if self.datagram(i) { 2 } else { 1 }),
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             (1, 4) => Ok(self.socket_error(i)),
-            #[cfg(not(feature = "bootstrap"))]
+            #[cfg(not(keruba_net_client))]
             (1, 4) => Ok(0),
             (1, 8) if !self.datagram(i) => Ok(TCP_RECEIVE_BUFFER as i32),
             (1, 7 | 8) => Ok(BUFFER as i32),
@@ -799,7 +819,7 @@ impl<'a> Network<'a> {
             (1, 38) => Ok(if self.datagram(i) { 17 } else { 6 }),
             (1, 39) => Ok(2),
             (6, 1) if !self.datagram(i) => Ok(e.nodelay as i32),
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             (6, 4) if !self.datagram(i) => Ok(e.keepidle.unwrap_or(7200) as i32),
             _ => Err(92),
         }

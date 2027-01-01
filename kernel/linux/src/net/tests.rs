@@ -3,7 +3,9 @@
 
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
-use super::*;
+use super::{link::Link, *};
+#[cfg(feature = "xavier-ethernet")]
+use smoltcp::phy::{Device, RxToken, TxToken};
 
 const LOCAL_IP: [u8; 4] = [192, 0, 2, 15];
 const PEER_IP: [u8; 4] = [192, 0, 2, 2];
@@ -95,12 +97,13 @@ fn network<'a>(nic: Nic, storage: &'a mut Storage<'a>) -> Network<'a> {
 struct Peer<'a> {
     iface: Interface,
     sockets: SocketSet<'a>,
-    nic: Nic,
+    nic: Link,
     ticks: u64,
 }
 
 impl<'a> Peer<'a> {
-    fn new(mut nic: Nic, storage: &'a mut [SocketStorage<'a>]) -> Self {
+    fn new(nic: Nic, storage: &'a mut [SocketStorage<'a>]) -> Self {
+        let mut nic = Link::Virtio(nic);
         let mac = EthernetAddress([0x02, 0, 0, 0, 0, 2]);
         let ticks = memory::nanos();
         let mut iface = Interface::new(Config::new(mac.into()), &mut nic, now(ticks));
@@ -182,7 +185,7 @@ fn bind_checks_local_addresses_port_collisions_and_transport_namespaces() {
     let seed = provider.seed().unwrap().unwrap();
     assert_eq!(seed, core::array::from_fn(|i| i as u8 + 8));
     provider.stop();
-    assert!(provider.nic.stopped);
+    assert!(matches!(&provider.devices.link, Link::Virtio(nic) if nic.stopped));
     assert_eq!(provider.entropy(&mut [0]), Err(19));
 }
 
@@ -400,9 +403,88 @@ fn datagrams_preserve_packet_boundaries_peer_addresses_and_readiness() {
     assert_eq!(provider.ready(socket), POLLOUT);
 }
 
-#[cfg(feature = "bootstrap")]
+#[cfg(keruba_net_client)]
 #[path = "tests/client.rs"]
 mod client;
 #[cfg(feature = "bootstrap")]
 #[path = "tests/datagram.rs"]
 mod datagram;
+
+#[cfg(feature = "xavier-ethernet")]
+#[test]
+fn physical_device_uses_its_mac_and_preserves_receive_while_tx_is_busy() {
+    #[derive(Default)]
+    struct State {
+        busy: bool,
+        received: usize,
+        sent: Vec<u8>,
+        stopped: bool,
+    }
+
+    struct EthernetFixture(Rc<RefCell<State>>);
+    const MAC: [u8; 6] = [0x02, 0x98, 0x4a, 0xec, 0xb7, 0x31];
+    impl Ethernet for EthernetFixture {
+        fn mac(&self) -> [u8; 6] {
+            MAC
+        }
+        fn receive(&mut self, frame: &mut [u8; 1536]) -> Option<usize> {
+            self.0.borrow_mut().received += 1;
+            frame[..14].fill(0x14);
+            Some(14)
+        }
+        fn can_transmit(&mut self) -> bool {
+            !self.0.borrow().busy
+        }
+        fn transmit(&mut self, frame: &[u8]) {
+            self.0.borrow_mut().sent.extend_from_slice(frame);
+        }
+        fn stop(&mut self) {
+            self.0.borrow_mut().stopped = true;
+        }
+    }
+
+    let state = Rc::new(RefCell::new(State {
+        busy: true,
+        ..State::default()
+    }));
+    let driver = Box::leak(Box::new(EthernetFixture(state.clone())));
+    let mut storage = Box::new(Storage::empty());
+    let mut net = Network::new(Devices::xavier(driver), &mut storage);
+    assert_eq!(net.mac(), Ok(MAC));
+    assert_eq!(net.iface.hardware_addr(), EthernetAddress(MAC).into());
+    assert_eq!(net.seed(), Ok(None));
+    let mut bytes = [0xa5; 4];
+    assert_eq!(net.entropy(&mut bytes), Err(19));
+    assert_eq!(bytes, [0xa5; 4]);
+
+    let t = Instant::ZERO;
+    let nic = &mut net.devices.link;
+    assert!(nic.receive(t).is_none());
+    assert!(nic.transmit(t).is_none());
+    assert_eq!(state.borrow().received, 0);
+    state.borrow_mut().busy = false;
+    let (rx, tx) = nic.receive(t).unwrap();
+    rx.consume(|frame| assert_eq!(frame, &[0x14; 14]));
+    tx.consume(64, |frame| frame.fill(0x64));
+    assert_eq!(state.borrow().received, 1);
+    assert_eq!(state.borrow().sent, &[0x64; 64]);
+
+    net.stop();
+    assert!(state.borrow().stopped);
+    assert!(net.devices.link.receive(t).is_none());
+}
+
+#[cfg(feature = "xavier-ethernet")]
+#[test]
+fn missing_physical_device_leaves_network_down_without_requiring_entropy() {
+    let mut storage = Box::new(Storage::empty());
+    let mut net = Network::new(Devices::offline(), &mut storage);
+    assert_eq!(net.mac(), Err(19));
+    assert_eq!(net.configure(LOCAL_IP, MASK, true), Err(19));
+    assert!(!net.up());
+    assert_eq!(net.seed(), Ok(None));
+    net.stop();
+}
+#[cfg(feature = "xavier-ethernet")]
+#[path = "tests/dhcp.rs"]
+mod dhcp;

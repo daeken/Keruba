@@ -252,9 +252,8 @@ fn start(boot: memory::Boot) -> ! {
             // Bootstrap may already have posted network receive buffers.
             #[cfg(keruba_network)]
             {
-                let (mut nic, mut rng) = boot.devices;
-                nic.stop();
-                rng.stop();
+                let mut devices = boot.devices;
+                devices.stop();
             }
             #[cfg(feature = "disk")]
             if let Err(err) = disk.shutdown(&mut fs, &boot.uart) {
@@ -277,6 +276,15 @@ fn start(boot: memory::Boot) -> ! {
     let mut storage = net::Storage::empty();
     #[cfg(keruba_network)]
     let mut net = net::Network::new(boot.devices, &mut storage);
+    #[cfg(feature = "xavier-ethernet")]
+    if net.physical() {
+        match net.start_dhcp() {
+            Ok(()) => boot.uart.write_line("Keruba eth0 DHCPv4 started"),
+            Err(e) => boot
+                .uart
+                .write_args(format_args!("Keruba eth0 DHCPv4 errno {e}\n")),
+        }
+    }
     #[cfg(not(keruba_network))]
     let mut net = net::Offline;
     let mut args = exec::Arguments::new();

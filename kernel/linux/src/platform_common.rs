@@ -58,7 +58,7 @@ pub struct Boot {
     pub uart: Uart,
     pub tick: Tick,
     #[cfg(keruba_network)]
-    pub devices: (crate::virtio::Nic, crate::virtio::Rng),
+    pub devices: crate::net::Devices,
     #[cfg(feature = "disk")]
     pub disk_root: Option<bool>,
     #[cfg(feature = "disk")]
@@ -76,6 +76,8 @@ pub struct Boot {
 }
 
 struct Inputs {
+    #[cfg(feature = "xavier-ethernet")]
+    ethernet_mac: Option<[u8; 6]>,
     cmdline: keruba_linux::vfs::info::CommandLine,
     cpus: usize,
     audit: bool,
@@ -97,6 +99,8 @@ unsafe fn start_personality(
     inputs: Inputs,
 ) -> ! {
     let Inputs {
+        #[cfg(feature = "xavier-ethernet")]
+        ethernet_mac,
         cmdline,
         cpus,
         audit,
@@ -192,9 +196,25 @@ unsafe fn start_personality(
         block.sectors(),
         block.is_read_only()
     ));
+    #[cfg(feature = "xavier-ethernet")]
+    let devices = match runtime::board() {
+        Board::Xavier => {
+            // SAFETY: the physical handoff is confirmed and CPU 0 alone owns
+            // the controller and the corresponding EL1 device mappings.
+            match unsafe { ethernet::claim(counter_hz(), ethernet_mac, &uart) } {
+                Ok(nic) => crate::net::Devices::xavier(nic),
+                Err(error) => {
+                    uart.write_args(format_args!("Keruba EQOS unavailable errno {error}\n"));
+                    crate::net::Devices::offline()
+                }
+            }
+        }
+        // SAFETY: the rehearsal is the VirtIO-backed QEMU virt board.
+        Board::Virt => unsafe { crate::virtio::claim() }.into(),
+    };
     // SAFETY: distinct bootstrap claims for the NIC and entropy device.
-    #[cfg(keruba_network)]
-    let devices = unsafe { crate::virtio::claim() };
+    #[cfg(all(keruba_network, not(feature = "xavier-ethernet")))]
+    let devices = unsafe { crate::virtio::claim() }.into();
     #[cfg(all(feature = "disk", not(any(feature = "bootstrap", keruba_runtime))))]
     // SAFETY: the unique mutable borrow lasts for this boot.
     let staging = unsafe { &mut *addr_of_mut!(STAGING) };

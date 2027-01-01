@@ -4,8 +4,10 @@ use super::{
     AGAIN, Address, Entry, INVALID, IpEndpoint, NO_BUFFER, NOT_CONNECTED, Network, POLLERR,
     POLLHUP, POLLIN, POLLOUT, POLLRDHUP, Result, Role, STREAMS, tcp,
 };
+#[cfg(feature = "bootstrap")]
 use smoltcp::wire::Ipv4Address;
 
+#[cfg(feature = "bootstrap")]
 const QEMU_GATEWAY: [u8; 4] = [10, 0, 2, 2];
 const BAD_FD: i32 = 9;
 const ADDRESS_IN_USE: i32 = 98;
@@ -45,6 +47,7 @@ pub(crate) struct ConnectWait {
 }
 
 impl Network<'_> {
+    #[cfg(feature = "bootstrap")]
     pub(super) fn configure_route(&mut self) {
         let install = self.up && self.addr[..3] == QEMU_GATEWAY[..3] && self.prefix == 24;
         let routes = self.iface.routes_mut();
@@ -60,6 +63,7 @@ impl Network<'_> {
     // The guest resolver uses connect(2) for datagrams to its local
     // nameserver. Keep the same on-link limit as sendto(2). UDP chooses
     // a default destination immediately and never owns a TCP wait ticket.
+    #[cfg(feature = "bootstrap")]
     fn connect_datagram(&mut self, i: usize, remote: Address) -> Result<()> {
         if remote.port == 0 || remote.ip == [0; 4] || remote.ip[0] >= 224 {
             return Err(INVALID);
@@ -80,6 +84,7 @@ impl Network<'_> {
     // smoltcp binds a UDP socket to its local endpoint only. Keep its
     // head packet eligible for reads, poll and FIONREAD. Each removal
     // consumes one of at most eight queued packets, including empty ones.
+    #[cfg(feature = "bootstrap")]
     pub(super) fn filter_datagrams(&mut self, i: usize) {
         let Some(peer) = self.entries[i].peer else {
             return;
@@ -103,7 +108,10 @@ impl Network<'_> {
         match self.entries[i].role {
             Role::Client => return self.finish_connect(i, nonblock, false),
             Role::Accepted | Role::Listening => return Err(IS_CONNECTED),
+            #[cfg(feature = "bootstrap")]
             Role::Datagram => return self.connect_datagram(i, remote),
+            #[cfg(not(feature = "bootstrap"))]
+            Role::Datagram => return Err(super::NOT_SUPPORTED),
             Role::Stream => (),
             _ => unreachable!("closed socket has no descriptor"),
         }
@@ -321,15 +329,20 @@ impl Network<'_> {
 
     pub(super) fn socket_error(&self, i: usize) -> i32 {
         let entry = self.entries[i];
-        entry
-            .pending_error
-            .or_else(|| entry.client.and_then(|c| c.error))
-            .unwrap_or(0)
+        #[cfg(feature = "bootstrap")]
+        if let Some(error) = entry.pending_error {
+            return error;
+        }
+        entry.client.and_then(|c| c.error).unwrap_or(0)
     }
 
     pub(crate) fn clear_socket_error(&mut self, i: usize) {
-        self.entries[i].pending_error = None;
-        if let Some(client) = &mut self.entries[i].client {
+        let entry = &mut self.entries[i];
+        #[cfg(feature = "bootstrap")]
+        {
+            entry.pending_error = None;
+        }
+        if let Some(client) = &mut entry.client {
             client.error = None;
         }
     }

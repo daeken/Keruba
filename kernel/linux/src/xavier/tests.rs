@@ -674,3 +674,39 @@ fn refuse_device_overlap_with_mandatory_boot_aliases() {
         assert!(discover(&f.finish(&[])).is_none());
     }
 }
+
+#[cfg(feature = "xavier-ethernet")]
+#[test]
+fn ethernet_address_comes_from_physical_xavier_chosen() {
+    fn tree(virt: bool, direct: bool, duplicates: bool) -> Vec<u8> {
+        let mut f = Fixture::default();
+        f.node("");
+        f.widths();
+        if virt {
+            f.prop("compatible", b"linux,dummy-virt\0");
+        } else {
+            f.prop("compatible", b"nvidia,jetson-xavier\0nvidia,tegra194\0");
+        }
+        f.platform(virt);
+        f.node("chosen");
+        if !direct {
+            f.node("nested");
+        }
+        f.prop("nvidia,ether-mac", b"48:b0:2d:0a:ff:c1\0");
+        if duplicates {
+            f.prop("nvidia,ether-mac", b"02:b0:2d:0a:ff:c1\0");
+        }
+        if !direct {
+            f.token(2);
+        }
+        f.token(2);
+        f.finish(&[])
+    }
+    assert_eq!(
+        ethernet_mac(&tree(false, true, false)),
+        Some([0x48, 0xb0, 0x2d, 0x0a, 0xff, 0xc1])
+    );
+    assert_eq!(ethernet_mac(&tree(true, true, false)), None);
+    assert_eq!(ethernet_mac(&tree(false, false, false)), None);
+    assert_eq!(ethernet_mac(&tree(false, true, true)), None);
+}

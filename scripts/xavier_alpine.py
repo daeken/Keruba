@@ -416,7 +416,7 @@ def _observe(raw, linux, physical, ram_bytes, capacity, guest, archive_bytes, sh
     return summary
 
 
-def smoke(qemu, folder, linux, cpus=4, *, ram_mib=None, capacity=None, shared=None):
+def smoke(qemu, folder, linux, cpus=4, *, ram_mib=None, capacity=None, shared=None, ethernet=False):
     qemu = SMOKE.executable(qemu)
     initrd = folder / 'alpine.cpio'
     args = f'{ARGS} keruba.cpus={cpus} {THREAD_ARGS}'
@@ -429,7 +429,8 @@ def smoke(qemu, folder, linux, cpus=4, *, ram_mib=None, capacity=None, shared=No
         tag = f'linux-{cpus}'
     else:
         tag = f'virt-{cpus}-alpine'
-        command = rehearsal(qemu, folder, cpus, initrd, tag, args, memory_mib=ram_mib or 2048)
+        command = rehearsal(qemu, folder, cpus, initrd, tag, args, memory_mib=ram_mib or 2048,
+                            ethernet=ethernet)
     output = folder / tag
     output.mkdir(exist_ok=True)
     (output / 'record.json').unlink(missing_ok=True)
@@ -482,7 +483,7 @@ def observe_shared(raw, mib, *, linux):
     return counters
 
 
-def smoke_shared(qemu, folder, linux, mib, *, ram_mib=None):
+def smoke_shared(qemu, folder, linux, mib, *, ram_mib=None, ethernet=False):
     qemu = SMOKE.executable(qemu)
     initrd = folder / 'alpine.cpio'
     cpus = 2
@@ -493,7 +494,7 @@ def smoke_shared(qemu, folder, linux, mib, *, ram_mib=None):
         command[command.index('-m') + 1] = f'{ram_mib or 2048}M'
     else:
         command = rehearsal(qemu, folder, cpus, initrd, tag, f'{ARGS} keruba.cpus={cpus}',
-                            memory_mib=ram_mib or 2048)
+                            memory_mib=ram_mib or 2048, ethernet=ethernet)
     output = folder / tag
     output.mkdir(exist_ok=True)
     (output / 'record.json').unlink(missing_ok=True)
@@ -518,6 +519,8 @@ def main():
     cli.add_argument('--qemu', default='qemu-system-aarch64')
     cli.add_argument('--smoke', action='store_true')
     cli.add_argument('--linux', type=Path)
+    cli.add_argument('--ethernet', action='store_true',
+                     help='also drive Xavier EQOS and request an IPv4 lease (includes --storage)')
     cli.add_argument('--storage', action='store_true',
                      help='take over Xavier eMMC and PCIe C0 for read-only block access')
     cli.add_argument('--ram-mib', type=int, help='use the dynamic RAM profile and this much memory in QEMU')
@@ -526,6 +529,8 @@ def main():
     cli.add_argument('--shared', type=int, metavar='MIB',
                      help='also check anonymous MAP_SHARED, fork and futex wake (at least 3 MiB)')
     args = cli.parse_args()
+    if args.ethernet:
+        args.storage = True
     if args.storage and args.ram_mib is None:
         args.ram_mib = 2048
     if args.shared is not None and not 3 <= args.shared < min(65536, args.ram_mib or 2048):
@@ -539,21 +544,28 @@ def main():
         cli.error('--ram-mib must be between 2048 and 32768')
     initrd = archive(args.archive, args.headers, packages, args.clang, capacity=bool(args.capacity),
                      shared=args.shared is not None, storage=args.storage)
+    if args.ethernet:
+        name, profile = 'ethernet-alpine', 'xavier-ethernet'
+    elif args.storage:
+        name, profile = 'storage-alpine', 'xavier-storage'
+    elif args.shared is not None and not args.capacity:
+        name, profile = 'shared', 'xavier,dynamic-ram'
+    elif args.ram_mib:
+        name, profile = 'ram', 'xavier,paired,dynamic-ram'
+    else:
+        name, profile = 'alpine', 'xavier,paired,large-initrd'
+    features = profile if 'paired' in profile else profile + ',paired'
+    folder = build_images(OUT / name, features, {'alpine.cpio': initrd})
     if args.shared is not None and not args.capacity:
-        name = 'storage-alpine' if args.storage else 'shared'
-        profile = 'xavier-storage' if args.storage else 'xavier,dynamic-ram'
-        folder = build_images(OUT / name, profile + ',paired', {'alpine.cpio': initrd})
         if args.smoke:
-            smoke_shared(args.qemu, folder, None, args.shared, ram_mib=args.ram_mib)
+            smoke_shared(args.qemu, folder, None, args.shared, ram_mib=args.ram_mib,
+                         ethernet=args.ethernet)
         if args.linux:
             smoke_shared(args.qemu, folder, args.linux, args.shared, ram_mib=args.ram_mib)
         return
-    profile = 'dynamic-ram' if args.ram_mib else 'large-initrd'
-    name = 'storage-alpine' if args.storage else ('ram' if args.ram_mib else 'alpine')
-    features = 'xavier-storage,paired' if args.storage else 'xavier,paired,' + profile
-    folder = build_images(OUT / name, features, {'alpine.cpio': initrd})
     if args.smoke:
-        smoke(args.qemu, folder, None, ram_mib=args.ram_mib, capacity=args.capacity, shared=args.shared)
+        smoke(args.qemu, folder, None, ram_mib=args.ram_mib, capacity=args.capacity,
+              shared=args.shared, ethernet=args.ethernet)
     if args.linux:
         smoke(args.qemu, folder, args.linux, ram_mib=args.ram_mib, capacity=args.capacity, shared=args.shared)
 

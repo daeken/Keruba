@@ -28,6 +28,11 @@ const RX: usize = SCRATCH + 2 * PAGE;
 const GICD: usize = SCRATCH + 3 * PAGE;
 const GICC: usize = SCRATCH + 4 * PAGE;
 
+#[cfg(feature = "xavier-ethernet")]
+pub(super) fn driver_log(message: core::fmt::Arguments<'_>) {
+    Uart::mapped(Board::Xavier).write_args(message);
+}
+
 fn counter() -> u64 {
     let value;
     // SAFETY: the EL2 handoff granted access to the physical counter.
@@ -60,6 +65,8 @@ fn write(addr: usize, value: u32) {
 pub(super) struct Handoff {
     pub(super) board: Board,
     pub(super) boot: Boot<'static>,
+    #[cfg(feature = "xavier-ethernet")]
+    pub(super) ethernet_mac: Option<[u8; 6]>,
     pub(super) size: usize,
     pub(super) cpus: usize,
     #[cfg(keruba_runtime)]
@@ -121,6 +128,12 @@ pub(super) unsafe fn preflight(dtb: usize) -> Handoff {
     Handoff {
         board,
         boot,
+        #[cfg(feature = "xavier-ethernet")]
+        ethernet_mac: if board == Board::Xavier && xavier::storage_map::ethernet::available(tree) {
+            xavier::ethernet_mac(tree)
+        } else {
+            None
+        },
         size,
         cpus,
         #[cfg(keruba_runtime)]
