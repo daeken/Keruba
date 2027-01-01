@@ -1,0 +1,18 @@
+{
+  "aarch64-5858c7a": {
+    "original_disk_sha256": "d7c589ca2b420a0ae7489c44a21d9163fef517c50d49a5b0b0dfd006169d98c8",
+    "rehash_utc": "2027-01-01T13:02:59.138895+00:00"
+  },
+  "aarch64-9facf89": {
+    "original_disk_sha256": "96d117f802273a5b5049c701b674bc0ac13e9574fb7db773b0ee8e3daf3b2efc",
+    "rehash_utc": "2027-01-01T13:03:07.473546+00:00"
+  },
+  "x86_64-203fcd0": {
+    "original_disk_sha256": "e8d71700635c6b6f7e67d37897e36f95330b54ca729edebbaaf5591e1232c3f1",
+    "rehash_utc": "2027-01-01T13:03:12.703213+00:00"
+  },
+  "x86_64-5bdd9ab": {
+    "original_disk_sha256": "e8d71700635c6b6f7e67d37897e36f95330b54ca729edebbaaf5591e1232c3f1",
+    "rehash_utc": "2027-01-01T13:03:03.146344+00:00"
+  }
+}

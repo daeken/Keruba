@@ -486,6 +486,13 @@ operation. The workload completed with a shorter flush delay and with
 no added delay. See the [test procedure](delay/README.md#reproduce-a-comparison)
 for the commands and limits.
 
+On the [three four-CPU guests](delay/README.md#three-four-cpu-kernels-without-the-operation-name)
+the two longer delays also reproduced the original console byte for
+byte. The four-second flush delay and the control both let each guest
+finish its workload. Across the 16 new boots, eight were expected
+refusals and eight were complete application passes. We checked the
+[original disk hashes](delay/original-disks.json) again afterward.
+
 ## Three four-CPU timeouts
 
 Each four-CPU guest reported `Keruba boot refused ext4 errno 110`

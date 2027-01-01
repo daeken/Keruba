@@ -148,7 +148,8 @@ one disk reply at a time](compat/results/thread-mount-rejected-20270101/delay/RE
 on an x86-64 guest. A late write reply and a late flush reply left
 identical 2 GiB disk images. The console told us which operation timed
 out. A four-second delay on the flush still let the guest boot and
-finish its work.
+finish its work. For the [three older kernels](compat/results/thread-mount-rejected-20270101/delay/README.md#three-four-cpu-kernels-without-the-operation-name),
+both delays even reproduced the original console byte for byte.
 
 On the laptop, [macOS recorded the external volume disappearing](compat/results/thread-mount-rejected-20270101/README.md#when-the-volume-disappeared)
 while two Keruba guests and a Linux control saw I/O errors.

@@ -65,6 +65,11 @@ timeout after 30 seconds. Both disks matched the original stopped
 image byte for byte. The other two boots passed the compression
 workload and filesystem checks.
 
+Using the [three earlier kernels](../compat/results/thread-mount-rejected-20270101/delay/README.md#three-four-cpu-kernels-without-the-operation-name),
+both delays reproduced each original console and stopped disk exactly.
+The two controls completed the planned application in all three cases.
+We checked all four original disk hashes again after the 16 boots.
+
 We also [checked copies of the interrupted disks](../compat/results/thread-mount-rejected-20270101/README.md#what-survived-on-the-external-drive).
 The retained base matched the published hash. Journal recovery was
 sufficient for both Keruba copies. The Linux copy still had incorrect
