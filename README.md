@@ -55,6 +55,13 @@ can run two threads from one process together. Both must stop before
 the kernel handles either system call. In the [first 24 boots](compat/thread-pair/README.md#first-observations),
 both architectures showed overlapping user intervals for the two
 pthreads at two, three and four CPUs. The one-CPU controls showed none.
+
+In [another 24 boots](compat/thread-phase/README.md), two pthreads
+filtered separate halves of an image. Their execution overlapped for
+about 2 ms during the calculation on both architectures. The parent
+checked every pixel against an independent result. The clocks measure
+overlap in the guest. They do not measure speedup.
+
 [The scheduler](docs/smp.md#ownership-and-ordering) checks the thread,
 process and page tables before handing over the registers and again on
 return. Before sending a worker, the kernel [counts the tasks using
@@ -527,9 +534,12 @@ when to handle a pending lock. These checks assume accurate memory
 access results and the right thread identity.
 
 The [worker return proof](verification/handoff/README.md#returning-to-a-live-thread)
-checks that a returned pair of registers and memory goes back to the
-same live owner or leaves both slots untouched. It relies on accurate
-thread and memory identities and on the platform saving the right registers.
+checks a worker's reply against the saved thread and address space.
+On a mismatch the reservation stays intact. If two threads used the
+same page tables together, CPU 0 has to stop using them before it can
+accept the returned registers. A separate check restores the result
+only to the same live owner. The proof relies on accurate identities
+and on the platform saving the right registers.
 
 A process tracks the exact slots occupied by its threads. When a worker
 replaces the program with `exec`, it takes the leader's slot and releases

@@ -1072,6 +1072,12 @@ to match the checked model.
   both task limits. The proof assumes a resident VM, the correct owner
   count and accurate access decisions. It does not establish the state of
   the page tables or the memory effects of the adapter.
+- The [reservation and return checks](../verification/handoff/README.md#returning-to-a-live-thread)
+  at `c5cb096` verified 68 items, rejected 117 altered implementations
+  and passed 77 hosted tests. Recovery checks the saved context and
+  translation root before removing a reservation. A paired return also
+  needs the local CPU's withdrawal. The proof takes the architecture's
+  register contents and the switch to idle translations as inputs.
 - At `4ff867b`, selection binds the winning slot to its recipient and
   translation root. The [selection checks](../verification/selection/README.md)
   verified 34 items and rejected 23 edits for each task-table size.
