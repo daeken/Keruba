@@ -277,7 +277,8 @@ impl Mmu {
 }
 
 unsafe fn run_user(regs: &mut Registers) -> bool {
-    // SAFETY: the selected CPU holds the live context and private root.
+    // SAFETY: the selected CPU holds the live context. Any second
+    // CPU on this root holds separate registers. A/D bits are preset.
     unsafe { cpu::run(regs) }
 }
 #[panic_handler]

@@ -10,10 +10,11 @@ large=
 server=
 trace=
 diagnostics=
+paired=
 provenance=
 objcopy=
 usage() {
-    echo "usage: $0 [--x86_64] [--network] [--disk] [--large-root | --server-root] [--trace] [--diagnostics] [--provenance FILE]" >&2
+    echo "usage: $0 [--x86_64] [--network] [--disk] [--large-root | --server-root] [--trace] [--diagnostics] [--paired] [--provenance FILE]" >&2
     exit 2
 }
 while [[ $# -gt 0 ]]; do
@@ -25,6 +26,7 @@ while [[ $# -gt 0 ]]; do
         --server-root) disk=,disk; large=,large-root; server=,server-root ;;
         --trace) trace=,trace ;;
         --diagnostics) diagnostics=,diagnostics ;;
+        --paired) paired=,paired ;;
         --provenance)
             [[ -z $provenance && -n ${2:-} ]] || usage
             provenance="$2"
@@ -33,7 +35,7 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
-if [[ -n $provenance && ( $profile != network || -z $server || -n $trace || -n $diagnostics ) ]]; then
+if [[ -n $provenance && ( $profile != network || -z $server || -n $trace || -n $diagnostics || -n $paired ) ]]; then
     echo '--provenance requires the standard --network --server-root build' >&2
     exit 2
 fi
@@ -47,7 +49,7 @@ print(tool)
 PY
 )"
 fi
-dest="$PWD/target/linux/$profile$disk$large$server$trace$diagnostics"
+dest="$PWD/target/linux/$profile$disk$large$server$trace$diagnostics$paired"
 if [[ $target == x86_64-unknown-none ]]; then dest="$dest/x86_64"; fi
 if [[ -n $provenance ]]; then
     metadata=(python3 -B scripts/linux_build_provenance.py "${target%%-*}" "$provenance")
@@ -78,11 +80,12 @@ PY
     build+=(--config "$registry_flags")
     if [[ -n $trace ]]; then build+=(--features trace); fi
     if [[ -n $diagnostics ]]; then build+=(--features diagnostics); fi
+    if [[ -n $paired ]]; then build+=(--features paired); fi
     if [[ -n $disk ]]; then build+=(--features disk); fi
     if [[ -n $large ]]; then build+=(--features large-root); fi
     if [[ -n $server ]]; then build+=(--features server-root); fi
 else
-    build=(-p keruba-linux --features "image$disk$large$server$trace$diagnostics")
+    build=(-p keruba-linux --features "image$disk$large$server$trace$diagnostics$paired")
 fi
 CARGO_TARGET_DIR="$dest" cargo build --offline --locked --release --target "$target" --bin keruba-linux "${build[@]}"
 elf="$dest/$target/release/keruba-linux"

@@ -1,7 +1,7 @@
 //! Single-owner, non-reentrant frame and translation service. No Linux objects
 //! or raw pointers here. A Space is a linear edit entitlement issued only by
 //! this boot's bank. Its private dependencies are checked on every translation.
-//! Only the paired Context may start a user continuation. Retirement runs with
+//! Each user continuation requires its own bound registers. Retirement runs with
 //! the affected space stopped and interrupts masked. Hardware failures are
 //! terminal. An assigned space returns only through a matched completion.
 
@@ -15,6 +15,11 @@ mod file_tail;
 mod frame_ids;
 #[path = "handoff.rs"]
 mod handoff;
+#[cfg(any(test, feature = "paired"))]
+#[path = "paired.rs"]
+mod paired;
+#[cfg(any(test, feature = "paired"))]
+pub(crate) use paired::Pair;
 #[cfg(all(not(test), not(keruba_x86)))]
 #[path = "platform.rs"]
 mod platform;

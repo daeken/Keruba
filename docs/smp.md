@@ -143,7 +143,7 @@ calling thread until the child commits exec or exits. CPU 0 may run a
 context directly or pair the thread's continuation with its address
 space and reserve a secondary. The reservation identifies the CPU, task,
 principal, exact space generation and dispatch sequence. The same record
-owns the dispatched context and its dispatch time. No other CPU can
+owns the dispatched context and its dispatch time. No other worker can
 receive that task or space until return.
 
 A matching ticket recovers the borrowed context. CPU 0 also keeps a
@@ -160,8 +160,8 @@ value. A mismatch stops the kernel. This is an internal invariant
 failure, with no recovery or retry path. Shutdown also checks for
 outstanding reservations before releasing the first task.
 
-An address space referenced by multiple threads runs one thread at a
-time. For a shared address space or one with mutable shared mappings,
+In the standard build, threads sharing an address space take turns.
+For a shared address space or one with mutable shared mappings,
 CPU 0 waits for a secondary's slice to return before further dispatch
 or access to shared state. Independent address spaces can still overlap.
 
@@ -189,10 +189,56 @@ context back and every secondary parked before releasing live tasks.
 Protocol or timer failure is terminal, never an acknowledgement.
 
 These rules rely on coherent QEMU RAM, the pinned PSCI and GICv3 model,
-local translation maintenance and the assembly boundary. Any future
-concurrent access to a shared address space, concurrent use of mutable
-aliases, or parallel kernel services would require changes to the
-[ownership and retirement contracts](contracts.md).
+local translation maintenance and the assembly boundary. Concurrent
+execution across mutable aliases in separate roots and parallel kernel
+services remain outside the [ownership and retirement contracts](contracts.md).
+
+## Paired user entry
+
+Use `scripts/linux_build.sh --network --server-root --paired` for Arm
+or add `--x86_64`. The experimental image has a separate output path.
+The standard build and its provenance records exclude this flag.
+
+[The scheduler](../kernel/linux/src/scheduler/paired.rs) considers
+the next two round-robin choices in order. Both need the same process
+and address space. One must be eligible on CPU 0 and the other on a
+free worker. All other workers must be idle. The second thread must
+have no pending syscall or deliverable signal. The first turn already
+checked the process alarm. A retry, conflicting affinity, weighted
+scheduling or an unrelated next choice keeps the normal single-turn
+path. Two successful choices advance the cursor twice.
+
+[One reservation](../kernel/linux/src/paired.rs) holds the worker
+continuation and the only right to edit the address space. CPU 0
+borrows the other thread's registers. Before posting the worker, it
+prepares both translations. Arm has distinct top-level entries pointing
+at the same user subtree. On x86 both CPUs load the same CR3 with
+accessed and dirty bits preset. Only user instructions may access
+user data during this interval. Each CPU still has its own timer.
+
+Each trap returns to its own kernel stack. Arm drains accesses, clears
+the local entry, invalidates local translations and installs the idle
+entry. x86 reloads the idle CR3 with PCID and global pages disabled.
+CPU 0 drops its local ticket after switching to idle. The worker
+publishes its answer only after its own switch. CPU 0 acquires the
+reply and checks the worker ticket, even if the worker finished first.
+The [withdrawal proof](../verification/handoff/README.md#withdrawing-two-attachments)
+covers the software ordering of receipts. Hardware execution and the
+placement of the barriers remain platform assumptions.
+
+CPU 0 restores and accounts for both threads before serving either
+trap. Synchronous faults take precedence over a syscall that might edit
+the mapping. After the first trap, a second trap is serviced only if
+the exact same thread, group, VM, principal and translation root are
+still present. In particular an exec may have reused the leader slot.
+
+At shutdown `Keruba pairs` counts all paired entries. For the first
+32 distinct TID pairs, `Keruba pair` gives the sample with the greatest
+overlap between the two entry-to-trap intervals. The line names the
+TIDs, worker CPU, group PID, epoch and both generations. The timestamps
+bracket the assembly entries and local withdrawals. They measure guest
+intervals. The timing cannot identify which instructions ran together.
+The omitted count tracks entries beyond the fixed table.
 
 ## Verification boundary
 
@@ -222,7 +268,8 @@ that an unrelated transition cannot release a reserved space,
 a matching return recovers exactly the dispatched context and an old
 receipt cannot become current again. A [shutdown model](../verification/handoff/README.md#shutdown)
 checks that a pass without new dispatches clears the table exactly when
-all occupied workers are online and supply matching replies. The
+no local ticket remains and all occupied workers are online and supply
+matching replies. The
 [mailbox proof](../verification/exchange/README.md) checks exclusive
 ownership, initialization and the value carried on each transfer. It
 assumes the raw atomic and cell operations implement their adapters.

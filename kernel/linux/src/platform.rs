@@ -159,8 +159,9 @@ fn publish() {
     unsafe { asm!("dsb ishst", "isb", options(nostack)) }
 }
 fn invalidate() {
-    // SAFETY: this CPU owns the root. Any previous CPU has already
-    // invalidated its local translations before returning the context.
+    // SAFETY: this CPU owns the top-level entry. A paired entry
+    // withdraws its own translations independently. Shared user table
+    // edits require both local invalidations to have completed.
     unsafe {
         asm!(
             "dsb ishst",
@@ -425,7 +426,8 @@ const _: () = {
 };
 
 fn clear(table: &mut Table, i: usize) {
-    // SAFETY: mask held and no outstanding user continuation can run.
+    // SAFETY: mask held. Only this CPU can use its top-level slot.
+    // Clearing a shared lower-level slot requires all its users idle.
     unsafe { asm!("dsb ish", options(nostack)) };
     table.set(i, 0);
     invalidate();

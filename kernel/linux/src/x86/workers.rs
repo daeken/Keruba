@@ -82,8 +82,9 @@ pub(super) fn secondary(cpu: usize) -> ! {
         switch_root(packet.table);
         tick.arm_quantum();
         let start = nanos();
-        // SAFETY: CPU 0 holds the reservation and cannot access or
-        // change this space until it acquires our completion.
+        // SAFETY: CPU 0 holds the reservation. A paired user entry
+        // has its own registers. Neither the dispatcher nor a worker
+        // may edit translations or borrow user data until collection.
         let irq = unsafe { run_user(&mut packet.regs) };
         let end = nanos();
         if irq {

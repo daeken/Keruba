@@ -496,3 +496,151 @@ fn interrupted_pipe_retry_waits_for_its_pinned_worker_before_entering_the_handle
     k.memory.assert_drained();
     k.fs.assert_drained();
 }
+
+// The hosted backend models a worker whose reply is already available
+// when CPU 0 starts its user slice. Load real syscall trap frames for both.
+mod paired {
+    use super::*;
+    use crate::test_support::{USER, install_next_image, kernel};
+
+    fn siblings(arena: &mut [u8]) -> Kernel<'_> {
+        let mut k = kernel(arena);
+        k.cpus = 4;
+        k.memory.start_workers(4);
+        k.tasks[0].affinity = 0b1111;
+        k.tasks[0].ctx_mut().regs.tls = 37;
+        assert_eq!(
+            k.process_call(220, [0x9_0f00, USER + 4096, 0, USER + 128, 0, 0]),
+            Ok(2)
+        );
+        k
+    }
+
+    fn load(task: &mut Task, call: (usize, usize), arg: usize) {
+        let r = &mut task.ctx_mut().regs;
+        r.x.fill(0);
+        if cfg!(keruba_x86) {
+            r.esr = 256;
+            r.x[0] = call.1;
+            r.x[1] = arg;
+        } else {
+            r.esr = 0x15 << 26;
+            r.x[8] = call.0;
+            r.x[0] = arg;
+        }
+    }
+
+    fn winner(k: &mut Kernel<'_>, slot: usize) -> (usize, Choice) {
+        let mut blocked = [false; TASKS];
+        let (cursor, choice) = selection::pick(&k.tasks, &blocked, slot, k.memory.free_cpus());
+        let first = k
+            .prepare_turn(choice.unwrap(), 0, memory::nanos(), &mut blocked)
+            .unwrap();
+        assert_eq!(first.owner.task, slot);
+        (cursor, first)
+    }
+
+    fn run(k: &mut Kernel<'_>, slot: usize) {
+        let (mut cursor, first) = winner(k, slot);
+        let before = k.tick.stops;
+        assert!(k.try_pair(first, &mut cursor, &mut [false; TASKS], 0));
+        assert_eq!(cursor, if slot == 0 { 2 } else { 1 });
+        assert_eq!(k.tick.stops, before + 1);
+        assert_eq!(k.memory.free_cpus(), 15);
+        k.assert_task_ownership();
+    }
+
+    fn finish(k: &mut Kernel<'_>) {
+        k.drain_workers();
+        k.drain_tasks();
+        k.memory.assert_drained();
+        k.fs.assert_drained();
+    }
+
+    #[test]
+    fn two_traps_keep_distinct_registers_tls_and_affinity_in_both_orders() {
+        let mut arena = [0; 4096];
+        let mut k = siblings(&mut arena);
+        for local in [0, 1] {
+            k.tasks[local].affinity = 1;
+            k.tasks[1 - local].affinity = 8;
+            for first in [0, 1] {
+                for i in 0..2 {
+                    load(&mut k.tasks[i], (178, 186), 99);
+                }
+                run(&mut k, first);
+                assert_eq!(k.tasks[local].last_cpu, 0);
+                assert_eq!(k.tasks[1 - local].last_cpu, 3);
+                assert_eq!(k.tasks[0].ctx().regs.x[0], 1);
+                assert_eq!(k.tasks[1].ctx().regs.x[0], 2);
+                assert_eq!(k.tasks[0].ctx().regs.tls, 37);
+                assert_eq!(k.tasks[1].ctx().regs.tls, USER + 128);
+            }
+        }
+        assert_eq!(k.stats.cores[0].runs, 4);
+        assert_eq!(k.stats.cores[3].runs, 4);
+        finish(&mut k);
+    }
+
+    #[test]
+    fn the_surviving_thread_gets_its_trap_after_peer_exit() {
+        let mut arena = [0; 4096];
+        let mut k = siblings(&mut arena);
+        load(&mut k.tasks[1], (93, 60), 37);
+        load(&mut k.tasks[0], (178, 186), 99);
+        run(&mut k, 1);
+        assert_eq!(k.tasks[1].state, State::Free);
+        assert_eq!(k.tasks[0].ctx().regs.x[0], 1);
+        assert_eq!(k.spaces.refs(k.tasks[0].mm), 1);
+        finish(&mut k);
+    }
+
+    #[test]
+    fn exec_discards_a_retired_trap_even_when_the_leader_slot_is_reused() {
+        for execer in [0, 1] {
+            let mut arena = [0; 4096];
+            let mut k = siblings(&mut arena);
+            install_next_image(&mut k);
+            k.copyout(USER, b"/next\0").unwrap();
+            load(&mut k.tasks[execer], (221, 59), USER);
+            load(&mut k.tasks[1 - execer], (94, 231), 13);
+            let old = k.tasks[0].choice(0).unwrap();
+            run(&mut k, execer);
+            let fresh = k.tasks[0].choice(0).unwrap();
+            assert_eq!(fresh.owner.tid, 1);
+            assert_ne!(fresh.root_generation, old.root_generation);
+            assert_eq!(k.tasks[1].state, State::Free);
+            assert_eq!(k.spaces.refs(k.tasks[0].mm), 1);
+            finish(&mut k);
+        }
+    }
+
+    #[test]
+    fn weighted_retry_affinity_and_signal_turns_keep_the_serial_path() {
+        let mut arena = [0; 4096];
+        let mut k = siblings(&mut arena);
+        k.tasks[0].affinity = 2;
+        let (mut cursor, first) = winner(&mut k, 0);
+        let mut blocked = [false; TASKS];
+        assert!(!k.try_pair(first, &mut cursor, &mut blocked, 20));
+        k.tasks[1].affinity = 4;
+        assert!(!k.try_pair(first, &mut cursor, &mut blocked, 0));
+        k.tasks[1].affinity = 1;
+        blocked[1] = true;
+        assert!(!k.try_pair(first, &mut cursor, &mut blocked, 0));
+        blocked[1] = false;
+        k.tasks[1].pending.park(Call {
+            num: 178,
+            args: [0; 6],
+        });
+        assert!(!k.try_pair(first, &mut cursor, &mut blocked, 0));
+        assert!(k.tasks[1].pending.take().is_some());
+        k.queue_local(1, SignalInfo::new(10, 0)).unwrap();
+        assert!(!k.try_pair(first, &mut cursor, &mut blocked, 0));
+        assert_eq!(cursor, 1);
+        assert!(!k.tasks[1].has_run);
+        assert!(k.dispatch_worker(first));
+        assert_eq!(k.collect(1).unwrap().0, 0);
+        finish(&mut k);
+    }
+}

@@ -290,7 +290,8 @@ impl Mmu {
     }
     pub(super) fn enter(&mut self, regs: &mut Registers) -> bool {
         assert!(self.active.is_some());
-        // SAFETY: CPU 0 holds the context and has activated its private root.
+        // SAFETY: CPU 0 holds this context and has activated its bound
+        // root. Any other user of that root has distinct registers.
         unsafe { run_user(regs) }
     }
 }

@@ -186,7 +186,11 @@ impl Mmu {
         }
     }
     pub(super) fn enter(&mut self, _: &mut Registers) -> bool {
-        panic!("no EL0 on host")
+        // The paired tests return a preloaded synchronous trap. The
+        // worker can already be idle, but its reply must still be held.
+        assert!(self.active.is_some());
+        paired_reply();
+        false
     }
 }
 
@@ -213,12 +217,11 @@ pub struct Tick {
     pub stops: usize,
 }
 impl Tick {
-    #[cfg(keruba_x86)]
     pub fn stop(&mut self) {
         self.stops += 1;
     }
     pub fn arm_quantum(&mut self) {
-        panic!("no timer on host")
+        paired_reply();
     }
     pub fn idle(&mut self) {
         panic!("no timer on host")
@@ -236,6 +239,9 @@ impl Tick {
 type Slot = exchange::Exchange<(Ticket, Registers)>;
 thread_local! {
     static MAIL: [Slot; CPUS] = const { [const { Slot::new() }; CPUS] };
+}
+fn paired_reply() {
+    MAIL.with(|m| assert_eq!(m.iter().filter(|slot| slot.returned()).count(), 1));
 }
 pub(super) fn healthy() {}
 pub(super) fn await_trap(cpu: usize) {

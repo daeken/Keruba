@@ -11,6 +11,20 @@ use keruba_linux::signal::SignalInfo;
 #[path = "selection.rs"]
 mod selection;
 
+#[cfg(any(test, feature = "paired"))]
+#[path = "scheduler/paired.rs"]
+mod paired;
+
+#[cfg(keruba_x86)]
+fn is_syscall(r: &memory::Registers) -> bool {
+    r.esr == 256
+}
+
+#[cfg(not(keruba_x86))]
+fn is_syscall(r: &memory::Registers) -> bool {
+    r.esr >> 26 == 0x15
+}
+
 #[derive(Default, Clone, Copy)]
 struct Core {
     runs: u64,
@@ -35,6 +49,8 @@ pub(super) struct Stats {
     workers_online: u64,
     migrations: u64,
     overlap_ns: u64,
+    #[cfg(any(test, feature = "paired"))]
+    pairs: paired::Measurements,
 }
 
 impl Stats {
@@ -224,6 +240,12 @@ impl Kernel<'_> {
 
     fn collect(&mut self, cpu: usize) -> Option<(usize, Slice)> {
         let (owner, context, slice) = self.memory.collect(cpu)?;
+        assert_eq!(owner.cpu, cpu);
+        self.restore_worker(owner, context, slice);
+        Some((owner.task, slice))
+    }
+
+    fn restore_worker(&mut self, owner: Recipient, context: memory::Context, slice: Slice) {
         let i = owner.task;
         let t = &mut self.tasks[i];
         assert!(
@@ -238,8 +260,7 @@ impl Kernel<'_> {
             "worker returned to a changed context or address space"
         );
         t.remote_pages = memory::PageStats::EMPTY;
-        self.stats.returned(cpu, t.tid, slice);
-        Some((i, slice))
+        self.stats.returned(owner.cpu, t.tid, slice);
     }
 
     pub(super) fn drain_workers(&mut self) {
@@ -283,6 +304,8 @@ impl Kernel<'_> {
                 self.stats.overlap_ns
             ));
         }
+        #[cfg(any(test, feature = "paired"))]
+        self.stats.pairs.write(&mut self.uart);
     }
 
     pub(super) fn run(&mut self) -> ! {
@@ -327,11 +350,15 @@ impl Kernel<'_> {
             let Some(placed) = self.prepare_turn(winner, cost, now, &mut blocked) else {
                 continue;
             };
+            #[cfg(any(test, feature = "paired"))]
+            if self.try_pair(placed, &mut cursor, &mut blocked, cost) {
+                continue;
+            }
             let i = placed.owner.task;
             let cpu = placed.owner.cpu;
             if cpu != 0 {
                 let mm = self.tasks[i].mm;
-                // Siblings may run on any allowed CPU, one at a time.
+                // Outside a pair, shared user slices still run one at a time.
                 // A remote slice must return its entire root before CPU 0
                 // can touch it or a mutable file alias through another task.
                 if self.dispatch_worker(placed) {
@@ -365,20 +392,24 @@ impl Kernel<'_> {
     }
 
     fn trap(&mut self, slice: Slice, blocked: &mut [bool; TASKS]) {
-        blocked.fill(false);
-        let task = &mut self.tasks[self.current];
+        self.account_slice(self.current, slice);
+        self.finish_trap(slice, blocked);
+    }
+
+    fn account_slice(&mut self, i: usize, slice: Slice) {
+        let task = &mut self.tasks[i];
         task.usage.charge_user(slice.start, slice.end);
         task.sample_command(&self.memory, self.spaces[task.mm].space());
+    }
+
+    fn finish_trap(&mut self, slice: Slice, blocked: &mut [bool; TASKS]) {
+        blocked.fill(false);
         self.flush_serial();
         if slice.irq {
             return;
         }
         let r = &self.task().ctx().regs;
-        #[cfg(not(keruba_x86))]
-        let syscall = r.esr >> 26 == 0x15;
-        #[cfg(keruba_x86)]
-        let syscall = r.esr == 256;
-        if !syscall {
+        if !is_syscall(r) {
             #[cfg(keruba_x86)]
             let info = {
                 let space = self.space();
