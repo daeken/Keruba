@@ -26,6 +26,14 @@ class FutexComparisonTests(unittest.TestCase):
             '07': (1, 'line=86 got=11 wanted=4 error'),
         })
 
+    def test_before_timeout_order_fix(self):
+        # This build added provenance to the byte-identical 6760b70 images.
+        previous = replace(record.INTERRUPT, revision='5bdd9aba093674cd2613e235780b8d2009a702e2')
+        self.check_failures(record.ARGUMENTS, previous, {
+            '02': (1, 'line=89 result=-1 errno=14 wait(page, VALUE, &bad_nanoseconds)'),
+            '03': (1, 'line=107 result=-1 errno=22 wait(unaligned, VALUE + 1, timeout)'),
+        })
+
     def check_failures(self, current, old, failures):
         # The same probe disks ran against the earlier suite's Keruba images.
         inputs = {arch: dict(pins, keruba_sha256=old.inputs[arch]['keruba_sha256'])
@@ -81,6 +89,7 @@ class FutexComparisonTests(unittest.TestCase):
             (record.WAKE, '91cf06803725716a61e2082a81124627c53f808b'),
             (record.FAILED, '51754dc60e8e36f0e542c4be591cbb2b1af41aff'),
             (record.INTERRUPT, '6760b70d9b2a201943d061f6450fa99e6fe91e63'),
+            (record.ARGUMENTS, '9facf89725547312e1493fd75392fc7574bd6089'),
         ]:
             with self.subTest(suite=suite.name):
                 self.assertEqual(suite.revision, rev)

@@ -30,6 +30,7 @@ GLIBC = {
     'wake': 'threads',
     'failed': 'threads',
     'interrupt': 'threads',
+    'arguments': 'threads',
 }
 
 

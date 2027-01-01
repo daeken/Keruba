@@ -397,6 +397,12 @@ timeouts. [Eight boots](thread-interrupt-20270101/interrupt.json) at
 Run `python3 -B -m unittest compat.threads.test_wake` to recheck the
 failed and passing captures.
 
+The [four earlier wait boots](thread-arguments-20270101/initial.json)
+at `5bdd9ab` failed two cases each. Keruba checked the word before
+the timeout. [Eight paired boots](thread-arguments-20270101/arguments.json)
+at `9facf89` matched Linux in all [six cases](../thread-arguments/README.md).
+Run `python3 -B -m unittest compat.threads.test_wake` for both records.
+
 The [private wake archive](thread-wake-20270101/wake.json) records
 [six cases](../thread-wake/README.md) at `91cf068`. Keruba matched Linux
 on both architectures with one and four CPUs. The [four earlier boots](thread-wake-20270101/initial.json)

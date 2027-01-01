@@ -488,6 +488,30 @@ INTERRUPT = Suite(
     binary='irq1/pthread-{deb}', kernel='intrPin-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
+ARGUMENTS = Suite(
+    name='arguments', result=HERE.parent / 'results/thread-arguments-20270101',
+    revision='9facf89725547312e1493fd75392fc7574bd6089',
+    cases=case_map('mismatched-words', 'malformed-timeouts', 'inaccessible-timeout',
+                   'mask-and-alignment', 'timeouts-expire', 'wake-ignores-timeout'),
+    inputs=input_map({
+        'aarch64': {
+            **INTERRUPT.inputs['aarch64'],
+            'disk_sha256': 'f71c5a9c72db6141f0dd21cef57283f3fc839ecfb9fd4643a2e26417c25f95dc',
+            'pthread_sha256': 'ed76f0d0f5a2a6a6e29da6f13a9ddf7a940ff21cc014732c1308504fe5fcb8f3',
+            'keruba_sha256': 'e9ba3b879a8be6f9eab2bc8fb6eb03528f99eae96372d0c5cf2cd19beedbc654',
+        },
+        'x86_64': {
+            **INTERRUPT.inputs['x86_64'],
+            'disk_sha256': 'b872c807bfad23241e4806685e1d53755e4f4424ccfe471d912a726eb36f1f94',
+            'pthread_sha256': '732165bd72f964e5e75f3f425cea9d0b9eb8fe0d3230a25f3bf96a797c2af70a',
+            'keruba_sha256': '93ef9803c148a85dcba587f8362a95439407601fb30ee18ab235f1ff17ebc65a',
+        },
+    }),
+    payload_sha='624ff3d98206e203ec4b25bd7f1f1cc647f7dbbe704c6ffaa48ca9b8a49cffba',
+    capture_prefix='arg1', capture_candidate='keruba', disk='arg1/{deb}/root.img',
+    binary='arg1/pthread-{deb}', kernel='argPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
 # Keep the original unbound suite independently replayable. The same six
 # cases now check the actor masks around the two protected requeues.
 PLACED_WAKE = Suite(
@@ -513,7 +537,7 @@ PLACED_WAKE = Suite(
 SUITES = MappingProxyType({
     suite.name: suite for suite in (
         NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY, LIMITS, RELEASE, FILES,
-        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT,
+        TID, VM, ROBUST, WAKE, FAILED, INTERRUPT, ARGUMENTS,
     )
 })
 

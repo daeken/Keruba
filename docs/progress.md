@@ -365,6 +365,19 @@ matched on both architectures at one and four CPUs, including resuming
 an untimed wait with its original mask. Version 13 of the thread gate
 adds both suites.
 
+## Checking the futex timeout first
+
+At `5bdd9ab`, a wait with a malformed timeout and an unreadable word
+returned `EFAULT`. An unreadable timeout and an unaligned word returned
+`EINVAL`. Linux returned the opposite error in both cases. All
+[four earlier boots](../compat/results/thread-arguments-20270101/initial.json)
+showed the same failures. At `9facf89`, Keruba copies a wait's optional
+timespec before checking the key or mask. A retry uses the saved deadline.
+Wakes ignore that argument and requeues still treat it as a count.
+The [six cases](../compat/thread-arguments/README.md) matched Linux on
+both architectures at one and four CPUs. Version 14 of the thread gate
+adds the argument checks.
+
 ## Selecting a thread for user entry
 
 A turn now records the winning thread, group, logical VM, execution

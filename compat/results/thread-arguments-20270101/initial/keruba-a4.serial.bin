@@ -1,0 +1,55 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready aarch64 01,02,03,04,05,06
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN mismatched-words
+KERUBA-PTHREAD 01 STEP 01 both waits returned EAGAIN for a mismatched word without a timeout
+KERUBA-PTHREAD 01 STEP 02 both waits returned EAGAIN for a mismatched word with an expired timeout
+KERUBA-PTHREAD 01 PASS mismatched-words
+
+K-THREADS end 01 0
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN malformed-timeouts
+KERUBA-PTHREAD 02 STEP 01 both waits returned EINVAL for malformed timeouts before comparing the word
+KERUBA-PTHREAD 02 FAIL line=89 result=-1 errno=14 wait(page, VALUE, &bad_nanoseconds)
+
+K-THREADS end 02 1
+K-THREADS start 03
+KERUBA-PTHREAD 03 BEGIN inaccessible-timeout
+KERUBA-PTHREAD 03 STEP 01 both waits returned EFAULT for an inaccessible timeout before comparing the word
+KERUBA-PTHREAD 03 FAIL line=107 result=-1 errno=22 wait(unaligned, VALUE + 1, timeout)
+
+K-THREADS end 03 1
+K-THREADS start 04
+KERUBA-PTHREAD 04 BEGIN mask-and-alignment
+KERUBA-PTHREAD 04 STEP 01 both waits returned EINVAL for an unaligned futex word with a valid timeout
+KERUBA-PTHREAD 04 STEP 02 a zero wait mask returned EINVAL before the mismatched word could return EAGAIN
+KERUBA-PTHREAD 04 PASS mask-and-alignment
+
+K-THREADS end 04 0
+K-THREADS start 05
+KERUBA-PTHREAD 05 BEGIN timeouts-expire
+KERUBA-PTHREAD 05 STEP 01 a zero relative timeout returned ETIMEDOUT for a matching word
+KERUBA-PTHREAD 05 STEP 02 a relative wait returned ETIMEDOUT after at least the requested delay
+KERUBA-PTHREAD 05 STEP 03 past absolute monotonic and realtime deadlines returned ETIMEDOUT
+KERUBA-PTHREAD 05 PASS timeouts-expire
+
+K-THREADS end 05 0
+K-THREADS start 06
+KERUBA-PTHREAD 06 BEGIN wake-ignores-timeout
+KERUBA-PTHREAD 06 STEP 01 both wakes returned zero with inaccessible unused fourth and fifth arguments
+KERUBA-PTHREAD 06 PASS wake-ignores-timeout
+
+K-THREADS end 06 0
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1405 timer=32
+Keruba SMP cpu=1 runs=52 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=45 overlap_ns=215264
+Keruba power down

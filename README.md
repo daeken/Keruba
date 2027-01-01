@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 110 cases on 1 and 4 CPUs | 110 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 116 cases on 1 and 4 CPUs | 116 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -166,6 +166,10 @@ on [one CPU](compat/thread-wake/README.md#requeue-and-cpu-placement).
 In [seven signal cases](compat/thread-interrupt/README.md), only
 an untimed wait can restart after a caught signal. A wait with a deadline returns `EINTR`, even with
 `SA_RESTART`.
+
+[Six more cases](compat/thread-arguments/README.md) check which error
+the caller gets when several arguments are invalid. A wait checks the
+timeout first. A wake ignores that argument.
 
 [Five procfs cases](compat/thread-proc/README.md) let a program see its
 own threads. A worker can look up its name and open descriptors through
