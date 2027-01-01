@@ -120,9 +120,8 @@ impl Kernel<'_> {
         wait.result.is_some()
     }
 
-    /// A caught signal removes the enrollment. With SA_RESTART only an
-    /// untimed wait may re-enter at the original syscall instruction.
-    /// Both relative and absolute timed waits return EINTR to the caller.
+    /// Remove the enrollment and report whether it was untimed. The
+    /// restart policy distinguishes futex(2) from the newer futex_wait.
     pub(crate) fn cancel_futex(&mut self) -> bool {
         enrollment::cancel(&mut self.task_mut().pending.futex)
     }

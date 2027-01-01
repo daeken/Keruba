@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn only_an_untimed_wait_can_restart_after_a_caught_signal() {
+    fn cancellation_reports_an_untimed_wait_and_clears_the_slot() {
         let mut slot = None;
         let mut last = 0;
         for (absolute, realtime) in [(false, false), (true, false), (true, true)] {

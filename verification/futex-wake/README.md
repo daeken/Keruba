@@ -90,11 +90,16 @@ monotonic time plus the supplied offset. Retrying a pending wait leaves
 it unchanged until its deadline. A recorded success or timeout takes
 precedence over all later clock samples. Retry consumes the result and
 clears the slot. Cancellation clears the slot and reports whether the
-wait had no deadline. The signal path can restart an untimed wait
-when the handler requests `SA_RESTART`. After a caught signal, a wait
-with either kind of timeout must return `EINTR`. This result follows
-from the saved deadline, so there is no separate flag that could fall
-out of sync when the kernel moves a waiter.
+wait had no deadline. This result follows from the saved deadline,
+so there is no separate flag that could fall out of sync when the
+kernel moves a waiter.
+
+The [signal path](../../kernel/linux/src/blocking.rs) decides whether
+to restart a syscall. Under `SA_RESTART` the legacy futex operation
+resumes only an untimed wait. The [single-word `futex_wait` syscall](../../compat/thread-futex2/README.md)
+can also restart with an absolute deadline. The cancellation proof
+establishes the returned flag and the cleared slot. It leaves signal
+delivery and ABI-specific restart policy to the caller.
 
 ## Selecting a waiter
 

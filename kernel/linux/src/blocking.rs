@@ -70,7 +70,7 @@ impl Call {
 }
 
 impl Operation {
-    fn restart(self, action: Action, futex_restart: bool) -> bool {
+    fn restart(self, action: Action, untimed_futex: bool) -> bool {
         if action.flags & signal::SA_RESTART == 0 {
             return false;
         }
@@ -80,7 +80,10 @@ impl Operation {
             Self::Linux(25 | 32 | 63..=71 | 95 | 202 | 203 | 206 | 207 | 211 | 212 | 242 | 260) => {
                 true
             }
-            Self::Linux(98 | 455) => futex_restart,
+            // futex_wait takes an absolute deadline. Linux restarts the
+            // single-word syscall even with a timeout, unlike futex(2).
+            Self::Linux(455) => true,
+            Self::Linux(98) => untimed_futex,
             _ => false,
         }
     }

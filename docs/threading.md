@@ -245,9 +245,12 @@ cover both operations and moving a waiter to a protected page.
 The two cases that check the exact destination queue keep both threads
 on [one CPU](../compat/thread-wake/README.md#requeue-and-cpu-placement).
 
-In [seven signal cases](../compat/thread-interrupt/README.md), only
-an untimed wait can restart after a caught signal. A wait with a deadline
-returns `EINTR`, even with `SA_RESTART`.
+For the [legacy futex syscall](../compat/thread-interrupt/README.md),
+only an untimed wait can restart after a caught signal. A wait with a
+deadline returns `EINTR`, even with `SA_RESTART`. The [newer
+`futex_wait` syscall](../compat/thread-futex2/README.md) rechecks the
+word in both cases under `SA_RESTART`. Its waiters and the older
+syscall's waiters can wake each other and move between the same queues.
 
 [Six more cases](../compat/thread-arguments/README.md) check which error
 the caller gets when several arguments are invalid. A wait checks the
