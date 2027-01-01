@@ -1,0 +1,18 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+
+K-THREADS ready x86_64 01,02
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN policy-other
+KERUBA-PTHREAD 01 FAIL line=68 value=1 pthread_getschedparam(thread, &policy, &param)
+
+K-THREADS end 01 1
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN policy-arguments
+KERUBA-PTHREAD 02 FAIL line=204 value=-1 sched_get_priority_min(normal[i])
+
+K-THREADS end 02 1
+K-THREADS done
+Keruba power down

@@ -1,0 +1,25 @@
+Keruba arm64 / FDT 0x48000000
+Keruba root /dev/vda ext4 read_only=false, 65536 frames
+Keruba vda sectors=524288 read_only=false
+Keruba EL0 /sbin/init entry=0x4044c4 sp=0x3feffe70
+Keruba SMP online=4
+
+K-THREADS ready aarch64 01,02
+K-THREADS start 01
+KERUBA-PTHREAD 01 BEGIN policy-other
+KERUBA-PTHREAD 01 FAIL line=68 value=1 pthread_getschedparam(thread, &policy, &param)
+
+K-THREADS end 01 1
+K-THREADS start 02
+KERUBA-PTHREAD 02 BEGIN policy-arguments
+KERUBA-PTHREAD 02 FAIL line=204 value=-1 sched_get_priority_min(normal[i])
+
+K-THREADS end 02 1
+K-THREADS done
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=1152 timer=25
+Keruba SMP cpu=1 runs=30 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=31 overlap_ns=409760
+Keruba power down

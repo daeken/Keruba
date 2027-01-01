@@ -432,6 +432,13 @@ The CPU clock suite was added after this run.
 
 ## Threads on Ubuntu
 
+The [normal scheduling policy checks](../thread-policy/README.md)
+[first failed](thread-policy-20270101/initial.json) at `e7c85ad` on
+both architectures with one and four CPUs. At `10aebf8`, Keruba and
+Linux [passed both cases on every boot](thread-policy-20270101/policy.json).
+glibc could query a live sibling, set its normal policy and explicitly
+choose `SCHED_OTHER` when starting a thread.
+
 The [niceness comparison](../thread-nice/README.md) passed on all
 [eight boots](thread-nice-20270101/nice.json) at `e849168` and on Linux.
 The leader changed one worker's priority. A process group query then

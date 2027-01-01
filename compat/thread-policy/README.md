@@ -29,3 +29,17 @@ the Linux API. Keruba does not provide real-time scheduling.
 Use [the thread runner](../threads/README.md#run-the-thread-gate) with
 `compat/thread-policy/pthread.c`. Check a single guest log with
 `python3 -B compat/thread-policy/check.py path/to/serial.bin`.
+
+## Recorded boots
+
+On each architecture, Linux and Keruba booted the same Ubuntu Base
+disk with one and four CPUs. Both cases [failed at the first query](../results/thread-policy-20270101/initial.json)
+on `e7c85ad`. Both then [passed on Linux and Keruba](../results/thread-policy-20270101/policy.json)
+at `10aebf8`. All four failing boots shut down cleanly.
+
+From the repository root, replay the matches and the earlier failures with
+
+```sh
+python3 -B compat/threads/record.py review --suite policy
+python3 -B -m unittest compat.threads.test_first_runs
+```
