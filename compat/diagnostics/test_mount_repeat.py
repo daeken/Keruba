@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
+from tempfile import TemporaryDirectory
 import unittest
 
 M = runpy.run_path(str(Path(__file__).with_name('mount_repeat.py')))
@@ -55,6 +56,44 @@ class MountRepeat(unittest.TestCase):
                 candidate = {k: boot[k] for k in ('observations', 'warnings', 'system', 'cpus')}
                 M['observe'](task, row, raw, reference, candidate)
                 self.assertEqual(candidate, {k: boot[k] for k in candidate})
+
+    def test_interrupted_external_boot_diagnostics(self):
+        path = ROOT / 'interrupted.json'
+        self.assertEqual(M['sha'](path), 'be3866be9c7657b03c202bfb28637bb092b20755aeb9c513375ca04137d5dff8')
+        archive = M['read'](path)
+        self.assertEqual(archive['schema'], 'keruba-interrupted-server/1')
+        self.assertEqual(archive['storage'], 'external')
+        self.assertEqual(set(archive['runs']), {'g8b-a', 'g9-a', 'g11-a'})
+        launches = {row['launch_sha256'] for row in M['cases']().values()}
+        for name, run in archive['runs'].items():
+            with self.subTest(name=name):
+                files = run['evidence']
+                self.assertNotIn(files['launch.json']['sha256'], launches)
+                self.assertEqual(files['qemu-stderr.bin']['mtime_utc'][:19], '2027-01-01T03:00:01')
+                self.assertEqual(run['status'], 0)
+                self.assertIn('terminating on signal 15', run['stderr'])
+                self.assertEqual(run['architecture'], 'aarch64')
+                self.assertEqual(run['argv'][0], '$QEMU')
+                block = json.loads(run['argv'][run['argv'].index('-blockdev') + 1])
+                self.assertEqual(block['file']['filename'], '$ROOT')
+                lines = run['serial_io_lines']
+                self.assertTrue(any('Input/output error' in line for line in lines))
+                if run['system'] == 'linux':
+                    self.assertIn('during close: Device not configured', run['stderr'])
+                    errors = [line for line in lines if 'I/O error, dev vda, sector ' in line]
+                    self.assertEqual(len(errors), 23)
+                    self.assertEqual(sum(':(READ)' in line for line in errors), 11)
+                    self.assertEqual(sum(':(WRITE)' in line for line in errors), 12)
+                # Isolate the QEMU status check with an empty console plan.
+                # It must reject before reading the serial log or disk.
+                with TemporaryDirectory() as tmp:
+                    case = Path(tmp)
+                    CHECK['write_json'](case / 'launch.json', {'argv': run['argv'], 'before': run['before']})
+                    CHECK['write_json'](case / 'status.json', run['status'])
+                    (case / 'stdin.bin').write_bytes(b'')
+                    (case / 'qemu-stderr.bin').write_text(run['stderr'])
+                    with self.assertRaisesRegex(ValueError, 'QEMU failed'):
+                        CHECK['inspect_case'](case, run['argv'], run['before'], run['system'], run['cpus'], True, [])
 
     def test_original_disk_samples_cover_each_retained_console(self):
         path = ROOT / 'host-samples.json'

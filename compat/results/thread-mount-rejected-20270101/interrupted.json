@@ -1,0 +1,292 @@
+{
+  "runs": {
+    "g11-a": {
+      "architecture": "aarch64",
+      "argv": [
+        "$QEMU",
+        "-machine",
+        "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+        "-global",
+        "fw_cfg_mem.dma_enabled=off",
+        "-no-user-config",
+        "-cpu",
+        "cortex-a72",
+        "-accel",
+        "tcg,thread=single",
+        "-smp",
+        "1",
+        "-m",
+        "512M",
+        "-nodefaults",
+        "-netdev",
+        "user,id=net0,restrict=on,ipv6=off",
+        "-device",
+        "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+        "-object",
+        "rng-random,filename=/dev/urandom,id=rng0",
+        "-device",
+        "virtio-rng-device,rng=rng0",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$KERNEL",
+        "-append",
+        "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 systemd.log_target=console systemd.show_status=yes systemd.log_color=no systemd.unit=keruba-console.target systemd.getty_auto=no cloud-init=disabled systemd.mask=ssh.socket systemd.mask=ssh.service systemd.mask=sshd.service systemd.mask=sshd@.service systemd.mask=sshd-keygen.service systemd.mask=multipathd.service systemd.mask=multipathd.socket systemd.mask=dm-event.socket systemd.mask=lvm2-monitor.service systemd.mask=keyboard-setup.service systemd.mask=systemd-resolved.service systemd.mask=systemd-resolved-monitor.socket systemd.mask=systemd-resolved-varlink.socket systemd.mask=netplan-configure.service systemd.mask=finalrd.service systemd.mask=dracut-shutdown.service systemd.mask=update-notifier-download.timer systemd.mask=update-notifier-download.service systemd.mask=systemd-networkd-wait-online.service systemd.mask=fwupd-refresh.timer",
+        "-global",
+        "virtio-mmio.force-legacy=false",
+        "-blockdev",
+        "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+        "-device",
+        "virtio-blk-device,drive=rootfs",
+        "-rtc",
+        "base=2025-01-01T00:00:00,clock=vm"
+      ],
+      "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "cpus": 1,
+      "evidence": {
+        "launch.json": {
+          "mtime_utc": "2027-01-01T02:54:20.392045Z",
+          "sha256": "8369f54f89d18ba83e3deef6455841e06cddf2f3df13b0dd0a8cffb040f0c7fc"
+        },
+        "qemu-stderr.bin": {
+          "mtime_utc": "2027-01-01T03:00:01.432731Z",
+          "sha256": "927631b17953d3ae94ddf6b34c8c616d944ce588359e1e8e00430c35f427fe22"
+        },
+        "serial.bin": {
+          "mtime_utc": "2027-01-01T03:00:01.432406Z",
+          "sha256": "49122ba7eed5b3c5aa48445c300e7046f27ebda3c38a93e59091893587a68286"
+        },
+        "status.json": {
+          "mtime_utc": "2027-01-01T03:00:01.433598Z",
+          "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+        },
+        "stdin.bin": {
+          "mtime_utc": "2027-01-01T02:54:20.394410Z",
+          "sha256": "c6ad08e0f2d43a4b6965f0000a15628de42222435d9d50942567c2dc6599fab8"
+        }
+      },
+      "serial_io_lines": [
+        "[  210.391101] I/O error, dev vda, sector 1324120 op 0x0:(READ) flags 0x80700 phys_seg 1 prio class 2",
+        "[  210.392762] I/O error, dev vda, sector 2103880 op 0x1:(WRITE) flags 0x9800 phys_seg 34 prio class 2",
+        "[  210.422157] I/O error, dev vda, sector 2097152 op 0x1:(WRITE) flags 0x9800 phys_seg 1 prio class 2",
+        "[  210.422473] I/O error, dev vda, sector 2097152 op 0x1:(WRITE) flags 0x9800 phys_seg 1 prio class 2",
+        "[  210.422755] Buffer I/O error on dev vda, logical block 262144, lost sync page write",
+        "[  210.423390] JBD2: I/O error when updating journal superblock for vda-8.",
+        "[  210.489983] I/O error, dev vda, sector 1324128 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 2",
+        "[  210.495886] I/O error, dev vda, sector 0 op 0x1:(WRITE) flags 0x3800 phys_seg 1 prio class 2",
+        "[  210.496165] Buffer I/O error on dev vda, logical block 0, lost sync page write",
+        "[  210.509811] EXT4-fs (vda): I/O error while writing superblock",
+        "[  210.839264] I/O error, dev vda, sector 174912 op 0x0:(READ) flags 0x80700 phys_seg 2 prio class 2",
+        "[  210.856032] I/O error, dev vda, sector 175040 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 2",
+        "[  210.859613] I/O error, dev vda, sector 175040 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 2",
+        "bash: /usr/bin/journalctl: Input/output error",
+        "bash: /usr/bin/python3: Input/output error",
+        "bash: /usr/bin/systemctl: Input/output error",
+        "bash: /usr/bin/grep: Input/output error",
+        "poweroff.target: Failed to open /usr/lib/systemd/system/poweroff.target: Input/output error",
+        "[  214.719864] I/O error, dev vda, sector 1519888 op 0x0:(READ) flags 0x80700 phys_seg 31 prio class 2",
+        "[  230.038040] I/O error, dev vda, sector 12896 op 0x1:(WRITE) flags 0x103000 phys_seg 1 prio class 2",
+        "[  230.038322] Buffer I/O error on dev vda, logical block 1612, lost async page write",
+        "[  230.038604] I/O error, dev vda, sector 12760 op 0x1:(WRITE) flags 0x103000 phys_seg 1 prio class 2",
+        "[  230.038773] Buffer I/O error on dev vda, logical block 1595, lost async page write",
+        "[  230.038933] I/O error, dev vda, sector 12704 op 0x1:(WRITE) flags 0x103000 phys_seg 2 prio class 2",
+        "[  230.039113] Buffer I/O error on dev vda, logical block 1588, lost async page write",
+        "[  230.039267] Buffer I/O error on dev vda, logical block 1589, lost async page write",
+        "[  230.039419] I/O error, dev vda, sector 12672 op 0x1:(WRITE) flags 0x103000 phys_seg 1 prio class 2",
+        "[  230.039584] Buffer I/O error on dev vda, logical block 1584, lost async page write",
+        "[  230.039739] I/O error, dev vda, sector 12624 op 0x1:(WRITE) flags 0x103000 phys_seg 2 prio class 2",
+        "[  230.039935] Buffer I/O error on dev vda, logical block 1578, lost async page write",
+        "[  230.040098] Buffer I/O error on dev vda, logical block 1579, lost async page write",
+        "[  230.040262] I/O error, dev vda, sector 5592 op 0x1:(WRITE) flags 0x103000 phys_seg 1 prio class 2",
+        "[  230.040430] Buffer I/O error on dev vda, logical block 699, lost async page write",
+        "[  230.040585] I/O error, dev vda, sector 3048 op 0x1:(WRITE) flags 0x103000 phys_seg 1 prio class 2",
+        "[  230.040747] Buffer I/O error on dev vda, logical block 381, lost async page write",
+        "[  230.040897] I/O error, dev vda, sector 3024 op 0x1:(WRITE) flags 0x103000 phys_seg 2 prio class 2",
+        "[  230.041051] Buffer I/O error on dev vda, logical block 378, lost async page write",
+        "[  240.993349] I/O error, dev vda, sector 1520088 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 2",
+        "[  241.006286] I/O error, dev vda, sector 1520088 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 2",
+        "[  241.015793] I/O error, dev vda, sector 1520088 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 2",
+        "[  241.808247] I/O error, dev vda, sector 1519648 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 2",
+        "[  241.812935] I/O error, dev vda, sector 1519648 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 2"
+      ],
+      "status": 0,
+      "stderr": "qemu-system-aarch64: terminating on signal 15 from pid $PID (<unknown process>)\nqemu-system-aarch64: Failed flush for '$ROOT' during close: Device not configured\n",
+      "system": "linux",
+      "workload": "pool-1"
+    },
+    "g8b-a": {
+      "architecture": "aarch64",
+      "argv": [
+        "$QEMU",
+        "-machine",
+        "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+        "-global",
+        "fw_cfg_mem.dma_enabled=off",
+        "-no-user-config",
+        "-cpu",
+        "cortex-a72",
+        "-accel",
+        "tcg,thread=multi",
+        "-smp",
+        "4",
+        "-m",
+        "512M",
+        "-nodefaults",
+        "-netdev",
+        "user,id=net0,restrict=on,ipv6=off",
+        "-device",
+        "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+        "-object",
+        "rng-random,filename=/dev/urandom,id=rng0",
+        "-device",
+        "virtio-rng-device,rng=rng0",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$KERNEL",
+        "-append",
+        "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 systemd.log_target=console systemd.show_status=yes systemd.log_color=no systemd.unit=keruba-console.target systemd.getty_auto=no cloud-init=disabled systemd.mask=ssh.socket systemd.mask=ssh.service systemd.mask=sshd.service systemd.mask=sshd@.service systemd.mask=sshd-keygen.service systemd.mask=multipathd.service systemd.mask=multipathd.socket systemd.mask=dm-event.socket systemd.mask=lvm2-monitor.service systemd.mask=keyboard-setup.service systemd.mask=systemd-resolved.service systemd.mask=systemd-resolved-monitor.socket systemd.mask=systemd-resolved-varlink.socket systemd.mask=netplan-configure.service systemd.mask=finalrd.service systemd.mask=dracut-shutdown.service systemd.mask=update-notifier-download.timer systemd.mask=update-notifier-download.service systemd.mask=systemd-networkd-wait-online.service",
+        "-global",
+        "virtio-mmio.force-legacy=false",
+        "-blockdev",
+        "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+        "-device",
+        "virtio-blk-device,drive=rootfs",
+        "-rtc",
+        "base=2025-01-01T00:00:00,clock=vm"
+      ],
+      "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "cpus": 4,
+      "evidence": {
+        "launch.json": {
+          "mtime_utc": "2027-01-01T02:40:13.935642Z",
+          "sha256": "7d84c7e1a5261e2bd278688bbae5906c39612fc93bda221f3f7c0e8a8c1f4a09"
+        },
+        "qemu-stderr.bin": {
+          "mtime_utc": "2027-01-01T03:00:01.307770Z",
+          "sha256": "fbb3139ef16d63d8921b9c0d9f5a0206ac25dd7412d71b0bbc94d8d5faf1a6e4"
+        },
+        "serial.bin": {
+          "mtime_utc": "2027-01-01T03:00:01.307482Z",
+          "sha256": "9a027e44b9c1bae7292df4e0f4fd608341b964d206b01db6d5b0c7f929840896"
+        },
+        "status.json": {
+          "mtime_utc": "2027-01-01T03:00:01.308289Z",
+          "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+        },
+        "stdin.bin": {
+          "mtime_utc": "2027-01-01T02:40:13.936217Z",
+          "sha256": "863e24dbc9837dc2bcd8ef0f4b3c82c3a05225096f351e7bbe072db2832b595b"
+        }
+      },
+      "serial_io_lines": [
+        "keruba-console.target: Failed to open /etc/systemd/system/keruba-console.target: Input/output error",
+        "keruba-console.service: Failed to open /etc/systemd/system/keruba-console.service: Input/output error",
+        "bash: /usr/bin/journalctl: Input/output error",
+        "bash: /usr/bin/python3: Input/output error",
+        "bash: /usr/bin/grep: Input/output error"
+      ],
+      "status": 0,
+      "stderr": "qemu-system-aarch64: terminating on signal 15 from pid $PID (<unknown process>)\n",
+      "system": "keruba",
+      "workload": "service-4"
+    },
+    "g9-a": {
+      "architecture": "aarch64",
+      "argv": [
+        "$QEMU",
+        "-machine",
+        "virt-10.0,gic-version=3,msi=off,iommu=none,virtualization=off,secure=off,acpi=off,dtb-randomness=off,virtio-mmio-transports=32",
+        "-global",
+        "fw_cfg_mem.dma_enabled=off",
+        "-no-user-config",
+        "-cpu",
+        "cortex-a72",
+        "-accel",
+        "tcg,thread=multi",
+        "-smp",
+        "4",
+        "-m",
+        "512M",
+        "-nodefaults",
+        "-netdev",
+        "user,id=net0,restrict=on,ipv6=off",
+        "-device",
+        "virtio-net-device,netdev=net0,mac=52:54:00:12:34:56",
+        "-object",
+        "rng-random,filename=/dev/urandom,id=rng0",
+        "-device",
+        "virtio-rng-device,rng=rng0",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-serial",
+        "stdio",
+        "-no-reboot",
+        "-kernel",
+        "$KERNEL",
+        "-append",
+        "console=ttyAMA0,115200n8 root=/dev/vda rootwait rootfstype=ext4 rw init=/sbin/init panic=1 systemd.log_target=console systemd.show_status=yes systemd.log_color=no systemd.unit=keruba-console.target systemd.getty_auto=no cloud-init=disabled systemd.mask=ssh.socket systemd.mask=ssh.service systemd.mask=sshd.service systemd.mask=sshd@.service systemd.mask=sshd-keygen.service systemd.mask=multipathd.service systemd.mask=multipathd.socket systemd.mask=dm-event.socket systemd.mask=lvm2-monitor.service systemd.mask=keyboard-setup.service systemd.mask=systemd-resolved.service systemd.mask=systemd-resolved-monitor.socket systemd.mask=systemd-resolved-varlink.socket systemd.mask=netplan-configure.service systemd.mask=finalrd.service systemd.mask=dracut-shutdown.service systemd.mask=update-notifier-download.timer systemd.mask=update-notifier-download.service systemd.mask=systemd-networkd-wait-online.service systemd.mask=fwupd-refresh.timer",
+        "-global",
+        "virtio-mmio.force-legacy=false",
+        "-blockdev",
+        "{\"driver\":\"raw\",\"file\":{\"driver\":\"file\",\"filename\":\"$ROOT\",\"read-only\":false},\"node-name\":\"rootfs\",\"read-only\":false}",
+        "-device",
+        "virtio-blk-device,drive=rootfs",
+        "-rtc",
+        "base=2025-01-01T00:00:00,clock=vm"
+      ],
+      "before": "20838389fde688724fb16f2c58a15160ef9874fab31dc10c67aa7eccfbe06679",
+      "cpus": 4,
+      "evidence": {
+        "launch.json": {
+          "mtime_utc": "2027-01-01T02:37:28.443301Z",
+          "sha256": "dc7e22e91bf2a8e4acf45a4f5ce6d42da374ee93c9c41c812c4e0e69958b1c36"
+        },
+        "qemu-stderr.bin": {
+          "mtime_utc": "2027-01-01T03:00:01.200670Z",
+          "sha256": "fbb3139ef16d63d8921b9c0d9f5a0206ac25dd7412d71b0bbc94d8d5faf1a6e4"
+        },
+        "serial.bin": {
+          "mtime_utc": "2027-01-01T03:00:01.199179Z",
+          "sha256": "dee01a87e49f06a563ad9adff0a52cf35f6dd98e2f3d162cbb1e693d4c22c0cb"
+        },
+        "status.json": {
+          "mtime_utc": "2027-01-01T03:00:01.201227Z",
+          "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+        },
+        "stdin.bin": {
+          "mtime_utc": "2027-01-01T02:37:28.443666Z",
+          "sha256": "0c47b2e0fa251b84692811f0dabf1b5985e5d056204a62bd67ee747ae8f21206"
+        }
+      },
+      "serial_io_lines": [
+        "bash: /usr/bin/systemctl: Input/output error",
+        "bash: /usr/bin/systemctl: Input/output error",
+        "bash: /usr/bin/systemctl: Input/output error",
+        "bash: /usr/bin/journalctl: Input/output error",
+        "bash: /usr/bin/python3: Input/output error",
+        "bash: /usr/bin/systemctl: Input/output error",
+        "bash: /usr/bin/grep: Input/output error",
+        "poweroff.target: Failed to open /usr/lib/systemd/system/poweroff.target: Input/output error"
+      ],
+      "status": 0,
+      "stderr": "qemu-system-aarch64: terminating on signal 15 from pid $PID (<unknown process>)\n",
+      "system": "keruba",
+      "workload": "service-4"
+    }
+  },
+  "schema": "keruba-interrupted-server/1",
+  "storage": "external"
+}

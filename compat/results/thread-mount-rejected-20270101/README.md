@@ -8,11 +8,34 @@ writable local file on the same Linux host. Resolving each image path
 on that host with `findmnt -T` identified its local ext4 volume on
 RAID10, including for both Arm guests.
 
-Three earlier Arm runs used an external volume on a different host.
-All three were interrupted. In the Linux control, QEMU reported
-`Device not configured` while flushing the image during close. We
-excluded those incomplete runs. They are separate from the four guest
-mount timeouts here.
+### Interruptions on the external drive
+
+The [three local runs](interrupted.json) had already reached userspace.
+The original QEMU launch paths placed all three writable images on the
+laptop's external volume. All three QEMU diagnostic files have modification
+times within 03:00:01 UTC on 1 January 2027. That is 21:00:01 on 31 December
+in Chicago. Each reported signal 15.
+
+| Arm run | Guest | Evidence |
+| --- | --- | --- |
+| `g8b-a` | Keruba, four CPUs | systemd could not open unit files. Bash could no longer run Python. |
+| `g9-a` | Keruba, four CPUs | Programs failed with I/O errors, including systemctl during shutdown. |
+| `g11-a` | Linux, one CPU | The virtual disk reported 11 read and 12 write errors. QEMU could not flush the image at close. |
+
+In the Linux run, QEMU said `Device not configured`. A lost drive
+connection could explain the errors. The logs cannot identify a
+particular cable or distinguish other causes of disconnection.
+
+All three QEMU processes returned status zero. The Server checker rejected
+each run because QEMU also wrote diagnostics. We kept the original
+launch, input, status, console and diagnostic file digests and modification
+times, along with the I/O error lines from each console. In the published
+commands and QEMU messages, placeholders replace host paths and the
+sender PID. The [offline test](../../diagnostics/test_mount_repeat.py)
+checks that these messages still disqualify an otherwise successful
+QEMU exit.
+
+### Mount timeouts on the server
 
 The [host activity samples](host-samples.json) cover the same four
 launch and console files. Times below are UTC on 1 January 2027.
