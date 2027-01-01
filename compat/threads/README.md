@@ -318,8 +318,8 @@ thread comparison. The [diagnostic reader](../diagnostics/README.md)
 reads only its declared record after QEMU exits and removes the
 temporary RAM backing.
 
-Run the host tests with
-`python3 -B -m unittest compat.threads.test_server_measure`.
+Run the host tests and replay the [16-boot result](../results/README.md#ubuntu-server-thread-resources)
+with `python3 -B -m unittest compat.threads.test_server_measure`.
 
 ## Threaded SQLite service
 

@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT
 from contextlib import contextmanager
+import gzip
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -167,6 +169,71 @@ class ServerMeasurementTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'retained diagnostic memory backing'):
                     run(True)
                 self.assertEqual(len(cases), 4)
+
+
+class ArchivedServerMeasurements(unittest.TestCase):
+    def test_sixteen_boots_and_all_eight_diagnostic_traces(self):
+        root = HERE.parent / 'results/thread-server-resources-51754dc'
+        fixtures = runpy.run_path(str(HERE / 'record.py'))['FAILED']
+        self.assertEqual(fixtures.revision, '51754dc60e8e36f0e542c4be591cbb2b1af41aff')
+        images = {
+            'aarch64': ('bf90b5a46574159561ffefa7ec93211c7f68e2d517d5df95eda98190695255af', 923),
+            'x86_64': ('d25c5e78815bd0f67eff9db4f67e5fa77772666ab028fc6029478331b8336501', 1857),
+        }
+        checked = set()
+        for arch, (diagnostic, frames) in images.items():
+            pins = fixtures.inputs[arch]
+            expected = dict(tasks=1, processes=1, spaces=1, fd_tables=1, waiting=0, open_files=2,
+                            pipes=0, current_fds=4, shared_pages=0, private_frames=frames)
+            for cpus in (1, 4):
+                with self.subTest(arch=arch, cpus=cpus):
+                    path = root / f'{arch}-{cpus}.json'
+                    checked.add(path)
+                    report = MEASURE['read'](path)
+                    self.assertEqual((report['arch'], report['cpus'], report['schema']),
+                                     (arch, cpus, MEASURE['SCHEMA']))
+                    self.assertEqual(report['kernels'], dict(linux=pins['linux_sha256'],
+                                     keruba=pins['keruba_sha256'], diagnostic=diagnostic))
+                    self.assertEqual(report['diagnostic_input']['layout']['kernel_sha256'], diagnostic)
+                    self.assertEqual(report['qemu_sha256'], pins.get('qemu_executable_sha256')
+                                     or pins['qemu_launcher_sha256'])
+                    self.assertEqual(report['guest_sha256'],
+                                     '45fd9244c778323bf427c21c8e200773505d6b918aeb677677886c589e1831a9')
+                    boots = report['boots']
+                    self.assertEqual([b['case'] for b in boots],
+                                     ['linux', 'keruba', 'diagnostic-control', 'diagnostic-threads'])
+                    self.assertEqual([b['system'] for b in boots], ['linux'] + ['keruba'] * 3)
+                    samples = []
+                    for b in boots:
+                        self.assertEqual(b['cpus'], cpus)
+                        self.assertEqual(b['before'], report['disk_sha256'])
+                        self.assertNotEqual(b['after'], b['before'])
+                        self.assertIn('/65536 files', b['e2fsck'])
+                        self.assertEqual(b['masked_timer'], 'fwupd-refresh.timer')
+                        self.assertEqual(b['warning_changes']['new'], [])
+                        if b['case'] == 'diagnostic-control':
+                            self.assertEqual(b['control'], ['native=1', 'exit=0'])
+                            self.assertNotIn('threads', b)
+                        else:
+                            self.assertEqual(b['threads'], [
+                                'append=42 joined', f'batches=8 workers=32 live=5 tls=ok affinity={cpus}',
+                                'timeout=ok remaining=1', 'rusage=ok', 'exit=0',
+                            ])
+                        if b['system'] == 'keruba':
+                            self.assertEqual(b['shutdown']['parked'], cpus - 1)
+                        if not b['case'].startswith('diagnostic-'):
+                            self.assertNotIn('resources', b)
+                            continue
+                        trace = root / f"{path.stem}-{b['case']}.json.gz"
+                        checked.add(trace)
+                        raw = gzip.decompress(trace.read_bytes())
+                        self.assertEqual(hashlib.sha256(raw).hexdigest(), b['diagnostics_sha256'])
+                        sample = MEASURE['measurements'](json.loads(raw), arch, cpus, diagnostic, b['shutdown'])
+                        self.assertEqual(sample, b['resources'])
+                        self.assertEqual({k: v['last'] for k, v in sample['pools'].items()}, expected)
+                        samples.append(sample)
+                    self.assertEqual(MEASURE['differences'](*samples), report['pool_deltas'])
+        self.assertEqual(set(root.glob('*.json*')), checked)
 
 
 if __name__ == '__main__':

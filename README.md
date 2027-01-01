@@ -209,6 +209,12 @@ batches, both Python and `/proc/self/status` report one thread again.
 [All eight boots](compat/results/threads-20261231/python.json) passed
 on the paired Linux and Keruba machines at one and four CPUs.
 
+We also [measured the full Ubuntu boot](compat/results/README.md#ubuntu-server-thread-resources)
+with and without those 32 workers. Just before teardown, all ten
+resource counts matched the single-thread control on each machine.
+Only PID 1 remained, with four descriptors and two open files.
+No blocked tasks, pipes or shared pages remained.
+
 A [threaded SQLite service](compat/threads/README.md#threaded-sqlite-service)
 used four connections to one database. Writers took turns while readers
 kept their old snapshots. All 16 boots passed, including reading the 12

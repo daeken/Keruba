@@ -240,6 +240,37 @@ now permits this for the empty control alone. The positive batches
 require worker activity. Run the compact checks with
 `python3 -B -m unittest discover -s compat/diagnostics`.
 
+### Ubuntu Server thread resources
+
+[The comparison](../threads/README.md#measure-resources-on-ubuntu-server)
+used the standard and diagnostic Server kernels at `51754dc`. Each row
+covers four private boots. Linux and standard Keruba ran the Python
+workload. Diagnostic Keruba ran a single-thread control and the same
+workload with 32 workers in eight batches. All 16 runs passed offline
+review, including the filesystem check. The offline images masked
+`fwupd-refresh.timer` in every boot.
+
+| Run | Final private frames in both boots | Sampled peak in control | Sampled peak with threads | Worker dispatches returned in threaded diagnostic |
+| --- | ---: | ---: | ---: | ---: |
+| [AArch64, 1 CPU](thread-server-resources-51754dc/aarch64-1.json) | 923 | 23,655 | 23,147 | 0 |
+| [AArch64, 4 CPUs](thread-server-resources-51754dc/aarch64-4.json) | 923 | 24,305 | 24,305 | 38,241 |
+| [x86-64, 1 CPU](thread-server-resources-51754dc/x86_64-1.json) | 1,857 | 38,603 | 38,117 | 0 |
+| [x86-64, 4 CPUs](thread-server-resources-51754dc/x86_64-4.json) | 1,857 | 38,550 | 38,401 | 36,736 |
+
+All ten final counts matched the respective control. Each had one
+process, one task, one address space and one descriptor table with
+four descriptors and two open files. No wait, pipe or shared page
+remained. Only PID 1's reboot call was active. None of the eight
+diagnostic runs reported a resource limit, failed writeback or device
+timeout. The counts cover the full boot. Scheduling can affect peak
+samples. The observations establish the final occupancy in these runs.
+
+The four summaries and eight compressed, bounded diagnostic traces are
+in [the archive](thread-server-resources-51754dc). Run
+`python3 -B -m unittest compat.threads.test_server_measure` to verify
+the trace hashes, replay the resource checks and recompute the deltas.
+A full replay also needs the original disks and consoles on the test host.
+
 ## Threads and shared pages without a disk
 
 The [CPU-counted initramfs comparison](shared-anon-20270101/manifest.json)
