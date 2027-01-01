@@ -172,7 +172,7 @@ impl Kernel<'_> {
             return Err(22);
         }
         let map32_flag = if LOW_MMAP_BYTES != 0 { MAP_32BIT } else { 0 };
-        let shared = flags & 3 == 1 && (flags & ANON != 0 || cfg!(keruba_shared));
+        let shared = flags & 3 == 1 && (flags & ANON != 0 || cfg!(keruba_file_alias));
         if (!shared && flags & 3 != 2)
             || flags
                 & !(3 | FIXED | ANON | NOREPLACE | 0x4000 | 0x20000 | 0x8000 | 0x800 | map32_flag)
@@ -265,7 +265,11 @@ impl Kernel<'_> {
                 .map_shared_anonymous(space, start..start + bytes, perm, replace)?;
             return Ok(start);
         }
-        #[cfg(keruba_shared)]
+        // Query the existing user leaves before the cache uses its mutable
+        // supervisor scratch mapping to flush an overlapping file page.
+        #[cfg(feature = "disk")]
+        let overlap = replace && file.is_some() && !shared && !clear(start);
+        #[cfg(keruba_file_alias)]
         if let Some(node) = file {
             let range = start..start + bytes;
             if shared {
@@ -295,7 +299,7 @@ impl Kernel<'_> {
         if let Some(node) = file
             && self.fs.ext4_unloaded(node)
         {
-            self.map_disk_snapshot(node, start, bytes, offset, perm, replace && !clear(start))?;
+            self.map_disk_snapshot(node, start, bytes, offset, perm, overlap)?;
             return Ok(start);
         }
         let s = self.spaces[self.tasks[self.current].mm].space_mut();
@@ -358,7 +362,7 @@ impl Kernel<'_> {
         let read_page = |off: usize,
                          out: &mut [u8; PAGE],
                          media: &mut dyn crate::disk::Media,
-                         _mem: &crate::memory::Memory| {
+                         _mem: &mut crate::memory::Memory| {
             let count = PAGE.min(backed - off);
             let read =
                 self.fs
@@ -366,7 +370,7 @@ impl Kernel<'_> {
             if read != count {
                 return Err(5);
             }
-            #[cfg(keruba_shared)]
+            #[cfg(keruba_file_alias)]
             _mem.overlay_disk_pages(&self.fs, node, offset + off, &mut out[..count]);
             Ok(count)
         };
@@ -386,7 +390,7 @@ impl Kernel<'_> {
                 {
                     return Err(5);
                 }
-                #[cfg(keruba_shared)]
+                #[cfg(keruba_file_alias)]
                 self.memory.overlay_disk_pages(&self.fs, node, offset, out);
             }
             return self.memory.map_private(
@@ -404,7 +408,7 @@ impl Kernel<'_> {
         let mut installed = start;
         let populate = (|| {
             for off in (0..backed).step_by(PAGE) {
-                let count = read_page(off, &mut page, self.disk.media, &self.memory)?;
+                let count = read_page(off, &mut page, self.disk.media, &mut self.memory)?;
                 self.memory
                     .map(s, installed, installed + PAGE, perm, &page[..count])?;
                 installed += PAGE;
@@ -433,7 +437,7 @@ impl Kernel<'_> {
                 Ok(0)
             }
             222 => self.mmap(a),
-            #[cfg(keruba_shared)]
+            #[cfg(keruba_file_alias)]
             227 => {
                 const ASYNC: usize = 1;
                 const INVALIDATE: usize = 2;

@@ -45,9 +45,9 @@ impl Kernel<'_> {
                 if flags & O_ACCMODE == 0 {
                     return Err(1);
                 }
-                #[cfg(keruba_shared)]
+                #[cfg(keruba_file_alias)]
                 let writer = self.fs.has_shared_pages(node) && self.memory.has_shared_writer(node);
-                #[cfg(not(keruba_shared))]
+                #[cfg(not(keruba_file_alias))]
                 let writer = false;
                 self.fs.add_memfd_seals(node, arg, writer).map(|()| 0)
             }

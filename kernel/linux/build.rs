@@ -64,6 +64,12 @@ fn main() {
     if file_cache {
         println!("cargo:rustc-cfg=keruba_shared");
     }
+    println!("cargo:rustc-check-cfg=cfg(keruba_file_alias)");
+    // Runtime image builds keep their own frame-backed aliases. Hosted
+    // profiles use the old test MMU and exercise its fixed cache separately.
+    if file_cache || (guest && dynamic_disk) {
+        println!("cargo:rustc-cfg=keruba_file_alias");
+    }
     let linker = root.join(if x86 { "linker-x86_64.ld" } else { "linker.ld" });
     println!("cargo:rerun-if-changed={}", linker.display());
     if guest {

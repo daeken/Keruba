@@ -25,7 +25,7 @@ mod publish;
 #[cfg(feature = "server-root")]
 mod resident;
 pub mod resolve;
-#[cfg(keruba_shared)]
+#[cfg(any(keruba_file_alias, all(test, keruba_dynamic_disk)))]
 mod shared;
 mod space;
 pub use space::FsStats;
@@ -141,7 +141,7 @@ type InodeRefs = usize;
 #[path = "vfs/namespace.rs"]
 mod namespace;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Node {
     index: InodeIndex,
     // A published node always has a generation. Retaining that invariant in
@@ -340,6 +340,8 @@ struct Inode {
     parent: Node,
     data: Extent,
     memfd_seals: Option<memfd::Seals>,
+    #[cfg(all(keruba_dynamic_disk, any(keruba_file_alias, test)))]
+    shared_pins: usize,
     #[cfg(feature = "disk")]
     backing: Option<disk::Backing>,
     #[cfg(feature = "disk")]
@@ -371,6 +373,8 @@ impl Inode {
         parent: ROOT,
         data: Extent::EMPTY,
         memfd_seals: None,
+        #[cfg(all(keruba_dynamic_disk, any(keruba_file_alias, test)))]
+        shared_pins: 0,
         #[cfg(feature = "disk")]
         backing: None,
         #[cfg(feature = "disk")]
@@ -1067,6 +1071,8 @@ impl<'a> Vfs<'a> {
     pub fn assert_drained(&self) {
         #[cfg(keruba_shared)]
         assert!(self.pinned.iter().all(|&count| count == 0));
+        #[cfg(all(keruba_dynamic_disk, any(keruba_file_alias, test)))]
+        assert!(self.inodes.iter().all(|inode| inode.shared_pins == 0));
         assert!(self.inodes.iter().all(|inode| inode.refs == 0));
         #[cfg(not(keruba_dynamic_ram))]
         assert!(self.detached.iter().all(|name| name.len == 0));
@@ -1442,6 +1448,8 @@ impl<'a> Vfs<'a> {
                 metadata,
                 parent,
                 memfd_seals: None,
+                #[cfg(all(keruba_dynamic_disk, any(keruba_file_alias, test)))]
+                shared_pins: 0,
                 #[cfg(feature = "disk")]
                 backing: disk_ino.map(|_| disk::Backing::NEW),
                 #[cfg(feature = "disk")]
@@ -2413,24 +2421,24 @@ impl<'a> Vfs<'a> {
             return Err(ENXIO);
         }
         let len = usize::try_from(len).map_err(|_| ENOSPC)?;
+        // This eager file cache cannot invalidate live aliases on shrink.
+        #[cfg(any(keruba_file_alias, all(test, keruba_dynamic_disk)))]
+        if (len as u64) < self.inodes[index].metadata.size && self.has_shared_pages(node) {
+            return Err(16);
+        }
         let old_len = self.inodes[index].data.len;
         #[cfg(keruba_dynamic_ram)]
         if self.sparse_heap(index) {
             if len > i64::MAX as usize {
                 return Err(ENOSPC);
             }
-            if len <= old_len {
+            if len < old_len {
                 self.inodes.contents_mut(index).truncate(len);
             }
             self.set_len(index, len);
             #[cfg(feature = "disk")]
             self.notify_file(node, inotify::MODIFY, None);
             return Ok(());
-        }
-        // This eager file cache cannot invalidate live aliases on shrink.
-        #[cfg(keruba_shared)]
-        if (len as u64) < self.inodes[index].metadata.size && self.has_shared_pages(node) {
-            return Err(16);
         }
         #[cfg(feature = "disk")]
         if len != 0 && self.inodes[index].unloaded() {

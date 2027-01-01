@@ -373,7 +373,7 @@ pub(super) fn waited(start: u64) {
     RECORD.peak(26, delay);
 }
 
-#[cfg(keruba_shared)]
+#[cfg(keruba_file_alias)]
 pub(super) fn deferred(error: i32) {
     if RECORD.get(32) == 0 {
         RECORD.set(34, memory::nanos());

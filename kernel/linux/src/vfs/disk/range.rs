@@ -3,7 +3,7 @@
 use super::*;
 use batch::Batch;
 
-#[cfg(keruba_shared)]
+#[cfg(any(keruba_file_alias, all(test, keruba_dynamic_disk)))]
 mod shared;
 #[cfg(test)]
 mod tests;
@@ -142,7 +142,7 @@ impl Vfs<'_> {
         if len > MAX_SIZE {
             return Err(EFBIG);
         }
-        #[cfg(keruba_shared)]
+        #[cfg(any(keruba_file_alias, all(test, keruba_dynamic_disk)))]
         if self.has_shared_pages(node) && len < self.inode(node)?.metadata.size {
             return Err(EBUSY);
         }
@@ -204,7 +204,7 @@ impl Vfs<'_> {
         if inode.backing.is_none() || !inode.needs_disk_entry() {
             return Err(95);
         }
-        #[cfg(keruba_shared)]
+        #[cfg(any(keruba_file_alias, all(test, keruba_dynamic_disk)))]
         if mode > 1 && self.has_shared_pages(node) {
             return Err(EBUSY);
         }

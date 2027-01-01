@@ -49,6 +49,20 @@ impl Mmu {
         self.scratch_frame(address, |page| page.fill(0));
     }
 
+    #[cfg(all(keruba_runtime, keruba_file_alias))]
+    pub(in super::super) fn load_cache(&mut self, frame: usize, out: &mut [u8; PAGE]) {
+        let address = super::dynamic::frame_address(frame).expect("managed file frame");
+        self.scratch_frame(address, |page| out.copy_from_slice(page));
+    }
+
+    #[cfg(all(keruba_runtime, keruba_file_alias))]
+    pub(in super::super) fn store_cache(&mut self, frame: usize, offset: usize, data: &[u8]) {
+        let address = super::dynamic::frame_address(frame).expect("managed file frame");
+        self.scratch_frame(address, |page| {
+            page[offset..offset + data.len()].copy_from_slice(data)
+        });
+    }
+
     #[cfg(not(keruba_runtime))]
     fn shared_descriptor(&self, entry: Entry) -> u64 {
         #[cfg(feature = "server-root")]

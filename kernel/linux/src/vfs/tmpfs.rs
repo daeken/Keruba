@@ -371,7 +371,7 @@ impl Vfs<'_> {
 
     #[cfg(feature = "large-root")]
     pub fn set_tmpfs_flags(&mut self, root: Node, set: usize, clear: usize) -> Result<()> {
-        #[cfg(keruba_shared)]
+        #[cfg(any(keruba_file_alias, all(test, keruba_dynamic_disk)))]
         if set & MS_RDONLY != 0 && self.has_mapped_files(root) {
             return Err(16);
         }
@@ -385,7 +385,7 @@ impl Vfs<'_> {
 
     #[cfg(feature = "large-root")]
     pub fn reconfigure_tmpfs(&mut self, root: Node, readonly: bool) -> Result<()> {
-        #[cfg(keruba_shared)]
+        #[cfg(any(keruba_file_alias, all(test, keruba_dynamic_disk)))]
         if readonly && self.has_mapped_files(root) {
             return Err(16);
         }

@@ -77,7 +77,7 @@ impl Vfs<'_> {
             && let Some(dst) = staging.get_mut(..range.len() / BLOCK_SIZE)
         {
             let end = range.end.min(inode.metadata.size as usize);
-            let src = self.data(inode).get(range.start..end).ok_or(EIO)?;
+            let src = self.extent_bytes(index).get(range.start..end).ok_or(EIO)?;
             let dst = dst.as_flattened_mut();
             dst[..src.len()].copy_from_slice(src);
             dst[src.len()..].fill(0);

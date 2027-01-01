@@ -28,7 +28,12 @@ inputs, firmware reservations and allocator metadata. Processes, file
 data, inodes and directory entries share the rest. On **both architectures
 in QEMU** Keruba and Linux each [created and verified 150,000 files](compat/alpine/ram/README.md#compare-the-ordinary-guests-with-linux)
 in one directory, replaced half of them and verified the whole
-directory again. The older fixed images and distribution fixtures keep
+directory again. Both architectures have also booted with **136 GiB**
+configured in QEMU and reported about 132.7 GiB available after
+reservations. Those boots checked discovery and accounting. The Xavier
+test above touched every page of its 24 GiB allocation.
+
+The older fixed images and distribution fixtures keep
 their previous limits. We test them separately.
 
 **[Keruba can build itself](#building-inside-keruba)** on both architectures.
@@ -236,7 +241,8 @@ turns. The timing checks establish overlap. They do not measure speedup.
 **The dynamic disk build grows its inode and directory tables on demand.**
 On both architectures, [Linux and Keruba took turns writing inode
 135,146](compat/ext4/README.md#high-inode-numbers-on-real-ext4-media).
-Each boot left a clean filesystem. The volume still sets its own inode
+We tested both 192 MiB and 64 GiB disks. Each boot left a clean
+filesystem. The volume still sets its own inode
 supply. The [current ext4 format support](docs/linux-storage.md) reaches
 512 groups, or 64 GiB with full groups. Earlier fixed builds have smaller
 tables.
@@ -253,7 +259,8 @@ caught a stack overflow while saving a directory. Keruba now writes
 one directory block at a time. Linux and Keruba took turns writing
 a memory-mapped file and checking all 12,325 bytes and 513 hard
 links after reboot. Both directions passed on both architectures
-with one and four CPUs.
+with one and four CPUs. The [dynamic disk build](compat/ubuntu/README.md#hand-off-a-file-with-shared-ext4-mappings)
+also passed the four-CPU handoffs on both architectures.
 
 **Disk activity can still stall other programs.** Grouping ext4 reads
 reduced the number of requests on one workload from 18,138 reads to

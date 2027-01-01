@@ -202,7 +202,17 @@ assumptions remains open.
 
 ## Shared file mappings
 
-On both architectures, the Ubuntu builds support `MAP_SHARED` on
+The `dynamic-disk` profile indexes shared file pages by inode and offset,
+and separately by physical frame. Each distinct page comes from the same
+allocator as process memory. This removes the fixed aggregate shared pool.
+Mapping prepares the new pages and page tables before replacing old aliases.
+The last alias is released after writeback. A writable ext4 file can still
+reserve at most 4,096 distinct pages for one writeback operation. The
+[handoff probe](../compat/ubuntu/README.md#hand-off-a-file-with-shared-ext4-mappings)
+checks coherence across ordinary reads, writes, shared mappings, fork,
+close and unlink, then runs the other kernel on the resulting disk.
+
+On both architectures, the fixed Ubuntu builds support `MAP_SHARED` on
 regular files on ext4 and tmpfs and on unnamed RAM files created with
 `memfd_create`. Ubuntu's journal daemon maps a file
 header and keeps using it while `fallocate` extends the file. The

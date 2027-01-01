@@ -441,6 +441,8 @@ impl Vfs<'_> {
             linkable: false,
             data,
             memfd_seals: None,
+            #[cfg(all(keruba_dynamic_disk, any(keruba_file_alias, test)))]
+            shared_pins: 0,
             backing: Some(Backing::persisted(sectors, capacity::Layout::EMPTY, false)),
             tmpfs: None,
             #[cfg(keruba_dynamic_disk)]

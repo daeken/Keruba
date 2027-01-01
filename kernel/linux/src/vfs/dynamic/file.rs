@@ -99,7 +99,7 @@ impl HeapFile {
 
     pub(in crate::vfs) fn contiguous(&self, len: usize) -> Option<&[u8]> {
         let (prefix, _) = self.parts();
-        (prefix.len() == len).then_some(prefix)
+        (len <= prefix.len()).then(|| &prefix[..len])
     }
 
     /// Copy this range, including holes. The caller has clipped it to EOF.
@@ -196,6 +196,59 @@ impl HeapFile {
             }
         }
         Ok(())
+    }
+
+    /// Reserve every byte that a writable cache page may expose later.
+    /// The inode's logical EOF and the initialization of holes are unchanged.
+    #[cfg(all(keruba_dynamic_disk, any(keruba_file_alias, test)))]
+    pub(in crate::vfs) fn reserve_shared(
+        &mut self,
+        start: usize,
+        end: usize,
+        limit: usize,
+    ) -> Result<()> {
+        let prefix_len = self.parts().0.len();
+        let rounded = prefix_len.next_multiple_of(PAGE);
+        let expand = start < rounded && prefix_len < rounded;
+        if expand {
+            let extra = rounded - prefix_len;
+            match self {
+                Self::Inline { bytes, len } => {
+                    let mut prefix = Vec::new();
+                    reserve(&mut prefix, rounded)?;
+                    prefix.extend_from_slice(&bytes[..usize::from(*len)]);
+                    *self = Self::Dense(prefix);
+                }
+                Self::Dense(prefix) | Self::Sparse { prefix, .. } => reserve(prefix, extra)?,
+            }
+        }
+        self.reserve_range(start, end, limit)?;
+        if expand {
+            match self {
+                Self::Dense(prefix) | Self::Sparse { prefix, .. } => prefix.resize(rounded, 0),
+                Self::Inline { .. } => unreachable!("reserved shared prefix"),
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(all(keruba_dynamic_disk, any(keruba_file_alias, test)))]
+    pub(in crate::vfs) fn write_shared(&mut self, offset: usize, data: &[u8]) {
+        let end = offset + data.len();
+        match self {
+            Self::Dense(prefix) if end <= prefix.len() => prefix[offset..end].copy_from_slice(data),
+            Self::Sparse { prefix, .. } if end <= prefix.len() => {
+                prefix[offset..end].copy_from_slice(data);
+            }
+            Self::Sparse { pages, .. } => {
+                let index = pages
+                    .binary_search_by_key(&(offset / PAGE), |page| page.index)
+                    .expect("reserved shared page");
+                pages[index].bytes[..data.len()].copy_from_slice(data);
+                pages[index].initialized = true;
+            }
+            _ => unreachable!("reserved shared bytes"),
+        }
     }
 
     pub(in crate::vfs) fn write(

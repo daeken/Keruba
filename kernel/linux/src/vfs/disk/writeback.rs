@@ -106,7 +106,7 @@ impl Vfs<'_> {
     /// or checks for writers and unlinked inodes on read-only remount.
     /// The clean flag is a separate durability step.
     pub fn finish_ext4(&mut self, dev: &mut dyn Device, staging: &mut [Block]) -> Result<()> {
-        #[cfg(keruba_shared)]
+        #[cfg(any(keruba_file_alias, all(test, keruba_dynamic_disk)))]
         if self.has_pinned_ext4() {
             return Err(EBUSY);
         }

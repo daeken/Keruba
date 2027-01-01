@@ -196,7 +196,7 @@ impl Kernel<'_> {
         match target {
             Target::File(n) => {
                 let off = pos.unwrap_or(self.files.offset(fds, fd)?);
-                #[cfg(keruba_shared)]
+                #[cfg(keruba_file_alias)]
                 self.memory.flush_shared(
                     &mut self.fs,
                     n,
@@ -209,7 +209,7 @@ impl Kernel<'_> {
                     #[cfg(feature = "disk")]
                     None if self.fs.ext4_unloaded(n) => {
                         let size = self.fs.read_ext4_range(n, self.disk.media, off, out)?;
-                        #[cfg(keruba_shared)]
+                        #[cfg(keruba_file_alias)]
                         self.memory
                             .overlay_disk_pages(&self.fs, n, off as usize, &mut out[..size]);
                         if size != 0 {
@@ -303,7 +303,7 @@ impl Kernel<'_> {
             Target::File(n) => {
                 let off = pos.unwrap_or(self.files.offset(fds, fd)?);
                 let append = flags & O_APPEND != 0;
-                #[cfg(keruba_shared)]
+                #[cfg(keruba_file_alias)]
                 let previous = if self.fs.has_shared_pages(n) {
                     self.fs.stat(n)?.size as usize
                 } else {
@@ -313,7 +313,7 @@ impl Kernel<'_> {
                 let (size, next) = self.disk.write(&mut self.fs, n, off, data, append)?;
                 #[cfg(not(feature = "disk"))]
                 let (size, next) = self.fs.write(n, off, data, append)?;
-                #[cfg(keruba_shared)]
+                #[cfg(keruba_file_alias)]
                 if size != 0 && previous > 0 {
                     self.memory.update_after_write(
                         &self.fs,
@@ -325,7 +325,7 @@ impl Kernel<'_> {
                 }
                 #[cfg(feature = "disk")]
                 if flags & crate::sysfs::O_DSYNC != 0 && self.fs.on_ext4(n) {
-                    #[cfg(keruba_shared)]
+                    #[cfg(keruba_file_alias)]
                     self.memory
                         .sync_disk_pages(&mut self.fs, &mut self.disk, Some(n))?;
                     self.disk.sync(&mut self.fs)?;
@@ -421,7 +421,7 @@ impl Kernel<'_> {
         }
         let output = self.fd_target(dst)?;
         let mut stage = [0; STAGE];
-        #[cfg(keruba_shared)]
+        #[cfg(keruba_file_alias)]
         self.memory.flush_shared(
             &mut self.fs,
             file,
@@ -441,7 +441,7 @@ impl Kernel<'_> {
         if size == 0 {
             return Ok(0);
         }
-        #[cfg(keruba_shared)]
+        #[cfg(keruba_file_alias)]
         self.memory
             .overlay_disk_pages(&self.fs, file, start as usize, &mut stage[..size]);
         let result = self.write_backend(dst, output, &stage[..size], None, flags);

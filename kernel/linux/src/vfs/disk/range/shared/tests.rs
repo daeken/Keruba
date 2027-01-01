@@ -19,8 +19,12 @@ const OPEN: OpenOptions = OpenOptions {
 #[test]
 fn clean_resident_mapping_stages_requested_pages_without_syncing_other_files() {
     let mut dev = image(256);
+    #[cfg(not(keruba_dynamic_disk))]
     let mut ram = vec![0; 8 * BLOCK_SIZE];
+    #[cfg(not(keruba_dynamic_disk))]
     let mut fs = Vfs::new(&mut ram);
+    #[cfg(keruba_dynamic_disk)]
+    let mut fs = Vfs::new_disk_heap(|| (1 << 24, 1 << 24));
     let mut staging = vec![[0; BLOCK_SIZE]; 64];
     let root = fs.mkdir(ROOT, b"mnt", 0o755, 0).unwrap();
     fs.mount_ext4_cached(root, &mut dev, false).unwrap();

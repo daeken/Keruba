@@ -322,7 +322,7 @@ pub fn load_node(
         file = interpreter.ok_or(13)?;
         #[cfg(feature = "disk")]
         disk.cache(fs, file.node())?;
-        #[cfg(keruba_shared)]
+        #[cfg(keruba_file_alias)]
         mem.flush_shared(fs, file.node(), 0..usize::MAX);
         &rewritten
     } else {
@@ -345,7 +345,7 @@ pub fn load_node(
                 .expect("staged executable reference");
             cached?;
         }
-        #[cfg(keruba_shared)]
+        #[cfg(keruba_file_alias)]
         mem.flush_shared(fs, node, 0..usize::MAX);
         let data = executable(fs, node)?;
         Some((

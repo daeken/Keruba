@@ -302,7 +302,7 @@ impl Kernel<'_> {
         }
         #[cfg(feature = "disk")]
         self.disk.cache(&mut self.fs, file)?;
-        #[cfg(keruba_shared)]
+        #[cfg(keruba_file_alias)]
         self.memory.flush_shared(&mut self.fs, file, 0..usize::MAX);
         if dirfd != AT_FDCWD && !path[..len].starts_with(b"/") {
             // Linux exposes a dirfd-relative executable as /dev/fd/N[/name].
@@ -460,7 +460,7 @@ impl Kernel<'_> {
             self.memory
                 .destroy(vm.space.expect("checked resident root"))
         }
-        #[cfg(keruba_shared)]
+        #[cfg(keruba_file_alias)]
         let _ = self.memory.reap_shared(&mut self.fs, &mut self.disk);
         #[cfg(keruba_network)]
         self.reap_unix_rights();
@@ -528,7 +528,7 @@ impl Kernel<'_> {
         #[cfg(feature = "diagnostics")]
         crate::diagnostics::before_drain(self);
         self.drain_tasks();
-        #[cfg(keruba_shared)]
+        #[cfg(keruba_file_alias)]
         if let Err(e) = self.memory.reap_shared(&mut self.fs, &mut self.disk) {
             // No further guest can run. Leave the volume unclean and
             // report the failure instead of publishing a clean shutdown.

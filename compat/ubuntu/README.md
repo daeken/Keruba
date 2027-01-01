@@ -231,6 +231,12 @@ local e2fsprogs from `PATH`. The other default is the pinned offline
 ext4 container. The probe requires a journaled ext4 data disk and can
 copy one supplied with `--disk`.
 
+For the [dynamic disk build](../alpine/ram/README.md#ordinary-arm-guests)
+add `--dynamic-disk --kernel PATH`. Pass a raw Image for Arm and the
+PVH ELF for x86-64. This gives each guest 2 GiB of memory and attaches
+only the block device. The retained `machine.json` records this choice.
+Both four-CPU handoffs passed in this configuration on both architectures.
+
 To compile the archive on one host and boot on another, run
 `python3 -B compat/ubuntu/shared_disk.py --build-initramfs target/shared-probe`
 with Clang and Rust's linker installed. Add `--x86_64` when building

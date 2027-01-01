@@ -121,7 +121,13 @@ def launch(machine, system, cpus, case, before):
     archive = origin / 'probe.cpio'
     disk = origin / case / 'data.img'
     qemu = machine['qemu']
-    if machine['x86_64']:
+    if machine.get('dynamic_disk', False):
+        command = DISK['qemu_command'](qemu, kernel, archive, disk, cpus=cpus,
+                                       x86=machine['x86_64'], accel=machine['accel'])
+        command[command.index('-m') + 1] = '2048M'
+        append = command.index('-append') + 1
+        command[append] = command[append].replace(' quiet ', ' ')
+    elif machine['x86_64']:
         command = X86['qemu_command'](qemu, kernel, archive, cpus=cpus, accel=machine['accel'],
                                       network=True, disk=disk)
         append = command.index('-append') + 1
@@ -207,6 +213,8 @@ def prepare(args, out, native):
     machine = {'origin': str(out), 'x86_64': x86, 'accel': args.accel or (X86['DEFAULT_ACCEL'] if x86 else 'tcg'),
                'qemu': qemu, 'qemu_sha256': sha(Path(qemu)), 'linux_only': args.linux_only,
                'cpus': [args.cpus] if args.cpus is not None else [1, 4]}
+    if getattr(args, 'dynamic_disk', False):
+        machine['dynamic_disk'] = True
     write_json(out / 'machine.json', machine)
     return machine
 
@@ -230,6 +238,7 @@ def run(args):
         machine = read_json(out / 'machine.json')
         x86, counts = machine['x86_64'], machine['cpus']
         require(type(x86) is bool and type(machine['linux_only']) is bool
+                and type(machine.get('dynamic_disk', False)) is bool
                 and counts in ([1], [4], [1, 4]) and all(type(n) is int for n in counts)
                 and machine['accel'] in (('tcg', 'kvm') if x86 else ('tcg',))
                 and Path(machine['origin']).is_absolute() and Path(machine['qemu']).is_absolute()
@@ -292,7 +301,9 @@ def main(argv=None):
     X86['options'](cli)
     cli.add_argument('--qemu', help='architecture-specific QEMU executable')
     images = cli.add_mutually_exclusive_group()
-    images.add_argument('--kernel', type=Path, help='prebuilt network-enabled large-root Keruba kernel')
+    images.add_argument('--kernel', type=Path, help='prebuilt Keruba kernel (default profile: network large-root)')
+    cli.add_argument('--dynamic-disk', action='store_true',
+                     help='run a prebuilt dynamic-disk kernel with 2 GiB and only a block device')
     images.add_argument('--linux-only', action='store_true', help='exercise both handoff phases on pinned Linux')
     cli.add_argument('--linux-image', type=Path, help='override the path to the pinned Linux kernel')
     cli.add_argument('--initramfs', type=Path, help='prebuilt probe.cpio from --build-initramfs')
@@ -305,8 +316,10 @@ def main(argv=None):
         cli.error('choose a boot timeout between 1 and 900 seconds')
     if args.review or args.build_initramfs:
         if any((args.accel, args.qemu, args.kernel, args.linux_only, args.linux_image,
-                args.initramfs, args.disk, args.cpus)):
+                args.initramfs, args.disk, args.cpus, args.dynamic_disk)):
             cli.error('boot options require a new guest run')
+    elif args.dynamic_disk and not args.kernel:
+        cli.error('--dynamic-disk requires --kernel')
     elif args.accel and not args.x86_64:
         cli.error('--accel requires --x86_64')
     try:

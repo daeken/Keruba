@@ -349,8 +349,8 @@ impl Mmu {
         publish();
         assert_eq!(self.tables.scratch.get(0), word);
         // SAFETY: only a newly reserved, fully withdrawn, or PROT_NONE
-        // page may reach this private method. The bounded reference is
-        // exclusive for this call and cannot be returned to a client.
+        // page or a file cache page with all alias users stopped may reach
+        // this method. The bounded reference cannot escape the callback.
         op(unsafe { &mut *(SCRATCH as *mut [u8; PAGE]) });
         const _: () = assert!(SCRATCH.is_multiple_of(BLOCK));
         clear_leaf(&mut self.tables.scratch, SCRATCH);

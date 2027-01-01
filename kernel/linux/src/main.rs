@@ -490,7 +490,7 @@ impl Kernel<'_> {
                 self.process_call(num, a)
             }
             129..=139 => self.signal_call(num, a),
-            #[cfg(keruba_shared)]
+            #[cfg(keruba_file_alias)]
             227 => self.vm_call(num, a),
             214 | 215 | 222 | 226 => self.vm_call(num, a),
             279 => self.memfd_create(a[0], a[1] as u32),
@@ -500,7 +500,7 @@ impl Kernel<'_> {
             269 => self.socket_call(num, a),
             _ => self.system_call(num, a),
         };
-        #[cfg(keruba_shared)]
+        #[cfg(keruba_file_alias)]
         // A failed deferred write keeps the pages pinned for subsequent
         // sync calls. Never undo a completed syscall (including exec).
         let _ = self.memory.reap_shared(&mut self.fs, &mut self.disk);

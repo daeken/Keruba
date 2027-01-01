@@ -6,7 +6,7 @@ use super::{
     MAX_FILE_BYTES as MAX_SIZE, Map, Metadata, S_IFMT, S_IFREG, State, Volume, block_count,
 };
 
-#[cfg(keruba_shared)]
+#[cfg(any(keruba_file_alias, all(test, keruba_dynamic_disk)))]
 mod shared;
 mod window;
 

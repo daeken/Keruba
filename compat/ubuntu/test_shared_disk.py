@@ -96,10 +96,11 @@ class SharedDiskTests(unittest.TestCase):
 
     def test_both_handoff_orders_and_review(self):
         for x86 in (False, True):
-            with self.subTest(x86=x86):
-                self.run_and_review(x86)
+            for dynamic in (False, True):
+                with self.subTest(x86=x86, dynamic=dynamic):
+                    self.run_and_review(x86, dynamic)
 
-    def run_and_review(self, x86):
+    def run_and_review(self, x86, dynamic):
         run = CHECK['run']
         with tempfile.TemporaryDirectory() as temporary, redirect_stdout(StringIO()):
             folder = Path(temporary)
@@ -125,7 +126,11 @@ class SharedDiskTests(unittest.TestCase):
                 self.assertNotIn(' quiet ', argv[argv.index('-append') + 1])
                 if x86:
                     self.assertIn('pc-q35-9.2', argv)
-                self.assertIn('user,id=net0,restrict=on,ipv6=off', argv)
+                if dynamic:
+                    self.assertNotIn('-netdev', argv)
+                    self.assertEqual(argv[argv.index('-m') + 1], '2048M')
+                else:
+                    self.assertIn('user,id=net0,restrict=on,ipv6=off', argv)
                 image = case / 'data.img'
                 data = bytearray(image.read_bytes())
                 self.assertEqual(data[1], ord('L' if writer == 'linux' else 'K') if phase == 'read' else 0)
@@ -144,6 +149,8 @@ class SharedDiskTests(unittest.TestCase):
             args = [str(out), '--qemu', str(inputs['qemu']), '--kernel', str(inputs['keruba']),
                     '--linux-image', str(inputs['linux']), '--disk', str(inputs['disk']),
                     '--initramfs', str(inputs['archive'])]
+            if dynamic:
+                args.append('--dynamic-disk')
             if x86:
                 args += ['--x86_64', '--accel', 'kvm']
             unavailable = AssertionError('offline review must not launch QEMU')

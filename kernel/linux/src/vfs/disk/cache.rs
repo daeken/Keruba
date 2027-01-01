@@ -60,7 +60,7 @@ impl Vfs<'_> {
         if !inode.unloaded() {
             return Ok(());
         }
-        #[cfg(keruba_shared)]
+        #[cfg(any(keruba_file_alias, all(test, keruba_dynamic_disk)))]
         if self.has_shared_pages(node) {
             return Err(26); // ETXTBSY
         }
@@ -152,7 +152,7 @@ impl Vfs<'_> {
         if inode.backing.is_none() || inode.kind() != S_IFREG || !inode.needs_disk_entry() {
             return true;
         }
-        #[cfg(keruba_shared)]
+        #[cfg(any(keruba_file_alias, all(test, keruba_dynamic_disk)))]
         if self.has_shared_pages(node) {
             return false;
         }
