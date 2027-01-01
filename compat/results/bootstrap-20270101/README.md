@@ -10,6 +10,7 @@ build on the same architecture, byte for byte.
 
 | Machine | Linux control | Keruba build 1 | Keruba build 2 | Release bytes | Second kernel booted offline |
 | --- | ---: | ---: | ---: | ---: | --- |
+| AArch64 HVF | [45.15 s](aarch64/cycle/linux.serial.txt) | [4m 03s](aarch64/cycle/first.serial.txt) | [3m 00s](aarch64/cycle/second.serial.txt) | 1,011,712 | [Rust and 51 proof runs](aarch64/cycle/boot.serial.txt) |
 | x86-64 KVM | [22.60 s](x86_64/cycle/linux.serial.txt) | [1m 43s](x86_64/cycle/first.serial.txt) | [1m 46s](x86_64/cycle/second.serial.txt) | 1,235,432 | [Rust and 51 proof runs](x86_64/cycle/boot.serial.txt) |
 
 Times are the release builds reported by Cargo. They exclude cloning,
@@ -27,10 +28,11 @@ includes repeated checks of the same code in different configurations.
 This covers the [listed contracts](../../../verification/profiles.md).
 Proving the whole kernel, Git, Rust and the toolchain remains open.
 
-The [x86-64 comparison](x86_64/native/README.md) compiled the kernel
-tests again on copies of the two checkout disks. The Linux and Keruba
-executables matched byte for byte. Each ran 568 tests successfully
-and ignored 15.
+On separate copies of the checkout disks, both rebuilt kernels compiled
+their own test executables. Both the library and kernel test binaries
+matched their architecture's Linux controls byte for byte. The default
+test runs passed [560 on AArch64](aarch64/native/README.md) and
+[568 on x86-64](x86_64/native/README.md), with 15 ignored on each.
 
 The [five memory suites](x86_64/memory/README.md) then exercised the
 same test cases as Linux on separate copies of the checkout. They
@@ -52,6 +54,11 @@ runs to the disks and kernels from the original builds. The
 [x86-64 record](x86_64/cycle/record.json) uses the original schema
 defaults of x86-64 and KVM. The [manifest](x86_64/cycle/tools.json)
 lists the guest files, symlinks and tool hashes.
+The [Arm record](aarch64/cycle/record.json) also includes the hash
+before removing a trailing space from the Linux boot log. The
+[Arm manifest](aarch64/cycle/tools.json) lists tool and package versions.
+The Arm builds used Apple hardware virtualization. Only the additional
+test-binary comparison used Arm software emulation.
 
 The records contain text and checksums. The original VM disks and
 binaries are outside Git. The checker cannot authenticate the original

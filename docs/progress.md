@@ -34,6 +34,21 @@ caught an incorrect test expectation before we changed Keruba.
 
 ## Building inside Keruba
 
+The [same-revision comparison](../compat/results/bootstrap-20270101/README.md)
+at `4f701da` passed on Arm and x86-64. A Linux guest built the first
+kernel on each architecture. Two fresh Keruba builds reproduced it
+byte for byte. We booted both second-generation kernels offline,
+compiled a new Rust program, and verified all 51 proof configurations
+on each. The full set of results agrees with native Linux.
+
+Separate boots compiled and ran the default Rust tests. On Arm, both
+the [Linux and Keruba guests](../compat/results/bootstrap-20270101/aarch64/native/README.md)
+passed 560 tests and skipped 15. The two Arm test executables matched
+Linux byte for byte. We used hardware virtualization for the Arm build
+and proof chain and software emulation for the additional test boots.
+
+### First builds
+
 The [Arm chain](../compat/results/bootstrap-20270101/arm-first/README.md)
 at `867a47b` matched Linux on both native rebuilds, then booted the
 second kernel offline and ran a new Rust executable. The macOS seed

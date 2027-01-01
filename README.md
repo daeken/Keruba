@@ -8,6 +8,10 @@ and gives you a local Bash prompt with Python 3.14.4. Alpine starts
 OpenRC, lets you log in over SSH and installs packages with `apk`.
 Both distributions boot from writable ext4 disks.
 
+**[Keruba can build itself](#building-inside-keruba)** on both architectures.
+It fetches its source from GitHub, builds the kernel with Rust, and boots
+the result. The rebuilt kernel can run the project's tests and proofs.
+
 On each architecture we booted Ubuntu with Linux, shut down, then
 booted that disk with Keruba. We also did it in reverse. Ubuntu could
 read the previous boot's journal and run a new service after each
@@ -79,28 +83,28 @@ disk, fetched the same revision and built it again. Both generations
 matched a native Linux build byte for byte. We booted each second
 generation offline and used it to compile and run a new Rust program.
 
-| First self-hosting runs | Matching release bytes | Offline result |
-| --- | ---: | --- |
-| [AArch64 on Apple silicon](compat/results/bootstrap-20270101/arm-first/README.md) | 1,011,712 | [Hello from Rust on aarch64!](compat/results/bootstrap-20270101/arm-first/boot.serial.txt) |
-| [x86-64 on KVM](compat/results/bootstrap-20270101/first/README.md) | 1,235,432 | [Hello from Rust on x86_64!](compat/results/bootstrap-20270101/first/boot.serial.txt) |
+| [Rebuilds at `4f701da`](compat/results/bootstrap-20270101/README.md) | Matching release bytes | Proofs matched Linux | Default tests passed |
+| --- | ---: | ---: | ---: |
+| [AArch64 on Apple silicon](compat/results/bootstrap-20270101/aarch64/cycle/boot.serial.txt) | 1,011,712 | 51 / 51 | [560](compat/results/bootstrap-20270101/aarch64/native/README.md) |
+| [x86-64 on KVM](compat/results/bootstrap-20270101/x86_64/cycle/boot.serial.txt) | 1,235,432 | 51 / 51 | [568](compat/results/bootstrap-20270101/x86_64/native/README.md) |
+
+Both kernels ran the pinned Verus verifier and Z3 solver offline on the
+checkout used for the build. All 51 positive runs agreed with Linux,
+including the counts for every configuration. They check individual
+[contracts](verification/profiles.md). Neither the entire kernel nor
+the toolchain has a correctness proof.
+
+Each kernel also compiled its own library and kernel test executables.
+They matched Linux byte for byte. Both default runs skipped the same
+15 ext4 tests that need separate disk images.
+[Check the records offline](compat/results/bootstrap-20270101/README.md#check-the-evidence-offline)
+or read the [first runs](compat/results/bootstrap-20270101/README.md#earlier-runs).
 
 [Replay the test](compat/bootstrap/README.md) with a prepared ext4
 disk containing Linux Git, Rust 1.100.1, a locked Cargo dependency
 cache and optionally Verus and Z3. The host supplies QEMU, copies
 the disk and extracts each kernel after shutdown. The guest fetches
 the source and runs the build. The Rust compiler is a trusted input.
-
-At [`4f701da`](compat/results/bootstrap-20270101/README.md) the
-second x86-64 rebuild ran Verus and Z3 offline on its own checkout.
-All 51 positive proof runs matched the native Linux control. This
-covers individual [contracts](verification/profiles.md). The
-[earlier 50-case record](compat/results/bootstrap-20270101/verus-first/README.md)
-predates the Arm descriptor proof.
-
-The second x86-64 rebuild compiled and ran
-[the kernel's own tests](compat/results/bootstrap-20270101/x86_64/native/README.md).
-The same 568 passed on Linux and Keruba, with 15 ignored. Both test
-executables matched byte for byte.
 
 Build the developer kernel with `bash scripts/linux_build.sh --x86_64 --bootstrap`
 for q35 or `bash scripts/linux_build.sh --bootstrap` for AArch64 virt.
