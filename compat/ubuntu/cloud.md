@@ -16,6 +16,14 @@ and `xz`. The formatter uses a temporary 1.5 GiB RAM filesystem in
 Docker. Allow room for the archive and two 2 GiB disk images on the
 checkout volume. The guest itself runs in 512 MiB of RAM.
 
+For the read-only check of a prepared Arm cloud image you can use a
+local e2fsprogs installation. Put its `e2fsck` on `PATH` and set
+`KERUBA_UBUNTU_FSCK=native` on the run and on review. The default
+is `docker`. Both execute `e2fsck -fn` after the same geometry and
+journal checks. Either checker must exit successfully and report all
+five passes. An error stops the run. The setting leaves the formatter
+unchanged. On x86-64 the platform runner already chooses its checker.
+
 ```sh
 python3 -B compat/ubuntu/server.py fetch
 python3 -B compat/ubuntu/systemd_console.py create --cloud target/ubuntu-server.img

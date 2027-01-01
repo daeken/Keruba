@@ -71,7 +71,9 @@ usual timer settings and their saved reports must match that setup.
    Pass that value to the QEMU host along with the image. The optional
    pin catches an old copy before the first boot. Set the input paths
    in the command to the selected files and directories.
-   Choose a new output directory with space for twenty private Server disks.
+   Choose a new output directory with space for 32 private Server disks.
+   Arm hosts can [select a local read-only filesystem checker](../ubuntu/cloud.md#try-the-console)
+   for these images with `KERUBA_UBUNTU_FSCK=native`.
 
 ```sh
 arch=aarch64  # or x86_64

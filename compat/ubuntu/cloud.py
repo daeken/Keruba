@@ -155,8 +155,13 @@ def sha(image):
 
 
 def check(image, *, size_mib=SIZE_MIB, inodes=INODES, label=LABEL,
-          container=EXT4['CONTAINER'], native=False):
+          container=EXT4['CONTAINER'], native=None):
     """Run read-only e2fsck directly against the external Ubuntu image."""
+    if native is None:
+        tool = os.environ.get('KERUBA_UBUNTU_FSCK', 'docker')
+        if tool not in ('docker', 'native'):
+            raise ValueError('KERUBA_UBUNTU_FSCK must be docker or native')
+        native = tool == 'native'
     image = Path(image).expanduser().resolve(strict=True)
     with image.open('rb') as source:
         groups = (size_mib * 256 + BLOCKS_PER_GROUP - 1) // BLOCKS_PER_GROUP

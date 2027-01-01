@@ -25,6 +25,10 @@ def superblock(*, dirty=False):
 
 class UbuntuCloud(unittest.TestCase):
     def setUp(self):
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop('KERUBA_UBUNTU_FSCK', None)
         WORK.mkdir(parents=True, exist_ok=True)
         folder = tempfile.TemporaryDirectory(dir=WORK)
         self.addCleanup(folder.cleanup)
@@ -61,6 +65,28 @@ class UbuntuCloud(unittest.TestCase):
             self.assertNotIn('--tmpfs', command)
             self.assertNotIn('stdin', run.call_args.kwargs)
             self.assertEqual(image.read_bytes(), superblock())
+
+    def test_native_checker_requires_all_five_passes_and_a_clean_exit(self):
+        image = self.work / 'cloud root.img'
+        image.write_bytes(superblock())
+        passes = [f'Pass {n}: checked\n'.encode() for n in range(1, 6)]
+        report = b'e2fsck 1.47.4\n' + b''.join(passes) + b'cloudimg-rootfs: 1/65536 files, 3/524288 blocks\n'
+        os.environ['KERUBA_UBUNTU_FSCK'] = 'native'
+        with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0, report)) as run:
+            self.assertEqual(CLOUD['check'](image), report.decode())
+            self.assertEqual(run.call_args.args[0], ['e2fsck', '-fn', str(image.resolve())])
+            self.assertEqual(run.call_args.kwargs['env']['LC_ALL'], 'C')
+            for code, output in ((1, report), (0, report.replace(passes[2], b''))):
+                run.return_value = subprocess.CompletedProcess([], code, output)
+                with self.assertRaisesRegex(RuntimeError, 'e2fsck failed'):
+                    CLOUD['check'](image)
+            self.assertEqual(run.call_count, 3)
+
+    def test_invalid_checker_fails_before_starting_a_process(self):
+        os.environ['KERUBA_UBUNTU_FSCK'] = 'other'
+        with patch('subprocess.run') as run, self.assertRaisesRegex(ValueError, 'KERUBA_UBUNTU_FSCK'):
+            CLOUD['check'](self.work / 'disk')
+        run.assert_not_called()
 
     def test_checker_rejects_dirty_journal_before_launch(self):
         image = self.work / 'dirty.img'
