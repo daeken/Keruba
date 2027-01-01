@@ -307,11 +307,12 @@ total to 98 glibc and six musl cases. Independent review reproduced
 the same report. The [earlier Linux requeue observation](thread-wake-placement-20270101/reference/README.md)
 remains separate.
 
-At `e025172` the [x86-64 comparison](thread-gate-e025172/x86_64.json)
-passed 64 native and 32 offline Server boots on KVM. Version 11 added
-the six [robust list cases](../thread-robust/README.md), for 92 glibc
-and six musl cases. Replaying all 96 boots from the saved artifacts,
-including the filesystem checks, reproduced the report byte for byte.
+At `e025172` both [AArch64 TCG](thread-gate-e025172/aarch64.json) and
+[x86-64 KVM](thread-gate-e025172/x86_64.json) passed 64 native and 32
+offline Server boots apiece. Version 11 added the six [robust list
+cases](../thread-robust/README.md), for 92 glibc and six musl cases.
+Replaying all 192 boots from the saved artifacts, including the
+filesystem checks, reproduced both reports byte for byte.
 
 At `5858c7a` the [x86-64 run](thread-gate-5858c7a/x86_64.json)
 passed 60 native and 32 offline Server boots under KVM. Version 10 added
