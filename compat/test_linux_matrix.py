@@ -103,15 +103,50 @@ class MatrixTests(unittest.TestCase):
     def test_thread_build_preserves_both_userland_comparisons(self):
         for revision in ("f0e96a6", "e82dbfe"):
             with self.subTest(revision=revision):
-                self._thread_build_preserves_both_userland_comparisons(f"thread-regression-{revision}/")
+                prefix = f"thread-regression-{revision}/"
+                arm = result(prefix + "arm64")
+                x86 = result(prefix + "x86_64")
+                self._check_thread_userland_comparisons(arm, x86)
+                for arch, current in (("arm64", arm), ("x86_64", x86)):
+                    original = result(arch + "-2026-12-31")
+                    self.assertEqual(current["corpus"]["interactive"], original["corpus"]["interactive"], arch)
+                self.assertEqual(x86["checks"], 34)
+                self.assertEqual(x86["immediate_interrupts_per_kernel"], 500)
 
-    def _thread_build_preserves_both_userland_comparisons(self, prefix):
+    def test_waitable_vm_thread_build_preserves_both_userland_comparisons(self):
+        prefix = "thread-regression-5858c7a/"
         arm = result(prefix + "arm64")
         x86 = result(prefix + "x86_64")
+        self._check_thread_userland_comparisons(arm, x86)
+        transcript = (
+            b"keruba$ trap 'read reply; trap - INT; kill -INT $$' INT; printf 'HELLO\\n'\r\n"
+            b"HELLO\r\n"
+            b"keruba$ printf 'READY\\n'; while :; do :; done\r\n"
+            b"READY\r\n^Cseen\r\n\r\n"
+            b"keruba$ printf 'ALIVE %s %s\\n' \"$reply\" \"$?\"; /bin/busybox false; echo $?\r\n"
+            b"ALIVE seen 130\r\n1\r\n"
+            b"keruba$ exit 7\r\n\r\n"
+        )
+        self.assertEqual(len(transcript), 258)
+        for arch, current in (("arm64", arm), ("x86_64", x86)):
+            with self.subTest(arch=arch):
+                interactive = current["corpus"]["interactive"]
+                self.assertEqual(bytes.fromhex(interactive["transcript_hex"]), transcript)
+                self.assertEqual(interactive["status"], ["exit", 7])
+        self.assertIsNone(arm["additional_checks"]["immediate_interrupts_per_kernel"])
+        self.assertIsNone(arm["additional_checks"]["immediate_interrupt_cpus"])
+        self.assertEqual(x86["accel"], "kvm")
+        self.assertEqual(x86["checks"], 32)
+        self.assertIsNone(x86["immediate_interrupts_per_kernel"])
+
+        stress = result("x86_64-immediate-ec9a39f")
+        self.assertEqual(stress["runs"]["keruba"]["kernel_sha256"], x86["kernels"]["image.Image"])
+        self.assertEqual(stress["runs"]["linux"]["kernel_sha256"], x86["corpus"]["linux"]["sha256"])
+
+    def _check_thread_userland_comparisons(self, arm, x86):
         for arch, current in (("arm64", arm), ("x86_64", x86)):
             original = result(arch + "-2026-12-31")
-            for key in ("matched_cases", "interactive"):
-                self.assertEqual(current["corpus"][key], original["corpus"][key], (arch, key))
+            self.assertEqual(current["corpus"]["matched_cases"], original["corpus"]["matched_cases"], arch)
             for key in ("boots_per_kernel", "matched_streams", "statuses", "pty_transcript"):
                 self.assertEqual(current["ssh"][key], original["ssh"][key], (arch, key))
         self.assertEqual(arm["corpus"]["cpu_counts"], [1, 2, 3, 4])
@@ -121,8 +156,6 @@ class MatrixTests(unittest.TestCase):
             f"{system}{profile}-{cpus}" for cpus in range(2, 5)
             for profile in ("", "-network") for system in ("linux", "keruba")
         })
-        self.assertEqual(x86["checks"], 34)
-        self.assertEqual(x86["immediate_interrupts_per_kernel"], 500)
         self.assertEqual(x86["profiles"].keys(), {"serial", "network"})
         for profile in x86["profiles"].values():
             self.assertEqual(profile.keys(), set("1234"))
@@ -134,7 +167,7 @@ class MatrixTests(unittest.TestCase):
                     self.assertGreater(run["smp"]["overlap_ns"], 0)
 
     def test_thread_build_context_and_storage_match_the_same_x86_image(self):
-        for revision in ("f0e96a6", "e82dbfe"):
+        for revision in ("f0e96a6", "e82dbfe", "5858c7a"):
             with self.subTest(revision=revision):
                 self._thread_build_context_and_storage_match_the_same_x86_image(f"thread-regression-{revision}/")
 
@@ -147,9 +180,13 @@ class MatrixTests(unittest.TestCase):
             for n in range(1, 5) for system in ("linux", "keruba") for rep in (1, 2)
         })
         self.assertEqual(context["expected_hex"], result("x86_64-context-2026-12-31")["expected_hex"])
+        userspace = read(comparison)
         storage = result(prefix + "x86_64-ext4")
         original = result("x86_64-ext4-2026-12-31")
-        self.assertEqual(storage["kernel_sha256"], read(comparison)["kernels"]["disk.Image"])
+        self.assertEqual(storage["kernel_sha256"], userspace["kernels"]["disk.Image"])
+        self.assertEqual(storage["guestbin"]["bzImage"], userspace["corpus"]["linux"]["sha256"])
+        self.assertEqual(storage["guestbin"]["busybox"], userspace["corpus"]["busybox_sha256"])
+        self.assertEqual(storage["accel"], userspace["accel"])
         self.assertEqual(storage["profiles"].keys(), set("1234"))
         self.assertEqual(storage["totals"], {"clean": 760, "recovery_required": 16,
                                              "keruba": 400, "linux": 376})
@@ -159,15 +196,44 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(len(profile["suites"]), 39)
             self.assertEqual(effects(profile["suites"]), effects(before["suites"]), n)
 
+    def test_waitable_vm_x86_disk_checks_use_the_reviewed_images(self):
+        comparison = result("thread-regression-5858c7a/x86_64")
+        ssh = comparison["ssh_disk"]
+        self.assertEqual(comparison["install"].keys(), {"1", "4"})
+        for cpus, install in comparison["install"].items():
+            self.assertEqual(install["cpus"], int(cpus))
+            self.assertEqual(len(install["boots"]), 7)
+            self.assertEqual(install["kernel_sha256"], comparison["kernels"]["disk.Image"])
+        self.assertEqual(ssh["kernel_sha256"], comparison["kernels"]["network-disk.Image"])
+        for disk in (ssh, *comparison["install"].values()):
+            self.assertEqual(disk["linux_sha256"], comparison["corpus"]["linux"]["sha256"])
+            self.assertEqual(disk["busybox_sha256"], comparison["corpus"]["busybox_sha256"])
+        boots = ssh["boots"]
+        self.assertEqual(boots.keys(), {"keruba-create", "linux-append", "keruba-inspect", "linux-inspect"})
+        self.assertEqual(boots["keruba-create"]["after"], boots["linux-append"]["before"])
+        for guest in ("keruba", "linux"):
+            read_only = boots[guest + "-inspect"]
+            self.assertTrue(read_only["read_only"])
+            self.assertEqual(read_only["before"], boots["linux-append"]["after"])
+            self.assertEqual(read_only["after"], read_only["before"])
+        self.assertEqual(boots["keruba-inspect"]["output_sha256"], boots["linux-inspect"]["output_sha256"])
+
     def test_additional_arm_smp_run_uses_reviewed_images(self):
-        prefix = "thread-regression-e82dbfe/"
+        for revision in ("e82dbfe", "5858c7a"):
+            with self.subTest(revision=revision):
+                self._check_additional_arm_smp(f"thread-regression-{revision}/")
+
+    def _check_additional_arm_smp(self, prefix):
         base = result(prefix + "arm64")
         replay = result(prefix + "arm64-smp")
         self.assertEqual(replay["network_manifest_sha256"], base["manifests_sha256"]["manifest.json"])
         for field in ("inputs_sha256", "kernels"):
             self.assertEqual(replay[field], base[field])
+        for field in ("linux", "qemu"):
+            self.assertEqual(replay[field], base["corpus"][field])
         self.assertEqual(replay["boots"].keys(), base["smp"]["boots"].keys())
         self.assertEqual(replay["probes"].keys(), base["smp"]["probes"].keys())
+        self.assertEqual(len(replay["probes"]), 6)
         for name, boot in replay["boots"].items():
             n = int(name[-1])
             self.assertEqual(boot["online"], n)

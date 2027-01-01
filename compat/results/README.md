@@ -91,6 +91,29 @@ passed all 34 checks, including 500 immediate interrupts per kernel.
 independent review. The 16 deliberately interrupted transactions needed
 recovery. All other volumes were clean.
 
+The kernel source at `5858c7a2545a01a5eb9932ec45e2711ca4bb6462`
+passed all 45 standard checks in the [Arm comparison](thread-regression-5858c7a/arm64.json).
+The [independent 12-boot SMP run](thread-regression-5858c7a/arm64-smp.json)
+used the same two Keruba images, and all nine Arm reviewer tests passed
+with both sets of evidence. The Arm runs used harness revision
+`ec9a39f1c79c7fe5bf69bcb0951a23a95404b189`.
+
+The [x86-64 comparison](thread-regression-5858c7a/x86_64.json) passed all
+32 standard checks under KVM at harness revision
+`3fe1563ceea910481a6c7b0a9cb5c99ec6cc65c6`, with the unused PS/2
+controller disabled on both paired guests. Both architectures matched
+all 21 BusyBox batch cases, the SSH observations and the exact 258-byte
+`echo-ack-crlf-v1` terminal transcript. The transcript records `^Cseen`,
+the interrupt status 130 and a shell exit with status 7.
+
+The [32 independent x86-64 context boots](thread-regression-5858c7a/x86_64-context.json)
+used the same comparison and harness revision. The
+[776 x86-64 storage boots](thread-regression-5858c7a/x86_64-ext4.json)
+used the disk kernel from the comparison and harness revision
+`ec9a39f1c79c7fe5bf69bcb0951a23a95404b189`. All 39 suites matched
+the earlier effects at each CPU count. Of 776 boots, 760 ended cleanly
+and 16 required recovery after deliberate interruptions.
+
 The [x86-64 immediate Ctrl-C run](x86_64-immediate-ec9a39f.json)
 at `ec9a39f` failed. On four CPUs Linux printed `\r\n^C` in place of
 `^C\r\n` at zero-based iteration 307. All 499 other Linux iterations
