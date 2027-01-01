@@ -33,6 +33,7 @@ class Profile:
         self.accel = args.accel
         self.busybox = args.busybox
         self.probes = args.probes
+        self.native = True if getattr(args, 'native_tools', False) else None
         self.busybox_sha = fixture.X86['BUSYBOX_SHA'] if self.x86 else fixture.BUSYBOX_SHA256
         self.launcher = runpy.run_path(str(fixture.ROOT / 'scripts/linux_disk.py'))
         self.ref = self.launcher['REF']
@@ -44,10 +45,10 @@ class Profile:
         return self.launcher['SHELL']['archive_entries'](self.busybox.read_bytes(), x86=self.x86)
 
     def create(self, path, **opts):
-        return fixture.create(path, busybox=self.busybox, x86=self.x86, **opts)
+        return fixture.create(path, busybox=self.busybox, x86=self.x86, native=self.native, **opts)
 
     def check(self, path):
-        return fixture.check(path, x86=self.x86)
+        return fixture.check(path, x86=self.x86, native=self.native)
 
     def logdump(self, source):
         script = "cat > ./image; debugfs -R 'logdump -a' ./image 2>&1"

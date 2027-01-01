@@ -232,6 +232,7 @@ def main():
     parser.add_argument('--qemu', default='qemu-system-aarch64')
     parser.add_argument('--cpus', type=int, choices=range(1, 5), default=1)
     parser.add_argument('--timeout', type=int, default=120, help='seconds per boot')
+    parser.add_argument('--native-tools', action='store_true', help='use e2fsprogs from PATH')
     args = guest_profile.parse_args(parser)
     if args.cross_groups:
         if not (args.modern or args.journal) or args.size_mib not in (16, 512):

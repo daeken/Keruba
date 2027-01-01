@@ -116,15 +116,7 @@ pub fn admit_with_mmio(
         }
         #[cfg(feature = "disk")]
         0 => {
-            let root = crate::fdt::Boot {
-                initrd_start: 0,
-                initrd_end: 0,
-                ram_start: 0,
-                ram_size: RAM_END,
-                bootargs,
-            }
-            .disk_root()
-            .ok_or("disk root")?;
+            let root = crate::fdt::disk_args(bootargs).ok_or("disk root")?;
             (0..0, Some(root))
         }
         _ => return Err("initrd or rdinit"),

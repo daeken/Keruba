@@ -153,6 +153,25 @@ When exiting an interactive writable Linux root shell launched by
 `mount -n -t ext4 -o remount,ro /dev/vda /` before `exit`; forced BusyBox
 poweroff by itself does not cleanly unmount the root filesystem.
 
+## Direct root with dynamic memory
+
+To boot BusyBox from ext4 without an initrd, build `dynamic-disk,paired`
+as in the [memory comparison](../alpine/ram/README.md#ordinary-arm-guests).
+Supply the raw Arm Image or the x86-64 PVH ELF. Both kernels require
+`root=/dev/vda rootfstype=ext4 init=/sbin/init` and exactly one of
+`ro` or `rw`. The runner sets these arguments.
+
+```sh
+python3 -B compat/ext4/test_root.py --kernel "$IMAGE" --journal --inodes 4096 \
+  --cpus 4 --native-tools --out target/integration/dynamic-root
+```
+
+For x86-64 add `--x86_64` and select `--accel tcg` if KVM is unavailable.
+The runner uses local e2fsprogs with `--native-tools`. It boots Keruba,
+Linux and Keruba on one writable image, then boots Keruba read-only.
+Each boot must leave a clean filesystem. The final boot must preserve
+the exact image digest.
+
 ## High inode numbers on real ext4 media
 
 The [wide test](wide.py) uses the opt-in `dynamic-disk,paired` kernel.

@@ -40,7 +40,7 @@ impl Boot<'_> {
 }
 
 #[cfg(feature = "disk")]
-fn disk_args(args: &[u8]) -> Option<bool> {
+pub(crate) fn disk_args(args: &[u8]) -> Option<bool> {
     let mut root = None;
     let mut kind = None;
     let mut init = None;

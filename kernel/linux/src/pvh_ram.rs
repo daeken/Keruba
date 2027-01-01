@@ -91,7 +91,7 @@ pub fn memory_map(
     discover(&reader, header, inherited, None, [])
 }
 
-/// Admit an initrd on any advertised RAM page representable by the frame map.
+/// Admit a raw ext4 root or an initrd on any RAM page represented by the frame map.
 /// Only firmware descriptors and strings must remain in the early map.
 #[cfg(any(test, keruba_runtime))]
 pub fn admit_runtime(
@@ -110,9 +110,7 @@ pub fn admit_runtime(
     {
         return Err("PVH image extent");
     }
-    if reader.field(base + 12, 4)? != 1 {
-        return Err("initrd or rdinit");
-    }
+    let modules = reader.field(base + 12, 4)?;
     let text = reader
         .command_line(reader.field(base + 24, 8)?)?
         .ok_or("PVH command line")?;
@@ -126,7 +124,22 @@ pub fn admit_runtime(
             .split(u8::is_ascii_whitespace)
             .any(|arg| arg == key)
     };
-    if !has(b"rdinit=/init") {
+    #[cfg(feature = "disk")]
+    if modules == 0 {
+        let root = crate::fdt::disk_args(bootargs).ok_or("disk root")?;
+        let required = [0x8000..0x9000, image.clone()];
+        let ram = discover(&reader, header, inherited, Some(image), required)?;
+        return Ok((
+            Plan {
+                cmdline: crate::vfs::info::CommandLine::new(bootargs),
+                archive: 0..0,
+                root: Some(root),
+                audit: has(b"keruba.audit=memory"),
+            },
+            ram,
+        ));
+    }
+    if modules != 1 || !has(b"rdinit=/init") {
         return Err("initrd or rdinit");
     }
 
@@ -622,6 +635,55 @@ mod tests {
         let modules = image.base + 8 * PAGE;
         image.wide(header + 16, modules);
         assert_eq!(image.map(header, &[]), Err("PVH module extent"));
+    }
+
+    #[cfg(feature = "disk")]
+    #[test]
+    fn runtime_disk_root_still_requires_the_kernel_and_trampoline_in_ram() {
+        let mut image = BootImage::new(0x2000);
+        let header = image.base;
+        let map = header + PAGE;
+        let cmdline = header + 3 * PAGE;
+        let kernel = LOW..LOW + 8 * PAGE;
+        image.header(header, map, 3);
+        image.wide(header + 24, cmdline);
+        image.entry(map, 0, 0, 0x9fc00, 1);
+        image.entry(map, 1, LOW, 16 * PAGE, 1);
+        image.entry(map, 2, HIGH, 8 * PAGE, 1);
+        let admit = |image: &BootImage| {
+            admit_runtime(
+                header,
+                |pa| image.bytes[pa - image.base],
+                kernel.clone(),
+                &[],
+            )
+        };
+        image.put(
+            cmdline,
+            b"root=/dev/vda rootfstype=ext4 init=/sbin/init rw keruba.audit=memory\0",
+        );
+        let (plan, ram) = admit(&image).unwrap();
+        assert_eq!(plan.root, Some(false));
+        assert!(plan.archive.is_empty() && plan.audit);
+        assert_eq!(
+            ram.ranges(),
+            &[kernel.end..LOW + 16 * PAGE, HIGH..HIGH + 8 * PAGE]
+        );
+        image.put(
+            cmdline,
+            b"root=/dev/vda rootfstype=ext4 init=/sbin/init ro rw\0",
+        );
+        assert_eq!(admit(&image), Err("disk root"));
+        image.put(
+            cmdline,
+            b"root=/dev/vda rootfstype=ext4 init=/sbin/init ro\0",
+        );
+        assert_eq!(admit(&image).unwrap().0.root, Some(true));
+        image.entry(map, 0, 0, 0x8000, 1);
+        assert!(admit(&image).is_err());
+        image.entry(map, 0, 0, 0x9fc00, 1);
+        image.entry(map, 1, LOW, 7 * PAGE, 1);
+        assert!(admit(&image).is_err());
     }
 
     #[test]
