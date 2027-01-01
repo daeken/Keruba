@@ -208,7 +208,7 @@ def main(argv=None):
         require(qemu := shutil.which(name), f'QEMU not found: {name}')
         args.qemu = Path(qemu).absolute()
         inputs = inputs_for(args)
-        report = {'schema': 'keruba-thread-gate/4', 'inputs': inputs}
+        report = {'schema': 'keruba-thread-gate/5', 'inputs': inputs}
         report.update(compare(args, inputs))
         require(inputs_for(args) == inputs, 'thread gate inputs changed')
         if args.report:

@@ -123,6 +123,25 @@ class SummaryTests(unittest.TestCase):
                 self.assertEqual(summary.validate(report), {'arch': report['inputs']['arch'], 'native_boots': 32,
                                                            'server_boots': 32, 'glibc_cases': 48, 'musl_cases': 6})
 
+    def test_v5_checks_the_complete_affinity_suite(self):
+        report = deepcopy(self.report)
+        report['schema'] = 'keruba-thread-gate/5'
+        for name in ('cpu', 'affinity'):
+            with self.assertRaises(ValueError):
+                summary.validate(report)
+            suite = gate.SUITES[name]
+            report['native'][name] = native_row(suite.cases, suite.payload_sha)
+        self.assertEqual(summary.validate(report), {'arch': 'x86_64', 'native_boots': 40,
+                                                    'server_boots': 32, 'glibc_cases': 59, 'musl_cases': 6})
+        report['schema'] = 'keruba-thread-gate/4'
+        with self.assertRaises(ValueError):
+            summary.validate(report)
+        report['schema'] = 'keruba-thread-gate/5'
+        report['native']['affinity']['cases'] = dict(report['native']['affinity']['cases'])
+        del report['native']['affinity']['cases']['04']
+        with self.assertRaisesRegex(ValueError, 'wrong affinity case names'):
+            summary.validate(report)
+
     def test_v4_requires_registered_cpu_suite(self):
         suites = {name: gate.SUITES[name] for name in summary.V3_SUITES}
         cpu = SimpleNamespace(cases=gate.REC['case_map']('one', 'two', 'three', 'four', 'five'),

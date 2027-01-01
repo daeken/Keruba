@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Prepare the nine pristine thread gate fixtures for one guest architecture."""
+"""Prepare the ten pristine thread gate fixtures for one guest architecture."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -20,6 +20,7 @@ GLIBC = {
     'procfs': 'thread-proc',
     'ioprio': 'threads',
     'cpu': 'threads',
+    'affinity': 'threads',
 }
 
 
@@ -82,7 +83,7 @@ def prepare(args):
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('arch', choices=ARCHES)
-    cli.add_argument('out', type=Path, help='new directory for the nine images')
+    cli.add_argument('out', type=Path, help='new directory for the ten images')
     cli.add_argument('--toolchains', type=Path, help='cached Debian package directory for glibc builds')
     cli.add_argument('--archive', type=Path, help='cached Alpine minirootfs archive')
     cli.add_argument('--headers', type=Path, help='cached musl development APK')

@@ -15,6 +15,13 @@ CPU count for each case.
 | 05 `affinity-signal` | Run a directed signal handler and return from `sigsuspend` with the worker's own TLS on the chosen CPU. |
 | 06 `affinity-exec` | A worker replaces the program. It takes the leader's TID and keeps its own mask. The waiting parent stays on CPU 0. |
 
+At `5e3a5b3`, [all eight boots](../results/thread-affinity-20270101/affinity.json)
+passed on AArch64 and x86-64 at one and four CPUs under Ubuntu Base.
+Both Linux 6.12.121 and Keruba ran the same executable and disk bytes
+for a given architecture. The guest commands and all six results matched.
+Run `python3 -B compat/threads/record.py review --suite affinity` to
+check the retained bytes offline.
+
 ## A timer can consume a turn
 
 The [original x86-64 captures](../results/thread-stall-20270101/manifest.json)

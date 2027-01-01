@@ -14,6 +14,14 @@ else:
 
 
 V3_SUITES = ('native', 'exit', 'sync', 'process', 'requeue', 'procfs', 'ioprio')
+V4_SUITES = (*V3_SUITES, 'cpu')
+V5_SUITES = (*V4_SUITES, 'affinity')
+# Freeze the suite list and counts for every accepted generation.
+COVERAGE = {
+    'keruba-thread-gate/3': (V3_SUITES, 32, 48),
+    'keruba-thread-gate/4': (V4_SUITES, 36, 53),
+    'keruba-thread-gate/5': (V5_SUITES, 40, 59),
+}
 SHA256 = re.compile(r'[0-9a-f]{64}')
 require = gate.require
 
@@ -59,8 +67,7 @@ def check_native_boot(boot, system, cpus):
             'wrong native SMP outstanding worker count')
 
 
-def check_native(reports, version):
-    suites = V3_SUITES + (('cpu',) if version == 4 else ())
+def check_native(reports, suites):
     fields(reports, (*suites, 'musl'), 'native suites')
     profiles = {f'{system}-{cpus}': (system, cpus) for cpus in gate.CPUS for system in gate.SYSTEMS}
     for name, report in reports.items():
@@ -192,8 +199,8 @@ def validate(report):
     try:
         fields(report, ('schema', 'inputs', 'native', 'server'), 'thread gate summary')
         schema = report['schema']
-        require(schema in ('keruba-thread-gate/3', 'keruba-thread-gate/4'), 'unsupported thread gate schema')
-        version = int(schema[-1])
+        require(isinstance(schema, str) and schema in COVERAGE, 'unsupported thread gate schema')
+        suites, expected_boots, expected_glibc = COVERAGE[schema]
         inputs = report['inputs']
         fields(inputs, ('arch', 'accel', 'kernels', 'qemu_sha256'), 'thread gate inputs')
         arch = inputs['arch']
@@ -206,10 +213,10 @@ def validate(report):
         check_hash(kernels['keruba'], 'Keruba kernel')
         check_hash(inputs['qemu_sha256'], 'QEMU')
         native = report['native']
-        native_boots = check_native(native, version)
+        native_boots = check_native(native, suites)
         glibc_cases = sum(len(row['cases']) for name, row in native.items() if name != 'musl')
         musl_cases = len(native['musl']['cases'])
-        require((native_boots, glibc_cases, musl_cases) == (32 + 4 * (version == 4), 48 + 5 * (version == 4), 6),
+        require((native_boots, glibc_cases, musl_cases) == (expected_boots, expected_glibc, 6),
                 'wrong native gate coverage')
         server_boots = check_server(report['server'], inputs)
         require(server_boots == 32, 'wrong Server gate coverage')

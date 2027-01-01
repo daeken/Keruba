@@ -20,7 +20,7 @@ class FixtureTests(unittest.TestCase):
         self.stderr = self.enterContext(redirect_stderr(io.StringIO()))
 
     def test_builds_matching_architecture_in_order_and_publishes_final_images(self):
-        names = ('native', 'exit', 'sync', 'process', 'requeue', 'procfs', 'ioprio', 'cpu', 'musl')
+        names = ('native', 'exit', 'sync', 'process', 'requeue', 'procfs', 'ioprio', 'cpu', 'affinity', 'musl')
         builders = ('thread-exit', 'thread-sync', 'thread-process', 'thread-requeue', 'thread-proc')
         for arch, deb in (('aarch64', 'arm64'), ('x86_64', 'amd64')):
             with self.subTest(arch=arch):
@@ -68,13 +68,16 @@ class FixtureTests(unittest.TestCase):
                     ('threads/build.py', [deb, '--out', native, *deb_options]),
                     ('threads/base.py', ['create', arch, native_root, '--binary', f'{native}/pthread-{deb}']),
                     *((f'{builder}/build.py', [deb, '--out', str(staging / name), '--fixtures', *deb_options])
-                      for name, builder in zip(names[1:-3], builders, strict=True)),
+                      for name, builder in zip(names[1:1 + len(builders)], builders, strict=True)),
                     ('threads/build.py', [deb, '--out', str(staging / 'ioprio'), '--probe', 'ioprio', *deb_options]),
                     ('threads/base.py', ['create', arch, str(staging / 'ioprio' / deb),
                                          '--binary', str(staging / 'ioprio' / f'pthread-{deb}')]),
                     ('threads/build.py', [deb, '--out', str(staging / 'cpu'), '--probe', 'cpu', *deb_options]),
                     ('threads/base.py', ['create', arch, str(staging / 'cpu' / deb),
                                          '--binary', str(staging / 'cpu' / f'pthread-{deb}')]),
+                    ('threads/build.py', [deb, '--out', str(staging / 'affinity'), '--probe', 'affinity', *deb_options]),
+                    ('threads/base.py', ['create', arch, str(staging / 'affinity' / deb),
+                                         '--binary', str(staging / 'affinity' / f'pthread-{deb}')]),
                     ('alpine/threads/build.py', [arch, str(staging / 'musl'), *musl_options]),
                 ])
                 self.assertEqual(sorted(path.name for path in output.iterdir()),

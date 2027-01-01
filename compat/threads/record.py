@@ -246,8 +246,32 @@ CPU = Suite(
     binary='cpu0/pthread-{deb}', kernel='cpu1-server-{short}.kernel',
     linux_x86=SYNC.linux_x86,
 )
+AFFINITY = Suite(
+    name='affinity', result=HERE.parent / 'results/thread-affinity-20270101',
+    revision='5e3a5b3a6b9539970876553de9c4530c0492e496',
+    cases=case_map('affinity-self', 'affinity-create', 'affinity-cond',
+                   'affinity-busy', 'affinity-signal', 'affinity-exec'),
+    inputs=input_map({
+        'aarch64': {
+            **SYNC.inputs['aarch64'],
+            'disk_sha256': '52a2acbbba84144f0bd3c12ebedf69561b7ee2f2498df68e54631c1394838582',
+            'pthread_sha256': 'fb6cab66a4a6b5c0e0c7a4ac2fa60bba2abf1bb2fcf3816f9f59fb1bfb5fdde1',
+            'keruba_sha256': '2593bd33f772696ffe68ee986e321b257c013064808c8583ace50e465abbec0c',
+        },
+        'x86_64': {
+            **SYNC.inputs['x86_64'],
+            'disk_sha256': '0fac508fff28bdae96e84f59f2df04692eda05a1b9519d3cb2ff44067533e27a',
+            'pthread_sha256': 'e1d0af42830e9b6169249c2119d5394169a3e794f3e84ecea4245c2fbc4bc090',
+            'keruba_sha256': '74ad2c7ee0679301c6e022129b7e0fcf1cd4c2dacee8406ad0a508a5e994701b',
+        },
+    }),
+    payload_sha='a56d522553a93bf29e679fc8784941cab3d9cbaa76841ed291753681fb93b6c3',
+    capture_prefix='aff1', capture_candidate='schedPin', disk='aff0/{deb}/root.img',
+    binary='aff0/pthread-{deb}', kernel='schedPin-server-{short}.kernel',
+    linux_x86=SYNC.linux_x86,
+)
 SUITES = MappingProxyType({
-    suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU)
+    suite.name: suite for suite in (NATIVE, EXIT, SYNC, PROCESS, REQUEUE, PROCFS, IOPRIO, CPU, AFFINITY)
 })
 
 
@@ -321,6 +345,14 @@ def check_boot(raw, stderr, status, arch, cpus, system, *, suite=NATIVE, init_ma
     expected = [f'KERUBA-PTHREAD {case} {event} {name}'.encode()
                 for case, name in suite.cases.items() for event in ('BEGIN', 'PASS')]
     require(markers == expected, 'wrong pthread case numbers or names')
+    if suite.name == 'affinity':
+        seen = [line for line in lines if line.startswith(b'K-AFFINITY ')]
+        require(seen == [f'K-AFFINITY {case} online={cpus}'.encode() for case in suite.cases],
+                'wrong initial affinity mask size')
+        for i, line in enumerate(seen):
+            require(lines.index(markers[2 * i]) < lines.index(line) < lines.index(markers[2 * i + 1]),
+                    'affinity observation outside its case')
+
     payload = b'\n'.join(line for line in lines if line.startswith(
         (b'KERUBA-PTHREAD ', b'K-THREADS start ', b'K-THREADS end ')))
     require(sha(payload) == suite.payload_sha, 'pthread comparison payload changed')

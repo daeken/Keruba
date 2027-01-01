@@ -108,7 +108,7 @@ address spaces can execute in parallel. These runs cover the native C
 probe. The earlier BusyBox archive, distribution comparisons and
 scheduling proofs have their own scopes.
 
-Later [glibc comparisons](../compat/threads/README.md) cover 53 cases
+Later [glibc comparisons](../compat/threads/README.md) cover 59 cases
 across eight suites, including cancellation, owner death, worker exec,
 thread-directed signals, requeue, two aliases of the same memfd
 and [per-thread I/O priorities](../compat/thread-ioprio/README.md).
@@ -148,7 +148,9 @@ and Keruba on Arm passed the full six-case workload at one and four CPUs.
 Stopping the local APIC countdown during a synchronous worker wait
 let the same x86-64 case finish all eight handoffs. The test kernel
 then passed five full four-CPU repetitions. The production change
-is confined to x86-64.
+is confined to x86-64. The [fresh captures](../compat/results/thread-affinity-20270101/affinity.json)
+at `5e3a5b3` passed on both architectures at one and four CPUs, with
+all six cases matched against Linux and all eight boots reviewed.
 
 ## Linux Test Project
 

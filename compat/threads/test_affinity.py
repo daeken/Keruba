@@ -34,3 +34,27 @@ class BeforeTimerChange(unittest.TestCase):
                 self.assertEqual([int(cpu) for cpu, _ in counters], list(range(4)))
                 self.assertTrue(all(int(n) > 21000 for _, n in counters[:2]))
                 self.assertEqual([int(n) for _, n in counters[2:]], [0, 0])
+
+                pins = record.AFFINITY.inputs['x86_64']
+                self.assertEqual(boot['disk_sha256'], pins['disk_sha256'])
+                self.assertEqual(manifest['pthread_sha256'], pins['pthread_sha256'])
+                self.assertNotEqual(boot['kernel_sha256'], pins['keruba_sha256'])
+
+
+class AffinityRecordTests(unittest.TestCase):
+    def test_retained_placements(self):
+        self.assertEqual(record.review(record.AFFINITY.result, suite=record.AFFINITY), 8)
+
+    def test_online_count_is_checked_for_each_case(self):
+        suite = record.AFFINITY
+        raw = (suite.result / suite.name / 'keruba-x4.serial.bin').read_bytes()
+        marker = b'K-AFFINITY 04 online=4'
+        for replacement in (b'', b'K-AFFINITY 04 online=1', marker + b'\n' + marker):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, 'mask size'):
+                record.check_boot(raw.replace(marker, replacement), b'', 0, 'x86_64', 4, 'keruba', suite=suite)
+        # Moving the line preserves its content and its order among the
+        # other topology observations. It still belongs to a specific test.
+        end = b'KERUBA-PTHREAD 04 PASS affinity-busy'
+        moved = raw.replace(marker, b'').replace(end, end + b'\n' + marker)
+        with self.assertRaisesRegex(ValueError, 'outside its case'):
+            record.check_boot(moved, b'', 0, 'x86_64', 4, 'keruba', suite=suite)

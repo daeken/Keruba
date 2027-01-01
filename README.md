@@ -32,7 +32,7 @@ Alpine on [Arm](#boot-alpine-linux-on-aarch64) or [x86-64](compat/x86_64/alpine/
 | --- | --- | --- |
 | [BusyBox](docs/running.md) shell, pipes, scripts and job control | Yes | Yes |
 | [Multiple CPUs](docs/smp.md) running separate processes | 1–4 | 1–4 |
-| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 53 cases on 1 and 4 CPUs | 53 cases on 1 and 4 CPUs |
+| [Native glibc threads](compat/threads/README.md) on Ubuntu Base | 59 cases on 1 and 4 CPUs | 59 cases on 1 and 4 CPUs |
 | [Alpine musl threads](compat/alpine/threads/README.md) | 6 cases on 1 and 4 CPUs | 6 cases on 1 and 4 CPUs |
 | [Python threads](compat/threads/README.md#ubuntu-server-python) on Ubuntu Server | 32 workers in eight batches | 32 workers in eight batches |
 | [Writable ext4](docs/linux-storage.md), direct disk boot and journal recovery | Yes | Yes |
@@ -53,9 +53,11 @@ sharing an address space run one at a time and can move between CPUs.
 [Before putting the registers back](docs/smp.md#ownership-and-ordering),
 the scheduler checks that the same thread, process and address space
 still own both slots. This matters because slots can be reused.
-Two [busy pthreads](compat/thread-affinity/README.md) exposed a timer
-problem on x86. CPU 0 could lose its turn while waiting for another
-CPU. It now pauses its timer during that wait.
+[Six placement cases](compat/thread-affinity/README.md) move threads
+between CPUs during condition waits, signal delivery and `exec`.
+Two busy pthreads exposed a timer problem on x86. CPU 0 could lose
+its turn while waiting for another CPU. It now pauses its own timer
+during that wait.
 Booting directly on physical hardware is untested.
 
 The first [13 pthread tests](compat/threads/README.md) use Ubuntu's own glibc.
