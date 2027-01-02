@@ -1,0 +1,14 @@
+boot 127
+kernel 2e7caf3d
+tree c300cd2ee9312a38a284bc841de760801e90f618
+va probe 344c54f1
+pi probe 74a4e177
+keruba-va sha256 ee439d5718331b5ada172e11a9b8cd12905096d4df3d3b55ca39fbfcf855b6d9
+keruba-pi sha256 dcfda5c187844e7776c2bd0fbea2c6ed697b417064f2e42b4c59597d519390bb
+
+[Boot 127 results]
+VA receipt matches Boot 126 and Linux
+PI receipt matches Linux
+Keruba recursive: PASS, exit=0
+Keruba contended: trylock=16, timedlock=0, exit=0
+Keruba timeout: trylock=16, timedlock=110, exit=0

@@ -201,7 +201,13 @@ driver dispatched [a vector addition on the GPU](compat/results/xavier-20270101/
 and got all 257 sums right. Both inputs and the guards around the result
 stayed intact. Three more runs passed with the shader cache disabled.
 
-**CUDA is an open target.** On this board, NVIDIA’s Linux driver ran
+**CUDA 10.2 recognizes the Xavier on Keruba.** NVIDIA’s unmodified
+driver [initialized and found the GPU](compat/results/xavier-20270101/gpu/cuda/keruba-127.txt)
+in four fresh processes. It reported one integrated Xavier with compute
+capability 7.2. The vector test now reaches context creation, where a
+request for platform atomics is still missing.
+
+On this board, NVIDIA’s Linux driver ran
 [our CUDA vector test](compat/results/xavier-20270101/gpu/cuda/README.md)
 and got all 257 answers right. The same libraries loaded under Keruba,
 where the first attempt stopped at `cuInit`. Keruba now supports the
@@ -230,8 +236,11 @@ programs [remapped and reused sparse GPU address ranges](compat/results/xavier-2
 and [changed a queue’s power policy](compat/results/xavier-20270101/gpu/tegra-power/README.md)
 before submitting work. These tests cover the driver’s response and
 the GPU’s output. We haven’t measured the physical power rail.
-NVIDIA’s CUDA library maps the queue notification page, then waits on
-a futex until the initialization test times out.
+Keruba also handles the [large address reservations and priority-inheritance
+mutexes](compat/results/xavier-20270101/gpu/tegra-va-pi/README.md) used
+during startup. A missing lock operation had kept CUDA waiting during
+initialization. The recursive lock, handoff between threads and timeout
+tests now match Ubuntu byte for byte.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP
