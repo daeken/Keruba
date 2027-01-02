@@ -42,10 +42,40 @@ pub enum Runlist {
 /// timeout and four-bit shift published to GV11B on the next submission.
 pub const DEFAULT_SLICE_US: u32 = 128 << 3;
 
+/// Applied to each lane in the TSG before its next synchronous doorbell.
+/// R32's API uses bit flags. The FECS context uses a separate encoding.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Schedule {
+    pub slice_us: u32,
+    compute: Compute,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum Compute {
+    Wfi,
+    Cta,
+    Cilp,
+}
+
+impl Schedule {
+    pub const INITIAL: Self = Self {
+        slice_us: DEFAULT_SLICE_US,
+        compute: Compute::Wfi,
+    };
+
+    pub fn fecs_compute(self) -> u32 {
+        match self.compute {
+            Compute::Wfi => 0,
+            Compute::Cta => 1,
+            Compute::Cilp => 2,
+        }
+    }
+}
+
 pub(super) struct Group {
     pub(super) ofd: usize,
     runlist: Runlist,
-    slice_us: u32,
+    schedule: Schedule,
 }
 
 pub(super) struct Channel {
@@ -90,7 +120,7 @@ pub struct Job<'a> {
     pub owner: usize,
     pub lane: u32,
     pub runlist: Runlist,
-    pub slice_us: u32,
+    pub schedule: Schedule,
     pub watchdog: Watchdog,
     pub ranges: &'a Ranges,
     pub pushes: &'a [Push],
@@ -193,18 +223,22 @@ impl Driver {
             self.groups.push(Group {
                 ofd: group,
                 runlist,
-                slice_us: DEFAULT_SLICE_US,
+                schedule: Schedule::INITIAL,
             });
         }
         self.channel(ch)?.group = Some(group);
         Ok(())
     }
 
-    pub fn timeslice(&self, group: usize) -> u32 {
+    fn schedule(&self, group: usize) -> Schedule {
         self.groups
             .iter()
             .find(|g| g.ofd == group)
-            .map_or(DEFAULT_SLICE_US, |g| g.slice_us)
+            .map_or(Schedule::INITIAL, |g| g.schedule)
+    }
+
+    pub fn timeslice(&self, group: usize) -> u32 {
+        self.schedule(group).slice_us
     }
 
     // No batch is outstanding between dispatches. The renderer updates
@@ -217,12 +251,15 @@ impl Driver {
             .iter_mut()
             .find(|g| g.ofd == group)
             .ok_or(22)?
+            .schedule
             .slice_us = us;
         Ok(())
     }
 
-    // R32 gr_gp10b_set_preemption_mode accepts an unchanged policy only
-    // after object-context allocation. All current contexts use WFI.
+    // R32 shares the compute setting across the entire TSG. Reapplying a
+    // mode succeeds. A downgrade requires a new context.
+    // https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gp10b/gr_gp10b.c#L2254-L2338
+    // https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gv11b/gr_gv11b.c#L1560-L1681
     pub fn set_preemption(
         &mut self,
         ch: usize,
@@ -230,15 +267,29 @@ impl Driver {
         compute: channel::ComputePreemption,
     ) -> Result<()> {
         use channel::{ComputePreemption as C, GraphicsPreemption as G};
-        let c = self.channel(ch)?;
-        if c.group.is_none() || c.queue.as_ref().and_then(|q| q.class).is_none() {
+        let channel = self.channel(ch)?;
+        let group = channel.group.ok_or(22)?;
+        let class = channel.queue.as_ref().and_then(|q| q.class).ok_or(22)?;
+        let tsg = self.groups.iter_mut().find(|g| g.ofd == group).ok_or(22)?;
+        if graphics == G::Pixel {
+            return Err(if compute == C::Cilp { 22 } else { 95 });
+        }
+        let target = match compute {
+            C::Unchanged => return Ok(()),
+            C::Wfi => Compute::Wfi,
+            C::Cta => Compute::Cta,
+            C::Cilp => Compute::Cilp,
+        };
+        if target < tsg.schedule.compute {
             return Err(22);
         }
-        match (graphics, compute) {
-            (G::Pixel, C::Cilp) => Err(22),
-            (G::Unchanged | G::Wfi, C::Unchanged | C::Wfi) => Ok(()),
-            _ => Err(95),
+        if target != tsg.schedule.compute {
+            if tsg.runlist != Runlist::Graphics || !matches!(class, 0xc3c0 | 0xc397) {
+                return Err(95);
+            }
+            tsg.schedule.compute = target;
         }
+        Ok(())
     }
 
     pub fn unbind_group(&mut self, files: &mut Files, ch: usize, group: usize) -> Result<()> {
@@ -327,6 +378,7 @@ impl Driver {
         &mut self,
         ch: usize,
         class: u16,
+        cilp: bool,
         activate: impl FnOnce(usize, u32, &Ranges) -> Result<()>,
     ) -> Result<()> {
         if !matches!(class, 0xc3c0 | 0xc397 | 0x902d | 0xa140 | 0xc3b5) {
@@ -338,7 +390,19 @@ impl Driver {
         }
         let lane = c.queue.as_ref().ok_or(22)?.lane;
         let space = c.space.ok_or(22)?;
+        let promote = if cilp {
+            if !matches!(class, 0xc3c0 | 0xc397) {
+                return Err(22);
+            }
+            let group = c.group.ok_or(22)?;
+            Some(self.groups.iter().position(|g| g.ofd == group).ok_or(22)?)
+        } else {
+            None
+        };
         activate(hardware_owner(space), lane, self.space(space)?.ranges())?;
+        if let Some(index) = promote {
+            self.groups[index].schedule.compute = Compute::Cilp;
+        }
         self.channel(ch)?.queue.as_mut().ok_or(22)?.class = Some(class);
         Ok(())
     }
@@ -414,11 +478,11 @@ impl Driver {
             owner: hardware_owner(space),
             lane: queue.lane,
             runlist: c.runlist,
-            slice_us: self
+            schedule: self
                 .groups
                 .iter()
                 .find(|g| Some(g.ofd) == c.group)
-                .map_or(DEFAULT_SLICE_US, |g| g.slice_us),
+                .map_or(Schedule::INITIAL, |g| g.schedule),
             watchdog: c.watchdog,
             ranges,
             pushes: &queue.pushes,
@@ -526,7 +590,7 @@ mod tests {
             });
             if i != 6 {
                 d.setup(ch, request()).unwrap();
-                d.allocate_context(ch, 0xc3c0, |owner, lane, _| {
+                d.allocate_context(ch, 0xc3c0, false, |owner, lane, _| {
                     assert_eq!(owner, hardware_owner(if i == 7 { 2 } else { 1 }));
                     assert_eq!(lane, if i == 7 { 1 } else { i as u32 + 1 });
                     Ok(())
@@ -579,7 +643,7 @@ mod tests {
         let d = f.nvgpu.as_mut().unwrap();
         assert!(d.space(a).is_ok());
         assert_eq!(d.take_retirement(), None);
-        d.allocate_context(ch, 0xc3c0, |owner, lane, _| {
+        d.allocate_context(ch, 0xc3c0, false, |owner, lane, _| {
             assert_eq!(lane, 1);
             assert_eq!(owner, hardware_owner(a));
             Err(5)
@@ -619,13 +683,27 @@ mod tests {
         d.setup(ch, request()).unwrap();
         assert_eq!(d.timeslice(g), 1024);
         assert_eq!(d.set_preemption(ch, G::Unchanged, C::Wfi), Err(22));
-        assert_eq!(d.allocate_context(ch, 0xc3c0, |_, _, _| Err(12)), Err(12));
+        assert_eq!(
+            d.allocate_context(ch, 0xc3c0, true, |_, _, _| Err(12)),
+            Err(12)
+        );
+        assert_eq!(d.schedule(g), Schedule::INITIAL);
         assert_eq!(d.set_preemption(ch, G::Wfi, C::Unchanged), Err(22));
-        d.allocate_context(ch, 0xc3c0, |_, _, _| Ok(())).unwrap();
+        d.allocate_context(ch, 0xc3c0, false, |_, _, _| Ok(()))
+            .unwrap();
         assert_eq!(d.set_preemption(ch, G::Wfi, C::Wfi), Ok(()));
         assert_eq!(d.set_preemption(ch, G::Unchanged, C::Wfi), Ok(()));
         assert_eq!(d.set_preemption(ch, G::Pixel, C::Cilp), Err(22));
-        assert_eq!(d.set_preemption(ch, G::Wfi, C::Cta), Err(95));
+        assert_eq!(d.schedule(g).fecs_compute(), 0);
+        for (mode, word) in [(C::Cta, 1), (C::Cilp, 2)] {
+            d.set_preemption(ch, G::Wfi, mode).unwrap();
+            d.set_preemption(ch, G::Unchanged, mode).unwrap();
+            d.set_preemption(ch, G::Unchanged, C::Unchanged).unwrap();
+            assert_eq!(d.set_preemption(ch, G::Unchanged, C::Wfi), Err(22));
+            assert_eq!(d.schedule(g).fecs_compute(), word);
+            assert_eq!(d.schedule(other), Schedule::INITIAL);
+        }
+        assert_eq!(d.set_preemption(ch, G::Unchanged, C::Cta), Err(22));
         for us in [1000, 12_345, 50_000] {
             d.set_timeslice(g, us).unwrap();
             for bad in [0, 999, 50_001, u32::MAX] {
@@ -639,10 +717,22 @@ mod tests {
         assert_eq!(d.bind_group(&mut f, copy, g), Err(22));
         d.bind_group(&mut f, ch, g).unwrap();
         assert_eq!(d.timeslice(g), 50_000);
+        assert_eq!(d.schedule(g).fecs_compute(), 2);
         d.unbind_group(&mut f, ch, g).unwrap();
         d.release(g);
+        assert_eq!(d.schedule(g), Schedule::INITIAL);
         assert_eq!(d.timeslice(g), 1024);
         assert!(d.groups.is_empty());
+        d.bind_group(&mut f, ch, other).unwrap();
+        d.setup(ch, request()).unwrap();
+        assert_eq!(
+            d.allocate_context(ch, 0xc3b5, true, |_, _, _| unreachable!()),
+            Err(22)
+        );
+        d.allocate_context(ch, 0xc3c0, true, |_, _, _| Ok(()))
+            .unwrap();
+        assert_eq!(d.schedule(other).fecs_compute(), 2);
+        assert_eq!(d.set_preemption(ch, G::Unchanged, C::Cta), Err(22));
     }
 
     #[test]
@@ -672,10 +762,10 @@ mod tests {
         d.setup(ch, request()).unwrap();
         d.setup(copy, request()).unwrap();
         assert_eq!(
-            d.allocate_context(copy, 0xc3c0, |_, _, _| unreachable!()),
+            d.allocate_context(copy, 0xc3c0, false, |_, _, _| unreachable!()),
             Err(22)
         );
-        d.allocate_context(copy, 0xc3b5, |owner, lane, _| {
+        d.allocate_context(copy, 0xc3b5, false, |owner, lane, _| {
             assert_eq!((owner, lane), (hardware_owner(a), 2));
             Ok(())
         })
@@ -713,7 +803,7 @@ mod tests {
         d.setup(other, request()).unwrap();
         d.unbind_group(&mut f, other, g).unwrap();
         assert_eq!(
-            d.allocate_context(other, 0xc3c0, |_, _, _| unreachable!()),
+            d.allocate_context(other, 0xc3c0, false, |_, _, _| unreachable!()),
             Err(22)
         );
         f.nvgpu = Some(d);

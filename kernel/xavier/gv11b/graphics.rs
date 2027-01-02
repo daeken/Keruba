@@ -498,7 +498,7 @@ pub struct Renderer {
 }
 
 struct Pair {
-    slices: [u32; 2],
+    schedules: [(u32, u32); 2],
     streams: [gr_exec::Stream; 2],
     roots: [u32; 2],
 }
@@ -525,7 +525,7 @@ impl Pair {
             [roots[0], roots[1], a.instance(), b.instance()],
         ));
         Ok(Self {
-            slices: [super::gr_channel::DEFAULT_SLICE_US; 2],
+            schedules: [(super::gr_channel::DEFAULT_SLICE_US, 0); 2],
             streams: [
                 gr_exec::Stream::new(&a, seed).map_err(Error::Execute)?,
                 gr_exec::Stream::new(&b, seed ^ 0x8000_0000).map_err(Error::Execute)?,
@@ -702,7 +702,7 @@ impl Renderer {
         let stream = gr_exec::Stream::new(&saved, seed).map_err(Error::Execute)?;
         hw.barrier();
         hub::graphics_root(hw, pair.roots[idx]).map_err(Error::Coherence)?;
-        pair.slices[idx] = super::gr_channel::DEFAULT_SLICE_US;
+        pair.schedules[idx] = (super::gr_channel::DEFAULT_SLICE_US, 0);
         pair.streams[idx] = stream;
         Ok(())
     }
@@ -735,6 +735,7 @@ impl Renderer {
         slot: usize,
         idx: usize,
         us: u32,
+        compute: u32,
         report: &mut impl FnMut(Event),
     ) -> Result<(), Error> {
         let pair = self
@@ -742,16 +743,28 @@ impl Renderer {
             .get(slot)
             .and_then(Option::as_ref)
             .ok_or(Error::Owned)?;
-        if *pair.slices.get(idx).ok_or(Error::Owned)? == us {
+        let old = *pair.schedules.get(idx).ok_or(Error::Owned)?;
+        if old == (us, compute) {
             return Ok(());
         }
         self.pause(hw, report)?;
         let pair = self.clients[slot].as_mut().ok_or(Error::Owned)?;
-        // SAFETY: Neither engine owns this lane. Only the first runlist
-        // word changes. Preserve the saved context, PDB and ring cursors.
-        unsafe { (*storage(slot, idx)).set_timeslice(us) }.map_err(Error::Image)?;
+        // SAFETY: Both engines have withdrawn from the lane. The stop
+        // includes the GR writeback and cache synchronization before we
+        // touch any of the saved state. CE2 retains the default control.
+        let image = unsafe { &mut *storage(slot, idx) };
+        if old.0 != us {
+            image.set_timeslice(us).map_err(Error::Image)?;
+        }
+        if old.1 != compute {
+            image.set_compute(compute).map_err(Error::Image)?;
+            report(Event::Graphics(
+                "compute preemption pair/lane/old/new",
+                [slot as u32, idx as u32, old.1, compute],
+            ));
+        }
         hw.barrier();
-        pair.slices[idx] = us;
+        pair.schedules[idx] = (us, compute);
         Ok(())
     }
 

@@ -151,9 +151,9 @@ impl Driver {
             }
         }
         for index in 0..self.channels.len() {
-            let slice_us = self.channels[index]
+            let schedule = self.channels[index]
                 .group
-                .map_or(super::DEFAULT_SLICE_US, |g| self.timeslice(g));
+                .map_or(super::Schedule::INITIAL, |g| self.schedule(g));
             let c = &mut self.channels[index];
             let (Some(ring), Some(space)) = (c.queue.as_mut(), c.space) else {
                 continue;
@@ -175,7 +175,7 @@ impl Driver {
                         vm.ranges(),
                         c.watchdog,
                         c.runlist,
-                        slice_us,
+                        schedule,
                     )
                 });
             let ch = c.ofd;
@@ -200,7 +200,7 @@ impl Ring {
         ranges: &Ranges,
         watchdog: super::Watchdog,
         runlist: super::Runlist,
-        slice_us: u32,
+        schedule: super::Schedule,
     ) -> Result<Observed> {
         let user = self.user.as_mut().ok_or(22)?;
         let userd = *user.userd.pages;
@@ -239,7 +239,7 @@ impl Ring {
             owner,
             lane: self.lane,
             runlist,
-            slice_us,
+            schedule,
             watchdog,
             ranges,
             pushes: &self.pushes,

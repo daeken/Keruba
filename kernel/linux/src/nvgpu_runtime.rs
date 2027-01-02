@@ -452,9 +452,9 @@ impl Kernel<'_> {
             Operation::AllocObjectContext {
                 class,
                 gfxp: false,
-                cilp: false,
+                cilp,
             } => {
-                driver.allocate_context(ch, class, |owner, lane, ranges| {
+                driver.allocate_context(ch, class, cilp, |owner, lane, ranges| {
                     self.graphics
                         .activate_lane(&self.memory, owner, lane, ranges)
                 })?;
@@ -832,7 +832,7 @@ impl Kernel<'_> {
                 caps.levels.channel = 128;
                 // The physical queue drains at a wait-for-idle boundary.
                 caps.graphics_preemption_modes = 1;
-                caps.compute_preemption_modes = 1;
+                caps.compute_preemption_modes = 1 | 2 | 4; // WFI, CTA and CILP
                 caps.default_graphics_preemption = 1;
                 caps.default_compute_preemption = 1;
                 caps.levels.address_space = 12;

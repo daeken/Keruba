@@ -35,6 +35,7 @@ pub enum Error {
     Mapping(gr_vm::Error),
     MethodBuffer,
     Timeslice,
+    ComputePreemption,
     Channel(gr_channel::Error),
     Globals(gr_buffers::Error),
     Header(u32, u32),
@@ -150,6 +151,19 @@ impl Storage {
         Ok(())
     }
 
+    /// The caller has withdrawn this GR queue and synchronized the main
+    /// FECS save image. R32 changes its main-header control word, distinct
+    /// from RAMIN's acquire timeout at the same numerical byte offset.
+    /// https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gv11b/gr_gv11b.c#L1725-L1738
+    /// https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/include/nvgpu/hw/gv11b/hw_ctxsw_prog_gv11b.h#L447-L462
+    pub(super) fn set_compute(&mut self, control: u32) -> Result<()> {
+        if control > 2 {
+            return Err(Error::ComputePreemption);
+        }
+        self.memory.main[0x84..0x88].copy_from_slice(&control.to_le_bytes());
+        Ok(())
+    }
+
     /// Select CHID/TSG 0 on the CE2 runlist for a pristine render lane.
     /// Both engines use the same 128-slot RAMFC, 40-bit PDB, USERD and
     /// hidden method-page layout. CE2 has no FECS save target. Preserve the
@@ -252,6 +266,28 @@ mod tests {
             bytes.assume_init()
         }
     }
+    #[test]
+    fn compute_preemption_writes_only_the_main_image_option() {
+        let mut s = storage();
+        s.memory.main.fill(0x5e);
+        s.memory.golden.fill(0xab);
+        s.ramin[0x84 / 4] = 0x20400000;
+        for mode in [1u32, 2, 0] {
+            s.set_compute(mode).unwrap();
+            assert_eq!(s.set_compute(3), Err(Error::ComputePreemption));
+            assert_eq!(s.set_compute(4), Err(Error::ComputePreemption));
+            assert_eq!(&s.memory.main[0x84..0x88], &mode.to_le_bytes());
+            assert!(
+                s.memory.main[..0x84]
+                    .iter()
+                    .chain(&s.memory.main[0x88..])
+                    .all(|&b| b == 0x5e)
+            );
+            assert!(s.memory.golden.iter().all(|&b| b == 0xab));
+            assert_eq!(s.ramin[0x84 / 4], 0x20400000);
+        }
+    }
+
     #[test]
     fn render_channel_preserves_high_words_and_reinstalls_without_touching_storage() {
         const DMA: u64 = 0x9000_0000;
