@@ -1,0 +1,228 @@
+{
+  "board": "Jetson AGX Xavier (Tegra194)",
+  "selected_utc": "2027-01-02T00:52:22Z",
+  "guest": "Alpine Linux 3.25.1 on 6.12.121-keruba",
+  "board_image": {
+    "bytes": 7917680,
+    "sha256": "af0d81131e3ba942808823a92738ba6aeb1c9c81828e0e653919c0971cc43505"
+  },
+  "built_checkout": {
+    "commit": "111516703d2fad4549f5e4922d50e835409ad80d",
+    "tree": "0ae9eaad2a12baca9fde3c9a19f8dcb4a839a870",
+    "paths": 3069
+  },
+  "subsequent_plain_clone": {
+    "commit": "57aae0ed3a0474c4052e159e0310284ed0e15bfe",
+    "tree": "2d7b5b1f0f37702b319c70096cf5741f54ed2984",
+    "paths": 3079
+  },
+  "first_serial_through_clean_check": {
+    "bytes": 46578,
+    "sha256": "0ba1c406047f0b4da240c2648b9981a5cd8964491da13a2c2515fc5024e2ef71"
+  },
+  "first_serial_through_second_clone": {
+    "bytes": 47595,
+    "sha256": "aa6dd1c4fc0e2e8f945f485a5bb3ef852abd78dc018a5e9e317d58c32fb44956"
+  },
+  "compiler": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "host": "aarch64-unknown-linux-musl",
+  "target": "aarch64-unknown-none-softfloat",
+  "linker": "Alpine LLD 23.1.6",
+  "checked_rust_packages": {
+    "rustc-1.100.1-aarch64-unknown-linux-musl.tar.xz": "eeda24a5c2077d3e9377ee223ac93810d1fe27e5b8e6b6e3475a4158dfa709d4",
+    "cargo-1.100.1-aarch64-unknown-linux-musl.tar.xz": "cbafeb3969e4a2de9ed81bcbca267f5a4a52b104410cf4fff074abcc2e471a44",
+    "rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz": "af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353",
+    "rust-std-1.100.1-aarch64-unknown-none-softfloat.tar.xz": "fe4af234bffaa6b6169de26dee95bd2a9fd46d4e10379d3032d3413da3286b73",
+    "llvm-tools-1.100.1-aarch64-unknown-linux-musl.tar.xz": "ca30ebcffdf8cf258e958182c321c3c9f29492eef653cbd94e4de74aad786c8b"
+  },
+  "builder_outputs": {
+    "first-build.Image": {
+      "bytes": 475136,
+      "sha256": "7d3e20c7571582fb35a06069b7a10e6e50d9ff708f194b0e2b947b64e34ffc1b"
+    },
+    "first-build.elf": {
+      "bytes": 591864,
+      "sha256": "fd97c9c5b8059e4471cc797a8009c6166a9f19b2d06e690e9f1735c482a300cc"
+    },
+    "first-build.log": {
+      "bytes": 235,
+      "sha256": "84cfed34f1fc606c7c9a069d3db51509060e64ec37256495dfa5b72ca179c6a6"
+    }
+  },
+  "linux_comparisons": [
+    {
+      "host": "Alpine aarch64 (Linux 6.12.76-linuxkit)",
+      "lld": "23.1.5",
+      "elf_and_image_match": true
+    },
+    {
+      "host": "Alpine aarch64 (Linux 6.12.76-linuxkit)",
+      "lld": "23.1.6",
+      "elf_and_image_match": true
+    }
+  ],
+  "macos_comparison": {
+    "image": {
+      "bytes": 475136,
+      "sha256": "d4407da29fac058fed73f2d497a4031e0647a5eb7e779c2a553b7650b91efe9e"
+    },
+    "elf": {
+      "bytes": 591864,
+      "sha256": "9cdd40aa027102c07658aeebbf95e7edfb052a58dc634ef7e5c4971ee51d4388"
+    }
+  },
+  "qemu": {
+    "machine": "virt",
+    "cpus": 4,
+    "serial": [
+      {
+        "name": "fixture",
+        "bytes": 414,
+        "sha256": "78a8c49140e8d0801c116fa31717b1ae6687b078a50b1d2ec4d08708794608fc"
+      },
+      {
+        "name": "memory-reuse",
+        "bytes": 526,
+        "sha256": "0654cf84ccf4031d27e0fe836cf0da14d52e99cec36a29c2cde7bf0cac316b1b"
+      },
+      {
+        "name": "pipe",
+        "bytes": 408,
+        "sha256": "2ba4a8b0062128fc75ac3295a47712cd297c6468ef941059aa9549564de16f94"
+      },
+      {
+        "name": "range",
+        "bytes": 408,
+        "sha256": "9aff3cd380cadd7a6461f7478616bc60adc4e3e3208eb0ab2366b0e52a27fc12"
+      },
+      {
+        "name": "signal",
+        "bytes": 409,
+        "sha256": "7992b6bb4753e810c23219af47625e54c10ee3aba4c8dcdf62adc0b778a38d8c"
+      },
+      {
+        "name": "clock",
+        "bytes": 415,
+        "sha256": "0a012a6020759dc2a4be4247e62b1cdb12199f6095aa37353953f2f0ddf74676"
+      },
+      {
+        "name": "vm",
+        "bytes": 406,
+        "sha256": "634e89198341852dc0a7ed189a5dce5001f4a1a31143216522a45c4a46c990ae"
+      },
+      {
+        "name": "guard",
+        "bytes": 412,
+        "sha256": "54cff9b17cd23c74a42d864ff4200e7850d8d909808ac75fd97450ee4ce33767"
+      },
+      {
+        "name": "tty",
+        "bytes": 406,
+        "sha256": "7c59b8f826d036dc3ef1ae46b081f57b775030f7277b2eafc1e701f4b8e5d3b0"
+      },
+      {
+        "name": "tty-input",
+        "bytes": 442,
+        "sha256": "047c42df18ecd049b3793252ccb8113447426f7227c4cfdbadf9b55d98abbdb3"
+      },
+      {
+        "name": "exec",
+        "bytes": 412,
+        "sha256": "ef10a4ead64b625da6c633fe2dbc376257783df3349d0bc208b147e116af61f8"
+      },
+      {
+        "name": "preempt",
+        "bytes": 421,
+        "sha256": "130bb40ba7e7441ea9dad40dc9cb9e48658c520f37d2db9979f1533d542b20a7"
+      },
+      {
+        "name": "pty-guest",
+        "bytes": 417,
+        "sha256": "cf13166e3988bb2d89b539af6bad9af4d667898773386c270e98092e8c3fc574"
+      },
+      {
+        "name": "execat-groups",
+        "bytes": 421,
+        "sha256": "54f7669ce0c315fda0c3ba008dd493649601c4cd6f8ddd45051f31269d6c9f6a"
+      },
+      {
+        "name": "file-io",
+        "bytes": 411,
+        "sha256": "aab4fce50958fb4b02a29247bdfa264cf48aae0f6727edba2d0ec4c2d2892e87"
+      },
+      {
+        "name": "exec-rollback",
+        "bytes": 530,
+        "sha256": "fd9adb417e3b2e0703a9263beff82579fb27af6ec0458717b0c5cb24ae73d963"
+      },
+      {
+        "name": "task-name",
+        "bytes": 413,
+        "sha256": "c920a079c0e2de208dc68e6ca57970f3bca52fa6c9c9108ba80fbc4631f8741c"
+      },
+      {
+        "name": "missing-init",
+        "bytes": 115,
+        "sha256": "310aac87fa8e8d8d9978cc31fb75257b84dfbe0a8cf4bab7b0a03787269a8f6e"
+      },
+      {
+        "name": "malformed-newc",
+        "bytes": 116,
+        "sha256": "729a2e4063bae1db1b1e6781f52104a26e8830ef07f84854b7e933a76f899fde"
+      },
+      {
+        "name": "bad-newc-magic",
+        "bytes": 120,
+        "sha256": "077acd365633dc06a6ac4dd9dacd603b4225ccbe6d169efdf56cdb1c8e58cc8c"
+      },
+      {
+        "name": "traversal-newc",
+        "bytes": 118,
+        "sha256": "89438c6f217205d8633d03324aa826132597d6beb5a509ecf9694974a70e16b7"
+      },
+      {
+        "name": "newc-trailing-data",
+        "bytes": 119,
+        "sha256": "c548a0b9b69c681fba98a07cd469059b01dadff9ff9bcb8b68fec01f0a71704b"
+      },
+      {
+        "name": "wrong-elf",
+        "bytes": 115,
+        "sha256": "98ca6fffa8676b7565b6057088a37bbca142ade5b9620664e20857360fe12545"
+      },
+      {
+        "name": "write-execute",
+        "bytes": 115,
+        "sha256": "e5e4dbdf2746c0623f106d7a6d2d2bf44b1d300a4ec1304e54c990639588da30"
+      },
+      {
+        "name": "missing-initrd",
+        "bytes": 72,
+        "sha256": "fb6934dd2d4bb1f1ad7acf0912c2b26db7f3f495aa11e4f148ee3b425dfc9368"
+      },
+      {
+        "name": "wrong-ram",
+        "bytes": 62,
+        "sha256": "c3b211fc3ce213f1e728ca4de4bbd4228430b22a079393577a7c8bb229ef36c2"
+      }
+    ]
+  },
+  "public_files": {
+    "xavier.txt": {
+      "bytes": 4773,
+      "sha256": "dea5342375d1aa8951a57048f0e7483290b053faca0f214414aa848d0fd19cfb"
+    },
+    "busybox.bin": {
+      "bytes": 685,
+      "sha256": "51a59e1406c6c2dd863be604929d0507d040b16f2937aac3306d57d4bd3f610e"
+    },
+    "build.log": {
+      "bytes": 235,
+      "sha256": "84cfed34f1fc606c7c9a069d3db51509060e64ec37256495dfa5b72ca179c6a6"
+    },
+    "smoke.txt": {
+      "bytes": 393,
+      "sha256": "18a837ef1c66a8cfe3077536e05d8f8791b824230d7fd25371cc4f765525925a"
+    }
+  }
+}

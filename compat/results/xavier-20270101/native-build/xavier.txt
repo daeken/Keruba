@@ -1,0 +1,106 @@
+Keruba / Jetson AGX Xavier / Tegra194
+Keruba EL2 -> EL1  MIDR 0x4e0f0040  counter 31250000 Hz
+Keruba MMU on / 40-bit PA / boot CPU
+Keruba GICv2 / physical timer PPI 30 acknowledged
+Keruba arm64 / FDT 0x91000000
+Keruba RAM total=34099691520 reserved=748650496 metadata=824180736 managed=32526860288 ranges=9 first=0x131200000
+Keruba root /dev/vda ext4 read_only=false, 7941128 frames
+Keruba eMMC USER clock=102000000 Hz
+Keruba PCIe C0 Gen3 x4
+Keruba NVMe 1d97:5216 namespace=1
+Keruba vda NVMe guarded blocks=16384 read_only=false
+Keruba EQOS Marvell 88E151x rev 4 RGMII-ID 1000 Mb/s full duplex
+Keruba RNG1 hardware random bytes ready clock=115200000 Hz
+Keruba Tegra RTC 19.755 UTC seconds
+[...]
+Keruba eth0 DHCPv4 started
+Keruba EL0 /sbin/init entry=0xc069ddc sp=0x3feffe70
+Keruba CPU 0 affinity=0x0 timer=30
+Keruba CPU 1 affinity=0x1 timer=30
+Keruba CPU 2 affinity=0x100 timer=30
+Keruba CPU 3 affinity=0x101 timer=30
+Keruba SMP online=4
+[...]
+Alpine Linux 3.25.1 / aarch64 (ext4 root)
+[...]
+git version 2.56.1
+[...]
+keruba-alpine$ [ "$(stat -f -c %t /mnt)" = 1021994 ] && git -c http.curloptResolve=$h:443:$gh clone --depth=1 https://github.com/daeken/Keruba.git /mnt/Keruba > /run/clone.log 2>&1; echo clone=$?; tail -8 /run/clone.log
+clone=0
+Cloning into '/mnt/Keruba'...
+[...]
+Updating files: 100% (3069/3069), done.
+keruba-alpine$ cd /mnt/Keruba && git rev-parse HEAD && git rev-parse HEAD^{tree} && git ls-files|wc -l; sha256sum README.md; uname -a; git status --short; echo status=$?; git fsck --full --no-progress; echo fsck=$?
+111516703d2fad4549f5e4922d50e835409ad80d
+0ae9eaad2a12baca9fde3c9a19f8dcb4a839a870
+3069
+26b91f557fea1b8d44998f8d39148a8579472b5ea929c07bbb829754a01c5ea6  README.md
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 Linux
+status=0
+fsck=0
+[...]
+rustc-1.100.1-aarch64-unknown-linux-musl.tar.xz: OK
+[...]
+cargo-1.100.1-aarch64-unknown-linux-musl.tar.xz: OK
+rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz: OK
+[...]
+rust-std-1.100.1-aarch64-unknown-none-softfloat.tar.xz: OK
+llvm-tools-1.100.1-aarch64-unknown-linux-musl.tar.xz: OK
+[...]
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: aarch64-unknown-linux-musl
+release: 1.100.1
+LLVM version: 23.1.5
+rustc=0
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+cargo=0
+[...]
+  error: the linker flavor `gnu-lld` is unstable, the `-Z unstable-options` flag must also be passed to use the unstable values
+[...]
+  = note: Exec format error (os error 8)
+[...]
+LLD 23.1.6 (compatible with GNU linkers)
+[...]
+[1]+  Done                       time cargo build --offline --locked --release -p keruba-linux --features image --target "${R_TARGET}" --bin keruba-linux 1>/opt/build.log 2>&1
+keruba-alpine$ tail -12 build.log; elf=$CARGO_TARGET_DIR/$R_TARGET/release/keruba-linux; test -s "$elf" && cp "$elf" /opt/first.elf && llvm-objcopy -O binary "$elf" /opt/Image; echo objcopy=$?; wc -c /opt/first.elf /opt/Image /opt/build.log; sha256sum /opt/first.elf /opt/Image /opt/build.log
+   Compiling keruba-linux v0.1.0 (/mnt/Keruba/kernel/linux)
+   Compiling arch-aarch64 v0.1.0 (/mnt/Keruba/crates/arch-aarch64)
+    Finished `release` profile [optimized] target(s) in 35m 04s
+real	35m 6.81s
+user	1m 30.71s
+sys	33m 9.48s
+objcopy=0
+   591864 /opt/first.elf
+   475136 /opt/Image
+      235 /opt/build.log
+  1067235 total
+fd97c9c5b8059e4471cc797a8009c6166a9f19b2d06e690e9f1735c482a300cc  /opt/first.elf
+7d3e20c7571582fb35a06069b7a10e6e50d9ff708f194b0e2b947b64e34ffc1b  /opt/Image
+84cfed34f1fc606c7c9a069d3db51509060e64ec37256495dfa5b72ca179c6a6  /opt/build.log
+keruba-alpine$ cd /mnt/Keruba; git rev-parse HEAD HEAD^{tree}; git status --porcelain; test -z "$(git status --porcelain)" && echo worktree-clean; uname -a; nproc; date -u; echo XAVIER-NATIVE-BUILD-1-DONE
+111516703d2fad4549f5e4922d50e835409ad80d
+0ae9eaad2a12baca9fde3c9a19f8dcb4a839a870
+worktree-clean
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 Linux
+4
+Sat Jan  2 01:47:44 UTC 2027
+XAVIER-NATIVE-BUILD-1-DONE
+[...]
+keruba-alpine$ cd /mnt; git clone --quiet --depth=1 https://github.com/daeken/Keruba.git fresh && cd fresh && git rev-parse HEAD HEAD^{tree} && git fsck --full && test -z "$(git status --porcelain)" && git ls-files|wc -l && echo GIT-DEFAULT-OK
+57aae0ed3a0474c4052e159e0310284ed0e15bfe
+2d7b5b1f0f37702b319c70096cf5741f54ed2984
+Checking ref database: 100% (1/1)
+Checking ref database: 100% (1/1), done.
+Checking object directories: 100% (256/256)
+Checking object directories: 100% (256/256), done.
+Checking objects:   0% (0/3078)
+Checking objects:  33% (1024/3078)
+Checking objects:  66% (2048/3078)
+Checking objects:  99% (3072/3078)
+Checking objects: 100% (3078/3078)
+Checking objects: 100% (3078/3078), done.
+3079
+GIT-DEFAULT-OK

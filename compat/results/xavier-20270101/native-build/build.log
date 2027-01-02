@@ -1,0 +1,6 @@
+   Compiling keruba-linux v0.1.0 (/mnt/Keruba/kernel/linux)
+   Compiling arch-aarch64 v0.1.0 (/mnt/Keruba/crates/arch-aarch64)
+    Finished `release` profile [optimized] target(s) in 35m 04s
+real	35m 6.81s
+user	1m 30.71s
+sys	33m 9.48s

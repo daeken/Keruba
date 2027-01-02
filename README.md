@@ -60,15 +60,17 @@ survived a reboot. We fixed a bug where the SSH session could leave
 the serial shell without job control. Each test server accepts one
 connection. The image starts with SSH off.
 
-**The Xavier checked out Keruba from GitHub.** On the NVMe boot,
-Alpine used DNS from DHCP and downloaded both package indexes over
-HTTPS. It installed Git and curl, then cloned all 3,069 files at
-[`1115167`](https://github.com/daeken/Keruba/commit/111516703d2fad4549f5e4922d50e835409ad80d)
-into RAM. Git reported a clean checkout, `git fsck --full` passed,
-and the commit and tree IDs matched the Mac. We set the clock from
-the serial console and supplied Git with the IPv4 address from
-`getent` because curl’s own DNS lookup timed out. TLS verification
-stayed on.
+**The physical Xavier built Keruba while running Keruba.** Alpine on
+the SSD downloaded Git and Rust over Ethernet, checked out all 3,069
+files at [1115167](https://github.com/daeken/Keruba/commit/111516703d2fad4549f5e4922d50e835409ad80d)
+and compiled a release kernel in 35 minutes. The [image and ELF matched
+two Alpine Linux builds byte for byte](compat/results/xavier-20270101/native-build/README.md).
+The Mac then booted the board's image in QEMU, passed 26 checks and
+[ran BusyBox on four virtual CPUs](compat/results/xavier-20270101/native-build/busybox.bin).
+That first build targeted QEMU Arm. The board used a manually set clock,
+a DNS override on its first clone and Alpine's linker. After we saved the
+DHCP resolver settings in a regular file, an ordinary GitHub clone and
+`git fsck` succeeded on the same boot.
 
 We saved the [first serial output](compat/results/xavier-20270101/README.md),
 the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md),

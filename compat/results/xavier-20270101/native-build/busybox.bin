@@ -1,0 +1,22 @@
+Keruba arm64 / FDT 0x48200000
+Keruba initrd 0x48000000..0x48143400, 16384 frames
+Keruba EL0 /init entry=0x4044c4 sp=0x3feffea0
+Keruba SMP online=4
+keruba$ uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 GNU/Linux
+keruba$ id
+uid=0(root) gid=0(root)
+keruba$ nproc
+4
+keruba$ cat /proc/version
+Linux version 6.12.121-keruba Keruba Linux personality
+keruba$ echo Keruba-built-on-Xavier
+Keruba-built-on-Xavier
+keruba$ exit
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=575 timer=3
+Keruba SMP cpu=1 runs=17 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=17 overlap_ns=261008
+Keruba power down
