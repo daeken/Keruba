@@ -182,6 +182,7 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         #[cfg(all(keruba_network, feature = "bootstrap"))]
         307 => 269, // sendmmsg
         309 => 168, // getcpu
+        312 => 272, // kcmp
         316 => 276, // renameat2
         318 => 278, // getrandom
         319 => 279, // memfd_create

@@ -150,9 +150,24 @@ impl Kernel<'_> {
             174..=177 => Ok(0),
             179 => self.sysinfo(a[0]),
             261 => self.prlimit(a[0] as i32, a[1] as u32, a[2], a[3]),
+            272 if a[2] as i32 == 0 => self.kcmp_file(a),
             436 => self.close_range(a[0] as u32, a[1] as u32, a[2] as u32),
             _ => Err(ENOSYS),
         }
+    }
+
+    fn kcmp_file(&self, a: [usize; 6]) -> Result<usize, i32> {
+        // Linux takes task IDs. Even two threads in this process can unshare files.
+        let own_table = |tid| {
+            let task = &self.tasks[self.find_tid(tid).ok_or(ESRCH)?];
+            if task.group != self.task().group {
+                return Err(EPERM);
+            }
+            self.tables.get(task.fd_table).ok_or(9) // EBADF after leader exit
+        };
+        let left = own_table(a[0] as i32)?;
+        let right = own_table(a[1] as i32)?;
+        fd::Files::kcmp_file(left, a[3] as i32, right, a[4] as i32)
     }
 
     fn getcpu(&mut self, cpu: usize, node: usize) -> Result<usize, i32> {

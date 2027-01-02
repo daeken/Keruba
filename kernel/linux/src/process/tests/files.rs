@@ -12,6 +12,34 @@ fn fcntl(k: &mut Kernel<'_>, fd: i32, cmd: usize, arg: u32) -> Result<usize> {
 }
 
 #[test]
+fn kcmp_file_compares_own_open_descriptions() {
+    let mut arena = [0; 4096];
+    let mut k = kernel(&mut arena);
+    k.copyout(USER, b"/init\0").unwrap();
+    let open = |k: &mut Kernel<'_>| syscall(k, (56, 257), [(-100i32) as usize, USER, 0, 0, 0, 0]);
+    let first = open(&mut k).unwrap();
+    let second = open(&mut k).unwrap();
+    let dup = syscall(&mut k, (23, 32), [first, 0, 0, 0, 0, 0]).unwrap();
+    let cmp = |k: &mut Kernel<'_>, pid1, pid2, fd1, fd2| {
+        syscall(k, (272, 312), [pid1, pid2, 0, fd1, fd2, 0])
+    };
+    assert_eq!(cmp(&mut k, 1, 1, first, dup), Ok(0));
+    let order = cmp(&mut k, 1, 1, dup, second).unwrap();
+    assert!(matches!(order, 1 | 2));
+    assert_eq!(cmp(&mut k, 1, 1, second, first), Ok(3 - order));
+
+    assert_eq!(spawn(&mut k), Ok(2));
+    switch_to(&mut k, 1);
+    assert_eq!(unshare(&mut k, CLONE_FILES), Ok(0));
+    assert_eq!(syscall(&mut k, (57, 3), [dup, 0, 0, 0, 0, 0]), Ok(0));
+    assert_eq!(cmp(&mut k, 2, 1, first, dup), Ok(0));
+    assert_eq!(cmp(&mut k, 1, 2, first, dup), Err(9));
+    assert_eq!(k.clone_process([CLONE_FILES | 17, 0, 0, 0, 0, 0]), Ok(3));
+    assert_eq!(cmp(&mut k, 2, 3, first, first), Err(1));
+    k.drain_tasks();
+}
+
+#[test]
 fn only_the_caller_leaves_a_shared_table_and_its_next_thread_joins_it() {
     let mut arena = [0; 4096];
     let mut k = kernel(&mut arena);

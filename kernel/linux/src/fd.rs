@@ -399,6 +399,17 @@ impl Files {
             .map(|d| d.ofd)
             .ok_or(EBADF)
     }
+    /// KCMP_FILE returns a stable ordering of live open descriptions.
+    pub fn kcmp_file(left: &Fds, fd1: i32, right: &Fds, fd2: i32) -> Result<usize> {
+        use core::cmp::Ordering;
+        let first = Self::index(left, fd1)?;
+        let second = Self::index(right, fd2)?;
+        Ok(match first.cmp(&second) {
+            Ordering::Equal => 0,
+            Ordering::Less => 1,
+            Ordering::Greater => 2,
+        })
+    }
     fn descriptor(fds: &Fds, fd: i32) -> Result<Descriptor> {
         let i = usize::try_from(fd).map_err(|_| EBADF)?;
         fds.entries.get(i).and_then(|x| *x).ok_or(EBADF)
