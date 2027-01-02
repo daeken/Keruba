@@ -1,0 +1,25 @@
+tree a123eaa86b62dd245f4d8ae6fca94c334e46f36a
+first-serial.bin sha256 5719f413f075756495eae189896d62e9342a5c6a929a1165a44d07ecbb5db76c
+Keruba GPU GR package FECS=22725/4496 GPCCS=11382/2308 instruction/data bytes
+Keruba GPU GR preflight nonctx/ctx/method/bundle(1) ops=Ok([325, 789, 1775, 2194])
+Keruba GPU GR runlist=0 async CE2 runlist=1
+Keruba GPU GR start MC/PMU engine=[40200100, 0, 0, 0]
+Keruba GPU GR enabled MC/PMU engine=[58201100, 0, 0, 0]
+Keruba GPU GR HWCFG PMU/FECS/GPCCS=[400cc060, 40204080, 40102840, 0]
+Keruba GPU GR GPC/PES0/PES1/LTC=[40004, 5, a, 2]
+Keruba GPU GR TPC/SM masks and ZCULL/FS writes=[f, ff, 5, 4a]
+Keruba GPU GR GPCCS/FECS/PMU offsets and bytes=[1000, 5000, c000, 23a00]
+Keruba GPU GR staged instance/BL bytes/ACR VA/argv=[82a3e000, 200, 100000, 5fc4]
+Keruba GPU GR ACR before CPU/mailboxes/IRQ=[10, 0, 0, 0]
+Keruba GPU GR PMU stopped CPU/mailboxes/IRQ=[10, 0, 0, 0]
+Keruba GPU GR restored MC/PMU engine=[40200100, 0, 0, 0]
+Keruba GPU GR management=Err(Management(Start))
+Keruba GPU CE2 checked_pixels=1024 colors_and_border=true
+Keruba GPU CE2 copy=64 token=0x6b62f335 data_and_guards=true
+Keruba GPU GV11B chipset=0x15b revision=0xa1
+Keruba HDMI saved /dev/hdmi-boot.y4m live /dev/video0
+Keruba SMP online=8
+Alpine Linux 3.25.1 / aarch64 (ext4 root)
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  initial.y4m
+Keruba SMP parked=7 migrations=123 overlap_ns=43232
+Keruba power down

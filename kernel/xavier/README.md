@@ -83,6 +83,17 @@ kernel RAM, then released the hardware. The CPU leaves the existing
 graphics firmware reservation to NVIDIA's loader. That run stopped
 before firmware execution.
 
+[The next six boots](../../compat/results/xavier-20270101/gpu/controllers/README.md)
+brought up the PMU, FECS and GPCCS using the kit's signed production
+loader. A successful run requires a fresh loader result, a valid PMU
+queue layout, acknowledgements of region initialization and both
+controller IDs, the FECS ready handshake and three size replies.
+The front-end controller reported a 228,608-byte context, 164,352
+bytes for ZCULL and 5,632 bytes for performance monitoring.
+The boot CPU polls the controllers with interrupt delivery masked.
+They run once at inventory time and release their power and clock votes.
+CE2 and the Linux display interface remain available afterwards.
+
 The shared-page directory now lives in the boot metadata arena.
 The eight-core capture and KMS image with the production files shrank
 from 12,755,056 bytes to 1,753,088 bytes despite the added firmware.

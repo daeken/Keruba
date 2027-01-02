@@ -112,7 +112,13 @@ Keruba now [keeps the GPU queue open across frames](compat/results/xavier-202701
 With two pictures drawn ahead of time, the application received about
 50 completions per second. Applications can [wait for the 59.94 Hz
 display refresh](compat/results/xavier-20270101/gpu/vblank/README.md).
-Copies can still tear. Shader execution on the GPU is still ahead.
+Copies can still tear.
+
+**The Xavier's 3D engine is the next step.** [Keruba started the GPU
+management processor and both graphics controllers](compat/results/xavier-20270101/gpu/controllers/README.md).
+The front-end controller reported that a graphics context needs 228,608
+bytes. These are the first replies from the hardware that will run 3D
+work. The cube above still uses the CPU for its shaders.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP

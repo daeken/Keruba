@@ -1,0 +1,33 @@
+tree fb5dba890785adaeb5101418627b1b3e57de6eba
+first-serial.bin sha256 410824bc8d6b69cded98c5782e1f12d5fab3dc565b5d3663bea8d8aa275c1240
+Keruba GPU GR package FECS=22725/4496 GPCCS=11382/2308 instruction/data bytes
+Keruba GPU GR preflight nonctx/ctx/method/bundle(1) ops=Ok([325, 789, 1775, 2194])
+Keruba GPU GR runlist=0 async CE2 runlist=1
+Keruba GPU GR start MC/PMU engine=[40200100, 0, 0, 0]
+Keruba GPU GR enabled MC/PMU engine=[58201100, 0, 0, 0]
+Keruba GPU GR HWCFG PMU/FECS/GPCCS=[400cc060, 40204080, 40102840, 0]
+Keruba GPU GR GPC/PES0/PES1/LTC=[40004, 5, a, 2]
+Keruba GPU GR TPC/SM masks and ZCULL/FS writes=[f, ff, 5, 4a]
+Keruba GPU GR GPCCS/FECS/PMU offsets and bytes=[1000, 5000, c000, 23a00]
+Keruba GPU GR staged instance/BL bytes/ACR VA/argv=[82a3e000, 200, 100000, 5fc4]
+Keruba GPU GR ACR before CPU/mailboxes/IRQ=[10, 0, 0, 0]
+Keruba GPU GR ACR halted CPU/mailboxes/IRQ=[50, 0, 0, 10]
+Keruba GPU GR PMU message tail/head/header/type=[4d2c, 4d5c, 43007, 0]
+Keruba GPU GR PMU INIT first queue index/base/head/tail=[0, 4c2c, 4c2c, 4c2c]
+Keruba GPU GR PMU INIT HPQ/LPQ sizes and message offset=[80, 80, 4d2c, 4d5c]
+Keruba GPU GR PMU INIT trailing sizes and managed base=[0, 0, 80, 4dac]
+Keruba GPU GR PMU INIT command and message ranges=[4c2c, 4cac, 4d2c, 4dac]
+Keruba GPU GR PMU command queue offset/end/head/tail=[4c2c, 4cac, 4c2c, 4c2c]
+Keruba GPU GR PMU message tail/head/header/type=[4d5c, 4d68, 10c0a, 0]
+Keruba GPU GR PMU region acknowledged=[1, 4c2c, 4d5c, 4d68]
+Keruba GPU GR restored MC/PMU engine=[40200100, 0, 0, 0]
+Keruba GPU GR management=Ok(())
+Keruba GPU CE2 checked_pixels=1024 colors_and_border=true
+Keruba GPU CE2 copy=64 token=0x6b7b55bb data_and_guards=true
+Keruba GPU GV11B chipset=0x15b revision=0xa1
+Keruba HDMI saved /dev/hdmi-boot.y4m live /dev/video0
+Keruba SMP online=8
+Alpine Linux 3.25.1 / aarch64 (ext4 root)
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  initial.y4m
+Keruba SMP parked=7 migrations=180 overlap_ns=127840
+Keruba power down
