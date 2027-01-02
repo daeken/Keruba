@@ -24,12 +24,13 @@ const POLLS: u32 = super::gr_channel::XAVIER_WATCHDOG_MS * 1000 / POLL_US;
 // watchdog. The device-wide dispatcher bound remains independent. Count
 // only completed delays, so an interval cannot expire early.
 #[derive(Clone, Copy, Default)]
-pub struct Watchdog {
+pub struct SubmitOptions {
     pub stalled_ms: Option<u32>,
     pub disable_dump: bool,
+    pub signal: Option<gr_push::Signal>,
 }
 
-impl Watchdog {
+impl SubmitOptions {
     fn stalled(self, idle_polls: u32) -> bool {
         self.stalled_ms.is_some_and(|ms| {
             idle_polls != 0 && u64::from(idle_polls) * u64::from(POLL_US) >= u64::from(ms) * 1000
@@ -70,14 +71,14 @@ pub struct Stream {
     index: usize,
     serial: u32,
     multiplier: u32,
-    tail_entry: [u32; 2],
+    command_va: u64,
     report_va: u64,
     events: Events,
 }
 
 impl Stream {
     pub fn new(p: &gr_image::Prepared, seed: u32) -> Result<Self> {
-        let tail_entry = gr_push::kernel_entry(p.layout.command_va, gr_push::FENCE_BYTES)
+        gr_push::kernel_entry(p.layout.command_va, gr_push::MAX_TAIL_BYTES)
             .map_err(Error::Packet)?;
         gr_push::completion(p.layout.fence_va, 0).map_err(Error::Packet)?;
         Ok(Self {
@@ -89,7 +90,7 @@ impl Stream {
             // Odd multiplication permutes 32-bit integers and preserves zero.
             // Refuse overflow of serial rather than reuse a token.
             multiplier: seed | 1,
-            tail_entry,
+            command_va: p.layout.command_va,
             report_va: p.layout.fence_va,
             events: Events::default(),
         })
@@ -138,7 +139,7 @@ impl Stream {
         session: &mut super::Session,
         storage: *mut gr_image::Storage,
         entries: &[[u32; 2]],
-        watchdog: Watchdog,
+        options: SubmitOptions,
         log: impl FnMut(&'static str, [u32; 4]),
     ) -> Result<u32> {
         if self.state != State::Ready {
@@ -160,7 +161,7 @@ impl Stream {
         let console = ce.exchange(hw, copy)?;
         self.state = State::Active;
         // SAFETY: the CE2 binding just installed names this exact lane.
-        let issued = unsafe { self.issue(hw, storage, entries, watchdog, log) };
+        let issued = unsafe { self.issue(hw, storage, entries, options, log) };
         self.state = State::Retired;
         let token = issued?;
         ce.exchange(hw, console)?;
@@ -180,7 +181,7 @@ impl Stream {
         hw: &mut impl Io,
         storage: *mut gr_image::Storage,
         entries: &[[u32; 2]],
-        watchdog: Watchdog,
+        options: SubmitOptions,
         mut log: impl FnMut(&'static str, [u32; 4]),
     ) -> Result<u32> {
         if self.state != State::Active {
@@ -197,7 +198,11 @@ impl Stream {
         let token = next_serial.wrapping_mul(self.multiplier);
         let previous = self.serial.wrapping_mul(self.multiplier);
         let next = (self.index + entries.len() + 1) % RING;
-        let tail = gr_push::completion(self.report_va, token).map_err(Error::Packet)?;
+        let tail =
+            gr_push::Tail::new(self.report_va, token, options.signal).map_err(Error::Packet)?;
+        let tail_entry =
+            gr_push::kernel_entry(self.command_va, core::mem::size_of_val(tail.words()) as u32)
+                .map_err(Error::Packet)?;
 
         // SAFETY: Derive only raw pointers from the bound allocation. The GPU
         // owns GET and report after publication; the sole CPU writer owns PUT.
@@ -228,12 +233,12 @@ impl Stream {
         // SAFETY: At an empty ring the following <=127 descriptors are free.
         // The preceding WFI report and GET agree before we reuse the tail.
         unsafe {
-            for (i, word) in tail.into_iter().enumerate() {
+            for (i, &word) in tail.words().iter().enumerate() {
                 command.add(i).write_volatile(word);
             }
             for (i, &[lo, hi]) in entries
                 .iter()
-                .chain(core::iter::once(&self.tail_entry))
+                .chain(core::iter::once(&tail_entry))
                 .enumerate()
             {
                 let slot = 2 * ((self.index + i) % RING);
@@ -274,14 +279,14 @@ impl Stream {
             if poll % 32 == 0 {
                 events.merge(self.check_faults(hw, &mut log, true)?);
             }
-            if watchdog.stalled(poll - progress) {
+            if options.stalled(poll - progress) {
                 break;
             }
             if poll != POLLS {
                 hw.delay_us(POLL_US);
             }
         }
-        if !watchdog.disable_dump {
+        if !options.disable_dump {
             log(
                 "GR EXEC timeout GET/PUT/report/token",
                 [last[0], last[1], last[2], token],
@@ -513,7 +518,9 @@ pub(super) mod tests {
                     let put = userd.add(channel::USERD_GP_PUT).read_volatile();
                     userd.add(channel::USERD_GP_GET).write_volatile(put);
                     let command = addr_of_mut!((*self.storage).memory.command).cast::<u32>();
-                    self.pending_report = Some(command.add(3).read_volatile());
+                    let signal = command.read_volatile() == 0x20010017u32.to_le();
+                    self.pending_report =
+                        Some(command.add(if signal { 13 } else { 3 }).read_volatile());
                 },
                 offset @ (0x400100 | 0x400120) => {
                     *self.regs.entry(offset).or_default() &= !value;
@@ -559,15 +566,16 @@ pub(super) mod tests {
 
     #[test]
     fn channel_watchdog_checks_progress_without_extending_device_limit() {
-        let active = Watchdog {
+        let active = SubmitOptions {
             stalled_ms: Some(2),
             disable_dump: true,
+            signal: None,
         };
         assert!(!active.stalled(199));
         assert!(active.stalled(200));
-        assert!(!Watchdog::default().stalled(POLLS));
+        assert!(!SubmitOptions::default().stalled(POLLS));
         assert!(
-            !Watchdog {
+            !SubmitOptions {
                 stalled_ms: Some(u32::MAX),
                 ..active
             }
@@ -598,6 +606,45 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn fence_only_submission_emits_one_full_tail_then_returns_to_six_words() {
+        let (mut s, p) = setup(0x9000_0000);
+        let ptr = &raw mut *s;
+        let mut hw = Mock::new(ptr);
+        let mut stream = Stream::new(&p, 7).unwrap();
+        let with_signal = SubmitOptions {
+            signal: Some(gr_push::Signal {
+                va: 0x1f_0040_1000,
+                wfi: false,
+            }),
+            ..SubmitOptions::default()
+        };
+        unsafe {
+            stream.bind(&mut hw, |_, _| {}).unwrap();
+            assert_eq!(
+                stream.issue(&mut hw, ptr, &[], with_signal, |_, _| {}),
+                Ok(7)
+            );
+            let command = addr_of_mut!((*ptr).memory.command).cast::<u32>();
+            assert_eq!(command.add(9).read_volatile(), 1u32.to_le());
+            assert_eq!(command.add(13).read_volatile(), 7u32.to_le());
+            assert_eq!(
+                stream.issue(&mut hw, ptr, &[], SubmitOptions::default(), |_, _| {}),
+                Ok(14)
+            );
+        }
+        stream.stop(&mut hw, |_, _| {}).unwrap();
+        assert_eq!(
+            s.memory.gpfifo[..2],
+            gr_push::kernel_entry(p.layout.command_va, 64).unwrap()
+        );
+        assert_eq!(
+            s.memory.gpfifo[2..4],
+            gr_push::kernel_entry(p.layout.command_va, 24).unwrap()
+        );
+        assert_eq!(s.userd[channel::USERD_GP_GET], 2u32.to_le());
+    }
+
+    #[test]
     fn maximum_batch_wraps_across_stop_rebind_then_completes_empty_batch() {
         let (mut s, p) = setup(0x9000_0000);
         let ptr = &raw mut *s;
@@ -612,7 +659,7 @@ pub(super) mod tests {
                     &mut hw,
                     ptr,
                     &[user; MAX_USER_PUSHES],
-                    Watchdog::default(),
+                    SubmitOptions::default(),
                     |_, _| {}
                 ),
                 Ok(u32::MAX)
@@ -629,14 +676,20 @@ pub(super) mod tests {
             assert_eq!(ring.add(127).read_volatile(), [0, 0]);
             stream.bind(&mut hw, |_, _| {}).unwrap();
             assert_eq!(
-                stream.issue(&mut hw, ptr, &[user, user], Watchdog::default(), |_, _| {}),
+                stream.issue(
+                    &mut hw,
+                    ptr,
+                    &[user, user],
+                    SubmitOptions::default(),
+                    |_, _| {}
+                ),
                 Ok(u32::MAX - 1)
             );
             assert_eq!(ring.add(127).read_volatile(), user);
             assert_eq!(ring.read_volatile(), user);
             assert_eq!(ring.add(1).read_volatile(), kernel);
             assert_eq!(
-                stream.issue(&mut hw, ptr, &[], Watchdog::default(), |_, _| {}),
+                stream.issue(&mut hw, ptr, &[], SubmitOptions::default(), |_, _| {}),
                 Ok(u32::MAX - 2)
             );
         }
@@ -658,11 +711,11 @@ pub(super) mod tests {
         unsafe {
             stream.bind(&mut hw, |_, _| {}).unwrap();
             assert_eq!(
-                stream.issue(&mut hw, ptr, &[], Watchdog::default(), |_, _| {}),
+                stream.issue(&mut hw, ptr, &[], SubmitOptions::default(), |_, _| {}),
                 Err(Error::Fault)
             );
             assert_eq!(
-                stream.issue(&mut hw, ptr, &[], Watchdog::default(), |_, _| {}),
+                stream.issue(&mut hw, ptr, &[], SubmitOptions::default(), |_, _| {}),
                 Err(Error::State)
             );
         }
@@ -690,7 +743,7 @@ pub(super) mod tests {
             unsafe {
                 queue.bind(&mut hw, |_, _| {}).unwrap();
                 assert_eq!(
-                    queue.issue(&mut hw, addr, &[], Watchdog::default(), |_, _| {}),
+                    queue.issue(&mut hw, addr, &[], SubmitOptions::default(), |_, _| {}),
                     Ok(token)
                 );
             }
@@ -717,7 +770,8 @@ pub(super) mod tests {
                 (0x409b00, p.instance() & !(1 << 31)),
             ]);
             assert!(
-                unsafe { stream.issue(&mut hw, ptr, &[], Watchdog::default(), |_, _| {}) }.is_ok()
+                unsafe { stream.issue(&mut hw, ptr, &[], SubmitOptions::default(), |_, _| {}) }
+                    .is_ok()
             );
             assert_eq!(
                 stream.take_events(),
@@ -752,7 +806,7 @@ pub(super) mod tests {
                 (reg, value),
             ]);
             assert_eq!(
-                unsafe { stream.issue(&mut hw, ptr, &[], Watchdog::default(), |_, _| {}) },
+                unsafe { stream.issue(&mut hw, ptr, &[], SubmitOptions::default(), |_, _| {}) },
                 Err(Error::Fault)
             );
             assert_eq!(hw.regs[&reg], value);
@@ -773,7 +827,7 @@ pub(super) mod tests {
             hw.on_release
                 .extend([(0x400100, 2), (0x400120, 2), (reg, hw.regs[&reg] ^ xor)]);
             assert_eq!(
-                unsafe { stream.issue(&mut hw, ptr, &[], Watchdog::default(), |_, _| {}) },
+                unsafe { stream.issue(&mut hw, ptr, &[], SubmitOptions::default(), |_, _| {}) },
                 Err(Error::Fault)
             );
             assert_eq!((hw.regs[&0x400100], hw.regs[&0x400120]), (2, 2));
@@ -800,7 +854,7 @@ pub(super) mod tests {
                 unsafe { stream.bind(&mut hw, |_, _| {}).unwrap() };
                 hw.regs.insert(reg, 2);
                 assert_eq!(
-                    unsafe { stream.issue(&mut hw, ptr, &[], Watchdog::default(), |_, _| {}) },
+                    unsafe { stream.issue(&mut hw, ptr, &[], SubmitOptions::default(), |_, _| {}) },
                     Err(Error::Fault)
                 );
             }
@@ -822,7 +876,7 @@ pub(super) mod tests {
             .extend([(0x400100, 2), (0x409b00, p.instance())]);
         let failure = || Err(Error::Sync(hub::Error::Writeback));
         assert_eq!(
-            unsafe { stream.issue(&mut hw, ptr, &[], Watchdog::default(), |_, _| {}) },
+            unsafe { stream.issue(&mut hw, ptr, &[], SubmitOptions::default(), |_, _| {}) },
             failure()
         );
         assert_eq!(hw.acknowledged, [(0x400100, 2)]);
@@ -862,7 +916,7 @@ pub(super) mod tests {
             unsafe {
                 stream.bind(&mut hw, |_, _| {}).unwrap();
                 assert_eq!(
-                    stream.issue(&mut hw, ptr, entries, Watchdog::default(), |_, _| {}),
+                    stream.issue(&mut hw, ptr, entries, SubmitOptions::default(), |_, _| {}),
                     Err(error)
                 );
             }

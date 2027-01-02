@@ -111,9 +111,93 @@ pub fn completion(report_va: u64, token: u32) -> Result<[u32; FENCE_WORDS], Erro
     .map(u32::to_le))
 }
 
+/// A driver-owned write alias of one leased T194 host1x shim page.
+/// The dispatcher validates the lease and computes the VA from its ID.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Signal {
+    pub va: u64,
+    pub wfi: bool,
+}
+
+const SIGNAL_WORDS: usize = 10;
+pub const MAX_TAIL_BYTES: u32 = FENCE_BYTES + 4 * SIGNAL_WORDS as u32;
+pub struct Tail {
+    words: [u32; SIGNAL_WORDS + FENCE_WORDS],
+    len: usize,
+}
+
+impl Tail {
+    /// R32 gv11b_fifo_add_syncpt_incr_cmd, followed by our independent
+    /// private WFI completion. A write to the shim increments the counter.
+    /// One main-level descriptor covers both, even for a fence-only batch.
+    /// https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gv11b/fifo_gv11b.c#L2025-L2064
+    pub fn new(report_va: u64, token: u32, signal: Option<Signal>) -> Result<Self, Error> {
+        let mut words = [0; SIGNAL_WORDS + FENCE_WORDS];
+        let offset = if let Some(Signal { va, wfi }) = signal {
+            if va == 0 || !va.is_multiple_of(4096) {
+                return Err(Error::Address);
+            }
+            address(va, 4096)?;
+            for (pair, (method, value)) in words[..SIGNAL_WORDS].chunks_exact_mut(2).zip([
+                (0x5c, va as u32),
+                (0x60, (va >> 32) as u32),
+                (0x64, 0),
+                (0x68, 0),
+                (0x6c, 1 | (u32::from(wfi) << 20)),
+            ]) {
+                pair.copy_from_slice(&[increment(method, 1).to_le(), value.to_le()]);
+            }
+            SIGNAL_WORDS
+        } else {
+            0
+        };
+        let len = offset + FENCE_WORDS;
+        words[offset..len].copy_from_slice(&completion(report_va, token)?);
+        Ok(Self { words, len })
+    }
+
+    pub fn words(&self) -> &[u32] {
+        &self.words[..self.len]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shim_increment_precedes_the_private_release_even_when_wfi_is_suppressed() {
+        let fence = completion(0x80_0000_0100, 0x1234_5678).unwrap();
+        assert_eq!(
+            Tail::new(0x80_0000_0100, 0x1234_5678, None)
+                .unwrap()
+                .words(),
+            fence
+        );
+        for (wfi, execute) in [(true, 0x0010_0001), (false, 1)] {
+            let signal = Some(Signal {
+                va: 0x1f_0040_1000,
+                wfi,
+            });
+            let t = Tail::new(0x80_0000_0100, 0x1234_5678, signal).unwrap();
+            assert_eq!(t.words().len() * 4, 64);
+            assert_eq!(
+                t.words()[..10],
+                [
+                    0x20010017, 0x401000, 0x20010018, 0x1f, 0x20010019, 0, 0x2001001a, 0,
+                    0x2001001b, execute
+                ]
+                .map(u32::to_le)
+            );
+            assert_eq!(t.words()[10..], fence);
+        }
+        for va in [0, 1, 0x4004, VA_END, u64::MAX] {
+            assert!(matches!(
+                Tail::new(0x4000, 1, Some(Signal { va, wfi: true })),
+                Err(Error::Address)
+            ));
+        }
+    }
 
     #[test]
     fn upper_va_level_and_sync_are_independent_of_fetch_address_and_length() {

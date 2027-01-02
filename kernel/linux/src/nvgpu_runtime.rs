@@ -21,7 +21,7 @@ impl nvgpu::queues::UserIo for Kernel<'_> {
         self.memory.write_gpu_record(id, off, &value.to_le_bytes())
     }
     fn execute(&mut self, job: nvgpu::queues::Job<'_>) -> Result<nvgpu::events::Observed> {
-        let result = self.graphics.execute_tegra(&self.memory, &job);
+        let result = self.graphics.execute_tegra(&self.memory, &job, None);
         self.uart.write_args(format_args!(
             "Keruba nvgpu user lane={} entries={} result={result:?}\n",
             job.lane,
@@ -477,12 +477,28 @@ impl Kernel<'_> {
                             return Err(22);
                         }
                     }
-                    Some(_) => return Err(95),
+                    Some(Fence::Syncpoint { id, value }) => {
+                        // The dispatcher serializes GPU jobs. Park before
+                        // issuing anything so the producer can run.
+                        let point = host::Point {
+                            id,
+                            threshold: value,
+                        };
+                        if !driver.submit_ready(point, |id| self.graphics.syncpoint(id))? {
+                            return Err(crate::RETRY);
+                        }
+                    }
                     None => {}
                 }
-                if submission.signal == Some(FenceKind::Syncpoint) {
-                    return Err(95);
-                }
+                let counter = if submission.signal == Some(FenceKind::Syncpoint) {
+                    Some(driver.submit_counter(
+                        ch,
+                        |id| self.graphics.syncpoint(id),
+                        |owner, ranges| self.graphics.install(&self.memory, owner, ranges),
+                    )?)
+                } else {
+                    None
+                };
                 let job = driver.stage(ch, submission, self)?;
                 let limit = self.process().nofile;
                 let table = self.tasks[self.current].fd_table;
@@ -498,8 +514,25 @@ impl Kernel<'_> {
                 };
                 let result = self
                     .graphics
-                    .execute_tegra(&self.memory, &job)
+                    .execute_tegra(
+                        &self.memory,
+                        &job,
+                        counter.map(|p| (p.id, !submission.suppress_wfi)),
+                    )
                     .and_then(|observed| {
+                        // From this point a doorbell may already have
+                        // completed. Never return RETRY or fabricate a value.
+                        if let Some(before) = counter {
+                            let live = self.graphics.syncpoint(before.id)?;
+                            let done = driver.finish_submit(ch, before, live)?;
+                            channel::encode_submit_fence(
+                                data,
+                                Fence::Syncpoint {
+                                    id: done.id,
+                                    value: done.max,
+                                },
+                            )?;
+                        }
                         driver.post_events(ch, observed);
                         match signal {
                             Some(fd) => channel::encode_submit_fence(
@@ -561,7 +594,7 @@ impl Kernel<'_> {
             } => {
                 let value = self.graphics.syncpoint(point.id)?;
                 let now = memory::nanos();
-                if !point.expired(value, None) {
+                if !point.expired(value, driver.issued_max(point.id)) {
                     let duration = match timeout {
                         Timeout::Infinite => return Err(crate::RETRY),
                         Timeout::Milliseconds(ms) => u64::from(ms) * 1_000_000,

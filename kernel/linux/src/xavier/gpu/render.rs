@@ -105,7 +105,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use gv11b::{
     Event, gr_push,
-    graphics::{PAIRS, Renderer, Watchdog},
+    graphics::{PAIRS, Renderer, SubmitOptions},
 };
 use keruba_linux::nouveau::{PUSHES, submit::Push};
 use keruba_linux::nvgpu::events::Observed;
@@ -482,9 +482,9 @@ impl Engines {
         pushes: &[Push],
         runlist: Runlist,
         slice_us: u32,
-        watchdog: Watchdog,
+        options: SubmitOptions,
     ) -> Result<Observed> {
-        if pushes.is_empty() {
+        if pushes.is_empty() && options.signal.is_none() {
             return Ok(Observed::default());
         }
         if pushes.len() > PUSHES as usize {
@@ -501,8 +501,7 @@ impl Engines {
         let mut hw = bus();
         let sample =
             active.completions < 3 || active.completions.wrapping_add(1).is_multiple_of(128);
-        if sample {
-            let first = pushes[0];
+        if sample && let Some(first) = pushes.first() {
             driver_log(format_args!(
                 "Keruba render EXEC channel={channel} pushes={} first={:#x}/{} slot={slot} ofd={ofd} runlist={runlist:?}\n",
                 pushes.len(),
@@ -520,7 +519,7 @@ impl Engines {
                 .schedule(&mut hw, slot, idx, slice_us, &mut trace)
                 .and_then(|()| match runlist {
                     Runlist::Graphics => {
-                        graphics.execute(&mut hw, slot, idx, entries, watchdog, &mut trace)
+                        graphics.execute(&mut hw, slot, idx, entries, options, &mut trace)
                     }
                     Runlist::Copy => graphics.execute_copy(
                         &mut hw,
@@ -528,7 +527,7 @@ impl Engines {
                         slot,
                         idx,
                         entries,
-                        watchdog,
+                        options,
                         &mut trace,
                     ),
                 })
@@ -548,7 +547,7 @@ impl Engines {
                 })
             }
             Err(e) => {
-                if !watchdog.disable_dump {
+                if !options.disable_dump {
                     driver_log(format_args!("Keruba render EXEC failed {e:?}\n"));
                 }
                 self.fail()
@@ -698,7 +697,7 @@ impl Hardware {
                 pushes,
                 Runlist::Graphics,
                 keruba_linux::nvgpu::queues::DEFAULT_SLICE_US,
-                Watchdog::default(),
+                SubmitOptions::default(),
             )
             .map(|_| ())
     }
@@ -707,9 +706,23 @@ impl Hardware {
         &self,
         mem: &Memory,
         job: &keruba_linux::nvgpu::queues::Job<'_>,
+        signal: Option<(u32, bool)>,
     ) -> Result<Observed> {
+        let signal = match signal {
+            None => None,
+            Some((id, wfi)) => {
+                if !job.ranges.syncpoints().contains(&id) {
+                    return Err(22);
+                }
+                Some(gr_push::Signal {
+                    va: keruba_linux::nvgpu::queues::Syncpoint::address(id),
+                    wfi,
+                })
+            }
+        };
         let wd = job.watchdog;
-        let watch = Watchdog {
+        let options = SubmitOptions {
+            signal,
             stalled_ms: wd.enabled.then_some(wd.limit_ms),
             disable_dump: wd.disable_dump,
         };
@@ -721,7 +734,7 @@ impl Hardware {
             job.pushes,
             job.runlist,
             job.slice_us,
-            watch,
+            options,
         )
     }
 }
