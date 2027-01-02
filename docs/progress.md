@@ -70,7 +70,10 @@ started its independent copy engine at `d3663a1`. No jobs were submitted
 in those first three GPU boots. The [next image](../compat/results/xavier-20270101/gpu/copy/README.md)
 submitted the first CE2 job. The GPU copied 64 bytes and wrote the
 expected fence. A second test verified every pixel of a 32×32 image
-drawn by two CE2 fills.
+drawn by two CE2 fills. On the following boot, [the GPU drew a
+sunset](../compat/results/xavier-20270101/gpu/sunset/README.md) directly
+into the live display surface. The board checked all 2,073,600 pixels,
+captured the result over HDMI and restored the original boot picture.
 
 ## Building inside Keruba
 

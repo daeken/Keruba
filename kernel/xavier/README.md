@@ -51,6 +51,14 @@ The [descriptor proof](../../verification/gv11b-gpfifo/README.md)
 covers the word count and fetch extent. Separate hardware checks cover
 the mappings, command execution and completion.
 
+Use `--gpu --capture --hdmi-loopback` to try the [GPU sunset](../../compat/results/xavier-20270101/gpu/sunset/README.md).
+The boot image first verifies the offscreen commands, then saves the
+matched CBoot picture and lets CE2 draw into exactly 2,025 pages of
+display memory. The CPU reads every pixel back for comparison. The
+driver restores the original picture after two minutes or on shutdown.
+The first run at `548a89e` also reproduced the original HDMI capture
+after the restore.
+
 The register names and topology fields follow NVIDIA’s [GV11B
 definitions](https://github.com/OE4T/linux-nvgpu/tree/cd26a9e24802bf0c6be4c9d7faa112906c1b8977/drivers/gpu/nvgpu/include/nvgpu/hw/gv11b).
 The packet and page-table builders link to their class and Nouveau
