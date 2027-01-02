@@ -121,10 +121,11 @@ impl Driver {
             .iter_mut()
             .find(|p| p.role == Role::Submit && p.ch == Some(ch))
             .ok_or(22)?;
-        if before != lease.value || live != before.max.wrapping_add(1) {
+        if before != lease.value {
             return Err(5);
         }
-        lease.value.max = live;
+        lease.value.max =
+            crate::nvgpu::syncpoint_math::advance_submit(before.max, live).ok_or(5)?;
         Ok(lease.value)
     }
 

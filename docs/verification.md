@@ -37,7 +37,10 @@ also checks HD60 Pro buffer offsets and the copy interval. The
 [GPU image](../verification/gv11b-gpfifo/README.md) checks how the
 driver encodes the address and length of a command buffer. Its
 [queue cursor](../verification/gv11b-cursor/README.md) checks slot
-advancement, consecutive releases and the completion decision. Each board
+advancement, consecutive releases and the completion decision. The
+[host1x counter proof](../verification/nvgpu-sync/README.md) checks
+when the Tegra driver can retire a fence or advance its recorded
+submission count, including when the counter wraps. Each board
 suite has its own runner. The generic Arm view omits the board-specific
 claims.
 

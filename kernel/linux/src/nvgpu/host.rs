@@ -47,11 +47,7 @@ impl Point {
     /// R32 nvhost_syncpt_is_expired. Supply the software-issued maximum for
     /// host-managed counters and None for client-managed counters.
     pub fn expired(self, current: u32, issued: Option<u32>) -> bool {
-        let distance = current.wrapping_sub(self.threshold);
-        match issued {
-            Some(max) => max.wrapping_sub(self.threshold) >= distance,
-            None => distance as i32 >= 0,
-        }
+        super::syncpoint_math::expired(self.threshold, current, issued)
     }
 }
 

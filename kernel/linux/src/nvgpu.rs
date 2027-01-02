@@ -21,6 +21,7 @@ pub mod mapping;
 pub mod notify;
 pub mod nvmap;
 pub mod queues;
+mod syncpoint_math;
 pub mod vm;
 
 use crate::fd::MAX_OFD;
