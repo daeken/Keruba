@@ -140,6 +140,32 @@ impl Memory {
         self.gpu_store.live(id)
     }
 
+    /// Update exactly the notification bytes, even if the record spans
+    /// two pages. A live allocation token protects all the frames.
+    pub(crate) fn write_gpu_record(&mut self, id: usize, offset: u64, data: &[u8]) -> Result<()> {
+        assert!(!self.runs.must_wait());
+        let frames = &self.gpu_store.live(id)?.frames;
+        let mut at = usize::try_from(offset).map_err(|_| EINVAL)?;
+        if at
+            .checked_add(data.len())
+            .is_none_or(|end| end > frames.len() * PAGE)
+        {
+            return Err(EINVAL);
+        }
+        super::render_barrier();
+        let mut remaining = data;
+        while !remaining.is_empty() {
+            let within = at % PAGE;
+            let n = remaining.len().min(PAGE - within);
+            self.mmu
+                .store_cache(frames[at / PAGE] as usize, within, &remaining[..n]);
+            at += n;
+            remaining = &remaining[n..];
+        }
+        super::render_barrier();
+        Ok(())
+    }
+
     /// All DMA has completed before the dispatcher hands the BO to KMS.
     /// A framebuffer may point at the prefix of a padded GBM allocation.
     #[cfg(feature = "xavier-kms")]

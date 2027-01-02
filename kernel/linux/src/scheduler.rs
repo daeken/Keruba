@@ -485,6 +485,15 @@ impl Kernel<'_> {
                 _ => SignalInfo::fault(4, 1, r.pc),
             };
             let signal = info.signal;
+            #[cfg(keruba_gv11b_gr)]
+            if self.files.has_gpu_control(self.fds()) {
+                // Classify user faults during Tegra driver bring-up without
+                // logging instruction contents or application addresses.
+                self.uart.write_args(format_args!(
+                    "Keruba nvgpu client signal={signal} code={} exception={} first_page={} write={}\n",
+                    info.code, r.esr >> 26, r.far < 4096, r.esr & (1 << 6) != 0
+                ));
+            }
             #[cfg(feature = "trace")]
             self.uart.write_args(format_args!(
                 "Keruba fault pid={} esr={:#x} pc={:#x} far={:#x}\n",

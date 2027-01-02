@@ -3,7 +3,7 @@
 //! retained by the driver after dispatch.
 use crate::{Kernel, memory};
 use keruba_linux::nvgpu::nvmap::{self, Operation};
-use keruba_linux::nvgpu::{mapping, vm::Vm};
+use keruba_linux::nvgpu::{channel, mapping, vm::Vm};
 use keruba_linux::{
     nvgpu::{
         self, Anonymous, Driver, Service,
@@ -208,6 +208,148 @@ impl Kernel<'_> {
         }
     }
 
+    fn open_gpu_queue(
+        &mut self,
+        driver: &mut Driver,
+        request: u32,
+        data: &mut [u8],
+    ) -> Result<(i32, usize)> {
+        use channel::Operation;
+        let op = channel::decode(channel::Endpoint::Control, request, data)?;
+        let kind = match op {
+            Operation::OpenChannel { .. } => Anonymous::Channel,
+            Operation::OpenTsg => Anonymous::Tsg,
+            _ => return Err(95),
+        };
+        let limit = self.process().nofile;
+        let fds = &mut self.tables[self.tasks[self.current].fd_table];
+        let (fd, ofd) = self.files.nvgpu_anonymous(fds, limit, kind)?;
+        let result = channel::encode_fd(request, data, fd as u32).and_then(|()| match op {
+            Operation::OpenChannel { runlist } => driver.open_channel(ofd, runlist),
+            _ => Ok(()),
+        });
+        if let Err(e) = result {
+            self.files
+                .close(fds, fd, &mut self.fs, |_| unreachable!())?;
+            return Err(e);
+        }
+        Ok((fd, ofd))
+    }
+
+    fn dispatch_group(
+        &mut self,
+        driver: &mut Driver,
+        group: usize,
+        request: u32,
+        data: &[u8],
+    ) -> Result<()> {
+        use channel::Operation;
+        match channel::decode(channel::Endpoint::Tsg, request, data)? {
+            Operation::TsgBind {
+                fd,
+                subcontext_id: 0,
+                active_tpcs: None,
+            } => {
+                let ch = self.files.nvgpu_channel(self.fds(), fd as i32)?;
+                driver.bind_group(&mut self.files, ch, group)
+            }
+            Operation::TsgUnbind { fd } => {
+                let ch = self.files.nvgpu_channel(self.fds(), fd as i32)?;
+                driver.unbind_group(&mut self.files, ch, group)
+            }
+            _ => Err(95),
+        }
+    }
+
+    fn dispatch_channel(
+        &mut self,
+        driver: &mut Driver,
+        ch: usize,
+        request: u32,
+        data: &mut [u8],
+    ) -> Result<Option<i32>> {
+        use channel::{Fence, FenceKind, Operation};
+        use keruba_linux::fd::{EventTarget, Target};
+        match channel::decode(channel::Endpoint::Channel, request, data)? {
+            Operation::SetupBind(q) | Operation::AllocGpfifo(q) => {
+                driver.setup(ch, q)?;
+                if request == channel::SETUP_BIND {
+                    channel::encode_setup_bind(data)?;
+                }
+            }
+            Operation::AllocObjectContext {
+                class,
+                gfxp: false,
+                cilp: false,
+            } => {
+                driver.allocate_context(ch, class, |owner, ranges| {
+                    self.graphics.activate(&self.memory, owner, ranges)
+                })?;
+            }
+            Operation::SetErrorNotifier(record) => {
+                let fd = record.fd as i32;
+                if self.files.getfl(self.fds(), fd)? & 3 != 2 {
+                    return Err(13);
+                }
+                let (_, buf) = self.files.dma_buf(self.fds(), fd)?.ok_or(22)?;
+                driver.set_notifier(ch, buf.clone(), record, |id, off, data| {
+                    self.memory.write_gpu_record(id, off, data)
+                })?;
+            }
+            Operation::Submit(submission) => {
+                match submission.wait {
+                    Some(Fence::SyncFile { fd }) => {
+                        // Keruba currently exports only completed sync_file objects.
+                        if self.fd_target(fd as i32)? != Target::Event(EventTarget::SyncFile) {
+                            return Err(22);
+                        }
+                    }
+                    Some(_) => return Err(95),
+                    None => {}
+                }
+                if submission.signal == Some(FenceKind::Syncpoint) {
+                    return Err(95);
+                }
+                let job = driver.stage(ch, submission, self)?;
+                let limit = self.process().nofile;
+                let table = self.tasks[self.current].fd_table;
+                // Reserve the return fd before ringing the doorbell. The
+                // dispatcher is serialized and exposes it only on success.
+                let signal = if submission.signal == Some(FenceKind::SyncFile) {
+                    Some(
+                        self.files
+                            .completed_sync_file(&mut self.tables[table], limit)?,
+                    )
+                } else {
+                    None
+                };
+                let result = self
+                    .graphics
+                    .execute(&self.memory, job.owner, job.lane, job.ranges, job.pushes)
+                    .and_then(|()| match signal {
+                        Some(fd) => {
+                            channel::encode_submit_fence(data, Fence::SyncFile { fd: fd as u32 })
+                        }
+                        None => Ok(()),
+                    });
+                if let Err(e) = result {
+                    if let Some(fd) = signal {
+                        self.files.close(
+                            &mut self.tables[table],
+                            fd,
+                            &mut self.fs,
+                            |_| unreachable!(),
+                        )?;
+                    }
+                    return Err(e);
+                }
+                return Ok(signal);
+            }
+            _ => return Err(95),
+        }
+        Ok(None)
+    }
+
     fn nvgpu_dispatch(
         &mut self,
         driver: &mut Driver,
@@ -216,7 +358,8 @@ impl Kernel<'_> {
         arg: usize,
     ) -> Result<usize> {
         let (input, output) = service.sizes(request)?;
-        let mut raw = [0; discovery::MAX];
+        const _: () = assert!(discovery::MAX <= channel::MAX);
+        let mut raw = [0; channel::MAX];
         if input != 0 {
             self.copyin(arg, &mut raw[..input])?;
         }
@@ -224,12 +367,42 @@ impl Kernel<'_> {
             self.check_write(arg, output)?;
         }
         let data = &mut raw[..input.max(output)];
+        if matches!(service, Service::Space(_)) && request == address_space::ALLOC_SPACE {
+            self.uart.write_args(format_args!(
+                "Keruba nvgpu reservation pages={} page={} flags={:#x} offset={:#x}\n",
+                u32::from_le_bytes(data[..4].try_into().unwrap()),
+                u32::from_le_bytes(data[4..8].try_into().unwrap()),
+                u32::from_le_bytes(data[8..12].try_into().unwrap()),
+                u64::from_le_bytes(data[16..24].try_into().unwrap()),
+            ));
+        }
         let new_fd = match service {
             Service::Cache => {
                 data.copy_from_slice(&nvgpu::cache_geometry());
                 None
             }
             Service::HostPoll => return Err(25),
+            Service::Control(Endpoint::Gpu)
+                if matches!(request, channel::OPEN_TSG | channel::OPEN_CHANNEL) =>
+            {
+                Some(self.open_gpu_queue(driver, request, data)?)
+            }
+            Service::Tsg(group) => {
+                self.dispatch_group(driver, group, request, data)?;
+                None
+            }
+            Service::Channel(ch) => {
+                if let Some(fd) = self.dispatch_channel(driver, ch, request, data)? {
+                    if let Err(e) = self.copyout(arg, &data[..output]) {
+                        let fds = &mut self.tables[self.tasks[self.current].fd_table];
+                        self.files
+                            .close(fds, fd, &mut self.fs, |_| unreachable!())?;
+                        return Err(e);
+                    }
+                    return Ok(0);
+                }
+                None
+            }
             Service::Control(Endpoint::Gpu) if request == address_space::GPU_ALLOC_AS => {
                 let options = address_space::decode_gpu_alloc(data)?;
                 let space = AddressSpace::for_alloc(options, &XAVIER_REGIONS)?;
@@ -272,12 +445,28 @@ impl Kernel<'_> {
                     heaps: &heaps,
                     ..Capabilities::GV11B
                 };
-                // R32 SUPPORT_PARTIAL_MAPPINGS, SUPPORT_IO_COHERENCE and
-                // SUPPORT_MAP_DIRECT_KIND_CTRL. NvMap supplies pitch storage.
-                caps.flags = (1 << 1) | (1 << 20) | (1 << 23);
+                // Partial mappings, sync_file, kernel mediated TSGs,
+                // IO coherence and direct pitch kind selection. No user
+                // doorbells or hardware syncpoints are exposed.
+                caps.flags = (1 << 1) | (1 << 3) | (1 << 8) | (1 << 20) | (1 << 23);
+                caps.levels.tsg = 11;
+                caps.levels.channel = 128;
+                // The physical queue drains at a wait-for-idle boundary.
+                caps.graphics_preemption_modes = 1;
+                caps.compute_preemption_modes = 1;
+                caps.default_graphics_preemption = 1;
+                caps.default_compute_preemption = 1;
                 caps.levels.address_space = 11;
                 caps.map_buffer_batch_limit = mapping::BATCH_LIMIT;
                 discovery::ioctl(endpoint, request, data, self, &caps)?;
+                None
+            }
+            Service::Space(ofd) if request == mapping::BIND_CHANNEL => {
+                let mapping::Operation::BindChannel { fd } = mapping::decode(request, data)? else {
+                    return Err(22);
+                };
+                let ch = self.files.nvgpu_channel(self.fds(), fd as i32)?;
+                driver.bind_space(&mut self.files, ch, ofd)?;
                 None
             }
             Service::Space(ofd) => {
@@ -294,7 +483,8 @@ impl Kernel<'_> {
             && let Err(error) = self.copyout(arg, &data[..output])
         {
             if let Some((fd, ofd)) = new_fd {
-                driver.release(ofd);
+                let parents = driver.release(ofd);
+                debug_assert_eq!(parents, [None; 2]);
                 let fds = &mut self.tables[self.tasks[self.current].fd_table];
                 self.files
                     .close(fds, fd, &mut self.fs, |_| unreachable!())?;

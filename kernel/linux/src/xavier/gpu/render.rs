@@ -363,14 +363,7 @@ impl Engines {
         Ok(())
     }
 
-    fn execute(
-        &mut self,
-        mem: &Memory,
-        ofd: usize,
-        channel: u32,
-        ranges: &Ranges,
-        pushes: &[Push],
-    ) -> Result<()> {
+    fn activate(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<usize> {
         let existing = self.slot(ofd);
         if let Some(slot) = existing
             && self
@@ -379,17 +372,6 @@ impl Engines {
                 .is_none_or(|r| r.clients[slot].is_none())
         {
             return Err(5);
-        }
-        if pushes.is_empty() {
-            return Ok(());
-        }
-        if pushes.len() > PUSHES as usize || !(1..=2).contains(&channel) {
-            return Err(22);
-        }
-        let mut entries = [[0; 2]; PUSHES as usize];
-        for (entry, p) in entries.iter_mut().zip(pushes) {
-            *entry =
-                gr_push::exec_entry(p.va, p.bytes, u32::from(p.no_prefetch)).map_err(|_| 22)?;
         }
         let slot = if let Some(slot) = existing {
             slot
@@ -405,7 +387,8 @@ impl Engines {
                 .attach(slot, mem, ranges)
                 .is_err()
             {
-                return self.fail();
+                self.stop();
+                return Err(5);
             }
             driver_log(format_args!(
                 "Keruba render opened ofd={ofd} slot={slot} mapped={}\n",
@@ -413,6 +396,29 @@ impl Engines {
             ));
             slot
         };
+        Ok(slot)
+    }
+
+    fn execute(
+        &mut self,
+        mem: &Memory,
+        ofd: usize,
+        channel: u32,
+        ranges: &Ranges,
+        pushes: &[Push],
+    ) -> Result<()> {
+        if pushes.is_empty() {
+            return Ok(());
+        }
+        if pushes.len() > PUSHES as usize || !(1..=2).contains(&channel) {
+            return Err(22);
+        }
+        let mut entries = [[0; 2]; PUSHES as usize];
+        for (entry, p) in entries.iter_mut().zip(pushes) {
+            *entry =
+                gr_push::exec_entry(p.va, p.bytes, u32::from(p.no_prefetch)).map_err(|_| 22)?;
+        }
+        let slot = self.activate(mem, ofd, ranges)?;
         let running = self.running.as_mut().ok_or(5)?;
         let active = running.clients[slot].as_mut().ok_or(5)?;
         let mut hw = bus();
@@ -485,6 +491,11 @@ impl Hardware {
 
     pub(crate) fn install(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<()> {
         self.0.borrow_mut().install(mem, ofd, ranges)
+    }
+
+    /// Allocate the actual GR context before returning ALLOC_OBJ_CTX.
+    pub(crate) fn activate(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<()> {
+        self.0.borrow_mut().activate(mem, ofd, ranges).map(|_| ())
     }
 
     pub(crate) fn execute(

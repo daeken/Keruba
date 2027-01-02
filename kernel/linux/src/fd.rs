@@ -787,7 +787,12 @@ impl Files {
         self.prime.release(index);
         #[cfg(any(test, keruba_gv11b_gr))]
         if let Some(driver) = self.nvgpu.as_mut() {
-            driver.release(index);
+            let parents = driver.release(index);
+            for parent in parents.into_iter().flatten() {
+                // A channel can pin only a TSG or an AS. Both are leaf
+                // descriptions, so this never recurses through a socket.
+                self.release_description(parent, fs, (|_| unreachable!()) as fn(usize))?;
+            }
         }
         self.ofds[index] = None;
         self.events.release(
@@ -960,6 +965,66 @@ impl Files {
             Target::Event(event) => Ok(self.events.ready(event, pid)),
             _ => Err(EINVAL),
         }
+    }
+
+    #[cfg(keruba_gv11b_gr)]
+    pub fn has_gpu_control(&self, fds: &Fds) -> bool {
+        use crate::nvgpu::{Service, discovery::Endpoint};
+        let Some(driver) = &self.nvgpu else {
+            return false;
+        };
+        fds.entries.iter().flatten().any(|d| {
+            self.ofds[d.ofd].as_ref().is_some_and(|entry| {
+                driver.endpoint(entry.target) == Some(Service::Control(Endpoint::Gpu))
+            })
+        })
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn nvgpu_channel(&self, fds: &Fds, fd: i32) -> Result<usize> {
+        use crate::nvgpu::Anonymous;
+        if self.target(fds, fd)? != Target::Event(EventTarget::NvGpu(Anonymous::Channel)) {
+            return Err(EINVAL);
+        }
+        Self::index(fds, fd)
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub(crate) fn pin_gpu_parent(
+        &mut self,
+        index: usize,
+        parent: crate::nvgpu::Anonymous,
+    ) -> Result<()> {
+        use crate::nvgpu::Anonymous;
+        let file = self
+            .ofds
+            .get_mut(index)
+            .and_then(Option::as_mut)
+            .ok_or(EBADF)?;
+        if !matches!(parent, Anonymous::AddressSpace | Anonymous::Tsg)
+            || file.target != Target::Event(EventTarget::NvGpu(parent))
+        {
+            return Err(EINVAL);
+        }
+        file.refs = file.refs.checked_add(1).ok_or(ENFILE)?;
+        Ok(())
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub(crate) fn unpin_open_tsg(&mut self, index: usize) -> Result<()> {
+        let file = self
+            .ofds
+            .get_mut(index)
+            .and_then(Option::as_mut)
+            .ok_or(EBADF)?;
+        // The caller still owns the description issuing the unbind.
+        if file.refs < 2
+            || file.target != Target::Event(EventTarget::NvGpu(crate::nvgpu::Anonymous::Tsg))
+        {
+            return Err(EINVAL);
+        }
+        file.refs -= 1;
+        Ok(())
     }
 
     /// The anonymous GPU handle follows the open description through dup,

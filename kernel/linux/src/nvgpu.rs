@@ -17,6 +17,7 @@ pub mod channel;
 pub mod discovery;
 pub mod mapping;
 pub mod nvmap;
+pub mod queues;
 pub mod vm;
 
 use crate::fd::MAX_OFD;
@@ -34,12 +35,16 @@ pub enum Service {
     Control(Endpoint),
     Cache,
     Space(usize),
+    Tsg(usize),
+    Channel(usize),
     HostPoll,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Anonymous {
     AddressSpace,
+    Tsg,
+    Channel,
     HostPoll,
 }
 
@@ -47,6 +52,8 @@ impl Anonymous {
     pub const fn proc_name(self) -> &'static [u8] {
         match self {
             Self::AddressSpace => b"anon_inode:[nvhost-as-gpu]",
+            Self::Tsg => b"anon_inode:[nvgpu-gv11b-tsg]",
+            Self::Channel => b"anon_inode:[nvhost-17000000.gv11b]",
             Self::HostPoll => b"anon_inode:[nvhost-ctrl-poll]",
         }
     }
@@ -54,6 +61,8 @@ impl Anonymous {
     pub fn service(self, ofd: usize) -> Service {
         match self {
             Self::AddressSpace => Service::Space(ofd),
+            Self::Tsg => Service::Tsg(ofd),
+            Self::Channel => Service::Channel(ofd),
             Self::HostPoll => Service::HostPoll,
         }
     }
@@ -69,6 +78,7 @@ pub struct Nodes {
 pub struct Driver {
     nodes: Nodes,
     spaces: Vec<(usize, vm::Vm)>,
+    channels: Vec<queues::Channel>,
     retiring: [u64; MAX_OFD.div_ceil(64)],
 }
 
@@ -77,6 +87,7 @@ impl Driver {
         Self {
             nodes,
             spaces: Vec::new(),
+            channels: Vec::new(),
             retiring: [0; MAX_OFD.div_ceil(64)],
         }
     }
@@ -118,11 +129,18 @@ impl Driver {
         Ok(())
     }
 
-    pub fn release(&mut self, ofd: usize) {
+    /// A channel can hold references to a space and a TSG. Neither can
+    /// refer back to a channel. Return the two pins to the file table.
+    pub fn release(&mut self, ofd: usize) -> [Option<usize>; 2] {
+        if let Some(i) = self.channels.iter().position(|ch| ch.ofd == ofd) {
+            let ch = self.channels.swap_remove(i);
+            return [ch.space, ch.group];
+        }
         if let Some(i) = self.spaces.iter().position(|(key, _)| *key == ofd) {
             self.spaces.swap_remove(i);
             self.retiring[ofd / 64] |= 1 << (ofd % 64);
         }
+        [None; 2]
     }
 
     pub fn take_retirement(&mut self) -> Option<usize> {
@@ -137,7 +155,7 @@ impl Driver {
     }
 
     pub fn idle(&self) -> bool {
-        self.spaces.is_empty()
+        self.spaces.is_empty() && self.channels.is_empty()
     }
 }
 
@@ -159,7 +177,11 @@ impl Service {
                 Ok((16, 16))
             }
             Service::Control(Endpoint::Host) if request == HOST_POLL_CREATE => Ok((0, 8)),
+            Service::Control(Endpoint::Gpu) => discovery::sizes(Endpoint::Gpu, request)
+                .or_else(|_| channel::sizes(channel::Endpoint::Control, request)),
             Service::Control(e) => discovery::sizes(e, request),
+            Service::Tsg(_) => channel::sizes(channel::Endpoint::Tsg, request),
+            Service::Channel(_) => channel::sizes(channel::Endpoint::Channel, request),
             Service::Space(_) => address_space::sizes(request).or_else(|_| mapping::sizes(request)),
         }
     }

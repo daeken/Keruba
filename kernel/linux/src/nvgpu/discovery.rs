@@ -170,7 +170,7 @@ impl Capabilities<'static> {
         va_bits: 40,
         big_page_size: 0,
         available_big_page_sizes: 0,
-        pde_coverage_bits: 0,
+        pde_coverage_bits: 47,
         dedicated_memory_bytes: 0,
         local_memory_bytes: 0,
         map_buffer_batch_limit: 0,
@@ -338,8 +338,13 @@ fn characteristics(caps: &Capabilities<'_>) -> [u8; GPU_CHARACTERISTICS_LEN] {
         (124, 2),
         (128, 2),
         (136, 1),
+        // R32.6.1 GV11B compression geometry. This driver currently
+        // accepts pitch surfaces only and has no active compbit store.
+        (168, 32),
         (172, 2),
         (176, 2),
+        (180, 2048),
+        (184, 56),
         (188, caps.map_buffer_batch_limit),
         (200, caps.graphics_preemption_modes),
         (204, caps.compute_preemption_modes),
@@ -618,6 +623,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(word(&mem.0, 40), 65_536);
+        assert_eq!(word(&mem.0, 48), 47);
+        assert_eq!(word(&mem.0, 168), 32);
+        assert_eq!(word(&mem.0, 180), 2048);
+        assert_eq!(word(&mem.0, 184), 56);
         assert_eq!(wide(&mem.0, 56), 1 << 20);
         assert_eq!(word(&mem.0, 72), 0xc3c0);
         assert_eq!(half(&mem.0, 108), u16::MAX);

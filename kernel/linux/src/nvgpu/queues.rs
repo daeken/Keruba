@@ -1,0 +1,346 @@
+//! Kernel-managed R32 queues. Descriptors are resolved when an ioctl is
+//! issued. A channel pins its parent open descriptions, independently of
+//! descriptor numbers or tables. The GPU sees only checked kernel entries.
+
+use super::alloc::vec::Vec;
+use super::{Anonymous, Driver, channel, hardware_owner};
+use crate::{
+    fd::{Files, prime::Buffer},
+    nouveau::{PUSHES, Ranges, submit::Push, syncobj::UserMemory},
+    vfs::Result,
+};
+
+pub(super) struct Channel {
+    pub(super) ofd: usize,
+    pub(super) space: Option<usize>,
+    pub(super) group: Option<usize>,
+    queue: Option<Ring>,
+    record: Option<(Buffer, u64)>,
+}
+
+struct Ring {
+    lane: u32,
+    entries: u32,
+    pushes: Vec<Push>,
+}
+
+pub struct Job<'a> {
+    pub owner: usize,
+    pub lane: u32,
+    pub ranges: &'a Ranges,
+    pub pushes: &'a [Push],
+}
+
+impl Driver {
+    fn channel(&mut self, ofd: usize) -> Result<&mut Channel> {
+        self.channels.iter_mut().find(|ch| ch.ofd == ofd).ok_or(9)
+    }
+
+    pub fn open_channel(&mut self, ofd: usize, runlist: Option<u32>) -> Result<()> {
+        if !matches!(runlist, None | Some(0)) {
+            return Err(95);
+        }
+        if ofd >= super::MAX_OFD || self.channels.iter().any(|c| c.ofd == ofd) {
+            return Err(22);
+        }
+        self.channels.try_reserve(1).map_err(|_| 12)?;
+        self.channels.push(Channel {
+            ofd,
+            space: None,
+            group: None,
+            queue: None,
+            record: None,
+        });
+        Ok(())
+    }
+
+    // All channels in a TSG share the same GPU address space. Accept
+    // both bind orders. Holding both references until close also prevents
+    // another process reusing the numeric OFD key while it is in use.
+    fn compatible(&self, space: Option<usize>, group: Option<usize>) -> Result<()> {
+        if let (Some(space), Some(group)) = (space, group)
+            && self
+                .channels
+                .iter()
+                .any(|c| c.group == Some(group) && c.space.is_some_and(|s| s != space))
+        {
+            return Err(22);
+        }
+        Ok(())
+    }
+
+    pub fn bind_space(&mut self, files: &mut Files, ch: usize, space: usize) -> Result<()> {
+        self.space(space)?;
+        let c = self.channel(ch)?;
+        if c.space.is_some() {
+            return Err(22);
+        }
+        let group = c.group;
+        self.compatible(Some(space), group)?;
+        files.pin_gpu_parent(space, Anonymous::AddressSpace)?;
+        self.channel(ch)?.space = Some(space);
+        Ok(())
+    }
+
+    pub fn bind_group(&mut self, files: &mut Files, ch: usize, group: usize) -> Result<()> {
+        let c = self.channel(ch)?;
+        if c.group.is_some() {
+            return Err(22);
+        }
+        let space = c.space;
+        self.compatible(space, Some(group))?;
+        files.pin_gpu_parent(group, Anonymous::Tsg)?;
+        self.channel(ch)?.group = Some(group);
+        Ok(())
+    }
+
+    pub fn unbind_group(&mut self, files: &mut Files, ch: usize, group: usize) -> Result<()> {
+        let c = self.channel(ch)?;
+        if c.group != Some(group) {
+            return Err(22);
+        }
+        files.unpin_open_tsg(group)?;
+        c.group = None;
+        // Submission is synchronous. No hardware fetch refers to the ring.
+        c.queue = None;
+        Ok(())
+    }
+
+    pub fn setup(&mut self, ch: usize, request: channel::Queue) -> Result<()> {
+        let c = self.channel(ch)?;
+        let space = c.space.ok_or(22)?;
+        if c.group.is_none() || c.queue.is_some() {
+            return Err(22);
+        }
+        if request.deterministic || request.inflight_jobs != 0 {
+            return Err(95);
+        }
+        if !(2..=65536).contains(&request.entries) || !request.entries.is_power_of_two() {
+            return Err(22);
+        }
+        let lane = (1..=2)
+            .find(|&lane| {
+                !self.channels.iter().any(|other| {
+                    other.space == Some(space)
+                        && other.queue.as_ref().is_some_and(|q| q.lane == lane)
+                })
+            })
+            .ok_or(28)?;
+        // A synchronous submission stages at most one hardware batch.
+        let mut pushes = Vec::new();
+        pushes
+            .try_reserve_exact((request.entries - 1).min(PUSHES) as usize)
+            .map_err(|_| 12)?;
+        self.channel(ch)?.queue = Some(Ring {
+            lane,
+            entries: request.entries,
+            pushes,
+        });
+        Ok(())
+    }
+
+    /// All supported Volta graphics classes share one context per
+    /// address space. The physical channel is selected at submission.
+    pub fn allocate_context(
+        &mut self,
+        ch: usize,
+        class: u16,
+        activate: impl FnOnce(usize, &Ranges) -> Result<()>,
+    ) -> Result<()> {
+        if !matches!(class, 0xc3c0 | 0xc397 | 0x902d | 0xa140 | 0xc3b5) {
+            return Err(22);
+        }
+        let c = self.channel(ch)?;
+        c.queue.as_ref().ok_or(22)?;
+        let space = c.space.ok_or(22)?;
+        activate(hardware_owner(space), self.space(space)?.ranges())
+    }
+
+    pub fn set_notifier(
+        &mut self,
+        ch: usize,
+        buffer: Buffer,
+        request: channel::Notifier,
+        initialize: impl FnOnce(usize, u64, &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let c = self.channel(ch)?;
+        if !buffer.linear() || !buffer.layout.coherent {
+            return Err(22);
+        }
+        request.validate(buffer.layout.size)?;
+        initialize(
+            *buffer.pages,
+            request.offset,
+            &[0; channel::NOTIFICATION_BYTES as usize],
+        )?;
+        c.record = Some((buffer, request.offset));
+        Ok(())
+    }
+
+    /// Stage a single batch. The executor preserves the wait-for-fetch bit
+    /// and appends its own hardware completion record. Delayed failures
+    /// cannot leave a prefix of unchecked GPFIFO entries on a live channel.
+    pub fn stage(
+        &mut self,
+        ch: usize,
+        submission: channel::Submission,
+        user: &mut impl UserMemory,
+    ) -> Result<Job<'_>> {
+        let c = self.channels.iter_mut().find(|c| c.ofd == ch).ok_or(9)?;
+        let space = c.space.ok_or(22)?;
+        let queue = c.queue.as_mut().ok_or(22)?;
+        let count = submission.count();
+        if count >= queue.entries || count > PUSHES {
+            return Err(7);
+        }
+        let ranges = self
+            .spaces
+            .iter()
+            .find(|(ofd, _)| *ofd == space)
+            .ok_or(9)?
+            .1
+            .ranges();
+        queue.pushes.clear();
+        for i in 0..count {
+            let p = submission.push(i, user)?;
+            ranges.walk(p.va, p.bytes.into(), |span| {
+                if span.kind == 0 { Ok(()) } else { Err(22) }
+            })?;
+            queue.pushes.push(Push {
+                va: p.va,
+                bytes: p.bytes,
+                no_prefetch: p.wait,
+            });
+        }
+        Ok(Job {
+            owner: hardware_owner(space),
+            lane: queue.lane,
+            ranges,
+            pushes: &queue.pushes,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        Nodes,
+        address_space::{AddressSpace, XAVIER_REGIONS},
+    };
+    use super::*;
+    use crate::{
+        fd::{Fds, FileLimit},
+        vfs::{ROOT, Vfs},
+    };
+
+    fn driver() -> Driver {
+        Driver::new(Nodes {
+            gpu: ROOT,
+            host: ROOT,
+            nvmap: ROOT,
+            cache: ROOT,
+        })
+    }
+
+    fn space() -> AddressSpace {
+        AddressSpace::new(&XAVIER_REGIONS).unwrap()
+    }
+
+    fn request() -> channel::Queue {
+        channel::Queue {
+            entries: 64,
+            inflight_jobs: 0,
+            deterministic: false,
+        }
+    }
+
+    #[test]
+    fn queue_pins_both_parents_after_descriptor_reuse_and_retires_once() {
+        let mut arena = [0; 12288];
+        let mut fs = Vfs::new(&mut arena);
+        let mut f = Files::new();
+        let mut t = Fds::new();
+        let mut d = driver();
+        let mut open = |kind| f.nvgpu_anonymous(&mut t, FileLimit::INITIAL, kind).unwrap();
+        let (asfd, a) = open(Anonymous::AddressSpace);
+        let (tsgfd, g) = open(Anonymous::Tsg);
+        let (fd, ch) = open(Anonymous::Channel);
+        d.add_space(a, space()).unwrap();
+        d.open_channel(ch, None).unwrap();
+        assert_eq!(f.nvgpu_channel(&t, fd), Ok(ch));
+        assert_eq!(f.nvgpu_channel(&t, asfd), Err(22));
+        assert_eq!(d.setup(ch, request()), Err(22));
+        d.bind_space(&mut f, ch, a).unwrap();
+        assert_eq!(d.bind_group(&mut f, ch, a), Err(22));
+        d.bind_group(&mut f, ch, g).unwrap();
+        assert_eq!(d.bind_group(&mut f, ch, g), Err(22));
+        d.setup(ch, request()).unwrap();
+        assert_eq!(d.setup(ch, request()), Err(22));
+        f.nvgpu = Some(d);
+        for x in [asfd, tsgfd] {
+            f.close(&mut t, x, &mut fs, |_| unreachable!()).unwrap();
+        }
+        let (reused, ofd) = f
+            .nvgpu_anonymous(&mut t, FileLimit::INITIAL, Anonymous::Tsg)
+            .unwrap();
+        assert_eq!(reused, asfd);
+        assert!(ofd != a && ofd != g);
+        let d = f.nvgpu.as_mut().unwrap();
+        assert!(d.space(a).is_ok());
+        assert_eq!(d.take_retirement(), None);
+        d.allocate_context(ch, 0xc3c0, |owner, _| {
+            assert_eq!(owner, hardware_owner(a));
+            Err(5)
+        })
+        .unwrap_err();
+        f.close(&mut t, fd, &mut fs, |_| unreachable!()).unwrap();
+        let d = f.nvgpu.as_mut().unwrap();
+        assert_eq!(d.take_retirement(), Some(hardware_owner(a)));
+        assert_eq!(d.take_retirement(), None);
+        f.close(&mut t, reused, &mut fs, |_| unreachable!())
+            .unwrap();
+        f.assert_drained();
+        fs.assert_drained();
+    }
+
+    #[test]
+    fn groups_reject_conflicting_spaces_in_either_bind_order() {
+        let mut arena = [0; 12288];
+        let mut fs = Vfs::new(&mut arena);
+        let mut f = Files::new();
+        let mut t = Fds::new();
+        let mut d = driver();
+        let mut open = |kind| f.nvgpu_anonymous(&mut t, FileLimit::INITIAL, kind).unwrap();
+        let (afd, a) = open(Anonymous::AddressSpace);
+        let (bfd, b) = open(Anonymous::AddressSpace);
+        let (gfd, g) = open(Anonymous::Tsg);
+        let (cfd, c) = open(Anonymous::Channel);
+        let (dfd, other) = open(Anonymous::Channel);
+        d.add_space(a, space()).unwrap();
+        d.add_space(b, space()).unwrap();
+        d.open_channel(c, Some(0)).unwrap();
+        d.open_channel(other, None).unwrap();
+        d.bind_group(&mut f, c, g).unwrap();
+        d.bind_space(&mut f, c, a).unwrap();
+        d.bind_group(&mut f, other, g).unwrap();
+        assert_eq!(d.bind_space(&mut f, other, b), Err(22));
+        d.unbind_group(&mut f, other, g).unwrap();
+        assert_eq!(d.unbind_group(&mut f, other, g), Err(22));
+        d.bind_space(&mut f, other, b).unwrap();
+        assert_eq!(d.bind_group(&mut f, other, g), Err(22));
+        d.unbind_group(&mut f, c, g).unwrap();
+        d.bind_group(&mut f, other, g).unwrap();
+        d.setup(other, request()).unwrap();
+        d.unbind_group(&mut f, other, g).unwrap();
+        assert_eq!(
+            d.allocate_context(other, 0xc3c0, |_, _| unreachable!()),
+            Err(22)
+        );
+        f.nvgpu = Some(d);
+        for x in [dfd, cfd, gfd, bfd, afd] {
+            f.close(&mut t, x, &mut fs, |_| unreachable!()).unwrap();
+        }
+        f.assert_drained();
+        fs.assert_drained();
+    }
+}
