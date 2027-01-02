@@ -15,6 +15,8 @@ mod fabric;
 mod fifo;
 #[path = "gv11b/hub.rs"]
 mod hub;
+#[path = "gv11b/paint.rs"]
+pub mod paint;
 #[path = "gv11b/submit.rs"]
 pub mod submit;
 #[path = "gv11b/top.rs"]

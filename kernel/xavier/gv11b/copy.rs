@@ -26,7 +26,11 @@ const SET_ADDRESSES: u32 = 0x400;
 // multiline mode. A line count of one makes pitches equal to the exact length.
 const COPY_AND_RELEASE: u32 = 2 | (1 << 2) | (1 << 3) | (1 << 7) | (1 << 8) | (1 << 9);
 
-fn increment(method: u32, count: u32) -> u32 {
+pub(super) fn bind() -> [u32; 2] {
+    [increment(SET_OBJECT, 1), COPY_CLASS].map(u32::to_le)
+}
+
+pub(super) fn increment(method: u32, count: u32) -> u32 {
     (1 << 29) | (count << 16) | (COPY_SUBCHANNEL << 13) | (method >> 2)
 }
 

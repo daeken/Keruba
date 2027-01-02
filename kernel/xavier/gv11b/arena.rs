@@ -1,6 +1,6 @@
 //! Pinned coherent memory for the one-channel GV11B copy smoke test.
 
-use super::{channel, copy, vm};
+use super::{channel, copy, paint, vm};
 use core::mem::{offset_of, size_of};
 use core::ops::Range;
 
@@ -30,6 +30,11 @@ const SOURCE_GUARD: u32 = 0xa5a5_a5a5;
 const DESTINATION_GUARD: u32 = 0xb6b6_b6b6;
 const FENCE_GUARD: u32 = 0xd3d3_d3d3;
 const DESTINATION_POISON: u32 = 0xc9c9_c9c9;
+
+const STREAM_PAGES: usize = 32;
+const BACKGROUND: u32 = 0x1829_3a4b;
+const AQUA: u32 = 0xffbd_e842;
+const AMBER: u32 = 0xff35_b8f9;
 
 /// Byte offsets from the arena base for accessing active device-owned words
 /// through the caller's volatile and DMA synchronization primitives.
@@ -77,6 +82,9 @@ pub struct Arena {
     source: Page,
     destination: Page,
     fence: Page,
+    surface_tables: vm::SurfaceTables,
+    stream: [u32; STREAM_PAGES * PAGE_WORDS],
+    swatch: Page,
 }
 
 impl Arena {
@@ -96,6 +104,9 @@ impl Arena {
         source: [0; PAGE_WORDS],
         destination: [0; PAGE_WORDS],
         fence: [0; PAGE_WORDS],
+        surface_tables: vm::SurfaceTables::ZERO,
+        stream: [0; STREAM_PAGES * PAGE_WORDS],
+        swatch: [0; PAGE_WORDS],
     };
 
     /// Build the fixed channel and stage its first GPFIFO entry in place.
@@ -221,6 +232,87 @@ impl Arena {
         Some(addresses)
     }
 
+    /// Attach a pitch-linear target to an inactive, freshly prepared arena.
+    /// Only the kernel supplies a physical address and a command producer.
+    fn paint(
+        &mut self,
+        dma: Addresses,
+        dst: u32,
+        width: u32,
+        height: u32,
+        draw: impl FnOnce(&mut paint::Batch<'_>) -> Option<()>,
+    ) -> Option<usize> {
+        let surface = paint::Surface::new(
+            vm::FRAMEBUFFER_VA as u32,
+            width,
+            height,
+            width.checked_mul(4)?,
+        )?;
+        let bytes = u64::from(width) * u64::from(height) * 4;
+        if !bytes.is_multiple_of(PAGE_SIZE as u64) {
+            return None;
+        }
+        let frame = vm::DmaRange {
+            pa: dst.into(),
+            pages: bytes as usize / PAGE_SIZE,
+        };
+        let start = u64::from(dma.flush);
+        let push = vm::DmaRange {
+            pa: start + offset_of!(Self, stream) as u64,
+            pages: STREAM_PAGES,
+        };
+        let mut commands = paint::Batch::begin(&mut self.stream, surface)?;
+        draw(&mut commands)?;
+        let length = commands.finish(self.push[..copy::COPY_WORD_COUNT].try_into().ok()?)?;
+        let entry = copy::gpfifo_entry(vm::PUSHBUFFER_VA as u32, length)?;
+        let root = u64::from(dma.channel_root);
+        if !self.surface_tables.program(
+            &mut self.channel_tables,
+            root,
+            start + offset_of!(Self, surface_tables) as u64,
+            push,
+            frame,
+        ) || !vm::program_ramin(
+            &mut self.channel_ramin,
+            root,
+            vm::FRAMEBUFFER_VA + bytes - 1,
+        ) {
+            return None;
+        }
+        self.ring[..2].copy_from_slice(&entry);
+        Some(length)
+    }
+
+    /// Two overlapping clears. Widths deliberately differ from the pitch.
+    pub fn swatches(&mut self, dma: Addresses) -> Option<usize> {
+        self.swatch.fill(BACKGROUND.to_le());
+        self.paint(
+            dma,
+            dma.flush.checked_add(offset_of!(Self, swatch) as u32)?,
+            32,
+            32,
+            |batch| {
+                batch.fill(3, 4, 23, 19, AQUA)?;
+                batch.fill(11, 12, 17, 13, AMBER)
+            },
+        )
+    }
+
+    /// Independent, full-surface comparison including every untouched word.
+    pub fn check_swatches(&self) -> bool {
+        self.swatch.iter().enumerate().all(|(i, pixel)| {
+            let (x, y) = (i % 32, i / 32);
+            let expected = if (11..28).contains(&x) && (12..25).contains(&y) {
+                AMBER
+            } else if (3..26).contains(&x) && (4..23).contains(&y) {
+                AQUA
+            } else {
+                BACKGROUND
+            };
+            u32::from_le(*pixel) == expected
+        })
+    }
+
     /// Verify the exact source and destination data, fence token, and every
     /// guard word after the CPU owns the arena again and has acquired DMA.
     pub fn verify(&self, token: u32) -> bool {
@@ -262,7 +354,7 @@ mod tests {
     #[test]
     fn stages_contiguous_aligned_memory_and_one_unpublished_command() {
         assert_eq!(core::mem::align_of::<Arena>(), 4096);
-        assert_eq!(size_of::<Arena>(), 0x1a000);
+        assert_eq!(size_of::<Arena>(), 0x40000);
         let mut arena = Arena::ZERO;
         let addresses = arena.prepare(BASE, TOKEN).unwrap();
         assert_eq!(
@@ -301,6 +393,28 @@ mod tests {
     }
 
     #[test]
+    fn color_batch_precedes_one_guarded_copy_and_one_release() {
+        let mut arena = Arena::ZERO;
+        let a = arena.prepare(BASE, TOKEN).unwrap();
+        let words = arena.swatches(a).unwrap();
+        assert_eq!(words, 41);
+        assert_eq!(arena.ring[..2], [0x20_0000, 41 << 10]);
+        assert_eq!(arena.channel_ramin[0x208 / 4], 0x400fff);
+        assert!(!arena.check_swatches());
+        for y in 4..23 {
+            arena.swatch[y * 32 + 3..y * 32 + 26].fill(AQUA.to_le());
+        }
+        assert!(!arena.check_swatches());
+        for y in 12..25 {
+            arena.swatch[y * 32 + 11..y * 32 + 28].fill(AMBER.to_le());
+        }
+        assert!(arena.check_swatches());
+        arena.swatch[1023] ^= 1;
+        assert!(!arena.check_swatches());
+        assert!(arena.swatches(a).is_none());
+    }
+
+    #[test]
     fn rejects_invalid_arena_input_and_accepts_the_exact_upper_bound() {
         let mut arena = Arena::ZERO;
         let last_base = (ADDRESS_SPACE_END - size_of::<Arena>() as u64) as u32;
@@ -308,7 +422,10 @@ mod tests {
         assert!(arena.prepare(BASE + 1, TOKEN).is_none());
         assert!(arena.prepare(BASE, 0).is_none());
         assert!(arena.prepare(last_base + 4096, TOKEN).is_none());
-        assert_eq!(arena.prepare(last_base, TOKEN).unwrap().fence, 0xffff_f080);
+        let dma = arena.prepare(last_base, TOKEN).unwrap();
+        assert_eq!(dma.fence, 0xfffd_9080);
+        assert_eq!(last_base + offset_of!(Arena, swatch) as u32, 0xffff_f000);
+        assert_eq!(arena.swatches(dma), Some(41));
     }
 
     #[test]

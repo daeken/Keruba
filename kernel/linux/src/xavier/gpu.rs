@@ -64,6 +64,14 @@ pub(super) unsafe fn probe(uart: &Uart, hz: u64) {
         uart.write_line("Keruba GPU could not stage coherent arena");
         return;
     };
+    // SAFETY: the arena is still CPU-owned and the target lies inside it.
+    let Some(words) = (unsafe { (*ptr).swatches(dma) }) else {
+        uart.write_line("Keruba GPU could not attach test surface");
+        return;
+    };
+    uart.write_args(format_args!(
+        "Keruba GPU surface=32x32 fills=2 words={words}\n"
+    ));
     let mut memory = Volatile(ptr);
     let mut job = Job {
         dma,
@@ -108,7 +116,10 @@ pub(super) unsafe fn probe(uart: &Uart, hz: u64) {
         Ok(word) => {
             // SAFETY: the channel was preempted, withdrawn and unbound.
             // BAR2 and the owned power domain have both been released.
-            let valid = unsafe { (*ptr).verify(token) };
+            let (valid, colors) = unsafe { ((*ptr).verify(token), (*ptr).check_swatches()) };
+            uart.write_args(format_args!(
+                "Keruba GPU CE2 checked_pixels=1024 colors_and_border={colors}\n"
+            ));
             uart.write_args(format_args!(
                 "Keruba GPU CE2 copy=64 token={token:#010x} data_and_guards={valid}\n"
             ));
