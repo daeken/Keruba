@@ -7,6 +7,9 @@ use keruba_linux::{
     vfs::{Result, Timespec},
 };
 
+mod send;
+use send::{AGAIN, SendRequest, TOO_LARGE, send_plan};
+
 pub(crate) const SOCKETS: usize = if cfg!(feature = "server-root") {
     96
 } else {
@@ -27,11 +30,9 @@ pub(crate) const MAX_RIGHTS: usize = 8;
 const MAX_IN_FLIGHT: usize = SOCKETS * RECORDS * MAX_RIGHTS;
 const BACKLOG: usize = 8;
 
-const AGAIN: i32 = 11;
 const INVALID: i32 = 22;
 const PIPE: i32 = 32;
 const DEST_REQUIRED: i32 = 89;
-const TOO_LARGE: i32 = 90;
 const WRONG_TYPE: i32 = 91;
 const NOT_SUPPORTED: i32 = 95;
 const ADDRESS_IN_USE: i32 = 98;
@@ -257,30 +258,26 @@ impl Queue {
             && self.records[self.last()].credentials == record.credentials
             && self.records[self.last()].rights == Rights::EMPTY
             && record.rights == Rights::EMPTY;
-        let free = capacity.saturating_sub(self.bytes);
-        if packet && payload.len() > capacity {
-            return Err(TOO_LARGE);
-        }
-        if !packet && payload.is_empty() {
+        // Enrol a blocking send for retry before touching bytes or rights.
+        // The plan also distinguishes an empty stream write from a packet
+        // with a zero-length payload, which still needs a record.
+        let Some(plan) = send_plan(SendRequest {
+            buffer: BUFFER,
+            head: self.head,
+            queued: self.bytes,
+            capacity,
+            length: payload.len(),
+            packet,
+            nonblock,
+            can_record: merge || self.count < RECORDS,
+        })?
+        else {
             return Ok(0);
-        }
-        // Enrol a blocking write for retry before committing bytes or
-        // rights. If the peer selected a buffer smaller than the request,
-        // a stream must still make partial progress. Nonblocking streams
-        // take whatever room is available. Packets always stay whole.
-        let whole = packet || (!nonblock && payload.len() <= capacity);
-        let size = payload.len().min(free);
-        if (!merge && self.count == RECORDS)
-            || (whole && size != payload.len())
-            || (size == 0 && !payload.is_empty())
-        {
-            return Err(AGAIN);
-        }
-        let tail = (self.head + self.bytes) % BUFFER;
-        let first = size.min(BUFFER - tail);
+        };
+        let (size, tail, first) = (plan.size, plan.tail, plan.first);
         buffer[tail..tail + first].copy_from_slice(&payload[..first]);
         buffer[..size - first].copy_from_slice(&payload[first..size]);
-        self.bytes += size;
+        self.bytes = plan.next_queued;
         if merge {
             let last = self.last();
             self.records[last].size += size;

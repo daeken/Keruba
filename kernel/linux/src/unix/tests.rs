@@ -521,3 +521,160 @@ fn blocking_stream_waits_before_publishing_a_prefix_but_nonblocking_makes_progre
     );
     assert_eq!(out[..2048], data[..2048]);
 }
+
+#[test]
+fn blocked_stream_retry_leaves_bytes_and_records_unmodified() {
+    use keruba_linux::fd::{Fds, FileLimit, Files, Target};
+    let mut queue = Queue::EMPTY;
+    let mut buffer = [0xa5; BUFFER];
+    let mut files = Files::new();
+    let mut descriptors = Fds::new();
+    let fd = files
+        .install(
+            &mut descriptors,
+            FileLimit::INITIAL,
+            Target::Console,
+            2,
+            false,
+        )
+        .unwrap();
+    let (fd, _) = files.hold_passed(&descriptors, fd).unwrap();
+    let mut carrying = Record::EMPTY;
+    carrying.rights.0[0] = Some(Right { fd, socket: None });
+
+    assert_eq!(
+        queue.send(&mut buffer, b"abcd", Record::EMPTY, false, 8, false),
+        Ok(4)
+    );
+    let before = buffer;
+    assert_eq!(
+        queue.send(&mut buffer, b"efghi", carrying, false, 8, false),
+        Err(AGAIN)
+    );
+    assert_eq!(buffer, before);
+    assert_eq!(
+        (queue.head, queue.bytes, queue.first, queue.count),
+        (0, 4, 0, 1)
+    );
+    assert_eq!(queue.front().unwrap().size, 4);
+    assert!(
+        queue
+            .records
+            .iter()
+            .all(|record| record.rights == Rights::EMPTY)
+    );
+
+    let mut out = [0; 8];
+    assert_eq!(
+        queue
+            .receive(&buffer, &mut out[..2], false, false, false)
+            .unwrap()
+            .copied,
+        2
+    );
+    assert_eq!(&out[..2], b"ab");
+    assert_eq!(
+        queue.send(&mut buffer, b"efghi", carrying, false, 8, false),
+        Ok(5)
+    );
+    let original = queue
+        .receive(&buffer, &mut out, false, false, false)
+        .unwrap();
+    assert_eq!(&out[..original.copied], b"cd");
+    assert_eq!(original.rights, Rights::EMPTY);
+    let retried = queue
+        .receive(&buffer, &mut out, false, false, false)
+        .unwrap();
+    assert_eq!(&out[..retried.copied], b"efghi");
+    assert_eq!(retried.rights, carrying.rights);
+    assert_eq!((queue.bytes, queue.count), (0, 0));
+}
+
+#[test]
+fn packet_sends_preserve_boundaries_when_bytes_or_records_run_out() {
+    let mut queue = Queue::EMPTY;
+    let mut buffer = [0; BUFFER];
+
+    assert_eq!(
+        queue.send(&mut buffer, b"abc", Record::EMPTY, true, 5, true),
+        Ok(3)
+    );
+    assert_eq!(
+        queue.send(&mut buffer, b"def", Record::EMPTY, true, 5, true),
+        Err(AGAIN)
+    );
+    assert_eq!(
+        queue.send(&mut buffer, b"abcdef", Record::EMPTY, true, 5, true),
+        Err(TOO_LARGE)
+    );
+    // The receive buffer was shrunk below the queued depth.
+    assert_eq!(
+        queue.send(&mut buffer, b"a", Record::EMPTY, true, 2, false),
+        Err(AGAIN)
+    );
+    assert_eq!(
+        queue.send(&mut buffer, b"", Record::EMPTY, true, 2, false),
+        Ok(0)
+    );
+    assert_eq!((queue.bytes, queue.count), (3, 2));
+
+    let mut out = [0; 5];
+    let first = queue
+        .receive(&buffer, &mut out, true, false, false)
+        .unwrap();
+    assert_eq!(&out[..first.copied], b"abc");
+    let empty = queue
+        .receive(&buffer, &mut out, true, false, false)
+        .unwrap();
+    assert_eq!((empty.copied, empty.size), (0, 0));
+    for _ in 0..RECORDS {
+        assert_eq!(
+            queue.send(&mut buffer, b"", Record::EMPTY, true, 2, false),
+            Ok(0)
+        );
+    }
+    assert_eq!(
+        queue.send(&mut buffer, b"", Record::EMPTY, true, 2, false),
+        Err(AGAIN)
+    );
+    assert_eq!(
+        queue.send(&mut buffer, b"", Record::EMPTY, false, 2, false),
+        Ok(0)
+    );
+    assert_eq!((queue.bytes, queue.count), (0, RECORDS));
+}
+
+#[test]
+fn send_span_wraps_without_overflow_at_machine_word_limits() {
+    let request = SendRequest {
+        buffer: usize::MAX,
+        head: usize::MAX - 3,
+        queued: 1,
+        capacity: usize::MAX,
+        length: 7,
+        packet: false,
+        nonblock: true,
+        can_record: true,
+    };
+    let split = send_plan(request).unwrap().unwrap();
+    assert_eq!(
+        (split.tail, split.first, split.size, split.next_queued),
+        (usize::MAX - 2, 2, 7, 8)
+    );
+
+    let wrapped = send_plan(SendRequest {
+        queued: 6,
+        ..request
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (
+            wrapped.tail,
+            wrapped.first,
+            wrapped.size,
+            wrapped.next_queued
+        ),
+        (3, 7, 7, 13)
+    );
+}

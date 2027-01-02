@@ -364,6 +364,9 @@ Keruba QEMU run made 115 short writes. After giving each socket room
 for one full staged write, Keruba also took 55 writes. The test handles
 partial writes in every case. It checks this particular blocking workload
 against the Linux result, without assuming every stream write is atomic.
+The [send proof](../../verification/unix-send/README.md) checks when a
+write can commit and how it wraps in the ring. The queue tests check
+that a retry leaves the queued data and file descriptors untouched.
 
 ### Hardware random bytes
 

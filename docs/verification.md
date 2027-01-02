@@ -176,6 +176,12 @@ None proves caller authentication, physical memory ownership, isolation or
 hardware behavior. The [userspace image contract](linux-initramfs.md)
 identifies where linked tests and assumptions take over.
 
+Run the [Unix socket send proof](../verification/unix-send/README.md)
+separately with the Xavier network dependencies cached. It checks the
+same admission and ring offset calculations used by local sockets on
+both architectures. The linked bootstrap schedule above predates that
+test. Its published counts stay tied to those builds.
+
 The offline XFS v5 superblock decoder in
 [`crates/xfs-geometry`](../crates/xfs-geometry/README.md) is host-tested only:
 `bash crates/xfs-geometry/check.sh` runs its tests, a `no_std` build and a
