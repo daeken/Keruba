@@ -1,0 +1,10 @@
+wayland_xdg_shell=configured width=1920 height=1080
+wayland_shm width=1920 height=1080 stride=7680 bytes=8294400 seals=0x7
+wayland_shm width=1920 height=1080 stride=7680 bytes=8294400 seals=0x7
+wayland_source=rgba-stdin frames=240 bytes_per_frame=2073600
+wayland_first_frame=0
+rgba_committed=60/240
+rgba_committed=120/240
+rgba_committed=180/240
+rgba_committed=240/240
+wayland_commits=240 frame_callbacks=240 buffer_releases=240 peak_busy=1 elapsed_ms=147786

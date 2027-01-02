@@ -192,6 +192,14 @@ changes the FECS save image on each affected lane while the runlist
 is withdrawn. Testing covers setting the modes and subsequent progress.
 It does not establish how quickly a running shader can be interrupted.
 
+[Boot 138](../../compat/results/xavier-20270101/gpu/cuda-tide/README.md)
+ran the [Tide renderer](../../compat/xavier/cuda/tide/README.md) and
+Weston together. The CUDA application used five Tegra channels and
+Weston used the Nouveau interface. Two shared-memory Wayland buffers
+carried 240 frames. The direct client received 240 frame callbacks and
+240 buffer releases. A separate offscreen run matched the SHA-256 of
+the entire animation on Jetson Linux.
+
 The board remains a trusted local development target. Use its installed
 libraries privately as described in the [CUDA probe](../../compat/xavier/cuda/README.md).
 For detailed Tegra ioctl traces, set `KERUBA_GV11B_TRACE_ABI=1` in the

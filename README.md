@@ -206,9 +206,19 @@ unmodified driver compiled our PTX for the Xavier GPU, launched a kernel
 and copied the answers back. **All 257 sums matched and both guard words
 stayed intact.** [The first successful run](compat/results/xavier-20270101/gpu/cuda/keruba-137.txt)
 and three fresh processes produced identical output with the compiler’s
-disk cache disabled. We tested one program using the CUDA Driver API
-with Jetson Linux R32.6.1 libraries. Broader CUDA applications and newer
-driver releases remain untested.
+disk cache disabled.
+
+**CUDA also draws a live Wayland animation.** In [Tide](compat/results/xavier-20270101/gpu/cuda-tide/README.md),
+CUDA traces a rotating knot and its reflection in the water. Weston
+uses the same GPU to composite the window on HDMI. A separate render
+of all 240 source frames matched Ubuntu’s SHA-256 across nearly 498 MB.
+The direct client averaged **10.9 frames per second** in the rendering
+loop. It copies pixels through system RAM. Both CUDA programs use the
+Driver API with Jetson Linux R32.6.1 libraries.
+
+[Watch the Xavier’s HDMI recording](compat/results/xavier-20270101/gpu/cuda-tide/cuda-tide.mp4)
+
+![Six samples of Tide captured from the board’s HDMI output](compat/results/xavier-20270101/gpu/cuda-tide/cuda-tide.png)
 
 The [first comparison](compat/results/xavier-20270101/gpu/cuda/README.md)
 used the same executable on Ubuntu and Keruba. Initially Keruba stopped

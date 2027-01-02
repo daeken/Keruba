@@ -130,3 +130,10 @@ CUDA_CACHE_DISABLE=1 ./lib/ld-linux-aarch64.so.1 --inhibit-cache \
 An exit status of zero and `CUDA_HARDWARE PASS vector_add=257 guard_words=2`
 require the launch, synchronization, readback, reference comparison
 and teardown to succeed. `--info` tests device discovery only.
+
+## CUDA on Wayland
+
+[Tide](tide/README.md) is a second CUDA Driver API application. It renders
+a 120-frame animation, checks a second loop pixel by pixel and can
+present it to a native Wayland compositor. See the [Xavier HDMI recording
+and comparison with Jetson Linux](../../results/xavier-20270101/gpu/cuda-tide/README.md).

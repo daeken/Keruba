@@ -87,7 +87,15 @@ identified the GPU. On [boot 137](../compat/results/xavier-20270101/gpu/cuda/REA
 kernel `93e78ddd` ran our CUDA 10.2 vector addition four times. Each fresh
 process got every answer right. A separate Vulkan compute run passed
 afterward. The queue dispatcher still waits for each hardware batch.
-A larger CUDA workload and CUDA alongside a native compositor are next.
+
+On [boot 138](../compat/results/xavier-20270101/gpu/cuda-tide/README.md)
+CUDA and the native Wayland compositor shared the GPU. A 240-frame
+animation of a knot over water rendered in 10.31 seconds offscreen.
+The direct Wayland client took 22.02 seconds in its rendering loop.
+It got a frame callback and buffer release for every image. The [HDMI
+recording](../compat/results/xavier-20270101/gpu/cuda-tide/cuda-tide.mp4)
+has 63 distinct images in 64 samples. An independent run produced the
+same SHA-256 as Ubuntu over all 497,664,000 source bytes.
 
 ## Building inside Keruba
 

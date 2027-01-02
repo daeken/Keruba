@@ -1,0 +1,54 @@
+[serial]
+Keruba HDMI 1920x1080p60 RGB
+Keruba DRM vblank kHz=148351 period_ns=16683413 bracket_ns=17952
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  initial.y4m
+Linux 6.12.121-keruba
+CUDA_HARDWARE PASS vector_add=257 guard_words=2
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+81aa0622e26e925ce6e64cb5758bbc05e9ee7698a11ff5137462d826c1e0cede  tide137
+8400ca5c4e56366f77e4d2420795d12665628a1c576a4aa8a4cd44261d946ea2  tide137.ptx
+81aa0622e26e925ce6e64cb5758bbc05e9ee7698a11ff5137462d826c1e0cede  tide137
+8400ca5c4e56366f77e4d2420795d12665628a1c576a4aa8a4cd44261d946ea2  tide137.ptx
+tide-exit=0
+bad7d95c43bd7945856595ffc821c3e65f1fcc362b6175123e7c1f55980583b0  first.rgba
+loop-exit=0
+662ba0eee760bbd422a79ab59b0c48e9439562624247a6bee989c2e44a167136  /opt/wl-client/bin/nvk-orbit-wayland
+Keruba DRM first blit checked_bytes=8294400 wrong_u64=0
+egl=0
+wl-exit=0
+clip=0
+stream=0
+08d2ea76fcfaf3cda2d8b833a66ebc243df552e572521d09331bac7253551684  motion.y4m
+a6e3a4ffecd258047f5b59da4abe5feb4f02b353d366ff48fa2a7b52266639f5  tide/tide-wayland
+td-exit=0
+cap=direct:0
+tide=td:0
+0b04244bae68ecffb8770f79a4145909907501e0f8864a6791673fbc6af30c53  direct.y4m
+weston-exit=0
+stop=0
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  post-drm.y4m
+CUDA_HARDWARE PASS vector_add=257 guard_words=2
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+framedigest=0
+e935e810daf07acac56204407d90f63241f2403b13ebebdfdb5f2b8939c16e42  -
+Keruba SMP parked=7 migrations=405021 overlap_ns=1227328
+Keruba power down
+
+[weston]
+[11:26:58.555] weston 14.0.2
+[11:26:58.555] Command line: /opt/weston/bin/weston --no-config --backend=drm --renderer=gl --shell=kiosk-shell.so --drm-device=card0 --continue-without-input --idle-time=0 --socket=wayland-0
+[11:26:58.621] using /dev/dri/card0
+[11:26:58.621] DRM: does not support atomic modesetting
+[11:27:00.731] Using rendering device: /dev/dri/renderD128
+[11:27:00.959] GL version: OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1
+[11:27:00.961] GL renderer: zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+[11:27:01.147] Using GL renderer
+[11:27:01.206] warning: no input devices found, but none required as per configuration.
+1920x1080@59.9, preferred, current, 148.4 MHz
+[11:27:01.292] Output 'HDMI-A-1' enabled with head(s) HDMI-A-1
+
+[ubuntu]
+FIEMAP matched all 16386 pages on emmc including both guards
+checked138.img: OK
+Pass 5: Checking group summary information
+checked138.img: 719/4096 files (0.4% non-contiguous), 5106/16384 blocks

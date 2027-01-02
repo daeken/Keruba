@@ -1,0 +1,12 @@
+CUDA driver_api=10020 device=0 name="Xavier" target=sm_72 integrated=1
+frame=1 phase=0 fnv1a64=8bf90e463904023b guards=pass alpha=pass
+frame=30 phase=29 fnv1a64=c74a1ab48ba8ed63 guards=pass alpha=pass
+frame=60 phase=59 fnv1a64=861fae0658823193 guards=pass alpha=pass
+frame=90 phase=89 fnv1a64=d946372bd45d9abc guards=pass alpha=pass
+frame=120 phase=119 fnv1a64=bd6a24b54977e27d guards=pass alpha=pass
+frame=150 phase=29 fnv1a64=c74a1ab48ba8ed63 guards=pass alpha=pass
+frame=180 phase=59 fnv1a64=861fae0658823193 guards=pass alpha=pass
+frame=210 phase=89 fnv1a64=d946372bd45d9abc guards=pass alpha=pass
+frame=240 phase=119 fnv1a64=bd6a24b54977e27d guards=pass alpha=pass
+loop=pass unique_phases=120 repeated_frames=120 comparison=bytes
+PASS tide frames=240 rgba=960x540 elapsed_s=140.394 stream_fnv1a64=4cdf3a10ab90e3d9 guards=pass alpha=pass
