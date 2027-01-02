@@ -536,6 +536,53 @@ fn consume_only_available_aligned_ranges_for_kernel_metadata() {
 }
 
 #[test]
+fn gr_dma_rounds_up_and_excludes_all_pinned_frames() {
+    let pool = layout::POOL;
+    let block = 2 << 20;
+    let hole = pool.start + block;
+    let mut f = Fixture::map(false, MAP_INITRD);
+    f.ram("memory", &[0x80000000, 0x20000000]);
+    let mut map = discover(&f.finish(&[(hole as u64, 1)])).unwrap();
+    let total = map.total_bytes();
+    let usable = map.usable_bytes();
+    let expected = pool.start + 2 * block..pool.start + 4 * block;
+    assert_eq!(map.reserve_gr_dma(block + 1), Some(expected.clone()));
+    assert_eq!(map.total_bytes(), total);
+    assert_eq!(map.usable_bytes(), usable - expected.len());
+    let frames = FrameMap::new(&map).unwrap();
+    assert_eq!(frames.len() * layout::PAGE, map.usable_bytes());
+    for page in expected.clone().step_by(layout::PAGE) {
+        assert_eq!(frames.frame(page as u64), None);
+    }
+    assert!(frames.frame(hole as u64).is_none());
+    assert!(
+        frames
+            .frame((expected.start - layout::PAGE) as u64)
+            .is_some()
+    );
+    assert!(frames.frame(expected.end as u64).is_some());
+}
+
+#[test]
+fn gr_dma_refuses_fragmentation_and_out_of_pool_space_without_mutating_map() {
+    let pool = layout::POOL;
+    let mut f = Fixture::map(false, MAP_INITRD);
+    f.ram("memory", &[0x80000000, 0x20000000]);
+    let half = pool.len() / 2;
+    let blob = f.finish(&[((pool.start + half) as u64, 1)]);
+    let mut map = discover(&blob).unwrap();
+    for bytes in [0, half + 1, pool.len(), pool.len() + 1, usize::MAX] {
+        assert_eq!(map.reserve_gr_dma(bytes), None);
+        assert_eq!(map, discover(&blob).unwrap());
+    }
+    assert_eq!(
+        map.reserve_gr_dma(half),
+        Some(pool.start..pool.start + half)
+    );
+    assert_eq!(map.reserve_gr_dma(half), None);
+}
+
+#[test]
 fn reject_ambiguous_banks_bad_addresses_and_header_reservations() {
     for (name, spans) in [
         ("duplicate-bank", [0x9fffffff, 0x2000]),

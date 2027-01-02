@@ -82,6 +82,8 @@ pub(super) struct Handoff {
     pub(super) cpus: usize,
     #[cfg(keruba_runtime)]
     pub(super) map: xavier::MemoryMap,
+    #[cfg(all(keruba_runtime, keruba_gv11b_gr, not(test)))]
+    pub(super) gr_dma: Option<core::ops::Range<usize>>,
 }
 
 /// Called exactly once, before enabling address translation. Firmware must
@@ -147,6 +149,21 @@ pub(super) unsafe fn preflight(dtb: usize) -> Handoff {
         uart.sync();
         reset()
     }
+    #[cfg(all(keruba_runtime, keruba_gv11b_gr, not(test)))]
+    let (map, gr_dma) = {
+        let mut map = map;
+        let gr_dma = if board == Board::Xavier {
+            let Some(region) = map.reserve_gr_dma(super::gpu::STORAGE_BYTES) else {
+                uart.write_line("Keruba boot refused unavailable GR DMA storage");
+                uart.sync();
+                reset()
+            };
+            Some(region)
+        } else {
+            None
+        };
+        (map, gr_dma)
+    };
     uart.sync();
     Handoff {
         board,
@@ -167,6 +184,8 @@ pub(super) unsafe fn preflight(dtb: usize) -> Handoff {
         cpus,
         #[cfg(keruba_runtime)]
         map,
+        #[cfg(all(keruba_runtime, keruba_gv11b_gr, not(test)))]
+        gr_dma,
     }
 }
 

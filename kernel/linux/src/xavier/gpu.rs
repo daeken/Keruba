@@ -8,6 +8,8 @@ use keruba_linux::xavier::{storage_map, storage_window};
 #[path = "../../../xavier/gv11b.rs"]
 mod gv11b;
 
+#[cfg(all(keruba_gv11b_gr, keruba_runtime, not(test)))]
+pub(super) use gv11b::graphics::{STORAGE_BYTES, init_storage};
 use gv11b::{
     arena::{Arena, FENCE_OFFSET, GP_GET_OFFSET, GP_PUT_OFFSET},
     submit::{Job, Memory},

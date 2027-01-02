@@ -9,6 +9,8 @@ use super::{BASE, Event, Io, acr, firmware, gr_topology, netlist, reservation, t
 use super::{gr_boot, gr_device, gr_image, gr_methods, gr_platform, gr_tables, hub};
 use super::{gr_exec, render_vm::RenderVm};
 use core::sync::atomic::{AtomicBool, Ordering};
+#[cfg(all(keruba_xavier, keruba_runtime, not(test)))]
+use core::{ops::Range, sync::atomic::AtomicPtr};
 
 const GR: u32 = 1 << 12;
 const GR_COPY: u32 = (1 << 6) | (1 << 7); // LCE0 and LCE1 share runlist 0.
@@ -19,14 +21,45 @@ const FECS: usize = BASE + 0x409000;
 const GPCCS: usize = BASE + 0x41a000;
 
 pub const CLIENTS: usize = super::arena::GR_STREAMS / 2;
-static mut STORAGE: [[gr_image::Storage; 2]; CLIENTS] =
-    [const { [const { gr_image::Storage::ZERO }; 2] }; CLIENTS];
+type Storage = [[gr_image::Storage; 2]; CLIENTS];
+const EMPTY_STORAGE: Storage = [const { [const { gr_image::Storage::ZERO }; 2] }; CLIENTS];
+#[cfg(not(all(keruba_xavier, keruba_runtime, not(test))))]
+static mut STORAGE: Storage = EMPTY_STORAGE;
+#[cfg(all(keruba_xavier, keruba_runtime, not(test)))]
+static STORAGE: AtomicPtr<Storage> = AtomicPtr::new(core::ptr::null_mut());
+#[cfg(all(keruba_xavier, keruba_runtime, not(test)))]
+pub const STORAGE_BYTES: usize = size_of_val(&EMPTY_STORAGE);
 // Never mapped in a GPU VM. Keep the pristine FECS save even when slot zero is reused.
 static mut TEMPLATE: [u8; gr_image::CAPACITY] = [0; gr_image::CAPACITY];
 
+/// # Safety
+/// CPU 0 calls this once before any GR use. The complete range is exclusive,
+/// permanently withheld from the frame bank, and identity-mapped coherent RAM.
+#[cfg(all(keruba_xavier, keruba_runtime, not(test)))]
+pub unsafe fn init_storage(region: Range<usize>) {
+    assert!(region.start >= 0x8000_0000 && region.start.is_multiple_of(align_of::<Storage>()));
+    assert!(region.end <= 1 << 32 && region.len() >= STORAGE_BYTES);
+    assert!(STORAGE.load(Ordering::Relaxed).is_null());
+    let base = region.start as *mut Storage;
+    // SAFETY: no views exist yet, and the storage consists of integer arrays
+    // and page tables whose valid initial representation is all zeroes.
+    unsafe { base.cast::<u8>().write_bytes(0, region.len()) };
+    STORAGE.store(base, Ordering::Release);
+}
+
 fn storage(slot: usize, channel: usize) -> *mut gr_image::Storage {
     assert!(slot < CLIENTS && channel < 2);
-    unsafe { &raw mut STORAGE[slot][channel] }
+    #[cfg(all(keruba_xavier, keruba_runtime, not(test)))]
+    let base = {
+        let base = STORAGE.load(Ordering::Acquire);
+        assert!(!base.is_null());
+        base
+    };
+    #[cfg(not(all(keruba_xavier, keruba_runtime, not(test))))]
+    let base = &raw mut STORAGE;
+    // SAFETY: the array is pinned for the whole boot. The renderer manages
+    // exclusive access to each slot and its lifetime across DMA.
+    unsafe { &raw mut (*base)[slot][channel] }
 }
 static mut WORK: acr::Workspace = acr::Workspace::ZERO;
 static CLAIMED: AtomicBool = AtomicBool::new(false);

@@ -383,12 +383,15 @@ impl BootTables {
 }
 
 impl Tables {
-    /// Run only before taking the RAM bank. The entire candidate pool stays
-    /// unmapped. The upper, withheld input region is read-only and XN.
+    /// Run before creating the frame bank. Admitted GR storage can be mapped
+    /// on CPU 0. The rest of the pool stays unmapped and loader inputs are RO/XN.
     unsafe fn activate(
         &mut self,
         #[cfg(keruba_xavier)] board: Board,
         #[cfg(all(keruba_runtime, keruba_xavier))] inputs: [core::ops::Range<usize>; 2],
+        #[cfg(all(keruba_runtime, keruba_xavier, keruba_gv11b_gr, not(test)))] gr_dma: Option<
+            &core::ops::Range<usize>,
+        >,
         #[cfg(all(keruba_runtime, not(keruba_xavier)))] archive: core::ops::Range<usize>,
     ) {
         map_image(&mut self.ram, &mut self.image);
@@ -521,6 +524,23 @@ impl Tables {
                 }
             }
         }
+        #[cfg(all(keruba_runtime, keruba_xavier, keruba_gv11b_gr, not(test)))]
+        if let Some(region) = gr_dma {
+            const _: () = {
+                assert!(layout::POOL.start >> 30 == layout::RAM.start >> 30);
+                assert!((layout::POOL.end - 1) >> 30 == layout::RAM.start >> 30);
+            };
+            assert!(region.start >= layout::POOL.start && region.end <= layout::POOL.end);
+            assert!(region.start.is_multiple_of(BLOCK) && region.end.is_multiple_of(BLOCK));
+            // The FDT reservation is ordinary RAM. Install only CPU 0's
+            // identity alias after the worker map and other aliases are set.
+            for pa in region.clone().step_by(BLOCK) {
+                let slot = (pa / BLOCK) % 512;
+                assert_eq!(self.ram.get(slot), 0);
+                assert_eq!(self.worker_ram.get(slot), 0);
+                self.ram.set(slot, pa as u64 | KERNEL | 1);
+            }
+        }
         self.root.set(0, self.idle.descriptor());
         self.root
             .set(layout::RAM.start >> 30, self.ram.descriptor());
@@ -628,6 +648,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         cpus,
         #[cfg(keruba_runtime)]
         map,
+        #[cfg(all(keruba_runtime, keruba_gv11b_gr, not(test)))]
+        gr_dma,
     } = unsafe { runtime::preflight(dtb) };
     #[cfg(keruba_runtime)]
     let inputs = {
@@ -645,6 +667,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
             board,
             #[cfg(keruba_runtime)]
             inputs,
+            #[cfg(all(keruba_runtime, keruba_gv11b_gr, not(test)))]
+            gr_dma.as_ref(),
         )
     };
     #[cfg(feature = "bootstrap")]
@@ -658,6 +682,16 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
     let (uart, tick) = unsafe { runtime::claim() }.expect("virt platform");
     #[cfg(keruba_xavier)]
     let (uart, tick) = unsafe { runtime::claim(board) };
+    #[cfg(all(keruba_xavier, keruba_runtime, keruba_gv11b_gr, not(test)))]
+    if let Some(region) = gr_dma {
+        uart.write_args(format_args!(
+            "Keruba GR DMA reserved {:#x}..{:#x}\n",
+            region.start, region.end
+        ));
+        // SAFETY: the extent was reserved before FrameMap, is identity mapped
+        // on CPU 0, and cannot be reached by any GPU or worker yet.
+        unsafe { gpu::init_storage(region) };
+    }
     uart.write_args(format_args!("Keruba arm64 / FDT {dtb:#x}\n"));
     let image_end = (&raw const __image_end) as usize;
     let result = (|| {

@@ -116,6 +116,25 @@ impl MemoryMap {
         }
         self.free.subtract(&range)
     }
+
+    /// Reserve one contiguous low DMA extent that CPU 0 can identity-map in
+    /// 2 MiB blocks. Call before constructing the managed frame index.
+    #[cfg(all(keruba_xavier, any(test, keruba_gv11b_gr)))]
+    pub fn reserve_gr_dma(&mut self, bytes: usize) -> Option<Range<usize>> {
+        const BLOCK: usize = 2 << 20;
+        let pool = super::layout::POOL;
+        if bytes == 0 || bytes > pool.len() {
+            return None;
+        }
+        let bytes = bytes.next_multiple_of(BLOCK);
+        let region = self.ranges().iter().find_map(|free| {
+            let start = free.start.max(pool.start).next_multiple_of(BLOCK);
+            let end = start + bytes;
+            (end <= free.end.min(pool.end)).then_some(start..end)
+        })?;
+        self.reserve(region.clone())?;
+        Some(region)
+    }
 }
 
 /// Discover RAM for the shared Xavier Image, including the QEMU rehearsal.
