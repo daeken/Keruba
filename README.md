@@ -40,10 +40,17 @@ to the shell. Copy the recording out before shutting down. Ubuntu
 remains the default boot entry. The [two-boot test](compat/results/xavier-20270101/gpu/offline-desktop/README.md)
 also covers the smaller demo without CUDA or the recording tool.
 
+For an interactive desktop, type [`keruba-desktop console`](compat/xavier/sway/README.md#control-sway-over-serial).
+Watch HDMI and use the serial keyboard to type into Sway. Press
+**Ctrl+]** then **Enter** to open a terminal, **Ctrl+]** then **p**
+to save a still, or **Ctrl+]** then **x** to quit. The
+[interactive run](compat/results/xavier-20270101/gpu/serial-desktop/README.md)
+opened three terminals and ran both Mesa demos together.
+
 Sway and [Weston](compat/xavier/weston/DESKTOP.md) both use Mesa Zink
 and NVK on the integrated GPU.
 [Weston also ran the three applications](compat/results/xavier-20270101/gpu/desktop-threads/README.md).
-Input tests use a virtual keyboard and mouse. Firmware still sets the
+Serial input uses a virtual keyboard and mouse. Firmware still sets the
 HDMI mode. After a change to how long Keruba waits for eMMC writes,
 [ten consecutive warm boots](compat/results/xavier-20270101/emmc-first-write/README.md)
 reached Alpine on this board.

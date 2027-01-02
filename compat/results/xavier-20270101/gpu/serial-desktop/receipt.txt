@@ -1,0 +1,17 @@
+boot=175 kernel=e32acf1c desktop=b341e9d2 console=dc0a3d3f menu_in=8 menu_out=1
+first_session ptys=2 greeting=match keys=124 pointer=2 incomplete_still=rejected saved=0 exit=0 tty_restored=yes
+fixed_session keys=292 pointer=4 complete_HDMI_stills=5 exit=0 tty_restored=yes
+glmark_jellyfish_duration_s=55 reported_fps=14 Vulkan_cube_requested_frames=240 both_clients=pass
+prior_launcher_and_manifest=verified installed_payloads=4 ubuntu_byte_matches=4 executable_modes=0755
+post_HDMI=boot root=guarded_NVMe nvme_stop=ok ubuntu_fiemap_pages=31746 guards=ok ext4_check=ok
+vulkan_still_y4m_sha256=5f5b80df8038931aeed51e14ed353e58ae0e1595952b59a4b103705db6e538d6
+vulkan_still_png_sha256=624210e03e7a4fb9c274a1c749de9b83b83b49581bca022b4a6a5786931633bc
+
+boot=176 kernel=e32acf1c desktop=b341e9d2 console=dc0a3d3f menu_in=8 menu_out=1
+on_ssd_launch=keruba-desktop_console manifest=ok ptys=3 keys=465 pointer=4 complete_HDMI_stills=8
+text_edits=Keruba,A23 uname=pass focus=left,right fullscreen_toggles=2 vertical_and_horizontal_splits=pass close=pass
+glmark_jellyfish_duration_s=42 reported_fps=12 Vulkan_cube_requested_frames=210 both_clients=pass
+sway_transaction_timeouts=10 libinput_delays=6 maximum_delay_ms=81 qemu_and_board_payload_matches=4
+console_exit=0 tty_restored=yes post_HDMI=boot nvme_stop=ok ubuntu_fiemap_pages=31746 guards=ok ext4_check=ok
+joint_still_y4m_sha256=8ada24d3d2ce6b64c065ca78aa1214583ee2b1670f439b02d672757902e29165
+joint_still_png_sha256=f21abdb2bc170900adc0f303f221e1f4ea36171e064adab5b752ea382fd5a94f

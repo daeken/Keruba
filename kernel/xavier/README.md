@@ -16,7 +16,7 @@ different images. The table describes what we have run on the kit.
 | Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1, Tegra RTC and [MAX20024 wall time](#wall-time) | Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
 | HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) captured the boot screen and Keruba’s moving test card at 1080p through `/dev/video0` | One fixed RGB input. No V4L2 streaming queue, hot-plug support or HDMI audio. |
 | Integrated GPU | [GV11B](#integrated-gpu) power and queues, CE2 blits, [Vulkan shaders](#linux-render-interface) on Volta | [DRM/KMS](#linux-display-interface) presents mapped buffers. Weston, Mesa EGL and CUDA share the GPU. The NVK driver is experimental. |
-| Desktop and input | [Weston](../../compat/xavier/weston/DESKTOP.md) or [Sway](../../compat/xavier/sway/README.md) on HDMI, an Alpine terminal, a virtual keyboard and mouse through libinput | CBoot sets the HDMI mode. USB input and device hotplug remain open. Serial still controls the test guest. |
+| Desktop and input | [Weston](../../compat/xavier/weston/DESKTOP.md) or [Sway](../../compat/xavier/sway/README.md) on HDMI, an Alpine terminal, [serial control](../../compat/xavier/sway/README.md#control-sway-over-serial) through a virtual keyboard and mouse and libinput | CBoot sets the HDMI mode. USB input and device hotplug remain open. |
 | Other peripherals | PCIe supports the tested SSD and HDMI capture card | Cameras, audio and general expansion bus drivers remain open. |
 
 ## Integrated GPU

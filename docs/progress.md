@@ -154,6 +154,15 @@ Weston separately, then the two Mesa clients without CUDA. Both
 sessions restored the original HDMI image. Ubuntu checked all 31,746
 pages against the SSD and verified the guards and ext4 on each return.
 
+[Boots 175 and 176](../compat/results/xavier-20270101/gpu/serial-desktop/README.md)
+put the serial keyboard in control of the desktop. The first HDMI
+shortcut discarded a partial file. Repeating short writes fixed it.
+Keruba installed the update on its own NVMe root, then read it back on
+the next boot. Typing, editing, focus changes and fullscreen worked.
+The card caught the Vulkan cube and OpenGL ES jellyfish running with
+three terminals. Sway still recorded ten layout timeouts and libinput
+reported delays of up to 81 ms.
+
 ## Building inside Keruba
 
 The [first empty-cache cycle](../compat/results/bootstrap-20270101/cold-first/README.md)
