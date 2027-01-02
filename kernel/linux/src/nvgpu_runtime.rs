@@ -119,7 +119,10 @@ impl Kernel<'_> {
             result
         };
         if matches!(service, Service::Space(_))
-            && matches!(request, mapping::UNMAP_BUFFER | mapping::MAP_BUFFER_BATCH)
+            && matches!(
+                request,
+                mapping::UNMAP_BUFFER | mapping::MAP_BUFFER_BATCH | address_space::FREE_SPACE
+            )
         {
             self.memory.reap_gpu_pages();
         }
@@ -643,7 +646,9 @@ impl Kernel<'_> {
                 caps.host.hardware_syncpoints = count;
                 caps.flags = 1
                     | (1 << 1)
+                    | (1 << 2)
                     | (1 << 3)
+                    | (1 << 7)
                     | (1 << 8)
                     | (1 << 9)
                     | (1 << 20)
@@ -676,10 +681,18 @@ impl Kernel<'_> {
             }
             Service::Space(ofd) => {
                 let vm = driver.space(ofd)?;
+                let owner = nvgpu::hardware_owner(ofd);
                 if mapping::sizes(request).is_ok() {
-                    self.nvgpu_mapping(vm, nvgpu::hardware_owner(ofd), request, data)?;
+                    self.nvgpu_mapping(vm, owner, request, data)?;
+                } else if matches!(
+                    request,
+                    address_space::ALLOC_SPACE | address_space::FREE_SPACE
+                ) {
+                    vm.change_area(request, data, |ranges| {
+                        self.graphics.install(&self.memory, owner, ranges)
+                    })?;
                 } else {
-                    vm.control(request, data, self)?;
+                    vm.query(request, data, self)?;
                 }
                 None
             }

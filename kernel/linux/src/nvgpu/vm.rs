@@ -62,21 +62,82 @@ impl Vm {
         self.ranges.syncpoints_mut().retain(|point| *point != id);
     }
 
-    pub fn control(
+    pub fn query(
         &mut self,
         request: u32,
         data: &mut [u8],
         user: &mut impl UserMemory,
     ) -> Result<()> {
-        if request == address_space::FREE_SPACE {
-            let start = u64::from_le_bytes(data.get(..8).ok_or(14)?.try_into().unwrap());
-            if let Some(region) = self.area.reservation(start, 1)
-                && self.overlaps(region.start, region.end)
-            {
-                return Err(16);
-            }
+        if !matches!(
+            request,
+            address_space::GET_SYNC_RO_MAP | address_space::GET_VA_REGIONS
+        ) {
+            return Err(25);
         }
         self.area.ioctl(request, data, user)
+    }
+
+    /// R32 keeps sparse intervals alive across individual unmaps. Freeing
+    /// the reservation removes every mapping within it, including duplicate
+    /// references. Never release a BO before the new root has been installed.
+    pub fn change_area(
+        &mut self,
+        request: u32,
+        data: &mut [u8],
+        install: impl FnOnce(&Ranges) -> Result<()>,
+    ) -> Result<()> {
+        match request {
+            address_space::ALLOC_SPACE => {
+                let region = self.area.allocate(data)?;
+                let result = if self.overlaps(region.start, region.end) {
+                    Err(16)
+                } else if region.sparse {
+                    let op = BindOp::ReserveSparse {
+                        addr: region.start,
+                        bytes: region.bytes(),
+                    };
+                    self.rebuild(op, install)
+                } else {
+                    Ok(())
+                };
+                if let Err(err) = result {
+                    self.area.release(region.start);
+                    return Err(err);
+                }
+                data[16..24].copy_from_slice(&region.start.to_le_bytes());
+                Ok(())
+            }
+            address_space::FREE_SPACE => {
+                let data = data.get(..16).ok_or(14)?;
+                let address = u64::from_le_bytes(data[..8].try_into().unwrap());
+                let Some(region) = self.area.reservation(address, 1) else {
+                    return Ok(());
+                };
+                let addr = region.start;
+                let bytes = region.bytes();
+                if region.sparse {
+                    self.rebuild(BindOp::ReleaseSparse { addr, bytes }, install)?;
+                } else if self.overlaps(addr, region.end) {
+                    if self.maps.iter().any(|m| m.automatic && m.va == addr) {
+                        // An automatic MAP_BUFFER owns its own VA allocation.
+                        // It has no matching ALLOC_SPACE to release.
+                        return Ok(());
+                    }
+                    self.rebuild(BindOp::Unmap { addr, bytes }, install)?;
+                }
+                self.maps.retain(|m| m.va < addr || m.va >= region.end);
+                self.area.release(addr);
+                Ok(())
+            }
+            _ => Err(25),
+        }
+    }
+
+    fn rebuild(&mut self, op: BindOp, install: impl FnOnce(&Ranges) -> Result<()>) -> Result<()> {
+        let next = self.ranges.plan(&[op], |_| Err(22))?;
+        install(&next)?;
+        self.ranges = next;
+        Ok(())
     }
 
     fn overlaps(&self, start: u64, end: u64) -> bool {
@@ -103,24 +164,38 @@ impl Vm {
         }
         // Re-import of the same pages (including via a duplicated fd)
         // retains the GPU mapping independently of the CPU description.
-        for m in &mut self.maps {
-            if m.automatic != automatic
-                || req.va.is_some_and(|a| a != m.va)
-                || m.bytes != span.bytes
-            {
-                continue;
-            }
-            let binding = self.ranges.lookup(m.va).ok_or(5)?;
-            if binding.offset == span.offset && Rc::ptr_eq(binding.backing, &buffer.pages) {
-                m.refs = m.refs.checked_add(1).ok_or(75)?;
-                return Ok(m.va);
+        // The R32 userspace-managed mode has no mapping cache. Every
+        // fixed request must name a completely free span.
+        let managed = self.area.userspace_managed();
+        if !managed {
+            for m in &mut self.maps {
+                if m.automatic != automatic
+                    || req.va.is_some_and(|a| a != m.va)
+                    || m.bytes != span.bytes
+                {
+                    continue;
+                }
+                let binding = self.ranges.lookup(m.va).ok_or(5)?;
+                if binding.offset == span.offset && Rc::ptr_eq(binding.backing, &buffer.pages) {
+                    m.refs = m.refs.checked_add(1).ok_or(75)?;
+                    return Ok(m.va);
+                }
             }
         }
         self.maps.try_reserve(1).map_err(|_| 12)?;
         let va = match req.va {
             Some(va) => {
                 self.area.region_for(va, span.bytes, PAGE_4K).ok_or(22)?;
-                self.area.reservation(va, span.bytes).ok_or(22)?;
+                if self.area.reservation(va, span.bytes).is_none()
+                    && (!managed
+                        || self
+                            .area
+                            .reservations()
+                            .iter()
+                            .any(|r| r.start < va + span.bytes && va < r.end))
+                {
+                    return Err(22);
+                }
                 if self.overlaps(va, va + span.bytes) {
                     return Err(16);
                 }
@@ -249,6 +324,132 @@ mod tests {
         assert_eq!(Rc::strong_count(&b.pages), 1);
     }
 
+    fn area_args(pages: u32, flags: u32, offset: u64) -> [u8; 24] {
+        let mut data = [0; 24];
+        data[..4].copy_from_slice(&pages.to_le_bytes());
+        data[4..8].copy_from_slice(&PAGE_4K.to_le_bytes());
+        data[8..12].copy_from_slice(&flags.to_le_bytes());
+        data[16..].copy_from_slice(&offset.to_le_bytes());
+        data
+    }
+
+    fn userspace() -> Vm {
+        Vm::new(
+            AddressSpace::for_alloc(
+                address_space::AllocRequest {
+                    big_page_size: 0,
+                    userspace_managed: true,
+                },
+                &XAVIER_REGIONS,
+            )
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn managed_fixed_maps_have_no_implicit_reservation_or_cache() {
+        let mut vm = userspace();
+        let b = buffer();
+        let va = XAVIER_REGIONS[0].start + 0x4000;
+        assert_eq!(vm.map(request(None), &b, |_| unreachable!()), Err(22));
+        assert_eq!(vm.map(request(Some(va)), &b, |_| Ok(())), Ok(va));
+        assert!(vm.area.reservations().is_empty());
+        assert_eq!(vm.map(request(Some(va)), &b, |_| unreachable!()), Err(16));
+        let mut allocation = area_args(1, 1, va);
+        assert_eq!(
+            vm.change_area(
+                address_space::ALLOC_SPACE,
+                &mut allocation,
+                |_| unreachable!()
+            ),
+            Err(16)
+        );
+        assert!(vm.area.reservations().is_empty());
+        vm.unmap(va, |_| Ok(())).unwrap();
+        assert_eq!(Rc::strong_count(&b.pages), 1);
+        vm.change_area(
+            address_space::ALLOC_SPACE,
+            &mut allocation,
+            |_| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(vm.map(request(Some(va)), &b, |_| unreachable!()), Err(22));
+        assert_eq!(
+            vm.map(request(Some(va - 4096)), &b, |_| unreachable!()),
+            Err(22)
+        );
+        assert_eq!(
+            vm.map(request(Some(va + 4096)), &b, |_| Ok(())),
+            Ok(va + 4096)
+        );
+        assert_eq!(
+            vm.map(
+                request(Some(address_space::XAVIER_SYNC_RO.base)),
+                &b,
+                |_| unreachable!()
+            ),
+            Err(22)
+        );
+    }
+
+    #[test]
+    fn sparse_holes_survive_unmap_and_live_backing_is_freed_atomically() {
+        for (mut vm, flags, hint) in [
+            (vm(), 2, 0),
+            (userspace(), 3, XAVIER_REGIONS[0].start + 0x4000),
+        ] {
+            let mut allocation = area_args(8, flags, hint);
+            let initial = allocation;
+            let b = buffer();
+            assert_eq!(
+                vm.change_area(address_space::ALLOC_SPACE, &mut allocation, |p| {
+                    assert_eq!(p.sparse_ranges().len(), 1);
+                    Err(28)
+                }),
+                Err(28)
+            );
+            assert_eq!(allocation, initial);
+            assert!(vm.area.reservations().is_empty());
+            assert!(vm.ranges.sparse_ranges().is_empty());
+            vm.change_area(address_space::ALLOC_SPACE, &mut allocation, |_| Ok(()))
+                .unwrap();
+            let base = u64::from_le_bytes(allocation[16..].try_into().unwrap());
+            let left = base + 4096;
+            let right = base + 4 * 4096;
+            assert_eq!(vm.map(request(Some(left)), &b, |_| Ok(())), Ok(left));
+            vm.unmap(left, |p| {
+                assert!(p.bindings().is_empty());
+                assert_eq!(p.sparse_ranges().len(), 1);
+                Ok(())
+            })
+            .unwrap();
+            for va in [left, right] {
+                vm.map(request(Some(va)), &b, |_| Ok(())).unwrap();
+            }
+            let mut free = [0; 16];
+            free[..8].copy_from_slice(&(base + 123).to_le_bytes());
+            assert_eq!(
+                vm.change_area(address_space::FREE_SPACE, &mut free, |p| {
+                    assert!(p.bindings().is_empty() && p.sparse_ranges().is_empty());
+                    assert_eq!(Rc::strong_count(&b.pages), 3);
+                    Err(5)
+                }),
+                Err(5)
+            );
+            assert_eq!(vm.ranges.sparse_ranges().len(), 1);
+            assert_eq!(vm.maps.len(), 2);
+            assert_eq!(Rc::strong_count(&b.pages), 3);
+            vm.change_area(address_space::FREE_SPACE, &mut free, |_| Ok(()))
+                .unwrap();
+            assert_eq!(Rc::strong_count(&b.pages), 1);
+            assert!(vm.maps.is_empty() && vm.ranges.sparse_ranges().is_empty());
+            let mut normal = area_args(8, 1, base);
+            vm.change_area(address_space::ALLOC_SPACE, &mut normal, |_| unreachable!())
+                .unwrap();
+            assert_eq!(vm.map(request(Some(left)), &b, |_| Ok(())), Ok(left));
+        }
+    }
+
     #[test]
     fn fixed_bindings_need_a_reservation_and_never_replace_other_pages() {
         let mut vm = vm();
@@ -263,25 +464,21 @@ mod tests {
             vm.map(request(Some(va + 4096)), &b, |_| unreachable!()),
             Err(16)
         );
-        struct NoMemory;
-        impl UserMemory for NoMemory {
-            fn read(&mut self, _: u64, _: &mut [u8]) -> Result<()> {
-                unreachable!()
-            }
-            fn write(&mut self, _: u64, _: &[u8]) -> Result<()> {
-                unreachable!()
-            }
-        }
         let mut free = [0; 16];
-        free[..8].copy_from_slice(&va.to_le_bytes());
+        free[..8].copy_from_slice(&(va + 1).to_le_bytes());
         assert_eq!(
-            vm.control(address_space::FREE_SPACE, &mut free, &mut NoMemory),
-            Err(16)
+            vm.change_area(address_space::FREE_SPACE, &mut free, |_| Err(5)),
+            Err(5)
         );
-        vm.unmap(va, |_| Ok(())).unwrap();
         assert_eq!(vm.area.reservations().len(), 1);
-        vm.control(address_space::FREE_SPACE, &mut free, &mut NoMemory)
-            .unwrap();
+        assert!(vm.ranges().lookup(va).is_some());
+        vm.change_area(address_space::FREE_SPACE, &mut free, |next| {
+            assert!(next.bindings().is_empty());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(Rc::strong_count(&b.pages), 1);
+        assert!(vm.maps.is_empty());
         assert!(vm.area.reservations().is_empty());
     }
 }

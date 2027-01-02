@@ -17,7 +17,6 @@ const ENOMEM: i32 = 12;
 const EFAULT: i32 = 14;
 const EINVAL: i32 = 22;
 const ENOTTY: i32 = 25;
-const EOPNOTSUPP: i32 = 95;
 
 pub const PAGE_4K: u32 = 4096;
 pub const PAGE_64K: u32 = 65536;
@@ -145,6 +144,7 @@ pub struct Reservation {
     pub start: u64,
     pub end: u64,
     pub page_size: u32,
+    pub sparse: bool,
 }
 
 impl Reservation {
@@ -266,6 +266,16 @@ impl AddressSpace {
         page_size: u32,
         placement: Placement,
     ) -> Result<Reservation, i32> {
+        self.reserve_pages(pages, page_size, placement, false)
+    }
+
+    fn reserve_pages(
+        &mut self,
+        pages: u32,
+        page_size: u32,
+        placement: Placement,
+        sparse: bool,
+    ) -> Result<Reservation, i32> {
         let region = self
             .regions()
             .find(|r| r.page_size == page_size)
@@ -301,6 +311,7 @@ impl AddressSpace {
             start,
             end: start + bytes,
             page_size,
+            sparse,
         };
         let at = self.reserved.partition_point(|entry| entry.start < start);
         self.reserved.try_reserve(1).map_err(|_| ENOMEM)?;
@@ -338,6 +349,23 @@ impl AddressSpace {
         }
     }
 
+    /// Reserve the VA first. The VM owns rollback and only publishes
+    /// the selected address after any required sparse PTEs are installed.
+    pub(super) fn allocate(&mut self, data: &[u8]) -> Result<Reservation, i32> {
+        let data = data.get(..24).ok_or(EFAULT)?;
+        let flags = word(data, 8);
+        if flags & !(FIXED_OFFSET | SPARSE) != 0 || word(data, 12) != 0 {
+            return Err(EINVAL);
+        }
+        let value = wide(data, 16);
+        let placement = if flags & FIXED_OFFSET != 0 {
+            Placement::Fixed(value)
+        } else {
+            Placement::Aligned(value)
+        };
+        self.reserve_pages(word(data, 0), word(data, 4), placement, flags & SPARSE != 0)
+    }
+
     pub fn ioctl(
         &mut self,
         request: u32,
@@ -348,21 +376,8 @@ impl AddressSpace {
         let data = data.get_mut(..output).ok_or(EFAULT)?;
         match request {
             ALLOC_SPACE => {
-                let flags = word(data, 8);
-                if flags & !(FIXED_OFFSET | SPARSE) != 0 || word(data, 12) != 0 {
-                    return Err(EINVAL);
-                }
-                if flags & SPARSE != 0 {
-                    return Err(EOPNOTSUPP); // Sparse PTEs require real page-table support.
-                }
-                let value = wide(data, 16);
-                let placement = if flags & FIXED_OFFSET != 0 {
-                    Placement::Fixed(value)
-                } else {
-                    Placement::Aligned(value)
-                };
-                let reservation = self.reserve(word(data, 0), word(data, 4), placement)?;
-                data[16..24].copy_from_slice(&reservation.start.to_le_bytes());
+                let r = self.allocate(data)?;
+                data[16..24].copy_from_slice(&r.start.to_le_bytes());
                 Ok(())
             }
             FREE_SPACE => {
@@ -624,10 +639,9 @@ mod tests {
         let mut space = AddressSpace::new(&XAVIER_REGIONS).unwrap();
         let mut mem = Memory([0xaa; 64]);
         let mut args = alloc_args(1, PAGE_4K, SPARSE, XAVIER_REGIONS[0].start);
-        assert_eq!(
-            space.ioctl(ALLOC_SPACE, &mut args, &mut mem),
-            Err(EOPNOTSUPP)
-        );
+        space.ioctl(ALLOC_SPACE, &mut args, &mut mem).unwrap();
+        let sparse = space.release(wide(&args, 16)).unwrap();
+        assert!(sparse.sparse);
         assert!(space.reservations().is_empty());
         let mut args = alloc_args(1, PAGE_4K, FIXED_OFFSET, XAVIER_REGIONS[0].start);
         assert_eq!(
