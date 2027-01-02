@@ -25,8 +25,12 @@ const PAGE_MASK: u64 = PAGE_BYTES as u64 - 1;
 const ENTRIES: usize = PAGE_BYTES / size_of::<u64>();
 const DIRECTORY_SHIFTS: [u32; 4] = [47, 38, 29, 21];
 const LEVELS: usize = DIRECTORY_SHIFTS.len();
+// Bit 3 on an invalid leaf means sparse. On a valid leaf it bypasses L2.
+// See mm_gp10b.c, __update_pte, lines 220-246.
+const VOLATILE: u64 = 1 << 3;
 const SPARSE: u64 = 1 << 3;
-const COHERENT: u64 = (2 << 1) | SPARSE;
+const SYSMEM_COHERENT: u64 = 2 << 1;
+const COHERENT: u64 = SYSMEM_COHERENT | VOLATILE;
 const VALID: u64 = 1;
 const READ_ONLY: u64 = 1 << 6;
 const KIND_SHIFT: u32 = 56;
@@ -225,6 +229,19 @@ impl<'a> RenderVm<'a> {
     /// An error leaves the entire VM unchanged. The caller tracks data pins
     /// and whether a later unmap should restore sparse semantics.
     pub fn map(&mut self, va: u64, pages: &[u64], kind: Kind, access: Access) -> Result<(), Error> {
+        self.map_with_cache(va, pages, kind, access, false)
+    }
+
+    /// Cached data needs writeback and invalidation at ownership handoff.
+    /// The caller drains L2 after each job and before releasing any pins.
+    pub fn map_with_cache(
+        &mut self,
+        va: u64,
+        pages: &[u64],
+        kind: Kind,
+        access: Access,
+        gpu_cacheable: bool,
+    ) -> Result<(), Error> {
         check_range(va, pages.len())?;
         for &dma in pages {
             if !valid_dma(dma) {
@@ -237,7 +254,8 @@ impl<'a> RenderVm<'a> {
         self.check_empty(va, pages.len())?;
         let mut source = 0;
         let flags = VALID
-            | COHERENT
+            | SYSMEM_COHERENT
+            | if gpu_cacheable { 0 } else { VOLATILE }
             | (u64::from(kind.word()) << KIND_SHIFT)
             | match access {
                 Access::ReadOnly => READ_ONLY,
@@ -641,6 +659,34 @@ mod tests {
             replacement.entry(2 * PAGE).unwrap(),
             Entry::Hole(Hole::Fault)
         );
+    }
+
+    #[test]
+    fn l2_policy_only_changes_the_volatile_bit_on_present_leaves() {
+        with_pool(12, |vm| {
+            let va = (1 << 21) - PAGE;
+            vm.reserve_sparse(va, 2).unwrap();
+            vm.map_with_cache(va, &DATA[..2], Kind::PITCH, Access::ReadWrite, true)
+                .unwrap();
+            for (i, &dma) in DATA[..2].iter().enumerate() {
+                let addr = va + PAGE * i as u64;
+                let path = vm.path(addr).unwrap();
+                assert_eq!(
+                    u64::from_le(vm.tables[path[4]].0[pte_slot(addr)]),
+                    (dma >> 4) | 5
+                );
+                assert_eq!(u64::from_le(vm.tables[path[0]].0[0]) & 15, 12);
+            }
+            vm.unmap(va, 2, Hole::Sparse).unwrap();
+            assert_eq!(vm.entry(va).unwrap(), Entry::Hole(Hole::Sparse));
+            vm.map(va, &DATA[..1], Kind::PITCH, Access::ReadOnly)
+                .unwrap();
+            let leaf = vm.path(va).unwrap()[4];
+            assert_eq!(
+                u64::from_le(vm.tables[leaf].0[pte_slot(va)]),
+                (DATA[0] >> 4) | 0x4d
+            );
+        });
     }
 
     #[test]

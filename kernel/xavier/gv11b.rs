@@ -67,7 +67,7 @@ mod gr_vm;
 #[path = "gv11b/graphics.rs"]
 pub mod graphics;
 #[path = "gv11b/hub.rs"]
-mod hub;
+pub(super) mod hub;
 #[cfg(any(test, keruba_gv11b_firmware))]
 #[path = "gv11b/netlist.rs"]
 pub mod netlist;

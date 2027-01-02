@@ -588,6 +588,10 @@ impl Kernel<'_> {
                 None
             }
             Service::HostPoll => return Err(25),
+            Service::Control(Endpoint::Gpu) if request == nvgpu::FLUSH_L2 => {
+                self.graphics.cache_control(nvgpu::Flush::decode(data)?)?;
+                None
+            }
             Service::Control(Endpoint::Gpu)
                 if matches!(request, channel::OPEN_TSG | channel::OPEN_CHANNEL) =>
             {

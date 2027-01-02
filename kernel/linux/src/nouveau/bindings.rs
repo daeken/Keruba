@@ -64,6 +64,7 @@ pub struct Binding<T> {
     pub handle: u32,
     pub offset: u64,
     pub kind: u8,
+    pub gpu_cacheable: bool,
     pub backing: T,
 }
 
@@ -79,6 +80,7 @@ impl<T> Binding<T> {
             handle: self.handle,
             offset: self.offset + (addr - self.addr),
             kind: self.kind,
+            gpu_cacheable: self.gpu_cacheable,
             backing: &self.backing,
         }
     }
@@ -93,6 +95,7 @@ impl<T: Clone> Binding<T> {
             handle: part.handle,
             offset: part.offset,
             kind: part.kind,
+            gpu_cacheable: part.gpu_cacheable,
             backing: part.backing.clone(),
         }
     }
@@ -106,6 +109,7 @@ pub struct Span<'a, T> {
     pub handle: u32,
     pub offset: u64,
     pub kind: u8,
+    pub gpu_cacheable: bool,
     pub backing: &'a T,
 }
 
@@ -205,6 +209,17 @@ impl<T: Clone> Bindings<T> {
     pub fn plan(
         &self,
         operations: &[BindOp],
+        lookup: impl FnMut(u32) -> Result<(T, u64), i32>,
+    ) -> Result<Self, i32> {
+        self.plan_with_cache(operations, false, lookup)
+    }
+
+    // Tegra MAP_BUFFER_EX sets the L2 policy on the binding, not the
+    // dma-buf. Keep this separate from the NVK kind and access modes.
+    pub(crate) fn plan_with_cache(
+        &self,
+        operations: &[BindOp],
+        gpu_cacheable: bool,
         mut lookup: impl FnMut(u32) -> Result<(T, u64), i32>,
     ) -> Result<Self, i32> {
         if operations.len() > MAX_BIND_OPS {
@@ -255,6 +270,7 @@ impl<T: Clone> Bindings<T> {
                             handle,
                             offset,
                             kind,
+                            gpu_cacheable,
                             backing,
                         }),
                     )?;

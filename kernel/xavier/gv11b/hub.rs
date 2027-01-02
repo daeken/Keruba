@@ -10,6 +10,8 @@ const VIRTUAL: u32 = 1 << 31;
 const BAR2_MASK: u32 = 0xbfff_ffff;
 const FLUSH: usize = BASE + 0x70000;
 const WRITETHROUGH: usize = BASE + 0x70010;
+#[cfg(any(test, keruba_gv11b_gr))]
+const INVALIDATE: usize = BASE + 0x70004;
 const CTRL: usize = BASE + 0x100c80;
 const ADDRESS: [usize; 3] = [BASE + 0x100c10, BASE + 0x100ccc, BASE + 0x100cc8];
 const ROOT: usize = BASE + 0x100cb8;
@@ -78,10 +80,24 @@ fn flush(hw: &mut impl Io, reg: usize) -> Result<()> {
 /// Match gv11b_mm_l2_flush(true) in R32 (no BAR1 on this SoC).
 #[cfg(any(test, keruba_gv11b_gr))]
 pub fn synchronize_graphics(hw: &mut impl Io) -> Result<()> {
-    flush(hw, FLUSH)?;
-    flush(hw, WRITETHROUGH)?;
-    flush(hw, BASE + 0x70004)?;
-    flush(hw, FLUSH)?;
+    cache_control(hw, true, true, false)
+}
+
+/// Drain writes around L2 maintenance. GV11B has no BAR1 mapping.
+/// https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gv11b/mm_gv11b.c#L206-L218
+#[cfg(any(test, keruba_gv11b_gr))]
+pub fn cache_control(hw: &mut impl Io, l2: bool, invalidate: bool, fb: bool) -> Result<()> {
+    if l2 {
+        flush(hw, FLUSH)?;
+        flush(hw, WRITETHROUGH)?;
+        if invalidate {
+            flush(hw, INVALIDATE)?;
+        }
+        flush(hw, FLUSH)?;
+    }
+    if fb {
+        flush(hw, FLUSH)?;
+    }
     clean(hw)
 }
 
@@ -190,7 +206,7 @@ mod tests {
         }
         fn write(&mut self, p: usize, v: u32) {
             self.writes.push((p, v));
-            if p != FLUSH && p != WRITETHROUGH {
+            if p != FLUSH && p != WRITETHROUGH && p != INVALIDATE {
                 self.regs.insert(p, v);
             }
         }
@@ -198,6 +214,36 @@ mod tests {
         fn delay_us(&mut self, us: u32) {
             self.elapsed += us;
         }
+    }
+
+    #[test]
+    fn cache_requests_preserve_order_and_fail_closed_on_stalled_l2() {
+        let mut hw = Device::default();
+        cache_control(&mut hw, false, false, true).unwrap();
+        assert_eq!(hw.writes, [(FLUSH, 1)]);
+        hw.writes.clear();
+        cache_control(&mut hw, true, false, false).unwrap();
+        assert_eq!(hw.writes, [(FLUSH, 1), (WRITETHROUGH, 1), (FLUSH, 1)]);
+        hw.writes.clear();
+        cache_control(&mut hw, true, true, true).unwrap();
+        assert_eq!(
+            hw.writes,
+            [
+                (FLUSH, 1),
+                (WRITETHROUGH, 1),
+                (INVALIDATE, 1),
+                (FLUSH, 1),
+                (FLUSH, 1)
+            ]
+        );
+        hw.writes.clear();
+        hw.regs.insert(WRITETHROUGH, 3);
+        assert_eq!(
+            cache_control(&mut hw, true, true, true),
+            Err(Error::Writeback)
+        );
+        assert_eq!(hw.writes, [(FLUSH, 1), (WRITETHROUGH, 1)]);
+        assert_eq!(hw.elapsed, 5000);
     }
 
     #[test]

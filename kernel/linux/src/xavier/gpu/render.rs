@@ -81,7 +81,7 @@ fn populate(vm: &mut RenderVm<'_>, mem: &Memory, ranges: &Ranges, tegra: bool) -
         }
         let kind = Kind::uncompressed(b.kind).ok_or(22)?;
         let pages = mem.gpu_pages(*b.backing)?.dma_slice(b.offset, b.bytes)?;
-        vm.map(b.addr, pages, kind, Access::ReadWrite)
+        vm.map_with_cache(b.addr, pages, kind, Access::ReadWrite, b.gpu_cacheable)
             .map_err(errno)?;
     }
     Ok(())
@@ -502,6 +502,19 @@ impl Hardware {
     pub(crate) fn syncpoint(&self, id: u32) -> Result<u32> {
         let mut engine = self.0.borrow_mut();
         Blitter::syncpoint(engine.running.as_mut().map(|r| &mut r.power), id)
+    }
+
+    /// The serialized dispatcher reaches this only between completed
+    /// jobs. A powered-off GV11B has no outstanding writes or L2 state.
+    pub(crate) fn cache_control(&self, op: keruba_linux::nvgpu::Flush) -> Result<()> {
+        let mut engine = self.0.borrow_mut();
+        if engine.running.is_some()
+            && gv11b::hub::cache_control(&mut bus(), op.l2, op.invalidate, op.fb).is_err()
+        {
+            return engine.fail();
+        }
+        render_barrier();
+        Ok(())
     }
 
     /// GPCCLK is shared with all display and rendering clients. Sample

@@ -30,6 +30,30 @@ pub const fn hardware_owner(ofd: usize) -> usize {
 
 pub const L3_GET: u32 = 0x8018_4301;
 pub const SYSTEM_HEAP: u32 = 1 << 30;
+pub const FLUSH_L2: u32 = 0xc008_470c;
+
+/// R32 nvgpu_gpu_l2_fb_args. Invalidation requires prior writeback.
+/// https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_ctrl.c#L602-L645
+#[derive(Debug, PartialEq, Eq)]
+pub struct Flush {
+    pub l2: bool,
+    pub invalidate: bool,
+    pub fb: bool,
+}
+
+impl Flush {
+    pub fn decode(raw: &[u8]) -> Result<Self> {
+        let word = u64::from_le_bytes(raw.try_into().map_err(|_| 22)?);
+        if !matches!(word, 1 | 3 | 4 | 5 | 7) {
+            return Err(22);
+        }
+        Ok(Self {
+            l2: word & 1 != 0,
+            invalidate: word & 2 != 0,
+            fb: word & 4 != 0,
+        })
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Service {
@@ -194,6 +218,7 @@ impl Service {
     pub fn sizes(self, request: u32) -> Result<(usize, usize)> {
         match self {
             Service::Cache if request == L3_GET => Ok((0, 24)),
+            Service::Control(Endpoint::Gpu) if request == FLUSH_L2 => Ok((8, 8)),
             Service::Cache | Service::HostPoll => Err(25),
             Service::Control(Endpoint::Gpu) if request == address_space::GPU_ALLOC_AS => {
                 Ok((16, 16))
@@ -368,6 +393,28 @@ mod tests {
             .unwrap();
         files.assert_drained();
         fs.assert_drained();
+    }
+
+    #[test]
+    fn gpu_cache_control_requires_writeback_before_invalidate() {
+        let gpu = Service::Control(Endpoint::Gpu);
+        assert_eq!(gpu.sizes(0xc008470c), Ok((8, 8)));
+        assert_eq!(Service::Control(Endpoint::Host).sizes(FLUSH_L2), Err(25));
+        assert_eq!(Service::Cache.sizes(FLUSH_L2), Err(25));
+        assert_eq!(Flush::decode(&[1; 7]), Err(22));
+        for w in [0u64, 2, 6, 8, 9, 1 << 32 | 1] {
+            assert_eq!(Flush::decode(&w.to_le_bytes()), Err(22));
+        }
+        for w in [1u64, 3, 4, 5, 7] {
+            assert_eq!(
+                Flush::decode(&w.to_le_bytes()),
+                Ok(Flush {
+                    l2: w != 4,
+                    invalidate: w == 3 || w == 7,
+                    fb: w >= 4
+                })
+            );
+        }
     }
 
     #[test]

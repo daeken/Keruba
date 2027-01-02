@@ -152,10 +152,10 @@ impl Vm {
         buffer: &Buffer,
         install: impl FnOnce(&Ranges) -> Result<()>,
     ) -> Result<u64> {
-        // The current GV11B PTE is volatile, pitch-linear, system coherent.
+        // GV11B pitch-linear system memory. The L2 policy is per PTE.
         // Both IO_COHERENT and PLATFORM_ATOMIC use that aperture.
         // Retain coherence even if the caller does not request it.
-        if req.cacheable || !buffer.linear() || !buffer.layout.coherent {
+        if !buffer.linear() || !buffer.layout.coherent {
             return Err(95);
         }
         let span = req.span(buffer.layout.size)?;
@@ -177,7 +177,10 @@ impl Vm {
                     continue;
                 }
                 let binding = self.ranges.lookup(m.va).ok_or(5)?;
-                if binding.offset == span.offset && Rc::ptr_eq(binding.backing, &buffer.pages) {
+                if binding.offset == span.offset
+                    && binding.gpu_cacheable == req.cacheable
+                    && Rc::ptr_eq(binding.backing, &buffer.pages)
+                {
                     m.refs = m.refs.checked_add(1).ok_or(75)?;
                     return Ok(m.va);
                 }
@@ -218,7 +221,9 @@ impl Vm {
         };
         let next = self
             .ranges
-            .plan(&[op], |_| Ok((buffer.pages.clone(), buffer.layout.size)))
+            .plan_with_cache(&[op], req.cacheable, |_| {
+                Ok((buffer.pages.clone(), buffer.layout.size))
+            })
             .and_then(|next| {
                 install(&next)?;
                 Ok(next)
@@ -365,18 +370,43 @@ mod tests {
         b.layout.coherent = false;
         assert_eq!(vm.map(r, &b, |_| unreachable!()), Err(95));
         b.layout.coherent = true;
-        let mut cached = r;
-        cached.cacheable = true;
-        assert_eq!(vm.map(cached, &b, |_| unreachable!()), Err(95));
+
         assert!(vm.ranges().bindings().is_empty());
         assert_eq!(
             vm.map(r, &b, |ranges| {
                 assert_eq!(ranges.lookup(va).unwrap().bytes, 4096);
+                assert!(!ranges.lookup(va).unwrap().gpu_cacheable);
                 assert!(ranges.lookup(va + 4096).is_none());
                 Ok(())
             }),
             Ok(va)
         );
+    }
+
+    #[test]
+    fn l2_policy_survives_rebuilds_and_separates_imports() {
+        let mut vm = vm();
+        let b = buffer();
+        let plain = request(None);
+        let mut cached = plain;
+        cached.cacheable = true;
+        let a = vm.map(plain, &b, |_| Ok(())).unwrap();
+        assert_eq!(vm.map(cached, &b, |_| Err(5)), Err(5));
+        assert_eq!(vm.ranges().bindings().len(), 1);
+        let c = vm
+            .map(cached, &b, |plan| {
+                assert!(!plan.lookup(a).unwrap().gpu_cacheable);
+                assert!(plan.bindings()[1].gpu_cacheable);
+                Ok(())
+            })
+            .unwrap();
+        assert_ne!(a, c);
+        assert_eq!(vm.map(cached, &b, |_| unreachable!()), Ok(c));
+        vm.unmap(a, |_| Ok(())).unwrap();
+        vm.unmap(c, |_| unreachable!()).unwrap();
+        assert!(vm.ranges().lookup(c).unwrap().gpu_cacheable);
+        vm.unmap(c, |_| Ok(())).unwrap();
+        assert!(vm.ranges().bindings().is_empty());
     }
 
     #[test]
