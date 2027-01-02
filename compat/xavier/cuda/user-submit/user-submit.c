@@ -1054,6 +1054,71 @@ static bool copy_probe(bool mixed)
     return ok;
 }
 
+static bool get_slice(int tsg, uint32_t *value)
+{
+    struct nvgpu_timeslice_args args = {.timeslice_us = UINT32_MAX};
+    if (!CALL(tsg, NVGPU_IOCTL_TSG_GET_TIMESLICE, &args))
+        return false;
+    if (args.timeslice_us == 0 || args.timeslice_us == UINT32_MAX) {
+        fputs("FAIL invalid TSG timeslice readback\n", stderr);
+        return false;
+    }
+    *value = args.timeslice_us;
+    return true;
+}
+
+static bool check_slice(int tsg, uint32_t requested, bool valid, uint32_t expected)
+{
+    struct nvgpu_timeslice_args args = {.timeslice_us = requested};
+    errno = 0;
+    int rc = ioctl(tsg, NVGPU_IOCTL_TSG_SET_TIMESLICE, &args);
+    int err = rc < 0 ? errno : 0;
+    if (valid ? rc != 0 : (rc != -1 || err != EINVAL)) {
+        fprintf(stderr, "FAIL set_timeslice_us=%" PRIu32 " rc=%d errno=%d\n", requested, rc, err);
+        return false;
+    }
+    uint32_t got;
+    if (!get_slice(tsg, &got))
+        return false;
+    if (got != expected) {
+        fprintf(stderr, "FAIL set_timeslice_us=%" PRIu32 " readback=%" PRIu32 " expected=%" PRIu32 "\n",
+                requested, got, expected);
+        return false;
+    }
+    printf("set_timeslice_us=%" PRIu32 " result=%s readback_us=%" PRIu32 "\n",
+           requested, valid ? "accepted" : "EINVAL", got);
+    return true;
+}
+
+static bool schedule_probe(bool request_wfi)
+{
+    struct probe p = empty_probe;
+    uint64_t flags;
+    uint32_t token, initial;
+    bool ok = open_space(&p, false, &flags) && open_tsg(&p, &p.tsg) && bind_channel(&p) &&
+              open_nvmap(&p) && activate_queue(&p, flags, &token) && get_slice(p.tsg, &initial);
+    if (ok) {
+        printf("default_timeslice_us=%" PRIu32 "\n", initial);
+        ok = check_slice(p.tsg, 999, false, initial) &&
+             check_slice(p.tsg, 1000, true, 1000) && submit_one(&p, token, 0, release_value) &&
+             check_slice(p.tsg, 12345, true, 12345) && submit_one(&p, token, 1, second_release) &&
+             check_slice(p.tsg, 50000, true, 50000) && check_slice(p.tsg, 50001, false, 50000);
+    }
+    if (ok && request_wfi) {
+        struct nvgpu_preemption_mode_args modes = {.compute_preempt_mode = NVGPU_COMPUTE_PREEMPTION_MODE_WFI};
+        errno = 0;
+        int rc = ioctl(p.channel, NVGPU_IOCTL_CHANNEL_SET_PREEMPTION_MODE, &modes);
+        int err = rc < 0 ? errno : 0;
+        printf("wfi graphics=0 compute=1 rc=%d errno=%d\n", rc, err);
+    }
+    if (ok)
+        ok = submit_one(&p, token, 2, UINT32_C(0x3017a624));
+    ok = cleanup(&p, ok);
+    if (ok)
+        puts("PASS schedule=timeslice readback=pass boundaries=pass host_releases=3 guards=unchanged");
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     bool power_cycle = argc == 2 && strcmp(argv[1], "--power-cycle") == 0;
@@ -1065,10 +1130,12 @@ int main(int argc, char **argv)
     bool awaken_mode = argc == 2 && strcmp(argv[1], "--awaken") == 0;
     bool mixed = argc == 3 && strcmp(argv[1], "--copy") == 0 && strcmp(argv[2], "--mixed") == 0;
     bool copy_mode = mixed || (argc == 2 && strcmp(argv[1], "--copy") == 0);
+    bool wfi = argc == 3 && strcmp(argv[1], "--schedule") == 0 && strcmp(argv[2], "--wfi") == 0;
+    bool schedule_mode = wfi || (argc == 2 && strcmp(argv[1], "--schedule") == 0);
     if (argc != 1 && !power_cycle && !platform_atomic && !cached && !watchdog && !multi_mode &&
-        !event_mode && !awaken_mode && !copy_mode) {
+        !event_mode && !awaken_mode && !copy_mode && !schedule_mode) {
         const char *usage = "usage: user-submit [--power-cycle | --platform-atomic | --cached | "
-                            "--watchdog | --multi | --tsg-events | --awaken | --copy [--mixed]]\n";
+                            "--watchdog | --multi | --tsg-events | --awaken | --copy [--mixed] | --schedule [--wfi]]\n";
         if (argc == 2 && strcmp(argv[1], "--help") == 0) {
             fputs(usage, stdout);
             return EXIT_SUCCESS;
@@ -1077,6 +1144,8 @@ int main(int argc, char **argv)
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (schedule_mode)
+        return schedule_probe(wfi) ? EXIT_SUCCESS : EXIT_FAILURE;
     if (copy_mode)
         return copy_probe(mixed) ? EXIT_SUCCESS : EXIT_FAILURE;
     if (awaken_mode)

@@ -21,6 +21,8 @@ Build from the checkout root with the published Jetson Linux headers. Use gcc on
     ./user-submit --awaken
     ./user-submit --copy
     ./user-submit --copy --mixed
+    ./user-submit --schedule
+    ./user-submit --schedule --wfi
 
 With `--power-cycle`, the driver must also advertise deterministic options and deterministic fast submission. After setting up its own channel, the probe allows and then disallows railgating with one channel descriptor per SET_DETERMINISTIC_OPTS request. Both requests must report one processed channel before the probe submits its single HOST release. This checks the channel's power policy permissions. Physical power state is outside the measurement. [R32 option flags and argument layout](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L834-L866) · [R32 policy implementation](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_ctrl.c#L1555-L1661)
 
@@ -107,3 +109,15 @@ Each of two submissions copies 128 bytes between disjoint virtual spans in a coh
 Expected success after cleanup, with `mixed=yes` when requested
 
     PASS channel setup=usermode submit=copy runlist=1 class=0xc3b5 entries=2 mixed=no
+
+## TSG timeslice and live queue progress
+
+`--schedule` uses one ordinary GR channel with a C3C0 compute object context. It prints the driver's default timeslice in microseconds. On the Xavier with configured limits of 1000–50000 µs, it requires exact set/get readback for 1000, 12345 and 50000, and requires 999 and 50001 to return `EINVAL` while preserving the prior timeslice. The default value can vary with the platform timer. R32 also allows system scheduling control to lock settings, in which case a setter can return `EPERM`. [R32 set/get handlers](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_tsg.c#L513-L543) · [Range checks and runlist update](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gk20a/fifo_gk20a.c#L3542-L3557)
+
+At each accepted setting the probe submits a distinct guarded HOST release on the same live queue. Each release completes before the next change. GP_GET must reach 1, 2 and 3 in order. This tests queue progress across runlist updates and leaves actual scheduling duration unmeasured.
+
+`--schedule --wfi` also requests compute WFI on the channel after the second release. Graphics mode zero leaves the graphics setting alone. The program prints the actual return code and errno separately. R32 can reject a downgrade from an existing higher preemption mode. The final release tests the queue after either outcome. The PASS line covers the timeslice checks and three releases. [Channel ioctl adapter](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_channel.c#L1013-L1033) · [GV11B preemption validation](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gv11b/gr_gv11b.c#L1560-L1603)
+
+Expected success after cleanup
+
+    PASS schedule=timeslice readback=pass boundaries=pass host_releases=3 guards=unchanged
