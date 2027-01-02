@@ -10,10 +10,13 @@ Both distributions boot from writable ext4 disks.
 
 **Alpine 3.25.1 boots on a physical Jetson AGX Xavier.** See the
 [hardware table](kernel/xavier/README.md#hardware-status) for the devices
-we have tested on the board and the ones still missing. Four CPUs
-ran all six musl thread tests. The [eight-core build](kernel/xavier/README.md#multicore-test)
-has passed the migration and shutdown tests in QEMU. The kit still
-needs the same check. We installed four local packages with
+we have tested on the board and the ones still missing. **All eight
+Carmel cores run userspace.** Alpine saw CPUs 0–7. Five thread tests
+passed eleven times each. All eight CPUs took timer interrupts, and
+the [busy shutdown test](kernel/xavier/README.md#multicore-test)
+parked all seven secondary cores before reset.
+
+We installed four local packages with
 `apk`, ran `jq` and `tree`, and verified **30 GiB twice**
 in one process. Each unmap restored the exact free-memory count.
 On that boot, [one directory held a million live files](compat/results/xavier-20270101/memory/README.md).
@@ -41,11 +44,19 @@ the guards and ran `e2fsck` after each success. We also
 in the same Rust code that translates disk addresses.
 
 **Alpine can also boot from [writable eMMC](kernel/xavier/README.md#alpine-on-a-guarded-emmc-extent).**
-The first successful run wrote a marker, a 2,097,289-byte download and
-a sparse file on the board’s own flash. After a reboot Ubuntu checked
-both guards, matched all 16,386 pages to a direct read, verified the
-contents and ran all five passes of `e2fsck`. Both drivers restrict writes
-to the selected test filesystem. Ubuntu remains the default boot entry.
+The first run wrote a marker, a 2,097,289-byte download and a sparse
+file with two hard links. After a reboot through Ubuntu, Alpine on
+eight cores sent every byte of the download back to the Mac Studio.
+After each run Ubuntu checked both guards, matched all 16,386 pages
+to a direct read and ran all five passes of `e2fsck`. Both storage
+drivers restrict writes to the selected test filesystem. Ubuntu
+remains the default boot entry.
+
+**The board keeps UTC across warm reboots.** Keruba read the MAX20024
+calendar at each boot. Across 36 readings on the two eMMC boots,
+Alpine’s clock stayed within 0.6 seconds of the Studio’s clock.
+Ubuntu also read back the correct timestamp on an eMMC file.
+We have yet to measure long-term drift or retention without power.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP
@@ -81,6 +92,13 @@ That first build targeted QEMU Arm. The board used a manually set clock,
 a DNS override on its first clone and Alpine's linker. After we saved the
 DHCP resolver settings in a regular file, an ordinary GitHub clone and
 `git fsck` succeeded on the same boot.
+
+The Xavier then compiled **its own board kernel** from a fresh GitHub
+checkout at [57aae0e](https://github.com/daeken/Keruba/commit/57aae0ed3a0474c4052e159e0310284ed0e15bfe).
+Both the ELF and boot image matched two Linux builds byte for byte.
+The image booted twice in QEMU and reached Keruba on the physical kit.
+That first board boot stopped at the eMMC handoff. The successful eMMC
+boots above used a fixed kernel built on the Mac.
 
 We also tested the [large executable loader](kernel/xavier/README.md#executing-files-larger-than-the-cache)
 in Arm QEMU. Keruba ran Rust’s 157 MB linker directly from ext4 and

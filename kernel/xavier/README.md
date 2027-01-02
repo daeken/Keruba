@@ -9,11 +9,11 @@ different images. The table describes what we have run on the kit.
 | Device | Running on the physical kit | Remaining work |
 | --- | --- | --- |
 | Boot and console | L4T R32 CBoot, firmware device tree, EL2 to EL1, two-way serial over the Tegra Combined UART and PSCI reset | The USB serial adapter belongs to the carrier. Keruba has no native USB host or device driver. |
-| CPUs and memory | [Four Carmel cores](../../compat/results/xavier-20270101/smp/README.md), GICv2, per-core timers, MMU and [30 GiB written and checked twice](../../compat/results/xavier-20270101/memory/README.md) | The four other cores and their clusters still need bring-up. |
+| CPUs and memory | [All eight Carmel cores](#multicore-test), GICv2, per-core timers, MMU and [30 GiB written and checked twice](../../compat/results/xavier-20270101/memory/README.md) | Long mixed workloads across all four clusters need more testing. |
 | PCIe and NVMe | PCIe C0, Gen 3 ×4, 512 GB SSD, [read-only partition devices](../../compat/results/xavier-20270101/alpine-drives/README.md) and [writable ext4 root](../../compat/results/xavier-20270101/nvme-root/README.md) in a guarded 64 MiB file | Other PCIe ports and the HDMI capture card need their own driver work. No routine whole-partition writes. |
 | eMMC | SDMMC4 reads the 31.3 GB user area, both GPT copies and [42 partition entries](../../compat/results/xavier-20270101/alpine-drives/README.md). Alpine mounted a 64 MiB ext4 root read-write | Writes are confined to a [guarded file](#alpine-on-a-guarded-emmc-extent) on APP. No boot partition or power-loss testing. |
 | Ethernet | [Gigabit EQOS](../../compat/results/xavier-20270101/ethernet/README.md), Marvell PHY, DHCPv4, DNS, ping, TCP, UDP, HTTPS and [SSH](../../compat/results/xavier-20270101/ethernet/ssh/README.md) | One polled queue per direction. No Wi-Fi or Bluetooth driver. |
-| Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1 random bytes, Tegra RTC readout | The MAX20024 calendar supplied UTC at warm boot. Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
+| Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1, Tegra RTC and [MAX20024 wall time](#wall-time) | Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
 | Video and peripherals | Serial is the working user interface | HDMI input and output, GPU, cameras, audio, accelerator and general expansion bus drivers remain open. |
 
 ## First serial probe
@@ -116,6 +116,13 @@ The translation to board addresses, hardware setup and device
 drivers are outside the current formal proofs.
 
 ## Multicore test
+
+The [first four-core run](../../compat/results/xavier-20270101/smp/README.md)
+used a RAM filesystem. On the same kit with writable eMMC, Alpine saw
+all eight CPUs. Five tests below passed eleven times each. The last
+test started seven busy workers with distinct thread IDs. All eight
+CPUs took timer interrupts, all seven workers parked and Keruba
+flushed the root before resetting.
 
 Choose `keruba.cpus=2`, `keruba.cpus=4` or `keruba.cpus=8` in the boot
 arguments to request secondary CPUs. The default remains one.
@@ -548,6 +555,20 @@ The second command snapshots the supplied file, boots it twice on QEMU
 `virt` with a private disk copy and records the serial logs. It does not
 rebuild the kernel. The virtual test covers the common userspace, disk
 and network paths. CBoot, eMMC, PCIe and EQOS still need a physical test.
+
+### Wall time
+
+The [PMIC calendar](pmic_rtc.rs) supplies UTC over the BPMP I²C service.
+We set it once under Ubuntu. On two warm boots Keruba read it without
+a manual time setting or a network time service. The Mac Studio
+recorded when it sent each serial query and received the response.
+For a reading of `s` whole seconds, the possible clock offset ranges
+from `s - received` to `s + 1 - sent`. Intersecting these intervals
+within each short burst of nine readings put all four estimates
+within 0.6 seconds of the Studio. The estimate assumes a stable offset
+over one burst. Ubuntu read back an eMMC file containing `1798860608`
+with that same modification second. We have not tested the battery or
+calendar retention with power removed.
 
 ### Hardware random bytes
 
