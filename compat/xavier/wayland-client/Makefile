@@ -21,6 +21,7 @@ DMABUF_C = $(OUT)/linux-dmabuf-v1-protocol.c
 ORBIT_SRC = $(ORBIT)/orbit.c $(ORBIT)/scene.c
 WINDOW_SRC = window.c titlebar.c
 WINDOW_HEADERS = window.h titlebar.h
+TIDE_HOST = $(TIDE)/tide.c $(TIDE)/controls.h
 ORBIT_HEADERS = $(ORBIT)/orbit.h $(ORBIT)/scene.h
 
 all: $(OUT)/nvk-orbit-wayland
@@ -51,14 +52,20 @@ $(OUT)/nvk-orbit-wayland: client.c $(WINDOW_SRC) $(WINDOW_HEADERS) $(ORBIT_SRC) 
 
 tide: $(OUT)/tide-wayland
 
-$(OUT)/tide-wayland: $(WINDOW_SRC) $(WINDOW_HEADERS) $(TIDE)/tide.c $(PROTOCOL_H) $(PROTOCOL_C)
+$(OUT)/tide-wayland: $(WINDOW_SRC) $(WINDOW_HEADERS) $(TIDE_HOST) $(PROTOCOL_H) $(PROTOCOL_C)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WAYLAND_CFLAGS) -std=c11 -DTIDE_WAYLAND -I"$(OUT)" -I. \
 		$(WINDOW_SRC) "$(TIDE)/tide.c" $(PROTOCOL_C) $(LDFLAGS) -ldl $(WAYLAND_LIBS) -o "$@"
 
 tide-dmabuf: $(OUT)/tide-wayland-dmabuf
 
-$(OUT)/tide-wayland-dmabuf: $(WINDOW_SRC) $(WINDOW_HEADERS) $(TIDE)/tide.c $(PROTOCOL_H) $(PROTOCOL_C) $(DMABUF_H) $(DMABUF_C)
+$(OUT)/tide-wayland-dmabuf: $(WINDOW_SRC) $(WINDOW_HEADERS) $(TIDE_HOST) $(PROTOCOL_H) $(PROTOCOL_C) $(DMABUF_H) $(DMABUF_C)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WAYLAND_CFLAGS) -std=c11 -DTIDE_WAYLAND -DTIDE_DMABUF -I"$(OUT)" -I. \
 		$(WINDOW_SRC) "$(TIDE)/tide.c" $(PROTOCOL_C) $(DMABUF_C) $(LDFLAGS) -ldl $(WAYLAND_LIBS) -o "$@"
 
-.PHONY: all tide tide-dmabuf
+$(OUT)/test-controls: $(TIDE)/test-controls.c $(TIDE)/controls.h window.h | $(OUT)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -I. "$<" $(LDFLAGS) -o "$@"
+
+check-controls: $(OUT)/test-controls
+	"$(OUT)/test-controls"
+
+.PHONY: all tide tide-dmabuf check-controls

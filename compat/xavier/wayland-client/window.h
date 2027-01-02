@@ -16,6 +16,33 @@ enum { RGBA_WIDTH = 960, RGBA_HEIGHT = 540, WINDOW_DIRECT_GUARD = 16 };
 bool window_enable_desktop(void);
 bool window_close_requested(void);
 
+enum window_input_type {
+    WINDOW_ENTER, WINDOW_LEAVE, WINDOW_MOVE, WINDOW_BUTTON, WINDOW_SCROLL, WINDOW_KEY, WINDOW_RESIZE,
+};
+struct window_input {
+    enum window_input_type type;
+    int32_t x, y, width, height;
+    uint32_t code;
+    bool pressed;
+    double scroll;
+};
+typedef void (*window_input_fn)(void *context, const struct window_input *event);
+
+/* Opt in before opening, separately from desktop mode. The handler runs during
+ * Wayland dispatch and must not call the window API. Event data is borrowed for
+ * the call. Coordinates are logical surface pixels clamped to the last
+ * committed dimensions. WINDOW_RESIZE reports new configured dimensions,
+ * including the first configuration. WINDOW_LEAVE also covers loss of pointer
+ * capability. Key presses use the last pointer position, or 0,0 before entry.
+ * Code uses Linux evdev numbers. Vertical scroll is negative upward.
+ * Keep context live until window_finish returns. */
+bool window_enable_input(window_input_fn handler, void *context, bool fullscreen);
+
+/* Call between frames with no outstanding direct draw lease. Return a positive
+ * value after dispatch, zero on timeout, or -1 with errno on error. A close
+ * returns ECANCELED and can be checked with window_close_requested(). */
+int window_wait_input(unsigned timeout_ms);
+
 int window_open(const char *title, const char *app_id);
 bool window_present(const uint8_t *rgba, unsigned width, unsigned height, size_t stride, uint32_t frame);
 

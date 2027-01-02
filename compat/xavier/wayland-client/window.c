@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -44,10 +45,23 @@ struct frame_buffer {
     bool busy;
 };
 
+struct input_state {
+    window_input_fn handler;
+    void *context;
+    struct wl_seat *seat;
+    struct wl_pointer *pointer;
+    struct wl_keyboard *keyboard;
+    uint32_t name;
+    wl_fixed_t x, y;
+    int32_t width, height;
+    bool fullscreen, pointer_focus, keyboard_focus;
+};
+
 struct client {
     struct wl_display *display;
     struct titlebar titlebar;
     bool desktop;
+    struct input_state input;
     struct wl_registry *registry;
     struct wl_compositor *compositor;
     struct wl_shm *shm;
@@ -129,6 +143,16 @@ static void report_error(const struct client *c, const char *operation)
     }
 }
 
+enum { PUMP_PROGRESS = 1, PUMP_DISPATCHED };
+
+static int dispatch_pending(struct wl_display *display)
+{
+    int dispatched = wl_display_dispatch_pending(display);
+    if (dispatched < 0)
+        return -1;
+    return dispatched ? PUMP_DISPATCHED : PUMP_PROGRESS;
+}
+
 /* A positive result means progress or an interrupted poll worth retrying.
  * Zero means the deadline expired. A prepared read has one matching read
  * or cancellation, including around socket backpressure and termination.
@@ -140,7 +164,7 @@ static int pump(struct client *c, int64_t deadline, bool *stdin_ready)
     if (interrupted)
         return fail(EINTR);
     if (wl_display_prepare_read(c->display) != 0)
-        return wl_display_dispatch_pending(c->display) < 0 ? -1 : 1;
+        return dispatch_pending(c->display);
 
     short events = POLLIN;
     if (wl_display_flush(c->display) < 0) {
@@ -165,25 +189,26 @@ static int pump(struct client *c, int64_t deadline, bool *stdin_ready)
         {.fd = wl_display_get_fd(c->display), .events = events},
         {.fd = STDIN_FILENO, .events = POLLIN},
     };
-    int ready = poll(fds, stdin_ready ? 2 : 1, (int)(deadline - now));
+    const int64_t left = deadline - now;
+    int ready = poll(fds, stdin_ready ? 2 : 1, left > INT_MAX ? INT_MAX : (int)left);
     if (ready <= 0) {
         int error = errno;
         wl_display_cancel_read(c->display);
         if (ready == 0)
-            return 0;
-        return error == EINTR && !interrupted ? 1 : fail(error);
+            return left > INT_MAX ? PUMP_PROGRESS : 0;
+        return error == EINTR && !interrupted ? PUMP_PROGRESS : fail(error);
     }
     if (stdin_ready)
         *stdin_ready = (fds[1].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0;
     if (fds[0].revents & POLLIN) {
         if (wl_display_read_events(c->display) < 0)
             return -1;
-        return wl_display_dispatch_pending(c->display) < 0 ? -1 : 1;
+        return dispatch_pending(c->display);
     }
     wl_display_cancel_read(c->display);
     if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL))
         return fail(EPIPE);
-    return 1;
+    return PUMP_PROGRESS;
 }
 
 enum wait_for {
@@ -216,7 +241,7 @@ static int wait_for(struct client *c, enum wait_for what)
     while (!ready(c, what)) {
         if (c->direct_error)
             return fail(c->direct_error);
-        if (c->closed && !(c->desktop && what == RELEASED))
+        if (c->closed && !((c->desktop || c->input.handler) && what == RELEASED))
             return fail(ECANCELED);
         int rc = pump(c, start + EVENT_TIMEOUT_MS, NULL);
         if (rc <= 0)
@@ -269,6 +294,231 @@ static const struct zwp_linux_dmabuf_v1_listener dma_listener = {
 };
 #endif
 
+static int32_t input_coordinate(wl_fixed_t value, int32_t length)
+{
+    int32_t pixel = wl_fixed_to_int(value);
+    if (pixel < 0 || length <= 0)
+        return 0;
+    return pixel < length ? pixel : length - 1;
+}
+
+static void input_event(struct input_state *input, enum window_input_type type,
+                        uint32_t code, bool pressed, double scroll)
+{
+    const struct window_input event = {
+        .type = type,
+        .x = input_coordinate(input->x, input->width),
+        .y = input_coordinate(input->y, input->height),
+        .width = input->width, .height = input->height,
+        .code = code, .pressed = pressed, .scroll = scroll,
+    };
+    input->handler(input->context, &event);
+}
+
+static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial,
+                          struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y)
+{
+    (void)pointer; (void)serial;
+    struct client *c = data;
+    if (surface != c->surface || c->closed)
+        return;
+    c->input.pointer_focus = true;
+    c->input.x = x;
+    c->input.y = y;
+    input_event(&c->input, WINDOW_ENTER, 0, false, 0);
+}
+
+static void pointer_blur(struct client *c)
+{
+    if (!c->input.pointer_focus)
+        return;
+    c->input.pointer_focus = false;
+    if (!c->closed)
+        input_event(&c->input, WINDOW_LEAVE, 0, false, 0);
+}
+
+static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial,
+                          struct wl_surface *surface)
+{
+    (void)pointer; (void)serial;
+    struct client *c = data;
+    if (surface == c->surface)
+        pointer_blur(c);
+}
+
+static void pointer_move(void *data, struct wl_pointer *pointer, uint32_t time,
+                         wl_fixed_t x, wl_fixed_t y)
+{
+    (void)pointer; (void)time;
+    struct client *c = data;
+    if (!c->input.pointer_focus || c->closed)
+        return;
+    c->input.x = x;
+    c->input.y = y;
+    input_event(&c->input, WINDOW_MOVE, 0, false, 0);
+}
+
+static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time,
+                           uint32_t button, uint32_t state)
+{
+    (void)pointer; (void)serial; (void)time;
+    struct client *c = data;
+    if (c->input.pointer_focus && !c->closed)
+        input_event(&c->input, WINDOW_BUTTON, button, state == WL_POINTER_BUTTON_STATE_PRESSED, 0);
+}
+
+static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value)
+{
+    (void)pointer; (void)time;
+    struct client *c = data;
+    if (c->input.pointer_focus && !c->closed && axis == WL_POINTER_AXIS_VERTICAL_SCROLL && value)
+        input_event(&c->input, WINDOW_SCROLL, 0, false, wl_fixed_to_double(value));
+}
+
+static void pointer_frame(void *data, struct wl_pointer *pointer)
+{
+    (void)data; (void)pointer;
+}
+
+static void pointer_axis_source(void *data, struct wl_pointer *pointer, uint32_t source)
+{
+    (void)data; (void)pointer; (void)source;
+}
+
+static void pointer_axis_stop(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis)
+{
+    (void)data; (void)pointer; (void)time; (void)axis;
+}
+
+static void pointer_axis_discrete(void *data, struct wl_pointer *pointer, uint32_t axis, int32_t count)
+{
+    (void)data; (void)pointer; (void)axis; (void)count;
+}
+
+static const struct wl_pointer_listener pointer_listener = {
+    .enter = pointer_enter, .leave = pointer_leave, .motion = pointer_move,
+    .button = pointer_button, .axis = pointer_axis, .frame = pointer_frame,
+    .axis_source = pointer_axis_source, .axis_stop = pointer_axis_stop,
+    .axis_discrete = pointer_axis_discrete,
+};
+
+static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format,
+                            int32_t fd, uint32_t size)
+{
+    (void)data; (void)keyboard; (void)format; (void)size;
+    close(fd);
+}
+
+static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                           struct wl_surface *surface, struct wl_array *keys)
+{
+    (void)keyboard; (void)serial; (void)keys;
+    struct client *c = data;
+    c->input.keyboard_focus = surface == c->surface;
+}
+
+static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                           struct wl_surface *surface)
+{
+    (void)keyboard; (void)serial;
+    struct client *c = data;
+    if (surface == c->surface)
+        c->input.keyboard_focus = false;
+}
+
+static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time,
+                         uint32_t key, uint32_t state)
+{
+    (void)keyboard; (void)serial; (void)time;
+    struct client *c = data;
+    if (c->input.keyboard_focus && !c->closed && state == WL_KEYBOARD_KEY_STATE_PRESSED)
+        input_event(&c->input, WINDOW_KEY, key, true, 0);
+}
+
+static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                               uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
+{
+    (void)data; (void)keyboard; (void)serial;
+    (void)depressed; (void)latched; (void)locked; (void)group;
+}
+
+static void keyboard_repeat(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay)
+{
+    (void)data; (void)keyboard; (void)rate; (void)delay;
+}
+
+static const struct wl_keyboard_listener keyboard_listener = {
+    .keymap = keyboard_keymap, .enter = keyboard_enter, .leave = keyboard_leave,
+    .key = keyboard_key, .modifiers = keyboard_modifiers, .repeat_info = keyboard_repeat,
+};
+
+static void input_drop_pointer(struct input_state *input)
+{
+    if (!input->pointer)
+        return;
+    if (wl_pointer_get_version(input->pointer) >= WL_POINTER_RELEASE_SINCE_VERSION)
+        wl_pointer_release(input->pointer);
+    else
+        wl_pointer_destroy(input->pointer);
+    input->pointer = NULL;
+    input->pointer_focus = false;
+}
+
+static void input_drop_keyboard(struct input_state *input)
+{
+    if (!input->keyboard)
+        return;
+    if (wl_keyboard_get_version(input->keyboard) >= WL_KEYBOARD_RELEASE_SINCE_VERSION)
+        wl_keyboard_release(input->keyboard);
+    else
+        wl_keyboard_destroy(input->keyboard);
+    input->keyboard = NULL;
+    input->keyboard_focus = false;
+}
+
+static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabilities)
+{
+    struct client *c = data;
+    struct input_state *input = &c->input;
+    if (!(capabilities & WL_SEAT_CAPABILITY_POINTER)) {
+        pointer_blur(c);
+        input_drop_pointer(input);
+    } else if (!input->pointer && !c->closed) {
+        input->pointer = wl_seat_get_pointer(seat);
+        if (!input->pointer || wl_pointer_add_listener(input->pointer, &pointer_listener, c) < 0)
+            c->direct_error = ENOMEM;
+    }
+    if (!(capabilities & WL_SEAT_CAPABILITY_KEYBOARD)) {
+        input_drop_keyboard(input);
+    } else if (!input->keyboard && !c->closed) {
+        input->keyboard = wl_seat_get_keyboard(seat);
+        if (!input->keyboard || wl_keyboard_add_listener(input->keyboard, &keyboard_listener, c) < 0)
+            c->direct_error = ENOMEM;
+    }
+}
+
+static void seat_name(void *data, struct wl_seat *seat, const char *name)
+{
+    (void)data; (void)seat; (void)name;
+}
+
+static const struct wl_seat_listener seat_listener = {
+    .capabilities = seat_capabilities, .name = seat_name,
+};
+
+static void input_drop_seat(struct input_state *input)
+{
+    input_drop_pointer(input);
+    input_drop_keyboard(input);
+    if (!input->seat)
+        return;
+    if (wl_seat_get_version(input->seat) >= WL_SEAT_RELEASE_SINCE_VERSION)
+        wl_seat_release(input->seat);
+    else
+        wl_seat_destroy(input->seat);
+    input->seat = NULL;
+}
+
 static void global(void *data, struct wl_registry *registry, uint32_t name,
                    const char *interface, uint32_t version)
 {
@@ -294,6 +544,12 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
         if (!c->dmabuf || zwp_linux_dmabuf_v1_add_listener(c->dmabuf, &dma_listener, c) < 0)
             c->direct_error = errno ? errno : EIO;
 #endif
+    } else if (c->input.handler && !c->input.seat && !c->closed &&
+               !strcmp(interface, wl_seat_interface.name)) {
+        c->input.name = name;
+        c->input.seat = wl_registry_bind(registry, name, &wl_seat_interface, version < 5 ? version : 5);
+        if (!c->input.seat || wl_seat_add_listener(c->input.seat, &seat_listener, c) < 0)
+            c->direct_error = ENOMEM;
     } else if (!strcmp(interface, wp_viewporter_interface.name) && !c->viewporter) {
         c->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
         c->viewporter_name = name;
@@ -312,6 +568,10 @@ static void global_remove(void *data, struct wl_registry *registry, uint32_t nam
     (void)registry;
     if (c->desktop)
         titlebar_remove(&c->titlebar, name);
+    if (c->input.seat && c->input.name == name) {
+        pointer_blur(c);
+        input_drop_seat(&c->input);
+    }
 #ifdef TIDE_DMABUF
     if (c->dmabuf && name == c->dmabuf_name) {
         c->direct_error = ENODEV;
@@ -375,6 +635,7 @@ static void surface_configure(void *data, struct xdg_surface *surface, uint32_t 
             printf("wayland_direct_configure=%dx%d destination=%dx%d\n",
                    c->pending_width, c->pending_height, width, height);
     }
+    const bool resized = !c->configured || c->width != width || c->height != height;
     c->width = width;
     c->height = height;
     c->configured = true;
@@ -382,6 +643,10 @@ static void surface_configure(void *data, struct xdg_surface *surface, uint32_t 
     if (c->unmap && !c->direct_error && (c->width != RGBA_WIDTH || c->height != RGBA_HEIGHT) &&
         !can_viewport(c))
         c->direct_error = ENOTSUP;
+    if (resized && c->input.handler && !c->closed && !c->direct_error) {
+        const struct window_input event = {.type = WINDOW_RESIZE, .width = width, .height = height};
+        c->input.handler(c->input.context, &event);
+    }
 }
 
 static const struct xdg_surface_listener surface_listener = {.configure = surface_configure};
@@ -660,6 +925,8 @@ static int connect_window(struct client *c, const char *title, const char *app_i
         if (titlebar_open(&c->titlebar, c->compositor, c->shm, c->surface, c->toplevel, &c->closed) < 0)
             return -1;
     }
+    if (c->input.fullscreen)
+        xdg_toplevel_set_fullscreen(c->toplevel, NULL);
     wl_surface_commit(c->surface);
     if (wait_for(c, FIRST_CONFIGURE) < 0 || update_layout(c) < 0)
         return -1;
@@ -737,6 +1004,8 @@ static bool commit_buffer(struct client *c, unsigned index, uint32_t frame)
     else
         wl_surface_damage(c->surface, 0, 0, c->width, c->height);
     wl_surface_commit(c->surface);
+    c->input.width = c->width;
+    c->input.height = c->height;
     slot->busy = true;
     if (++c->busy > c->busy_peak)
         c->busy_peak = c->busy;
@@ -927,6 +1196,7 @@ static int hold(struct client *c, uint32_t milliseconds)
 static void destroy_surface(struct client *c)
 {
     if (c->desktop) titlebar_destroy(&c->titlebar);
+    input_drop_seat(&c->input);
     if (c->toplevel) xdg_toplevel_destroy(c->toplevel);
     if (c->shell_surface) xdg_surface_destroy(c->shell_surface);
     if (c->viewport) wp_viewport_destroy(c->viewport);
@@ -1000,7 +1270,7 @@ static int open_window(const char *title, const char *app_id, window_unmap_fn un
         const int error = errno;
         report_error(&session, export_buffer ? "Open xdg-shell window with linear ABGR8888 dma-bufs"
                                             : "Open xdg-shell window with sealable wl_shm buffers");
-        if (unmap || session.desktop)
+        if (unmap || session.desktop || session.input.handler)
             close_window();
         errno = error;
         return interrupted ? 128 + interrupted : 1;
@@ -1010,7 +1280,7 @@ static int open_window(const char *title, const char *app_id, window_unmap_fn un
 
 bool window_enable_desktop(void)
 {
-    if (session.started)
+    if (session.started || session.input.handler)
         return reject_draw(EBUSY);
     session.desktop = true;
     return true;
@@ -1018,8 +1288,44 @@ bool window_enable_desktop(void)
 
 bool window_close_requested(void)
 {
-    return session.desktop && session.closed && !session.direct_error && !interrupted &&
+    return (session.desktop || session.input.handler) && session.closed && !session.direct_error && !interrupted &&
            session.display && wl_display_get_error(session.display) == 0;
+}
+
+bool window_enable_input(window_input_fn handler, void *context, bool fullscreen)
+{
+    if (!handler)
+        return reject_draw(EINVAL);
+    if (session.started || session.desktop || session.input.handler)
+        return reject_draw(EBUSY);
+    session.input = (struct input_state){
+        .handler = handler, .context = context, .fullscreen = fullscreen,
+    };
+    return true;
+}
+
+int window_wait_input(unsigned timeout_ms)
+{
+    struct client *c = &session;
+    if (!c->input.handler || !c->display)
+        return fail(EINVAL);
+    if (c->active_lease)
+        return fail(EBUSY);
+    int64_t start = timeout_ms ? now_ms() : 0;
+    if (start < 0)
+        return -1;
+    int64_t deadline = start + timeout_ms;
+    for (;;) {
+        if (c->direct_error || c->closed)
+            return fail(c->direct_error ? c->direct_error : ECANCELED);
+        int result = pump(c, deadline, NULL);
+        if (c->direct_error || c->closed)
+            return fail(c->direct_error ? c->direct_error : ECANCELED);
+        if (result <= 0 || result == PUMP_DISPATCHED)
+            return result;
+        if (!timeout_ms)
+            return 0;
+    }
 }
 
 int window_open(const char *title, const char *app_id)

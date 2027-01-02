@@ -18,11 +18,12 @@
 
 #ifdef TIDE_WAYLAND
 #include "window.h"
+#include "controls.h"
 #ifdef TIDE_DMABUF
 #include <sys/ioctl.h>
 #include <linux/nvmap.h>
 #endif
-#define OUTPUT_USAGE "[--output PATH | --wayland [--desktop]]"
+#define OUTPUT_USAGE "[--output PATH | --wayland [--desktop | --interactive]]"
 #else
 #define OUTPUT_USAGE "[--output PATH]"
 #endif
@@ -154,7 +155,7 @@ done:
 struct options {
     const char *library, *ptx, *output;
     uint64_t frames, start;
-    bool verify_loop, wayland, mapped, dmabuf, desktop;
+    bool verify_loop, wayland, mapped, dmabuf, desktop, interactive;
 };
 
 static void usage(void)
@@ -188,6 +189,10 @@ static bool parse_options(int argc, char **argv, struct options *opts)
 #ifdef TIDE_WAYLAND
         if (!strcmp(flag, "--wayland") && !opts->wayland) {
             opts->wayland = true;
+            continue;
+        }
+        if (!strcmp(flag, "--interactive") && !opts->interactive) {
+            opts->interactive = true;
             continue;
         }
         if (!strcmp(flag, "--desktop") && !opts->desktop) {
@@ -231,6 +236,10 @@ static bool parse_options(int argc, char **argv, struct options *opts)
     }
     if (!opts->library || !opts->ptx || !opts->frames) {
         fputs("--library, --ptx and a positive --frames are required\n", stderr);
+        return false;
+    }
+    if (opts->interactive && (!opts->wayland || !opts->mapped || opts->desktop || opts->verify_loop)) {
+        fputs("--interactive needs --wayland with direct buffers and excludes --desktop and --verify-loop\n", stderr);
         return false;
     }
     if (opts->desktop && !opts->wayland) {
@@ -441,8 +450,49 @@ static void *mapped_file(void)
 #endif
 }
 
+#ifdef TIDE_WAYLAND
+/* Keep a single reference while paused. After orbiting or zooming, reset
+ * should reproduce the whole RGBA image, including the water reflection. */
+struct paused_view {
+    uint32_t *reference;
+    uint32_t phase, matches;
+    bool valid, moved;
+};
+
+static bool compare_view(struct paused_view *p, const struct tide_controls *c,
+                         const uint32_t *pixels, unsigned phase)
+{
+    if (!c->paused || (p->valid && p->phase != phase))
+        p->valid = p->moved = false;
+    if (!c->paused || c->dragging)
+        return true;
+    if (c->yaw || c->pitch || c->zoom != 100) {
+        if (p->valid && memcmp(p->reference, pixels, frame_bytes))
+            p->moved = true;
+    } else if (!p->valid) {
+        if (!p->reference && !(p->reference = malloc(frame_bytes))) {
+            perror("allocate paused view");
+            return false;
+        }
+        memcpy(p->reference, pixels, frame_bytes);
+        p->phase = phase;
+        p->valid = true;
+    } else if (p->moved) {
+        if (memcmp(p->reference, pixels, frame_bytes)) {
+            fputs("reset did not restore the paused CUDA frame\n", stderr);
+            return false;
+        }
+        ++p->matches;
+        p->moved = false;
+        fprintf(stderr, "view_reset phase=%u bytes=%zu match=yes\n", phase, frame_bytes);
+    }
+    return true;
+}
+#endif
+
 struct result {
     bool window_closed;
+    uint64_t frames;
     uint64_t hash;
     double elapsed;
 };
@@ -456,6 +506,10 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
     FILE *output = NULL;
 #ifdef TIDE_WAYLAND
     bool window = false;
+    struct tide_controls controls = {.zoom = 100};
+    struct paused_view paused = {0};
+    uint32_t drawn = 0;
+    int state = 0;
 #endif
     struct registration registrations[2] = {0};
     void *file_mapping = MAP_FAILED;
@@ -470,7 +524,7 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
     }
     CUDA(cuCtxCreate_v2(&context, opts->mapped ? CTX_MAP_HOST : 0, device));
     CUDA(cuModuleLoadData(&module, ptx));
-    CUDA(cuModuleGetFunction(&kernel, module, "tide"));
+    CUDA(cuModuleGetFunction(&kernel, module, opts->interactive ? "tide_interactive" : "tide"));
     if (!opts->mapped) {
         CUDA(cuMemAlloc_v2(&memory, (size_t)GPU_WORDS * sizeof(*allocated)));
         target = memory + sizeof(head);
@@ -494,6 +548,8 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
         _Static_assert(WINDOW_DIRECT_GUARD == sizeof(head), "direct buffer prefix");
         const char *title = "Keruba • CUDA on Wayland", *id = "org.keruba.Tide";
         int status;
+        if (opts->interactive && !window_enable_input(tide_input, &controls, true))
+            goto done;
         if (opts->desktop && !window_enable_desktop())
             goto done;
 #ifdef TIDE_DMABUF
@@ -524,7 +580,11 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
 
     unsigned int phase = (unsigned int)(opts->start % PERIOD);
     uint64_t stream_hash = fnv_offset;
-    void *args[] = {&target, &phase};
+    void *args[] = {&target, &phase,
+#ifdef TIDE_WAYLAND
+                    &controls.yaw, &controls.pitch, &controls.zoom, &state,
+#endif
+    };
     for (uint64_t i = 0; i < opts->frames; ++i) {
         const uint64_t frame = i + 1;
         uint64_t frame_hash;
@@ -533,6 +593,19 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
             host = file_mapping;
         }
 #ifdef TIDE_WAYLAND
+        if (opts->interactive) {
+            /* Hold the last image without acquiring a buffer or launching
+             * another kernel. Event dispatch can also change the view while
+             * acquiring or presenting a frame. */
+            while (i && !tide_running(&controls) && !controls.quit && drawn == controls.revision) {
+                if (window_wait_input(1000) < 0) {
+                    result->window_closed = window_close_requested();
+                    if (!result->window_closed) perror("wait for Tide input");
+                    goto done;
+                }
+            }
+            if (controls.quit) break;
+        }
         struct window_draw_buffer draw = {0};
         if (window && opts->mapped) {
             if (!window_acquire_direct(&draw)) {
@@ -545,6 +618,10 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
                 !register_frame(registrations, draw.slot, draw.base, draw.bytes, draw.pixel_offset, &target))
                 goto done;
             host = (uint32_t *)((uint8_t *)draw.base + draw.pixel_offset - sizeof(head));
+        }
+        if (opts->interactive) {
+            state = controls.dragging ? 2 : controls.paused ? 1 : 0;
+            if (i && tide_running(&controls)) phase = (phase + 1) % PERIOD;
         }
 #endif
         uint32_t *pixels = host + PREFIX_WORDS;
@@ -567,6 +644,15 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
             (history.pixels && !check_phase(&history, pixels, phase, frame_hash)))
             goto done;
 #ifdef TIDE_WAYLAND
+        if (opts->interactive && (!i || drawn != controls.revision)) {
+            drawn = controls.revision;
+            if (!compare_view(&paused, &controls, pixels, phase))
+                goto done;
+            fprintf(stderr, "view frame=%" PRIu64 " phase=%u yaw=%d pitch=%d zoom=%d state=%s "
+                            "fnv1a64=%016" PRIx64 "\n", frame, phase, controls.yaw,
+                    controls.pitch, controls.zoom, state == 2 ? "drag" : state ? "paused" : "playing",
+                    frame_hash);
+        }
         if (window) {
             bool sent = opts->mapped
                 ? window_present_direct(&draw, (uint32_t)i)
@@ -584,7 +670,8 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
         if (frame == 1 || frame % 30 == 0 || frame == opts->frames)
             fprintf(stderr, "frame=%" PRIu64 " phase=%u fnv1a64=%016" PRIx64 " guards=pass alpha=pass\n",
                     frame, phase, frame_hash);
-        phase = (phase + 1) % PERIOD;
+        result->frames = frame;
+        if (!opts->interactive) phase = (phase + 1) % PERIOD;
     }
     if (output && fflush(output) != 0) {
         perror("flush RGBA output");
@@ -600,6 +687,13 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
     ok = true;
 done:
 #ifdef TIDE_WAYLAND
+    free(paused.reference);
+    if (window && opts->interactive)
+        fprintf(stderr, "controls drags=%u scrolls=%u toggles=%u resets=%u nudges=%u "
+                        "restored=%u exit=%s\n",
+                controls.drags, controls.scrolls, controls.toggles, controls.resets, controls.nudges,
+                paused.matches, controls.quit ? "escape" : result->window_closed ? "close" :
+                                ok ? "limit" : "error");
     if (window) {
         int status = window_finish(ok || result->window_closed ? 0 : 1, 0);
         ok = status == 0;
@@ -666,6 +760,6 @@ int main(int argc, char **argv)
         fprintf(stderr, "loop=pass unique_phases=%d repeated_frames=%" PRIu64 " comparison=bytes\n",
                 PERIOD, opts.frames - PERIOD);
     fprintf(stderr, "PASS tide frames=%" PRIu64 " rgba=%dx%d elapsed_s=%.3f stream_fnv1a64=%016" PRIx64
-                    " guards=pass alpha=pass\n", opts.frames, WIDTH, HEIGHT, result.elapsed, result.hash);
+                    " guards=pass alpha=pass\n", result.frames, WIDTH, HEIGHT, result.elapsed, result.hash);
     return 0;
 }

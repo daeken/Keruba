@@ -150,17 +150,35 @@ DEVICE V normal(V p)
     V a = {d, d, d}, b = {-d, -d, d}, c = {-d, d, -d}, e = {d, -d, -d};
     return unit(a * knot(p + a) + b * knot(p + b) + c * knot(p + c) + e * knot(p + e));
 }
-DEVICE V local(V p, float t)
+// The outer rotation is in camera space so the trefoil tracks the drag
+// even as the original animation changes its tilt. Use the same transform
+// on the reflected rays and the inverse one on surface normals.
+struct Fixed {
+    float scale;
+    DEVICE V orient(V v) const { return v; }
+    DEVICE V restore(V v) const { return v; }
+};
+struct View {
+    float yaw, pitch, scale;
+    DEVICE V orient(V v) const { return rotate_y(rotate_x(v, pitch), yaw); }
+    DEVICE V restore(V v) const { return rotate_x(rotate_y(v, -yaw), -pitch); }
+};
+template <class Camera>
+DEVICE V local(V p, float t, Camera view)
 {
+    p = view.orient(p);
     return rotate_y(rotate_x(rotate_y(p, .48f * sn(t)), 1.05f + .36f * cs(t)), t);
 }
-DEVICE V world(V p, float t)
+template <class Camera>
+DEVICE V world(V p, float t, Camera view)
 {
-    return rotate_y(rotate_x(rotate_y(p, -t), -1.05f - .36f * cs(t)), -.48f * sn(t));
+    V n = rotate_y(rotate_x(rotate_y(p, -t), -1.05f - .36f * cs(t)), -.48f * sn(t));
+    return view.restore(n);
 }
-DEVICE V alloy(V p, V d, V sun, float t)
+template <class Camera>
+DEVICE V alloy(V p, V d, V sun, float t, Camera view)
 {
-    V n = normal(p), nw = world(n, t), reflected = reflect(d, nw);
+    V n = normal(p), nw = world(n, t, view), reflected = reflect(d, nw);
     float rim = 1.f - sat(-dot(nw, d));
     float occ = sat(.32f + 1.4f * knot(p + n * .43f) + .48f * knot(p + n * .72f));
     float light = sat(dot(nw, sun));
@@ -177,7 +195,8 @@ DEVICE V alloy(V p, V d, V sun, float t)
     c = c * occ + V{.26f, .8f, 1.f} * sq(sq(rim)) * .8f;
     return c;
 }
-DEVICE V water(V ray, V sun, float t)
+template <class Camera>
+DEVICE V water(V ray, V sun, float t, Camera view)
 {
     float h = -ray.y;
     float z = 1.f / (h + .006f);
@@ -195,9 +214,9 @@ DEVICE V water(V ray, V sun, float t)
                 (sat(.5f + .36f * wave + spray) * sat(1.f - 12.f * under) * ramp(.09f, .27f, h));
     // A short second march from the mirrored eye picks up the reflection.
     if (h > .13f && ab(ray.x) < .44f) {
-        V eye = local({.14f, -2.74f - .072f * sn(2.f * t), -5.02f}, t);
+        V eye = local({.14f, -2.74f - .072f * sn(2.f * t), -5.02f}, t, view);
         V bounce = unit({ray.x + .023f * wave + .052f * spray, h + .051f * wave + .13f * spray, ray.z});
-        V dir = local(bounce, t);
+        V dir = local(bounce, t, view);
         float center = -dot(eye, dir);
         float span = center * center - dot(eye, eye) + 1.68f * 1.68f;
         if (span > 0.f) {
@@ -206,7 +225,7 @@ DEVICE V water(V ray, V sun, float t)
                 V p = eye + dir * distance;
                 float sd = knot(p);
                 if (sd < .008f) {
-                    V mirror = alloy(p, bounce, sun, t);
+                    V mirror = alloy(p, bounce, sun, t, view);
                     c = mix(c, mirror, .51f * ramp(.13f, .22f, h));
                     break;
                 }
@@ -266,13 +285,14 @@ DEVICE unsigned quantize(float x)
 {
     return (unsigned)(255.f * sat(x) + .5f);
 }
-DEVICE unsigned pixel(unsigned x, unsigned y, unsigned phase)
+template <class Camera>
+DEVICE unsigned pixel(unsigned x, unsigned y, unsigned phase, Camera view)
 {
     float t = phase * (6.28318530718f / 120.f);
     float sx = ((float)x - 479.5f) / 270.f, sy = (269.5f - (float)y) / 270.f;
-    V sun = unit({.584f, .144f, 1.f}), d = unit({sx, sy + .255f, 2.12f});
-    V o = local({.14f, -.94f - .072f * sn(2.f * t), -5.02f}, t);
-    V l = local(d, t);
+    V sun = unit({.584f, .144f, 1.f}), d = unit({sx * view.scale, sy * view.scale + .255f, 2.12f});
+    V o = local({.14f, -.94f - .072f * sn(2.f * t), -5.02f}, t, view);
+    V l = local(d, t, view);
     float mid = -dot(o, l);
     float half2 = mid * mid - dot(o, o) + 1.68f * 1.68f;
     V color = {0.f, 0.f, 0.f};
@@ -283,7 +303,7 @@ DEVICE unsigned pixel(unsigned x, unsigned y, unsigned phase)
             V p = o + l * a;
             float step = knot(p);
             if (step < .0017f) {
-                color = alloy(p, d, sun, t);
+                color = alloy(p, d, sun, t, view);
                 hit = true;
                 break;
             }
@@ -291,7 +311,7 @@ DEVICE unsigned pixel(unsigned x, unsigned y, unsigned phase)
         }
     }
     if (!hit)
-        color = (d.y < 0.f) ? water(d, sun, t) : coast(d, sun);
+        color = (d.y < 0.f) ? water(d, sun, t, view) : coast(d, sun);
     color = color * (1.f - .054f * (sx * sx + sy * sy));
     if (signature(x, y))
         color = x >= 165 ? V{.37f, 1.f, .90f} : V{1.f, .976f, .935f};
@@ -305,5 +325,23 @@ extern "C" __attribute__((global)) void tide(unsigned *rgba, unsigned phase)
     unsigned y =
         __nvvm_read_ptx_sreg_ctaid_y() * __nvvm_read_ptx_sreg_ntid_y() + __nvvm_read_ptx_sreg_tid_y();
     if (x < 960 && y < 540)
-        rgba[y * 960 + x] = pixel(x, y, phase);
+        rgba[y * 960 + x] = pixel(x, y, phase, Fixed{1.f});
+}
+
+// Kept separate so a two-argument launch of tide always renders the
+// original 120-phase loop, regardless of interactive state.
+extern "C" __attribute__((global)) void tide_interactive(unsigned *rgba, unsigned phase,
+                                                        int yaw, int pitch, int zoom, int state)
+{
+    unsigned x =
+        __nvvm_read_ptx_sreg_ctaid_x() * __nvvm_read_ptx_sreg_ntid_x() + __nvvm_read_ptx_sreg_tid_x();
+    unsigned y =
+        __nvvm_read_ptx_sreg_ctaid_y() * __nvvm_read_ptx_sreg_ntid_y() + __nvvm_read_ptx_sreg_tid_y();
+    if (x >= 960 || y >= 540) return;
+    View view = {yaw * .001f, pitch * .001f, 100.f / zoom};
+    unsigned color = pixel(x, y, phase, view);
+    // The pause mark is mint at rest and amber during a drag.
+    if (state && y >= 34 && y < 48 && ((x >= 909 && x < 914) || (x >= 918 && x < 923)))
+        color = state == 1 ? 0xffe6ff5eu : 0xff75beffu;
+    rgba[y * 960 + x] = color;
 }

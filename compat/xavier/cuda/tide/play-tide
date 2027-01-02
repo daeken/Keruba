@@ -1,0 +1,41 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Run in the terminal of a Sway display session. Only the three files
+# staged by the viewer are new. Driver libraries belong to the board.
+set -eu
+umask 077
+case "$#:${1:-}" in
+    0:) set -- --interactive --frames 120000 ;;
+    1:--check) set -- --verify-loop --frames 240 ;;
+    *) echo "usage: sh play-tide [--check]" >&2; exit 2 ;;
+esac
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/opt/xdg}"
+export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
+export CUDA_CACHE_DISABLE=1
+root=/run/board
+z=/opt/zink/lib
+lib=/opt/cuda/lib
+loader=$z/ld-linux-aarch64.so.1
+for file in "$root/tide-client" "$root/tide.ptx" "$loader" "$lib/libcuda.so.1"; do
+    [ -r "$file" ] || { echo "Tide needs $file" >&2; exit 1; }
+done
+log=$(mktemp "$XDG_RUNTIME_DIR/tide-live.XXXXXX")
+echo "Tide on Keruba   /   CUDA and Wayland"
+if [ "$1" = --interactive ]; then
+    echo 'Drag to rotate, scroll to zoom, Space to pause, R to reset, Escape to exit.'
+fi
+echo "Session log in $log"
+rc=0
+"$loader" --inhibit-cache --library-path "$z:/opt/sway/lib:/opt/weston/lib:$lib" \
+    "$root/tide-client" --library "$lib/libcuda.so.1" --ptx "$root/tide.ptx" \
+    --wayland --dmabuf "$@" >"$log" 2>&1 || rc=$?
+if [ "$rc" != 0 ]; then
+    tail -12 "$log" >&2
+    exit "$rc"
+fi
+tail -5 "$log"
+if [ "$1" = --verify-loop ]; then
+    grep -q '^loop=pass unique_phases=120 repeated_frames=120 comparison=bytes$' "$log" &&
+    grep -q '^PASS tide frames=240 rgba=960x540 .*stream_fnv1a64=4cdf3a10ab90e3d9 guards=pass alpha=pass$' "$log" ||
+    { echo 'Tide reference check failed' >&2; exit 1; }
+fi

@@ -18,6 +18,23 @@ to center the image. Direct buffers need `wp_viewporter` to resize.
 
 The window acknowledges its initial xdg-shell configure before attaching a buffer. Each of the two buffers uses a size-sealed memfd and becomes available for writes again after its `wl_buffer.release` event. The window follows the compositor's configured dimensions while preserving the scene's aspect ratio. Frame callbacks pace commits and the test waits for the final callback before holding or exiting.
 
+## Optional Wayland input
+
+[Interactive CUDA Tide](../cuda/tide/README.md#explore-tide-on-the-xavier)
+opts in with `window_enable_input` before opening its DMA-BUF window.
+The presenter binds a seat and delivers focused key presses, pointer
+positions and buttons, vertical scroll and resize events to a caller
+callback. The input dimensions describe the actual logical surface.
+A scaled output can therefore use the same 960 × 540 buffer pool.
+
+Update application state in this callback. It can run during acquire,
+present, wait or cleanup. Call `window_wait_input` between frames when
+idle, without holding a direct draw lease. The function returns after
+dispatch or timeout. Check `window_close_requested` for a clean close
+after an error return. Keep the callback context alive until
+`window_finish` completes. The older client-side desktop decoration
+mode handles its own pointer and cannot use the new callback.
+
 ## Build
 
 Use a C11 compiler, Make, pkg-config, `libvulkan-dev`, `glslc`, `libwayland-dev`, `libwayland-bin` and `wayland-protocols`. The build compiles the original Orbital Dawn sources and shaders, and generates bindings from the installed stable xdg-shell and viewporter specifications. The arm64 test bundle uses Debian trixie Wayland 1.23.1-3 and wayland-protocols 1.44-1.

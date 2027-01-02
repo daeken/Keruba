@@ -72,6 +72,64 @@ callbacks. Weston composites those buffers with Mesa. This path keeps
 the two sets of runtime libraries in separate processes and copies
 pixels through system RAM.
 
+## Explore Tide on the Xavier
+
+In a fresh [Keruba Display](../../display/README.md) session with the
+interactive client staged, select **Explore Tide** before typing or
+clicking in the video. Tide asks Sway for the full screen. To launch
+it again from a guest terminal use `sh /run/board/play-tide`. To
+repeat the original 240-frame DMA-BUF test with the same executable
+and PTX module, run `sh /run/board/play-tide --check`.
+
+| Action | Mouse | Keyboard |
+| --- | --- | --- |
+| Turn the trefoil | Drag with the left button | Arrow keys |
+| Zoom between 70% and 180% | Vertical wheel | + or − |
+| Pause or resume | Middle click | Space |
+| Reset rotation and zoom | Right click | R |
+| Return to the terminal | | Escape |
+
+A drag freezes the animation until release. The amber bars mark a
+drag. Mint bars mean paused. A paused view stays paused after reset.
+The display controller translates clicks and wheel ticks into Wayland
+events. The CUDA client gets its pointer and keyboard events from
+the seat on its own surface. It uses the configured logical window
+size for drag distances even though the CUDA plane stays 960 × 540.
+
+The `tide_interactive` entry point in [tide.cu](tide.cu) takes a rotation
+in milliradians on two axes, a zoom percentage and a state for the
+pause indicator. Both the eye ray and its reflection use the rotation.
+The inverse rotates the surface normals for lighting. The original
+`tide` entry point takes only the pixel address and phase as before.
+
+While paused, the host waits for input or a resize between frames.
+It keeps a copy of the first unmodified paused view. After a changed
+view and a reset on the same phase, it compares all 2,073,600 RGBA
+bytes with that reference. See the `view_reset` line in the log named
+by the launcher. Normal frame checks still run on every CUDA launch.
+
+### Build and run the interactive client
+
+Use the PTX build above and the [DMA-BUF build](#share-the-pixel-plane-with-weston-over-dma-buf)
+below. On a host with the older version 3 protocol XML, pass
+`LINUX_DMABUF=/usr/share/wayland-protocols/unstable/linux-dmabuf/linux-dmabuf-unstable-v1.xml`
+to make. The control tests need Linux input headers and a C compiler.
+Run these commands from the root of the repository.
+
+```sh
+make -C compat/xavier/wayland-client check-controls
+compat/xavier/wayland-client/build/tide-wayland-dmabuf \
+    --library /path/to/libcuda.so.1 --ptx /path/to/tide.ptx \
+    --wayland --dmabuf --interactive --frames 120000
+```
+
+The frame count bounds the number of launches. The session also has a
+wall-clock limit. Interactive mode requires direct Wayland buffers
+(`--mapped` or `--dmabuf`) and its own input handling. It excludes
+the client-side titlebar and deterministic loop verification. The
+[launcher](play-tide) uses the existing glibc loader in the guest
+and the board's private CUDA installation.
+
 ## Present directly to Wayland
 
 Build the host and the shared xdg-shell presenter together on Linux with
