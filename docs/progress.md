@@ -130,6 +130,13 @@ arrived after the previous 500 ms cutoff. Keruba never reissued the
 write. Ubuntu's own kernel crashed once on its return after boot 161.
 It restarted and the disk checks passed. The cause remains open.
 
+[Boots 169 and 170](../compat/results/xavier-20270101/gpu/scanout/README.md)
+compared two ways to prepare a 1080p frame. Converting pixels as the
+driver read each pinned page saved 0.907 ms per frame at the median.
+The GPU copy took about 2.60 ms in both runs. Direct KMS throughput
+rose 12.6% at the median of five runs per boot. The seven reference
+images, two paced flip trials and Weston terminal check passed on both.
+
 ## Building inside Keruba
 
 The [first empty-cache cycle](../compat/results/bootstrap-20270101/cold-first/README.md)

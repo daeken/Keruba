@@ -194,7 +194,11 @@ After fixing page flip timing, we ran a [controlled 1080p comparison](compat/res
 Batching the memory mappings and using Arm NEON for color conversion
 cut median CPU frame preparation from 12.56 to 5.03 ms. Median cube
 throughput rose from 28.38 to 30.82 fps over three runs per kernel.
-The seven reference images still matched byte for byte on HDMI.
+In a [second comparison](compat/results/xavier-20270101/gpu/scanout/README.md#combining-the-snapshot-and-color-conversion),
+Keruba converted the pixels while copying them from the application.
+That cut median preparation from 4.99 to 4.08 ms. The cube went from
+33.09 to 37.26 fps over five runs per kernel. All seven reference
+images still matched byte for byte on HDMI.
 
 **Wayland runs with hardware 3D on HDMI.** Stock Weston 14 now drives
 the Xavier’s HDMI output through its native DRM backend. The compositor

@@ -1,9 +1,41 @@
 # Preparing a 1080p frame on Xavier
 
-The median frame rate of Debian’s `kmscube` went from **28.38 to 30.82 fps**
-on this board. The CPU spent about 60% less time preparing a typical
-frame for the GPU to copy. This measures a direct KMS application on
-January 2, 2027. There was no compositor in the timed runs.
+On the same Jetson AGX Xavier, Debian’s `kmscube` went from **33.09 to
+37.26 fps** when Keruba started converting pixels as it copied them from
+the application. Median CPU preparation fell by **18.2%**. Median GPU copy
+time changed by only 2 microseconds.
+
+## Combining the snapshot and color conversion
+
+| Boot and kernel | Prepare (ms) | GPU copy (ms) | Five runs without capture (fps) | Median fps | With HDMI sampling |
+| --- | ---: | ---: | --- | ---: | ---: |
+| [169](board-169.txt) · `97b79a0f` two passes | 4.989 | 2.595 | 33.09, 32.66, 32.96, 33.44, 34.98 | 33.09 | 29.76 |
+| [170](board-170.txt) · `4af617eb` one pass | 4.082 | 2.597 | 38.17, 37.26, 33.63, 38.12, 36.83 | 37.26 | 35.37 |
+
+Both kernels use the same 128-page mapping window and NEON color table.
+Boot 169 copied the pinned PRIME pages into an upload buffer, then
+converted the pixels in place. Boot 170 combined the read and conversion
+in a single pass after checking the first frame. The source stayed
+read-only. Timing the whole preparation step makes the two paths comparable.
+The narrower `snapshot_us` measurement on 169 excludes conversion, while
+`snapshot_and_color_us` on 170 includes it.
+
+Each timing column is the median of 33 samples from the five runs.
+The kernel compared the first eligible conversion against the scalar
+implementation and checked the first GPU copy. All 8,294,400 bytes
+matched at each step. The HDMI checks below also passed on both boots.
+On boot 169 a launcher error stopped the separate Weston check before
+startup. We reran it with the correct executable after the timing runs.
+
+The **12.6%** increase in median frame rate comes from two successive
+boots on one board. We did not control temperature or clocks. Some
+individual runs overlap. These measurements cover a direct KMS client
+at 1920 × 1080. Sway and Weston have their own rendering costs.
+
+## Earlier three-run comparison
+
+The first series on January 2 used a separate baseline. Keep its frame
+rates separate from the five-run comparison above.
 
 | Kernel on the same Xavier | Snapshot (ms) | Prepare (ms) | GPU submission through completion (ms) | Cube fps, three runs | Median fps | With HDMI sampling |
 | --- | ---: | ---: | ---: | --- | ---: | ---: |
@@ -40,7 +72,7 @@ and a visible update can tear.
 
 ## What was held constant
 
-All three successful boots ran the same Mesa 26.1.6, Zink, NVK GV11B,
+All five successful boots ran the same Mesa 26.1.6, Zink, NVK GV11B,
 GBM and client files, with 419 reported frames per run at 1920 × 1080.
 Each stream closed with 421 copy operations and matching data and guards.
 Each boot reproduced [the seven reference HDMI images](../kms/README.md),
@@ -48,9 +80,9 @@ returned 240 ordered flips in two paced trials, and recorded 64 distinct
 HDMI frames of the cube. The [Weston desktop check](../../../../xavier/weston/DESKTOP.md)
 passed separately and the final HDMI image exactly matched the boot screen.
 
-The boot order was 149, 150, 151, 152. On 149 an older fixture demanding
+The first series ran in order from boot 149 through boot 152. On 149 an older fixture demanding
 exactly 60 Hz declined the 148,351 kHz mode. The current paced fixture
-ran on all three kernels. Boot 151 timed out waiting for a CMD24 transfer
+ran on all five kernels. Boot 151 timed out waiting for a CMD24 transfer
 on the eMMC root before userspace. Ubuntu verified the file mapping,
 both guards and the filesystem. Boot 152 used the same binary as 151,
 taken from the [Boot 148](../desktop-threads/README.md) archive. No timing

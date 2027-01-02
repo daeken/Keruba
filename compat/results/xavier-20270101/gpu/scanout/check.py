@@ -17,12 +17,15 @@ BOOTS = {
     149: ("a9e1ef4a", "b3b6ea2077a3bbbe090962638feebab8034e9da1", "prime-128-scalar"),
     150: ("e4a47a74", "7b4cadfcc28c449505236d3d45df0e828f56a0d7", "prime-128-neon"),
     152: ("ec20b2fd", "a3591a2c6b02f28e3c81068ba019f94978b01f4d", "baseline-scalar"),
+    169: ("97b79a0f", "61cf9c7875858ed05d5e01ba6a54a2f2287bc7e8", "prime-128-neon"),
+    170: ("4af617eb", "77abfcd7fee3f6a1ed9a36f58b8e8eaf6fa3dc97", "prime-128-neon-direct"),
 }
 REFERENCE = "c9b4807b84ebef898771374bb5320bd1f8866ed4cee1e9088279441c43a70f91"
 RESTORED = "eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32"
 RENDERER = "zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))"
 GLES = "OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1"
-APP_RUNS = ("long", "r1", "r2", "r3")
+DIRECT = {170}
+LONGER_SERIES = {169, 170}
 BENCH_TOOLS = {
     "kms115": "bf2ca393a04af315cbfb34ad8a670f8d170e519b772c91d9a4325b44cb78f6fe",
     "hdmi-clip": "a5007a911d26ef7e029cd09835162b9cb99ab1157526828797154c0988a51e02",
@@ -34,9 +37,19 @@ BENCH_TOOLS = {
 FRAME_SIZE = 1920 * 1080 * 3 // 2
 Y4M = b"YUV4MPEG2 W1920 H1080 F%d:1 Ip A1:1 C420mpeg2 XCOLORRANGE=LIMITED\n"
 HASH_LINE = re.compile(r"([0-9a-f]{64})  (\S+)")
-JOB = re.compile(r"Keruba DRM job=(\d+) stage_us=(\d+) submit_us=(\d+)")
-FLIP = re.compile(r"Keruba DRM flip=(\d+) snapshot_us=(\d+)")
 CLOSE = re.compile(r"Keruba GPU CE2 stream closed=421 fence=0x[0-9a-f]+ data_and_guards=true")
+JOB = re.compile(r"Keruba DRM job=(\d+) stage_us=(\d+) submit_us=(\d+)")
+
+
+def app_runs(boot):
+    return ("long", "r1", "r2", "r3") + (("r4", "r5") if boot in LONGER_SERIES else ())
+
+
+def read_metric(boot):
+    return "snapshot_and_color_us" if boot in DIRECT else "snapshot_us"
+
+
+
 
 
 def require(ok, label):
@@ -52,11 +65,15 @@ def check_git(repo):
     for commit, tree, _ in BOOTS.values():
         require(git(repo, "rev-parse", commit + "^{tree}").decode().strip() == tree,
                 f"{commit} source tree")
-    for commit in (BOOTS[149][0], BOOTS[150][0]):
+    for commit in (BOOTS[b][0] for b in (149, 150, 169, 170)):
         prime = git(repo, "show", f"{commit}:kernel/linux/src/xavier/storage_window/prime.rs")
         require(b"pub const BATCH: usize = 128;" in prime, f"{commit} PRIME batch")
-    neon = git(repo, "show", f"{BOOTS[150][0]}:kernel/linux/src/xavier/kms.rs")
-    require(b"checked_bytes={BYTES} wrong_pages={wrong_pages}" in neon, "first eligible NEON comparison")
+    for boot in (150, 169, 170):
+        commit = BOOTS[boot][0]
+        neon = git(repo, "show", f"{commit}:kernel/linux/src/xavier/kms.rs")
+        require(b"checked_bytes={BYTES} wrong_pages={wrong_pages}" in neon, "first eligible NEON comparison")
+        require((b"wrong_pages={wrong_pages} source=PRIME" in neon) == (boot in DIRECT),
+                f"{commit} PRIME conversion path")
 
 
 def reference_bytes(path, repo):
@@ -86,7 +103,7 @@ def checked_hash(hashes, name, digest):
 
 def read_logs(root, boot, hashes):
     logs = {}
-    names = (*APP_RUNS, "times", "paced", "start")
+    names = (*app_runs(boot), "times", "paced", "start")
     path = root / f"logs-{boot}.tgz"
     if path.exists():
         contents = path.read_bytes()
@@ -116,7 +133,7 @@ def monotonic(seq):
     return all(a < b for a, b in zip(seq, seq[1:]))
 
 
-def valid_samples(runs):
+def valid_samples(runs, boot):
     for kind, width in ((0, 3), (1, 2)):
         merged = []
         for run in runs:
@@ -128,22 +145,29 @@ def valid_samples(runs):
             require(counters[0] % 64 == 0 and all(b - a == 64 for a, b in zip(counters, counters[1:])),
                     "continuous 64-count sampling within one run")
             merged.extend(counters)
-        require(18 <= len(merged) <= 22 and monotonic(merged), "counter order across runs")
+        expected = 33 if boot in LONGER_SERIES else 20
+        require(abs(len(merged) - expected) <= 2 and monotonic(merged), "counter order across runs")
 
 
 def serial_runs(lines, boot):
     endings = [i for i, line in enumerate(lines) if CLOSE.fullmatch(line)]
-    require(len(endings) == 4, "four CE2 close and guard passes")
-    starts = [i for i, line in enumerate(lines) if re.fullmatch(r"run=[123]", line)]
+    count = len(app_runs(boot))
+    flip = re.compile(rf"Keruba DRM flip=(\d+) {read_metric(boot)}=(\d+)")
+    require(len(endings) == count, "one CE2 close and guard pass for each cube run")
+    starts = [i for i, line in enumerate(lines) if re.fullmatch(r"run=[1-5]", line)]
     stops = [i for i, line in enumerate(lines) if line == "status=0"]
-    require(len(starts) == len(stops) == 3, "three uncaptured run windows")
+    require(len(starts) == len(stops) == count - 1, "uncaptured run windows")
     require("clip=0" in lines[:starts[0]] and "count=0" in lines[endings[0]:starts[0]]
             and lines.index("clip=0") < lines.index("count=0"),
             "successful HDMI-sampled run before uncaptured runs")
     require("paced=0" in lines[stops[-1]:] and "desktop-exit=0" in lines[stops[-1]:],
             "paced mode and Weston exit status")
     neon = [i for i, line in enumerate(lines) if "Keruba DRM NEON checked_bytes=" in line]
-    if boot == 150:
+    if boot in DIRECT:
+        require(len(neon) == 1 and neon[0] < endings[0] and
+                lines[neon[0]] == "Keruba DRM NEON checked_bytes=8294400 wrong_pages=0 source=PRIME",
+                "first converted PRIME frame agrees with scalar")
+    elif boot in {150, 169}:
         require(len(neon) == 1 and neon[0] < endings[0] and
                 lines[neon[0]] == "Keruba DRM NEON checked_bytes=8294400 wrong_pages=0",
                 "first eligible NEON frame agrees with scalar")
@@ -159,14 +183,14 @@ def serial_runs(lines, boot):
         for line in lines[begin + 1:end]:
             if match := JOB.fullmatch(line):
                 jobs.append(tuple(map(int, match.groups())))
-            elif match := FLIP.fullmatch(line):
+            elif match := flip.fullmatch(line):
                 flips.append(tuple(map(int, match.groups())))
             else:
                 require("Keruba DRM job=" not in line and "Keruba DRM flip=" not in line,
                         f"run {i} malformed timing sample")
         runs.append((jobs, flips))
         last = end
-    valid_samples(runs)
+    valid_samples(runs, boot)
     return runs
 
 
@@ -271,14 +295,14 @@ def motion(root, boot, timing, hashes):
     return samples, len(seen)
 
 
-def summary(cubes, runs):
+def summary(boot, cubes, runs):
     result = []
     def span(label, values):
         return f"{label} n={len(values)} min={min(values)} median={median(values):g} max={max(values)}"
 
     result.append(span("no_capture_seconds", [entry[0] for entry in cubes[1:]]))
     result.append(span("no_capture_fps", [entry[1] for entry in cubes[1:]]))
-    for label, kind, col in (("stage_us", 0, 1), ("submit_us", 0, 2), ("snapshot_us", 1, 1)):
+    for label, kind, col in (("stage_us", 0, 1), ("submit_us", 0, 2), (read_metric(boot), 1, 1)):
         result.append(span(label, [row[col] for run in runs for row in run[kind]]))
     return result
 
@@ -290,11 +314,15 @@ def receipt(boot, cubes, runs, trials, samples, distinct):
         f"source_tree={tree}",
         f"renderer={RENDERER} Mesa=26.1.6",
         "weston_start=pass terminal_session=pass",
-        "cube_reported_frames=419 ce2_closed=421 data_and_guards=pass runs=4",
+        f"cube_reported_frames=419 ce2_closed=421 data_and_guards=pass runs={len(cubes)}",
     ]
-    if boot == 150:
+    if boot in DIRECT:
+        lines.append("first_eligible_neon compared_bytes=8294400 wrong_pages=0 source=PRIME")
+    elif boot in {150, 169}:
         lines.append("first_eligible_neon compared_bytes=8294400 wrong_pages=0")
-    for name, (seconds, fps) in zip(APP_RUNS, cubes):
+    if boot in LONGER_SERIES:
+        lines.append("first_blit compared_bytes=8294400 wrong_u64=0")
+    for name, (seconds, fps) in zip(app_runs(boot), cubes):
         capture = "hdmi" if name == "long" else "off"
         lines.append(f"{name} capture={capture} seconds={seconds:.6f} fps={fps:.6f}")
     lines += [
@@ -307,11 +335,11 @@ def receipt(boot, cubes, runs, trials, samples, distinct):
     lines.append(f"hdmi samples=64 distinct={distinct} nominal_hz=8")
     for n in range(0, len(samples), 8):
         lines.append(f"clip_us[{n:02}] " + " ".join(map(str, samples[n:n + 8])))
-    lines.append("timing job=counter/stage_us/submit_us flip=counter/snapshot_us")
+    lines.append(f"timing job=counter/stage_us/submit_us flip=counter/{read_metric(boot)}")
     for i, (jobs, flips) in enumerate(runs, 1):
         for kind, rows in (("jobs", jobs), ("flips", flips)):
             lines.append(f"r{i} {kind} " + " ".join("/".join(map(str, row)) for row in rows))
-    return "\n".join(lines + summary(cubes, runs)) + "\n"
+    return "\n".join(lines + summary(boot, cubes, runs)) + "\n"
 
 
 def raw(root, reference):
@@ -323,11 +351,16 @@ def raw(root, reference):
     hashes = serial_hashes(lines)
     for name, digest in BENCH_TOOLS.items():
         checked_hash(hashes, name, digest)
+    if boot in LONGER_SERIES:
+        blits = [line for line in lines if "Keruba DRM first blit checked_bytes=" in line]
+        require(blits == ["Keruba DRM first blit checked_bytes=8294400 wrong_u64=0"],
+                "first full copy agrees with upload")
+        checked_hash(hashes, "post.y4m", RESTORED)
     logs = read_logs(root, boot, hashes)
     require("PASS Weston HDMI, NVK GV11B, Wayland globals and terminal session"
             in logs["start"].splitlines(), "Weston start and focused terminal")
     runs = serial_runs(lines, boot)
-    cubes = [cube(logs[name]) for name in APP_RUNS]
+    cubes = [cube(logs[name]) for name in app_runs(boot)]
     trials = paced(logs["paced"])
     stages(root, boot, hashes, reference)
     samples, distinct = motion(root, boot, logs["times"], hashes)
@@ -345,7 +378,7 @@ def public(boot):
     data = (HERE / f"board-{boot}.txt").read_bytes().decode("ascii")
     cubes, runs, trials, samples, distinct = [], [], [], [], None
     for line in data.splitlines():
-        if match := re.fullmatch(r"(?:long|r[123]) capture=(?:hdmi|off) seconds=(\d+\.\d{6}) fps=(\d+\.\d{6})", line):
+        if match := re.fullmatch(r"(?:long|r[1-5]) capture=(?:hdmi|off) seconds=(\d+\.\d{6}) fps=(\d+\.\d{6})", line):
             values = tuple(map(Decimal, match.groups()))
             valid_fps(*values)
             cubes.append(values)
@@ -355,15 +388,15 @@ def public(boot):
             distinct = int(match[1])
         elif match := re.fullmatch(r"clip_us\[\d{2}\] ([\d ]+)", line):
             samples.extend(map(int, match[1].split()))
-        elif match := re.fullmatch(r"r[123] jobs ([\d/ ]+)", line):
+        elif match := re.fullmatch(r"r[1-5] jobs ([\d/ ]+)", line):
             runs.append([number_group(match[1]), []])
-        elif match := re.fullmatch(r"r[123] flips ([\d/ ]+)", line):
+        elif match := re.fullmatch(r"r[1-5] flips ([\d/ ]+)", line):
             require(runs and not runs[-1][1], "paired receipt sample rows")
             runs[-1][1] = number_group(match[1])
-    require(len(cubes) == 4 and len(runs) == 3 and len(trials) == 2
+    require(len(cubes) == len(app_runs(boot)) and len(runs) == len(cubes) - 1 and len(trials) == 2
             and all(a >= 239 and b > 0 for a, b in trials)
             and distinct is not None and 0 < distinct <= 64, "complete scanout receipt")
-    valid_samples(runs)
+    valid_samples(runs, boot)
     valid_times(samples)
     require(data == receipt(boot, cubes, runs, trials, samples, distinct), f"Boot {boot} canonical receipt")
     return data
@@ -398,7 +431,7 @@ def main():
             print(f"PASS Boot {boot} scanout receipt")
             lines = text.splitlines()
             for line in lines:
-                if re.match(r"r[123] capture=off ", line):
+                if re.match(r"r[1-5] capture=off ", line):
                     print(f"  {line}")
             for line in lines[-5:]:
                 print(f"  {line}")
