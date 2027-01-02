@@ -30,11 +30,14 @@ printf 'Keruba physical SSH OK\\n'
 """
 
 
-def bundle(launcher, public):
-    """Only a public key and a static test executable cross the wire."""
+def bundle(launcher, public, display=None):
+    """Only the public key and test executables cross the wire."""
+    files = [('authorized_keys', 0o600, public), ('ssh-once', 0o700, launcher)]
+    if display is not None:
+        files.append(('display-capture', 0o700, display))
     tar = io.BytesIO()
     with tarfile.open(fileobj=tar, mode='w') as archive:
-        for name, mode, data in [('authorized_keys', 0o600, public), ('ssh-once', 0o700, launcher)]:
+        for name, mode, data in files:
             item = tarfile.TarInfo(name)
             item.size, item.mode = len(data), mode
             archive.addfile(item, io.BytesIO(data))
@@ -149,7 +152,8 @@ def run(args, work):
     client, known = work / 'client', work / 'known_hosts'
     subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'keruba-test',
                     '-f', client], check=True, stdin=subprocess.DEVNULL, timeout=15)
-    data = bundle(args.launcher.read_bytes(), client.with_suffix('.pub').read_bytes())
+    display = args.display.read_bytes() if args.display else None
+    data = bundle(args.launcher.read_bytes(), client.with_suffix('.pub').read_bytes(), display)
     host = exchange(args, data)
     known.write_bytes(f'[{args.board}]:{PORT} '.encode() + host)
     print('Host public key matched serial digest', flush=True)
@@ -168,6 +172,13 @@ def run(args, work):
         return terminal(command)
     if args.transfer:
         return round_trip(command, args.transfer)
+    if args.display:
+        # Only video travels over this SSH channel. The local serial port
+        # remains the source of keyboard and pointer events.
+        capture = ('exec /opt/zink/lib/ld-linux-aarch64.so.1 --inhibit-cache '
+                   '--library-path /opt/zink/lib /run/board/display-capture --console 14400')
+        subprocess.run([*command, capture], stdin=subprocess.DEVNULL, check=True, timeout=2100)
+        return
     if args.preview is not None:
         # The child inherits the original stdout pipe. Keep SSH diagnostics
         # and all setup messages off the binary Y4M channel.
@@ -197,7 +208,12 @@ def main():
                         help='save a new NVMe payload over SSH or verify it after reboot')
     mode.add_argument('--preview', type=int, metavar='N',
                       help='send 1 to 480 frames from /opt/hdmi-view to stdout')
+    mode.add_argument('--display', type=Path, metavar='DISPLAY_CAPTURE',
+                      help='send compressed HDMI until the local serial console ends')
     args = parser.parse_args()
+    if args.display and (sys.stdout.isatty() or not args.display.is_file()
+                         or not 0 < args.display.stat().st_size <= 2 * 1024 * 1024):
+        parser.error('--display requires the capture program and a file or pipe for stdout')
     if args.preview is not None and (not 1 <= args.preview <= 480 or sys.stdout.isatty()):
         parser.error('--preview requires 1 to 480 frames and a file or pipe for stdout')
     if (args.host == args.board or not re.fullmatch(r'[0-9a-f]{64}', args.host_digest)
@@ -207,7 +223,7 @@ def main():
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     with tempfile.TemporaryDirectory(prefix='keruba-xavier-ssh-') as folder:
-        with contextlib.redirect_stdout(sys.stderr if args.preview is not None else sys.stdout):
+        with contextlib.redirect_stdout(sys.stderr if args.preview or args.display else sys.stdout):
             run(args, Path(folder))
 
 
