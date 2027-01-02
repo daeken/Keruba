@@ -137,12 +137,18 @@ impl Device {
         self.owner.is_some() && self.buffers.owns_node(node)
     }
 
-    /// Retain the already sized linear memfd for a KMS handle. The caller
+    /// Retain a sized PRIME memfd with its original layout for a KMS handle. The caller
     /// keeps its own reference, and reimporting a live handle does not pin twice.
     #[cfg(any(test, keruba_gv11b_gr))]
-    pub fn import_linear(&mut self, fs: &mut Vfs<'_>, node: Node, size: u64) -> Result<u32> {
+    pub fn import_buffer(
+        &mut self,
+        fs: &mut Vfs<'_>,
+        node: Node,
+        size: u64,
+        linear: bool,
+    ) -> Result<u32> {
         self.owner.ok_or(EACCES)?;
-        self.buffers.import_linear(fs, node, size)
+        self.buffers.import_buffer(fs, node, size, linear)
     }
 
     pub(crate) fn idle(&self) -> bool {
@@ -376,15 +382,15 @@ mod sharing_tests {
         assert_eq!(Device::linear_size(0, 1, 32), Err(22));
         fs.truncate(node, size).unwrap();
 
-        assert_eq!(card.import_linear(&mut fs, node, size), Err(EACCES));
+        assert_eq!(card.import_buffer(&mut fs, node, size, true), Err(EACCES));
         assert_eq!(card.handle_node(1), Err(EACCES));
         assert!(!card.owns_node(node));
         card.open(7, 2).unwrap();
         assert_eq!(card.handle_node(1), Err(2));
 
-        let first = card.import_linear(&mut fs, node, size).unwrap();
+        let first = card.import_buffer(&mut fs, node, size, true).unwrap();
         let old_cookie = card.buffers.map_offset(first).unwrap();
-        assert_eq!(card.import_linear(&mut fs, node, size), Ok(first));
+        assert_eq!(card.import_buffer(&mut fs, node, size, true), Ok(first));
         assert_eq!(card.handle_node(first), Ok(node));
         assert_eq!(card.mapping(old_cookie, FRAME_BYTES), Ok((node, 0)));
         assert!(card.owns_node(node));
@@ -406,7 +412,7 @@ mod sharing_tests {
         assert!(card.owns_node(node)); // The framebuffer alone owns it now.
         assert_eq!(card.buffers.framebuffer(fb).unwrap().node, node);
 
-        let second = card.import_linear(&mut fs, node, size).unwrap();
+        let second = card.import_buffer(&mut fs, node, size, true).unwrap();
         assert_ne!(first, second);
         let new_cookie = card.buffers.map_offset(second).unwrap();
         assert!(new_cookie > old_cookie + size);

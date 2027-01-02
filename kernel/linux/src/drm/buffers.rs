@@ -17,7 +17,7 @@ const EINVAL: i32 = 22;
 const ENOSPC: i32 = 28;
 const EOVERFLOW: i32 = 75;
 
-const DUMB_SLOTS: usize = 8;
+const DUMB_SLOTS: usize = 32;
 const FB_SLOTS: usize = 8;
 const FIRST_FB: u32 = 0x100;
 // GBM may allocate linear images with different dimensions from the
@@ -51,6 +51,9 @@ struct Object {
     node: Node,
     cookie: u64,
     size: u64,
+    // PRIME imports may be used as textures. Only linear storage can be
+    // mapped as a dumb buffer or interpreted by the scanout copy engine.
+    linear: bool,
 }
 
 /// A copied descriptor. The registered framebuffer owns its backing reference.
@@ -109,7 +112,7 @@ impl Buffers {
             return Err(error);
         }
 
-        let handle = self.publish_object(slot, node, size);
+        let handle = self.publish_object(slot, node, size, true);
         Ok(Dumb {
             handle,
             pitch,
@@ -132,7 +135,13 @@ impl Buffers {
         Ok((slot, next_handle, next_cookie))
     }
 
-    fn publish_object(&mut self, reservation: (usize, u32, u64), node: Node, size: u64) -> u32 {
+    fn publish_object(
+        &mut self,
+        reservation: (usize, u32, u64),
+        node: Node,
+        size: u64,
+        linear: bool,
+    ) -> u32 {
         let (slot, next_handle, next_cookie) = reservation;
         let handle = self.next_handle;
         self.objects[slot] = Some(Object {
@@ -140,6 +149,7 @@ impl Buffers {
             node,
             cookie: self.next_cookie,
             size,
+            linear,
         });
         self.next_handle = next_handle;
         self.next_cookie = next_cookie;
@@ -165,7 +175,13 @@ impl Buffers {
     }
 
     #[cfg(any(test, keruba_gv11b_gr))]
-    pub(super) fn import_linear(&mut self, fs: &mut Vfs<'_>, node: Node, size: u64) -> Result<u32> {
+    pub(super) fn import_buffer(
+        &mut self,
+        fs: &mut Vfs<'_>,
+        node: Node,
+        size: u64,
+        linear: bool,
+    ) -> Result<u32> {
         if size == 0 || !size.is_multiple_of(PAGE as u64) {
             return Err(EINVAL);
         }
@@ -182,7 +198,7 @@ impl Buffers {
             .flatten()
             .find(|object| object.node == node)
         {
-            return if object.size == size {
+            return if object.size == size && object.linear == linear {
                 Ok(object.handle)
             } else {
                 Err(EINVAL)
@@ -190,7 +206,7 @@ impl Buffers {
         }
         let reservation = self.reserve_object(size)?;
         fs.retain(node)?;
-        Ok(self.publish_object(reservation, node, size))
+        Ok(self.publish_object(reservation, node, size, linear))
     }
 
     fn object_slot(&self, handle: u32) -> Result<usize> {
@@ -201,9 +217,8 @@ impl Buffers {
     }
 
     pub(crate) fn map_offset(&self, handle: u32) -> Result<u64> {
-        Ok(self.objects[self.object_slot(handle)?]
-            .ok_or(ENOENT)?
-            .cookie)
+        let object = self.objects[self.object_slot(handle)?].ok_or(ENOENT)?;
+        object.linear.then_some(object.cookie).ok_or(EINVAL)
     }
 
     /// Resolve a live cookie to its node and file-relative offset. Use the
@@ -216,7 +231,7 @@ impl Buffers {
         self.objects
             .iter()
             .flatten()
-            .find(|object| object.cookie == cookie && len as u64 <= object.size)
+            .find(|object| object.linear && object.cookie == cookie && len as u64 <= object.size)
             .map(|object| (object.node, 0))
             .ok_or(EINVAL)
     }
@@ -242,7 +257,7 @@ impl Buffers {
             return Err(EINVAL);
         }
         let object = self.objects[self.object_slot(handle)?].ok_or(ENOENT)?;
-        if object.size < FRAME_BYTES as u64 {
+        if !object.linear || object.size < FRAME_BYTES as u64 {
             return Err(EINVAL);
         }
         let slot = self
@@ -450,30 +465,79 @@ mod tests {
     }
 
     #[test]
+    fn tiled_imports_share_handles_but_never_expose_linear_pixels() {
+        let mut ram = vec![0; FRAME_BYTES + PAGE];
+        let mut fs = Vfs::new(&mut ram);
+        let mut buffers = Buffers::new();
+        let node = fs.memfd(b"tiled", memfd::ALLOW_SEALING).unwrap().node();
+        let size = FRAME_BYTES as u64;
+        fs.truncate(node, size).unwrap();
+
+        let handle = buffers.import_buffer(&mut fs, node, size, false).unwrap();
+        assert_eq!(buffers.handle_node(handle), Ok(node));
+        assert_eq!(
+            buffers.import_buffer(&mut fs, node, size, false),
+            Ok(handle)
+        );
+        assert_eq!(
+            buffers.import_buffer(&mut fs, node, size, true),
+            Err(EINVAL)
+        );
+        assert_eq!(buffers.map_offset(handle), Err(EINVAL));
+        assert_eq!(buffers.mapping(PAGE as u64, FRAME_BYTES), Err(EINVAL));
+        assert_eq!(
+            buffers.add_fb(&mut fs, handle, WIDTH, HEIGHT, PITCH, FORMAT),
+            Err(EINVAL)
+        );
+        fs.release(node).unwrap();
+        buffers.destroy(&mut fs, handle).unwrap();
+        assert_eq!(fs.stat(node), Err(ENOENT));
+        fs.assert_drained();
+    }
+
+    #[test]
     fn imports_require_sized_memfds_and_respect_the_handle_limit() {
         use crate::vfs::ROOT;
 
-        let mut ram = vec![0; PAGE * 16];
+        let mut ram = vec![0; PAGE * (DUMB_SLOTS + 2)];
         let mut fs = Vfs::new(&mut ram);
         let mut buffers = Buffers::new();
         let size = PAGE as u64;
-        assert_eq!(buffers.import_linear(&mut fs, ROOT, size), Err(EINVAL));
+        assert_eq!(
+            buffers.import_buffer(&mut fs, ROOT, size, true),
+            Err(EINVAL)
+        );
         let memfd = fs.memfd(b"import", memfd::ALLOW_SEALING).unwrap().node();
-        assert_eq!(buffers.import_linear(&mut fs, memfd, size), Err(EINVAL));
+        assert_eq!(
+            buffers.import_buffer(&mut fs, memfd, size, true),
+            Err(EINVAL)
+        );
         fs.truncate(memfd, size).unwrap();
-        assert_eq!(buffers.import_linear(&mut fs, memfd, size - 1), Err(EINVAL));
-        assert_eq!(buffers.import_linear(&mut fs, memfd, size * 2), Err(EINVAL));
+        assert_eq!(
+            buffers.import_buffer(&mut fs, memfd, size - 1, true),
+            Err(EINVAL)
+        );
+        assert_eq!(
+            buffers.import_buffer(&mut fs, memfd, size * 2, true),
+            Err(EINVAL)
+        );
         assert!(!buffers.owns_node(memfd));
 
-        let handle = buffers.import_linear(&mut fs, memfd, size).unwrap();
+        let handle = buffers.import_buffer(&mut fs, memfd, size, true).unwrap();
         assert_eq!(buffers.map_offset(handle), Ok(size));
         for _ in 1..DUMB_SLOTS {
             buffers.create(&mut fs, 1, 1, 32).unwrap();
         }
-        assert_eq!(buffers.import_linear(&mut fs, memfd, size), Ok(handle));
+        assert_eq!(
+            buffers.import_buffer(&mut fs, memfd, size, true),
+            Ok(handle)
+        );
         let extra = fs.memfd(b"extra", memfd::ALLOW_SEALING).unwrap().node();
         fs.truncate(extra, size).unwrap();
-        assert_eq!(buffers.import_linear(&mut fs, extra, size), Err(ENOSPC));
+        assert_eq!(
+            buffers.import_buffer(&mut fs, extra, size, true),
+            Err(ENOSPC)
+        );
         fs.release(extra).unwrap();
         assert_eq!(fs.stat(extra), Err(ENOENT));
 

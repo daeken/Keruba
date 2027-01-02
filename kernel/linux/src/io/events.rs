@@ -144,7 +144,14 @@ impl Kernel<'_> {
         } else {
             proc_ready
         };
+        // The same poll_event() used by poll(2) drives refresh_events().
+        // Weston registers the card with epoll before its first page flip.
+        #[cfg(feature = "xavier-kms")]
+        let display = self.drm_for(target).is_some();
+        #[cfg(not(feature = "xavier-kms"))]
+        let display = false;
         if matches!(target, Target::File(_))
+            && !display
             && proc_ready.is_none()
             && !self.is_tty(target)?
             && !matches!(self.device(target)?, Some((1, 8 | 9)))

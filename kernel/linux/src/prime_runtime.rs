@@ -60,12 +60,10 @@ impl Kernel<'_> {
             Some(ofd) => self.files.render.as_mut().ok_or(19)?.import(ofd, buffer)?,
             #[cfg(feature = "xavier-kms")]
             None => {
-                if !buffer.linear() {
-                    return Err(22);
-                }
                 self.files.prime.reserve()?;
                 let card = self.files.drm.as_mut().ok_or(19)?;
-                let handle = card.import_linear(&mut self.fs, node, buffer.layout.size)?;
+                let handle =
+                    card.import_buffer(&mut self.fs, node, buffer.layout.size, buffer.linear())?;
                 self.files.prime.pin_card(node, buffer);
                 handle
             }
