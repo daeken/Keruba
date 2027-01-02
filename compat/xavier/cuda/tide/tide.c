@@ -18,6 +18,10 @@
 
 #ifdef TIDE_WAYLAND
 #include "window.h"
+#ifdef TIDE_DMABUF
+#include <sys/ioctl.h>
+#include <linux/nvmap.h>
+#endif
 #define OUTPUT_USAGE "[--output PATH | --wayland]"
 #else
 #define OUTPUT_USAGE "[--output PATH]"
@@ -150,13 +154,18 @@ done:
 struct options {
     const char *library, *ptx, *output;
     uint64_t frames, start;
-    bool verify_loop, wayland, mapped;
+    bool verify_loop, wayland, mapped, dmabuf;
 };
 
 static void usage(void)
 {
-    fputs("usage: tide --library PATH --ptx PATH --frames N [--start N] " OUTPUT_USAGE " [--mapped] [--verify-loop]\n",
-          stderr);
+    fputs("usage: tide --library PATH --ptx PATH --frames N [--start N] " OUTPUT_USAGE
+#ifdef TIDE_DMABUF
+          " [--mapped | --dmabuf]"
+#else
+          " [--mapped]"
+#endif
+          " [--verify-loop]\n", stderr);
 }
 
 static bool parse_uint(const char *value, uint64_t *number)
@@ -179,6 +188,12 @@ static bool parse_options(int argc, char **argv, struct options *opts)
 #ifdef TIDE_WAYLAND
         if (!strcmp(flag, "--wayland") && !opts->wayland) {
             opts->wayland = true;
+            continue;
+        }
+#endif
+#ifdef TIDE_DMABUF
+        if (!strcmp(flag, "--dmabuf") && !opts->mapped) {
+            opts->dmabuf = opts->mapped = true;
             continue;
         }
 #endif
@@ -212,6 +227,10 @@ static bool parse_options(int argc, char **argv, struct options *opts)
     }
     if (!opts->library || !opts->ptx || !opts->frames) {
         fputs("--library, --ptx and a positive --frames are required\n", stderr);
+        return false;
+    }
+    if (opts->dmabuf && !opts->wayland) {
+        fputs("--dmabuf requires --wayland\n", stderr);
         return false;
     }
     if (opts->wayland && (opts->output || opts->frames > UINT32_MAX)) {
@@ -321,38 +340,74 @@ static bool inspect_frame(const uint32_t *pixels, uint64_t frame, uint64_t *hash
 // mapping until teardown. Reacquisition still requires wl_buffer.release.
 struct registration {
     void *base;
+    size_t bytes, offset;
     CUdeviceptr device;
 };
 
-static bool register_frame(struct registration *buffers, unsigned slot, void *base, size_t bytes,
-                           CUdeviceptr *target)
+#ifdef TIDE_DMABUF
+// Request an ordinary cacheable dma-buf for just the pixel plane. The
+// leading page belongs to the CUDA registration and is never exported.
+// The compositor receives its own reference via SCM_RIGHTS.
+static int export_frame(void *context, unsigned slot, void *pixels, size_t bytes)
 {
-    if (slot >= 2 || !base || bytes != MAP_BYTES || (uintptr_t)base % 4096)
+    (void)context;
+    if (slot >= 2 || (uintptr_t)pixels % 4096 || !pixels || bytes != MAP_BYTES) {
+        errno = EINVAL;
+        return -1;
+    }
+    int control = open("/dev/nvmap", O_RDWR | O_CLOEXEC);
+    if (control < 0)
+        return -1;
+    struct nvmap_create_handle_from_va request = {
+        .va = (uintptr_t)pixels, .size = (uint32_t)bytes, .flags = 3, .size64 = 0,
+    };
+    int rc = ioctl(control, NVMAP_IOC_FROM_VA, &request);
+    int saved = errno;
+    close(control);
+    if (rc < 0) {
+        errno = saved;
+        return -1;
+    }
+    fprintf(stderr, "nvmap_export slot=%u plane_bytes=%zu offset=0\n", slot, bytes);
+    return (int)request.handle;
+}
+#endif
+
+static bool register_frame(struct registration *buffers, unsigned slot, void *base, size_t bytes,
+                           size_t offset, CUdeviceptr *target)
+{
+    if (slot >= 2 || !base || (uintptr_t)base % 4096 ||
+        !((offset == sizeof(head) && bytes == MAP_BYTES) ||
+          (offset == 4096 && bytes == MAP_BYTES + 4096)))
         return false;
     struct registration *r = &buffers[slot];
     if (!r->base) {
         if (!cuda_ok("cuMemHostRegister", cuda.cuMemHostRegister_v2(base, bytes, HOSTREGISTER_DEVICEMAP)))
             return false;
         r->base = base;
+        r->bytes = bytes;
+        r->offset = offset;
         if (!cuda_ok("cuMemHostGetDevicePointer", cuda.cuMemHostGetDevicePointer_v2(&r->device, base, 0)))
             return false;
-        fprintf(stderr, "mapped_slot=%u bytes=%zu guard_offset=%zu\n", slot, bytes, sizeof(head));
+        fprintf(stderr, "mapped_slot=%u bytes=%zu guard_offset=%zu\n", slot, bytes, offset);
     }
-    if (r->base != base || !r->device || r->device > UINT64_MAX - bytes)
+    if (r->base != base || r->bytes != bytes || r->offset != offset ||
+        !r->device || r->device > UINT64_MAX - bytes)
         return false;
-    *target = r->device + sizeof(head);
+    *target = r->device + offset;
     return *target % 16 == 0;
 }
 
 static bool unregister_frame(void *context, unsigned slot, void *base, size_t bytes)
 {
     struct registration *buffers = context;
-    if (slot >= 2 || bytes != MAP_BYTES)
+    if (slot >= 2)
         return false;
     struct registration *r = &buffers[slot];
     if (!r->base)
         return true;
-    if (r->base != base || !cuda_ok("cuMemHostUnregister", cuda.cuMemHostUnregister(base)))
+    if (r->base != base || r->bytes != bytes ||
+        !cuda_ok("cuMemHostUnregister", cuda.cuMemHostUnregister(base)))
         return false;
     *r = (struct registration){0};
     return true;
@@ -420,7 +475,7 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
             perror("map shared frame");
             goto done;
         }
-        if (!register_frame(registrations, 0, file_mapping, MAP_BYTES, &target))
+        if (!register_frame(registrations, 0, file_mapping, MAP_BYTES, sizeof(head), &target))
             goto done;
     }
 #ifdef TIDE_WAYLAND
@@ -429,8 +484,17 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
                        "Tide and Wayland frame sizes differ");
         _Static_assert(WINDOW_DIRECT_GUARD == sizeof(head), "direct buffer prefix");
         const char *title = "Keruba • CUDA on Wayland", *id = "org.keruba.Tide";
-        if (opts->mapped ? window_open_direct(title, id, unregister_frame, registrations)
-                         : window_open(title, id))
+        int status;
+#ifdef TIDE_DMABUF
+        if (opts->dmabuf)
+            status = window_open_dmabuf(title, id, unregister_frame, registrations, export_frame);
+        else
+#endif
+        if (opts->mapped)
+            status = window_open_direct(title, id, unregister_frame, registrations);
+        else
+            status = window_open(title, id);
+        if (status)
             goto done;
         window = true;
     } else
@@ -462,9 +526,10 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
         if (window && opts->mapped) {
             if (!window_acquire_direct(&draw) || draw.width != WIDTH || draw.height != HEIGHT ||
                 draw.stride != WIDTH * 4 ||
-                !register_frame(registrations, draw.slot, draw.base, draw.bytes, &target))
+                draw.pixel_offset != (opts->dmabuf ? 4096 : sizeof(head)) ||
+                !register_frame(registrations, draw.slot, draw.base, draw.bytes, draw.pixel_offset, &target))
                 goto done;
-            host = draw.base;
+            host = (uint32_t *)((uint8_t *)draw.base + draw.pixel_offset - sizeof(head));
         }
 #endif
         uint32_t *pixels = host + PREFIX_WORDS;

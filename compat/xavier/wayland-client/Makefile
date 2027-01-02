@@ -7,6 +7,7 @@ WAYLAND_SCANNER ?= wayland-scanner
 PROTOCOLS_DIR ?= $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
 VIEWPORTER ?= $(PROTOCOLS_DIR)/stable/viewporter/viewporter.xml
 XDG_SHELL ?= $(PROTOCOLS_DIR)/stable/xdg-shell/xdg-shell.xml
+LINUX_DMABUF ?= $(PROTOCOLS_DIR)/stable/linux-dmabuf/linux-dmabuf-v1.xml
 CFLAGS ?= -O2 -Wall -Wextra -Wpedantic
 WAYLAND_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags wayland-client)
 WAYLAND_LIBS ?= $(shell $(PKG_CONFIG) --libs wayland-client)
@@ -15,6 +16,8 @@ LDLIBS ?= -lvulkan -lm
 SHADERS = $(OUT)/sky-vert.inc $(OUT)/sky-frag.inc $(OUT)/mesh-vert.inc $(OUT)/mesh-frag.inc
 PROTOCOL_H = $(OUT)/xdg-shell-client-protocol.h $(OUT)/viewporter-client-protocol.h
 PROTOCOL_C = $(OUT)/xdg-shell-protocol.c $(OUT)/viewporter-protocol.c
+DMABUF_H = $(OUT)/linux-dmabuf-v1-client-protocol.h
+DMABUF_C = $(OUT)/linux-dmabuf-v1-protocol.c
 ORBIT_SRC = $(ORBIT)/orbit.c $(ORBIT)/scene.c
 ORBIT_HEADERS = $(ORBIT)/orbit.h $(ORBIT)/scene.h
 
@@ -32,10 +35,12 @@ $(OUT)/%-frag.inc: $(ORBIT)/%.frag | $(OUT)
 $(OUT)/xdg-shell-client-protocol.h $(OUT)/xdg-shell-protocol.c: $(XDG_SHELL)
 $(OUT)/viewporter-client-protocol.h $(OUT)/viewporter-protocol.c: $(VIEWPORTER)
 
-$(PROTOCOL_H): | $(OUT)
+$(DMABUF_H) $(DMABUF_C): $(LINUX_DMABUF)
+
+$(PROTOCOL_H) $(DMABUF_H): | $(OUT)
 	$(WAYLAND_SCANNER) client-header "$<" "$@"
 
-$(PROTOCOL_C): | $(OUT)
+$(PROTOCOL_C) $(DMABUF_C): | $(OUT)
 	$(WAYLAND_SCANNER) private-code "$<" "$@"
 
 $(OUT)/nvk-orbit-wayland: client.c window.c window.h $(ORBIT_SRC) $(ORBIT_HEADERS) $(SHADERS) $(PROTOCOL_H) $(PROTOCOL_C)
@@ -48,4 +53,10 @@ $(OUT)/tide-wayland: window.c window.h $(TIDE)/tide.c $(PROTOCOL_H) $(PROTOCOL_C
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WAYLAND_CFLAGS) -std=c11 -DTIDE_WAYLAND -I"$(OUT)" -I. \
 		window.c "$(TIDE)/tide.c" $(PROTOCOL_C) $(LDFLAGS) -ldl $(WAYLAND_LIBS) -o "$@"
 
-.PHONY: all tide
+tide-dmabuf: $(OUT)/tide-wayland-dmabuf
+
+$(OUT)/tide-wayland-dmabuf: window.c window.h $(TIDE)/tide.c $(PROTOCOL_H) $(PROTOCOL_C) $(DMABUF_H) $(DMABUF_C)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WAYLAND_CFLAGS) -std=c11 -DTIDE_WAYLAND -DTIDE_DMABUF -I"$(OUT)" -I. \
+		window.c "$(TIDE)/tide.c" $(PROTOCOL_C) $(DMABUF_C) $(LDFLAGS) -ldl $(WAYLAND_LIBS) -o "$@"
+
+.PHONY: all tide tide-dmabuf

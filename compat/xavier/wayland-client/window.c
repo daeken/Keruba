@@ -3,6 +3,9 @@
 #include "window.h"
 #include "xdg-shell-client-protocol.h"
 #include "viewporter-client-protocol.h"
+#ifdef TIDE_DMABUF
+#include "linux-dmabuf-v1-client-protocol.h"
+#endif
 
 #include <errno.h>
 #include <fcntl.h>
@@ -22,7 +25,13 @@ enum {
     DIRECT_ALIGN = 4096, DIRECT_TAIL = 8,
     DIRECT_BYTES = (WINDOW_DIRECT_GUARD + STRIDE * RGBA_HEIGHT + DIRECT_TAIL + DIRECT_ALIGN - 1)
                    / DIRECT_ALIGN * DIRECT_ALIGN,
+    EXPORT_BYTES = (STRIDE * RGBA_HEIGHT + DIRECT_TAIL + DIRECT_ALIGN - 1)
+                   / DIRECT_ALIGN * DIRECT_ALIGN,
 };
+#ifdef TIDE_DMABUF
+/* DRM fourcc AB24 and the explicitly advertised linear modifier. */
+enum { DMABUF_VERSION = 3, ABGR8888_FOURCC = 0x34324241 };
+#endif
 
 struct client;
 struct frame_buffer {
@@ -44,6 +53,12 @@ struct client {
     struct wp_viewport *viewport;
     uint32_t compositor_name, shm_name, wm_name, viewporter_name;
     window_unmap_fn unmap;
+    window_export_fn export_buffer;
+#ifdef TIDE_DMABUF
+    struct zwp_linux_dmabuf_v1 *dmabuf;
+    uint32_t dmabuf_name;
+    bool dmabuf_linear, import_pending;
+#endif
     void *unmap_context;
     uint64_t draw_sequence, active_lease;
     unsigned draw_slot;
@@ -168,7 +183,12 @@ static int pump(struct client *c, int64_t deadline, bool *stdin_ready)
     return 1;
 }
 
-enum wait_for { DISCOVERY, FIRST_CONFIGURE, NEXT_BUFFER, LAST_FRAME };
+enum wait_for {
+    DISCOVERY, FIRST_CONFIGURE, NEXT_BUFFER, LAST_FRAME, RELEASED,
+#ifdef TIDE_DMABUF
+    DMABUF_IMPORT,
+#endif
+};
 
 static bool ready(const struct client *c, enum wait_for what)
 {
@@ -177,6 +197,10 @@ static bool ready(const struct client *c, enum wait_for what)
     case FIRST_CONFIGURE: return c->configured && (c->unmap || c->xrgb);
     case NEXT_BUFFER: return c->frame == NULL && c->busy < BUFFERS;
     case LAST_FRAME: return c->frame == NULL;
+    case RELEASED: return c->busy == 0;
+#ifdef TIDE_DMABUF
+    case DMABUF_IMPORT: return !c->import_pending;
+#endif
     }
     return false;
 }
@@ -220,6 +244,28 @@ static void shm_format(void *data, struct wl_shm *shm, uint32_t format)
 
 static const struct wl_shm_listener shm_listener = {.format = shm_format};
 
+#ifdef TIDE_DMABUF
+static void dma_format(void *data, struct zwp_linux_dmabuf_v1 *dmabuf, uint32_t format)
+{
+    (void)data;
+    (void)dmabuf;
+    (void)format;
+}
+
+static void dma_modifier(void *data, struct zwp_linux_dmabuf_v1 *dmabuf, uint32_t format,
+                         uint32_t modifier_hi, uint32_t modifier_lo)
+{
+    (void)dmabuf;
+    struct client *c = data;
+    if (format == ABGR8888_FOURCC && modifier_hi == 0 && modifier_lo == 0)
+        c->dmabuf_linear = true;
+}
+
+static const struct zwp_linux_dmabuf_v1_listener dma_listener = {
+    .format = dma_format, .modifier = dma_modifier,
+};
+#endif
+
 static void global(void *data, struct wl_registry *registry, uint32_t name,
                    const char *interface, uint32_t version)
 {
@@ -229,11 +275,20 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
         uint32_t supported = WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION;
         c->compositor = wl_registry_bind(registry, name, &wl_compositor_interface,
                                          version < supported ? version : supported);
-    } else if (!strcmp(interface, wl_shm_interface.name) && !c->shm) {
+    } else if (!strcmp(interface, wl_shm_interface.name) && !c->shm && !c->export_buffer) {
         c->shm_name = name;
         c->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
         if (c->shm)
             wl_shm_add_listener(c->shm, &shm_listener, c);
+#ifdef TIDE_DMABUF
+    } else if (c->export_buffer && !c->dmabuf && version >= DMABUF_VERSION &&
+               !strcmp(interface, zwp_linux_dmabuf_v1_interface.name)) {
+        c->dmabuf_name = name;
+        c->dmabuf = wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface,
+                                     DMABUF_VERSION);
+        if (!c->dmabuf || zwp_linux_dmabuf_v1_add_listener(c->dmabuf, &dma_listener, c) < 0)
+            c->direct_error = errno ? errno : EIO;
+#endif
     } else if (!strcmp(interface, wp_viewporter_interface.name) && !c->viewporter) {
         c->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
         c->viewporter_name = name;
@@ -250,7 +305,14 @@ static void global_remove(void *data, struct wl_registry *registry, uint32_t nam
 {
     struct client *c = data;
     (void)registry;
-    if (c->unmap && (name == c->wm_name || name == c->shm_name || name == c->compositor_name ||
+#ifdef TIDE_DMABUF
+    if (c->dmabuf && name == c->dmabuf_name) {
+        c->direct_error = ENODEV;
+        return;
+    }
+#endif
+    if (c->unmap && (name == c->wm_name || (c->shm && name == c->shm_name) ||
+                     name == c->compositor_name ||
                      (c->viewporter && name == c->viewporter_name))) {
         c->direct_error = ENODEV;
         return;
@@ -384,6 +446,60 @@ static int update_layout(struct client *c)
     return 0;
 }
 
+#ifdef TIDE_DMABUF
+static void dma_created(void *data, struct zwp_linux_buffer_params_v1 *params,
+                        struct wl_buffer *buffer)
+{
+    (void)params;
+    struct frame_buffer *slot = data;
+    slot->buffer = buffer;
+    slot->owner->import_pending = false;
+}
+
+static void dma_failed(void *data, struct zwp_linux_buffer_params_v1 *params)
+{
+    (void)params;
+    struct frame_buffer *slot = data;
+    slot->owner->import_pending = false;
+}
+
+static const struct zwp_linux_buffer_params_v1_listener params_listener = {
+    .created = dma_created, .failed = dma_failed,
+};
+
+static int import_buffer(struct client *c, struct frame_buffer *slot)
+{
+    struct zwp_linux_buffer_params_v1 *params = zwp_linux_dmabuf_v1_create_params(c->dmabuf);
+    if (!params)
+        return -1;
+    int status = -1;
+    if (zwp_linux_buffer_params_v1_add_listener(params, &params_listener, slot) < 0)
+        goto done;
+    unsigned index = (unsigned)(slot - c->buffers);
+    int fd = c->export_buffer(c->unmap_context, index, slot->pixels, EXPORT_BYTES);
+    if (fd < 0)
+        goto done;
+    /* The exported subrange starts at the pixels, so the plane offset
+     * is zero. Wayland takes its own reference when marshalling the fd. */
+    zwp_linux_buffer_params_v1_add(params, fd, 0, 0, slot->stride, 0, 0);
+    close(fd);
+    c->import_pending = true;
+    zwp_linux_buffer_params_v1_create(params, slot->width, slot->height, ABGR8888_FOURCC, 0);
+    status = wait_for(c, DMABUF_IMPORT);
+    if (status == 0 && c->closed)
+        status = fail(ECANCELED);
+    if (status == 0 && !slot->buffer)
+        status = fail(ENOTSUP);
+done:
+    {
+        int error = errno;
+        c->import_pending = false;
+        zwp_linux_buffer_params_v1_destroy(params);
+        return status ? fail(error ? error : EIO) : 0;
+    }
+}
+#endif
+
 static int resize_buffer(struct client *c, struct frame_buffer *slot)
 {
     if (slot->busy)
@@ -398,8 +514,10 @@ static int resize_buffer(struct client *c, struct frame_buffer *slot)
         return 0;
     if (direct && slot->mapping)
         return fail(EBUSY);
-    int32_t bytes = direct ? DIRECT_BYTES : (int32_t)(stride * height);
-    int32_t offset = direct ? WINDOW_DIRECT_GUARD : 0;
+    const bool dmabuf = c->export_buffer != NULL;
+    int32_t bytes = dmabuf ? DIRECT_ALIGN + EXPORT_BYTES :
+                   (direct ? DIRECT_BYTES : (int32_t)(stride * height));
+    int32_t offset = dmabuf ? DIRECT_ALIGN : (direct ? WINDOW_DIRECT_GUARD : 0);
     destroy_buffer(slot);
     int fd = memfd_create("orbital-dawn-wl-shm", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (fd < 0)
@@ -423,16 +541,29 @@ static int resize_buffer(struct client *c, struct frame_buffer *slot)
         errno = EINVAL;
         goto done;
     }
-    pool = wl_shm_create_pool(c->shm, fd, bytes);
-    if (!pool)
-        goto done;
-    uint32_t format = direct ? WL_SHM_FORMAT_ABGR8888 : WL_SHM_FORMAT_XRGB8888;
-    slot->buffer = wl_shm_pool_create_buffer(pool, offset, slot->width, slot->height, slot->stride,
-                                              format);
+#ifdef TIDE_DMABUF
+    if (dmabuf) {
+        if (import_buffer(c, slot) < 0)
+            goto done;
+    } else
+#endif
+    {
+        pool = wl_shm_create_pool(c->shm, fd, bytes);
+        if (!pool)
+            goto done;
+        uint32_t format = direct ? WL_SHM_FORMAT_ABGR8888 : WL_SHM_FORMAT_XRGB8888;
+        slot->buffer = wl_shm_pool_create_buffer(pool, offset, slot->width, slot->height,
+                                                  slot->stride, format);
+    }
     if (!slot->buffer || wl_buffer_add_listener(slot->buffer, &buffer_listener, slot) < 0)
         goto done;
-    printf("wayland_shm width=%d height=%d stride=%d bytes=%d seals=0x%x\n",
-           slot->width, slot->height, slot->stride, slot->bytes, seals);
+    if (dmabuf)
+        printf("wayland_dmabuf format=AB24 modifier=0 width=%d height=%d stride=%d"
+               " mapping_bytes=%d pixel_offset=%d\n",
+               slot->width, slot->height, slot->stride, slot->bytes, offset);
+    else
+        printf("wayland_shm width=%d height=%d stride=%d bytes=%d seals=0x%x\n",
+               slot->width, slot->height, slot->stride, slot->bytes, seals);
     status = 0;
 done:
     {
@@ -446,6 +577,14 @@ done:
     }
 }
 
+static int wait_for_sync(struct client *c)
+{
+    c->sync = wl_display_sync(c->display);
+    if (!c->sync || wl_callback_add_listener(c->sync, &sync_listener, c) < 0)
+        return -1;
+    return wait_for(c, DISCOVERY);
+}
+
 static int connect_window(struct client *c, const char *title, const char *app_id)
 {
     c->display = wl_display_connect(NULL);
@@ -454,14 +593,25 @@ static int connect_window(struct client *c, const char *title, const char *app_i
     c->registry = wl_display_get_registry(c->display);
     if (!c->registry || wl_registry_add_listener(c->registry, &registry_listener, c) < 0)
         return -1;
-    c->sync = wl_display_sync(c->display);
-    if (!c->sync || wl_callback_add_listener(c->sync, &sync_listener, c) < 0 || wait_for(c, DISCOVERY))
+    if (wait_for_sync(c) < 0)
         return -1;
-    if (!c->compositor || !c->shm || !c->wm) {
+    if (!c->compositor || (!c->export_buffer && !c->shm) || !c->wm) {
         fprintf(stderr, "Missing required Wayland globals compositor=%u shm=%u xdg_shell=%u\n",
                 c->compositor != NULL, c->shm != NULL, c->wm != NULL);
         return fail(ENOTSUP);
     }
+#ifdef TIDE_DMABUF
+    if (c->export_buffer) {
+        if (!c->dmabuf)
+            return fail(ENOTSUP);
+        /* The first sync precedes the registry binds. This one fences the
+         * modifier events from the version 3 dmabuf object. */
+        if (wait_for_sync(c) < 0)
+            return -1;
+        if (!c->dmabuf_linear)
+            return fail(ENOTSUP);
+    }
+#endif
     c->surface = wl_compositor_create_surface(c->compositor);
     if (!c->surface)
         return -1;
@@ -476,7 +626,7 @@ static int connect_window(struct client *c, const char *title, const char *app_i
     wl_surface_commit(c->surface);
     if (wait_for(c, FIRST_CONFIGURE) < 0 || update_layout(c) < 0)
         return -1;
-    if (c->unmap && !c->abgr)
+    if (c->unmap && !c->export_buffer && !c->abgr)
         return fail(ENOTSUP);
     printf("wayland_xdg_shell=configured width=%d height=%d\n", c->width, c->height);
     for (unsigned i = 0; i < BUFFERS; ++i) {
@@ -635,6 +785,7 @@ bool window_acquire_direct(struct window_draw_buffer *draw)
     c->active_lease = ++c->draw_sequence;
     *draw = (struct window_draw_buffer){
         .base = slot->mapping, .bytes = (size_t)slot->bytes,
+        .pixel_offset = (size_t)((uint8_t *)slot->pixels - (uint8_t *)slot->mapping),
         .slot = index, .lease = c->active_lease,
         .width = RGBA_WIDTH, .height = RGBA_HEIGHT, .stride = STRIDE,
     };
@@ -733,6 +884,18 @@ static int hold(struct client *c, uint32_t milliseconds)
     return 0;
 }
 
+static void destroy_surface(struct client *c)
+{
+    if (c->toplevel) xdg_toplevel_destroy(c->toplevel);
+    if (c->shell_surface) xdg_surface_destroy(c->shell_surface);
+    if (c->viewport) wp_viewport_destroy(c->viewport);
+    if (c->surface) wl_surface_destroy(c->surface);
+    c->toplevel = NULL;
+    c->shell_surface = NULL;
+    c->viewport = NULL;
+    c->surface = NULL;
+}
+
 static bool close_window(void)
 {
     struct client *c = &session;
@@ -745,13 +908,13 @@ static bool close_window(void)
     for (unsigned i = 0; i < BUFFERS; ++i)
         if (!destroy_buffer(&c->buffers[i]))
             ok = false;
-    if (c->toplevel) xdg_toplevel_destroy(c->toplevel);
-    if (c->shell_surface) xdg_surface_destroy(c->shell_surface);
-    if (c->viewport) wp_viewport_destroy(c->viewport);
+    destroy_surface(c);
     if (c->viewporter) wp_viewporter_destroy(c->viewporter);
-    if (c->surface) wl_surface_destroy(c->surface);
     if (c->wm) xdg_wm_base_destroy(c->wm);
     if (c->shm) wl_shm_destroy(c->shm);
+#ifdef TIDE_DMABUF
+    if (c->dmabuf) zwp_linux_dmabuf_v1_destroy(c->dmabuf);
+#endif
     if (c->compositor) wl_compositor_destroy(c->compositor);
     if (c->registry) wl_registry_destroy(c->registry);
     wl_display_flush(c->display);
@@ -771,7 +934,8 @@ static void disconnect_window(void)
     (void)close_window();
 }
 
-static int open_window(const char *title, const char *app_id, window_unmap_fn unmap, void *context)
+static int open_window(const char *title, const char *app_id, window_unmap_fn unmap,
+                       void *context, window_export_fn export_buffer)
 {
     if (session.started) {
         errno = EBUSY;
@@ -779,6 +943,7 @@ static int open_window(const char *title, const char *app_id, window_unmap_fn un
     }
     session.started = true;
     session.unmap = unmap;
+    session.export_buffer = export_buffer;
     session.unmap_context = context;
     setvbuf(stdout, NULL, _IONBF, 0);
     struct sigaction action = {.sa_handler = stop};
@@ -791,9 +956,12 @@ static int open_window(const char *title, const char *app_id, window_unmap_fn un
     }
     session.start_ms = now_ms();
     if (session.start_ms < 0 || connect_window(&session, title, app_id) < 0) {
-        report_error(&session, "Open xdg-shell window with sealable wl_shm buffers");
+        const int error = errno;
+        report_error(&session, export_buffer ? "Open xdg-shell window with linear ABGR8888 dma-bufs"
+                                            : "Open xdg-shell window with sealable wl_shm buffers");
         if (unmap)
             close_window();
+        errno = error;
         return interrupted ? 128 + interrupted : 1;
     }
     return 0;
@@ -801,10 +969,11 @@ static int open_window(const char *title, const char *app_id, window_unmap_fn un
 
 int window_open(const char *title, const char *app_id)
 {
-    return open_window(title, app_id, NULL, NULL);
+    return open_window(title, app_id, NULL, NULL, NULL);
 }
 
-int window_open_direct(const char *title, const char *app_id, window_unmap_fn unmap, void *context)
+static int open_direct(const char *title, const char *app_id, window_unmap_fn unmap,
+                       void *context, window_export_fn export_buffer)
 {
     const uint32_t little_endian = 1;
     if (*(const unsigned char *)&little_endian != 1) {
@@ -815,7 +984,32 @@ int window_open_direct(const char *title, const char *app_id, window_unmap_fn un
         errno = EINVAL;
         return 1;
     }
-    return open_window(title, app_id, unmap, context);
+    return open_window(title, app_id, unmap, context, export_buffer);
+}
+
+int window_open_direct(const char *title, const char *app_id, window_unmap_fn unmap, void *context)
+{
+    return open_direct(title, app_id, unmap, context, NULL);
+}
+
+int window_open_dmabuf(const char *title, const char *app_id, window_unmap_fn unmap, void *context,
+                       window_export_fn export_buffer)
+{
+#ifdef TIDE_DMABUF
+    if (!export_buffer) {
+        errno = EINVAL;
+        return 1;
+    }
+    return open_direct(title, app_id, unmap, context, export_buffer);
+#else
+    (void)title;
+    (void)app_id;
+    (void)unmap;
+    (void)context;
+    (void)export_buffer;
+    errno = ENOTSUP;
+    return 1;
+#endif
 }
 
 int window_finish(int status, uint32_t hold_ms)
@@ -829,6 +1023,16 @@ int window_finish(int status, uint32_t hold_ms)
         if (!interrupted)
             report_error(&session, "Finish Wayland presentation");
         status = 1;
+    }
+    // The final callback grants another frame, but the compositor can
+    // keep its current buffer until the surface is destroyed.
+    // Retire every successful direct lease before unregistering its pages.
+    if (status == 0 && session.unmap && session.busy) {
+        destroy_surface(&session);
+        if (wait_for(&session, RELEASED) < 0) {
+            report_error(&session, "Release last Wayland buffer");
+            status = 1;
+        }
     }
     if (!close_window() && status == 0)
         status = 1;

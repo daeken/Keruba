@@ -127,3 +127,40 @@ RGBA-to-XRGB copy. It still clears alpha, checks all pixels on the CPU
 and optionally retains one loop to compare against the second. Weston
 still uploads the `wl_shm` buffer for composition. The compositor and
 the display driver can each make additional copies.
+
+## Share the pixel plane with Weston over DMA-BUF
+
+The optional `tide-dmabuf` build also needs the public R32.6.1
+[`linux/nvmap.h` header](../discovery/README.md#published-headers-and-build)
+and the stable linux-dmabuf XML from wayland-protocols. From the
+repository root, use an absolute path for the include directory.
+
+```sh
+headers="$PWD/target/bootstrap/session70/cuda-discovery-headers"
+make -C compat/xavier/wayland-client tide-dmabuf CPPFLAGS="-isystem $headers"
+compat/xavier/wayland-client/build/tide-wayland-dmabuf \
+    --library /path/to/libcuda.so.1 --ptx /path/to/tide.ptx \
+    --wayland --dmabuf --frames 240 --verify-loop
+```
+
+Each of the two slots is a size-sealed shared memfd. The CUDA driver
+registers the whole 2,080,768-byte mapping. `NVMAP_IOC_FROM_VA` also
+exports the page-aligned 2,076,672-byte subrange starting at the first
+pixel as a dma-buf. This leaves a full prefix page for the CUDA guard.
+A 960 × 540 ABGR8888 plane begins at offset zero in the exported file
+with a 3,840-byte row pitch. Weston imports it through the
+[linux-dmabuf protocol](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/blob/main/stable/linux-dmabuf/linux-dmabuf-v1.xml).
+The client requires an advertised linear modifier and waits for both
+imports to succeed. It exits on failure. `--dmabuf` selects mapped
+CUDA access itself and cannot be combined with `--mapped`.
+
+The host synchronizes CUDA before commit. It waits for a release
+before rendering into that slot again. At shutdown it destroys the
+surface while keeping both buffers alive so Weston can release its
+last reference. Only then does it unregister the mappings. The same
+binary can also run the default and `--mapped` paths.
+
+This mode removes the client’s readback and color copy, and avoids
+Weston’s `wl_shm` texture upload. The test still validates the pixels
+on the CPU. Weston composites on the GPU. Keruba still stages and
+converts the output before updating the firmware display buffer.

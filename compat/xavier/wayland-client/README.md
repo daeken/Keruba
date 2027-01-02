@@ -56,6 +56,17 @@ that slot. It keeps the addresses stable until the application finishes
 and unregisters them. The default XRGB path remains available without
 host registration. See [the CUDA example](../cuda/tide/README.md#write-cuda-pixels-into-the-shared-buffer).
 
+## Send CUDA pixels over DMA-BUF
+
+The optional [`make tide-dmabuf` target](../cuda/tide/README.md#share-the-pixel-plane-with-weston-over-dma-buf)
+builds a separate `tide-wayland-dmabuf` executable. Pass
+`--wayland --dmabuf` for two linear ABGR8888 planes exported by the
+Tegra NvMap interface. The client binds version 3 of linux-dmabuf,
+waits for the modifier list and uses asynchronous buffer creation.
+A Wayland frame callback controls pacing. The buffer release determines
+when the producer may write that slot again. To inspect the exchange,
+set `WAYLAND_DEBUG=1` for a short run.
+
 ## Shared pool resize check
 
 Compile the standalone client with a Linux C compiler.
