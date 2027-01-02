@@ -138,6 +138,17 @@ struct Entry {
     client: Option<client::Connection>,
 }
 
+/// One snapshot for both procfs and the routing socket. A zero DNS
+/// address marks an unused slot. No lease data survives link-down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) struct Ipv4Config {
+    pub address: [u8; 4],
+    pub prefix: u8,
+    pub gateway: Option<[u8; 4]>,
+    pub dns: [[u8; 4]; 3],
+    pub dhcp: bool,
+}
+
 pub struct Network<'a> {
     iface: Interface,
     devices: Devices,
@@ -145,6 +156,8 @@ pub struct Network<'a> {
     handles: [SocketHandle; COUNT],
     #[cfg(feature = "xavier-ethernet")]
     dhcp: Option<SocketHandle>,
+    #[cfg(feature = "xavier-ethernet")]
+    dns: [[u8; 4]; 3],
     #[cfg(feature = "bootstrap")]
     datagram_errors: udp_error::Errors<'a>,
     entries: [Entry; COUNT],
@@ -222,6 +235,8 @@ impl<'a> Network<'a> {
             handles,
             #[cfg(feature = "xavier-ethernet")]
             dhcp: None,
+            #[cfg(feature = "xavier-ethernet")]
+            dns: [[0; 4]; 3],
             entries: [Entry::default(); COUNT],
             addr: [0; 4],
             prefix: 24,
@@ -262,6 +277,26 @@ impl<'a> Network<'a> {
     }
     pub(crate) fn link_stats(&self) -> Option<LinkStats> {
         self.devices.link.stats()
+    }
+    pub(crate) fn ipv4_config(&self) -> Option<Ipv4Config> {
+        if !self.up || self.addr == [0; 4] {
+            return None;
+        }
+        let gateway = self.iface.routes().get_default_ipv4_route().map(|route| {
+            let IpAddress::Ipv4(ip) = route.via_router;
+            ip.octets()
+        });
+        #[cfg(feature = "xavier-ethernet")]
+        let (dhcp, dns) = (self.dhcp.is_some(), self.dns);
+        #[cfg(not(feature = "xavier-ethernet"))]
+        let (dhcp, dns) = (false, [[0; 4]; 3]);
+        Some(Ipv4Config {
+            address: self.addr,
+            prefix: self.prefix,
+            gateway,
+            dns,
+            dhcp,
+        })
     }
     pub fn ip(&self) -> [u8; 4] {
         self.addr

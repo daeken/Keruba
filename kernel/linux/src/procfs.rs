@@ -16,6 +16,8 @@ use keruba_linux::{
     },
 };
 
+#[cfg(keruba_network)]
+mod net;
 mod oom;
 pub use oom::OomScoreAdj;
 
@@ -416,6 +418,10 @@ impl Kernel<'_> {
             Info::NetDirectory => return Err(21),
             #[cfg(keruba_network)]
             Info::NetDev => net_dev(&mut text, self.net.link_stats()),
+            #[cfg(keruba_network)]
+            Info::NetRoute => net::route(&mut text, self.net.ipv4_config()),
+            #[cfg(keruba_network)]
+            Info::NetPnp => net::pnp(&mut text, self.net.ipv4_config()),
             #[cfg(feature = "disk")]
             Info::Mounts => return mounts::read(&self.fs, &self.mounts, offset, out, false),
             #[cfg(feature = "large-root")]

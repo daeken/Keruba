@@ -79,7 +79,14 @@ const TASK_END: usize = MEMBERS + WIDTH * TASKS;
 const NET: usize = TASK_END;
 #[cfg(keruba_network)]
 const NET_DEV: usize = NET + 1;
-pub(super) const SLOTS: usize = TASK_END + 2 * cfg!(keruba_network) as usize;
+#[cfg(keruba_network)]
+const NET_ROUTE: usize = NET_DEV + 1;
+#[cfg(keruba_network)]
+const NET_PNP: usize = NET_ROUTE + 1;
+#[cfg(keruba_network)]
+pub(super) const SLOTS: usize = NET_PNP + 1;
+#[cfg(not(keruba_network))]
+pub(super) const SLOTS: usize = TASK_END;
 
 // Proc has a fixed, short vocabulary and decimal TIDs. It never needs
 // a mutable DirectoryEntry with a 255-byte name, link serial and two
@@ -124,6 +131,10 @@ pub enum Info {
     NetDirectory,
     #[cfg(keruba_network)]
     NetDev,
+    #[cfg(keruba_network)]
+    NetRoute,
+    #[cfg(keruba_network)]
+    NetPnp,
     Process(usize),
     Descriptors(usize),
     Tasks,
@@ -238,6 +249,10 @@ impl Vfs<'_> {
             NET => Ok(Some(Info::NetDirectory)),
             #[cfg(keruba_network)]
             NET_DEV => Ok(Some(Info::NetDev)),
+            #[cfg(keruba_network)]
+            NET_ROUTE => Ok(Some(Info::NetRoute)),
+            #[cfg(keruba_network)]
+            NET_PNP => Ok(Some(Info::NetPnp)),
             #[cfg(feature = "disk")]
             MOUNTS => Ok(Some(Info::Mounts)),
             #[cfg(feature = "disk")]
@@ -376,6 +391,8 @@ impl Vfs<'_> {
         {
             let net = self.publish(NET, 1, root, b"net", S_IFDIR | 0o555);
             self.publish(NET_DEV, 1, net, b"dev", S_IFREG | 0o444);
+            self.publish(NET_ROUTE, 1, net, b"route", S_IFREG | 0o444);
+            self.publish(NET_PNP, 1, net, b"pnp", S_IFREG | 0o444);
         }
         Ok(())
     }
@@ -648,50 +665,66 @@ mod tests {
 
     #[cfg(keruba_network)]
     #[test]
-    fn proc_net_dev_is_a_read_only_regular_entry_with_a_stable_parent() {
+    fn proc_net_entries_are_read_only_files_with_a_stable_parent() {
         let mut fs = Vfs::new(&mut []);
         let root = fs.mkdir(ROOT, b"proc", 0o555, 0).unwrap();
-        assert_eq!(fs.lookup(ROOT, b"/proc/net/dev", true), Err(ENOENT));
+        assert_eq!(fs.lookup(ROOT, b"/proc/net", true), Err(ENOENT));
         fs.mount_proc(root).unwrap();
 
         let net = fs.lookup(ROOT, b"/proc/net", true).unwrap();
-        let dev = fs.lookup(ROOT, b"/proc/net/dev", true).unwrap();
         assert_eq!(fs.info(net), Ok(Some(Info::NetDirectory)));
-        assert_eq!(fs.info(dev), Ok(Some(Info::NetDev)));
         assert_eq!(fs.stat(net).unwrap().mode, S_IFDIR | 0o555);
-        assert_eq!(fs.stat(dev).unwrap().mode, S_IFREG | 0o444);
-        assert_eq!(fs.stat(dev).unwrap().size, 0);
-        assert!(fs.in_proc(dev));
         assert_eq!(fs.lookup(net, b"..", true), Ok(root));
-        let entry = fs.next_dirent(net, 2).unwrap().unwrap();
-        assert_eq!((entry.name, entry.node), (b"dev".as_slice(), dev));
-        assert!(fs.next_dirent(net, entry.next).unwrap().is_none());
 
+        let files = [
+            (b"dev".as_slice(), Info::NetDev),
+            (b"route", Info::NetRoute),
+            (b"pnp", Info::NetPnp),
+        ];
         let read = OpenOptions {
             read: true,
             ..OpenOptions::default()
         };
-        assert_eq!(fs.open(net, b"dev", read), Ok(dev));
-        fs.release(dev).unwrap();
-        assert_eq!(
-            fs.open(
-                net,
-                b"dev",
-                OpenOptions {
-                    write: true,
-                    ..read
-                }
-            ),
-            Err(30)
-        );
+        let mut nodes = [net; 3];
+        let mut cookie = 2;
+        for ((name, info), node) in files.iter().zip(&mut nodes) {
+            *node = fs.lookup(net, name, true).unwrap();
+            assert_eq!(fs.info(*node).unwrap().as_ref(), Some(info));
+            assert_eq!(fs.stat(*node).unwrap().mode, S_IFREG | 0o444);
+            assert_eq!(fs.stat(*node).unwrap().size, 0);
+            assert!(fs.in_proc(*node));
+
+            let entry = fs.next_dirent(net, cookie).unwrap().unwrap();
+            assert_eq!((entry.name, entry.node), (*name, *node));
+            cookie = entry.next;
+
+            assert_eq!(fs.open(net, name, read), Ok(*node));
+            fs.release(*node).unwrap();
+            assert_eq!(
+                fs.open(
+                    net,
+                    name,
+                    OpenOptions {
+                        write: true,
+                        ..read
+                    }
+                ),
+                Err(30)
+            );
+        }
+        assert!(fs.next_dirent(net, cookie).unwrap().is_none());
 
         #[cfg(feature = "disk")]
         {
             fs.umount_proc(root).unwrap();
-            assert_eq!(fs.lookup(net, b"dev", true), Err(ENOENT));
+            for (name, _) in &files {
+                assert_eq!(fs.lookup(net, name, true), Err(ENOENT));
+            }
             fs.mount_proc(root).unwrap();
-            let new = fs.lookup(root, b"net/dev", true).unwrap();
-            assert_ne!(new, dev);
+            let new_net = fs.lookup(root, b"net", true).unwrap();
+            for ((name, _), old) in files.iter().zip(nodes) {
+                assert_ne!(fs.lookup(new_net, name, true).unwrap(), old);
+            }
         }
     }
 

@@ -73,7 +73,7 @@ fn response(
         lease_duration: Some(6),
         renew_duration: None,
         rebind_duration: None,
-        dns_servers: None,
+        dns_servers: router.map(|ip| [ip, ip].into_iter().collect()),
         additional_options: &timers,
     };
     let udp = UdpRepr {
@@ -158,6 +158,16 @@ fn acquire(provider: &mut Network<'_>, peer: &mut Nic, start: u64) -> u64 {
         (LEASE.octets(), MASK, true)
     );
     assert_eq!(route(provider), Some(ROUTER.into()));
+    assert_eq!(
+        provider.ipv4_config(),
+        Some(Ipv4Config {
+            address: LEASE.octets(),
+            prefix: 24,
+            gateway: Some(ROUTER.octets()),
+            dns: [ROUTER.octets(), [0; 4], [0; 4]],
+            dhcp: true,
+        })
+    );
     acquired
 }
 
@@ -193,6 +203,10 @@ fn acquires_renews_and_expires_a_physical_lease() {
     response(&mut server, DhcpMessageType::Ack, xid, Some(SERVER));
     provider.poll(renewal + TICK_NS);
     assert_eq!(route(&provider), Some(SERVER.into()));
+    assert_eq!(
+        provider.ipv4_config().unwrap().dns,
+        [SERVER.octets(), [0; 4], [0; 4]]
+    );
     assert_eq!(provider.ip(), LEASE.octets());
     provider.poll(acquired + 6 * SECOND + TICK_NS);
     assert_eq!(
@@ -207,6 +221,8 @@ fn acquires_renews_and_expires_a_physical_lease() {
         ([0; 4], [0; 4], true)
     );
     assert_eq!(route(&provider), None);
+    assert_eq!(provider.ipv4_config(), None);
+    assert_eq!(provider.dns, [[0; 4]; 3]);
     assert_eq!(provider.dhcp, owner);
 }
 
@@ -230,6 +246,14 @@ fn valid_static_configuration_takes_over_and_stops_discovery() {
     assert_eq!(provider.dhcp, None);
     assert_eq!(route(&provider), None);
     assert_eq!((provider.ip(), provider.mask()), (static_ip, MASK));
+    assert_eq!(
+        provider.ipv4_config(),
+        Some(Ipv4Config {
+            address: static_ip,
+            prefix: 24,
+            ..Ipv4Config::default()
+        })
+    );
     provider.poll(acquired + 50 * SECOND);
     assert!(server.incoming.borrow().is_empty());
     assert_eq!(provider.ip(), static_ip);

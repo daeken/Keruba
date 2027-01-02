@@ -28,6 +28,7 @@ impl Network<'_> {
     pub(super) fn set_dhcp_up(&mut self, handle: SocketHandle, up: bool) {
         if self.up != up {
             self.sockets.get_mut::<Socket>(handle).reset();
+            self.dns = [[0; 4]; 3];
             self.iface.routes_mut().remove_default_ipv4_route();
             self.set_ipv4([0; 4], 0, up);
         }
@@ -36,6 +37,7 @@ impl Network<'_> {
     pub(super) fn stop_dhcp(&mut self) {
         if let Some(handle) = self.dhcp.take() {
             self.sockets.remove(handle);
+            self.dns = [[0; 4]; 3];
             self.iface.routes_mut().remove_default_ipv4_route();
         }
     }
@@ -44,17 +46,20 @@ impl Network<'_> {
         let Some(handle) = self.dhcp else {
             return;
         };
-        let (addr, prefix, gateway) = match self.sockets.get_mut::<Socket>(handle).poll() {
+        let (addr, prefix, gateway, dns) = match self.sockets.get_mut::<Socket>(handle).poll() {
             Some(Event::Configured(config)) => (
                 config.address.address().octets(),
                 config.address.prefix_len(),
                 config
                     .router
                     .filter(|&router| usable_gateway(config.address, router)),
+                dns_servers(&config.dns_servers),
             ),
-            Some(Event::Deconfigured) => ([0; 4], 0, None),
+            Some(Event::Deconfigured) => ([0; 4], 0, None, [[0; 4]; 3]),
             None => return,
         };
+        // A renewal may only change the nameserver list.
+        self.dns = dns;
         if addr != self.addr || prefix != self.prefix {
             self.set_ipv4(addr, prefix, true);
         }
@@ -73,6 +78,23 @@ impl Network<'_> {
             routes.remove_default_ipv4_route();
         }
     }
+}
+
+fn dns_servers(servers: &[Ipv4Address]) -> [[u8; 4]; 3] {
+    let mut names = [[0; 4]; 3];
+    let mut i = 0;
+    for server in servers {
+        let ip = server.octets();
+        if matches!(ip[0], 0 | 127 | 224..=255) || names.contains(&ip) {
+            continue;
+        }
+        names[i] = ip;
+        i += 1;
+        if i == names.len() {
+            break;
+        }
+    }
+    names
 }
 
 fn usable_gateway(address: Ipv4Cidr, router: Ipv4Address) -> bool {
