@@ -213,8 +213,18 @@ CUDA traces a rotating knot and its reflection in the water. Weston
 uses the same GPU to composite the window on HDMI. A separate render
 of all 240 source frames matched Ubuntu’s SHA-256 across nearly 498 MB.
 The direct client averaged **10.9 frames per second** in the rendering
-loop. It copies pixels through system RAM. Both CUDA programs use the
-Driver API with Jetson Linux R32.6.1 libraries.
+loop. It copies pixels through system RAM. Letting [Weston scale the
+images](compat/results/xavier-20270101/gpu/cuda-tide/README.md#native-wayland-buffers-on-boot-139)
+cut each Wayland buffer from 8.29 MB to 2.07 MB. That run averaged
+9.7 frames per second. These two programs use NVIDIA’s Driver API.
+
+**CUDA C++ programs can run on the default stream.** On the same board,
+a CUDA Runtime test built with \`nvcc\` multiplied two integer matrices
+and added a column bias. All 1,591 products and 1,591 final results
+matched the CPU reference. The [Vulkan version](compat/results/xavier-20270101/gpu/cuda-runtime/vulkan-140.txt)
+also passed. The [two-stream CUDA test](compat/results/xavier-20270101/gpu/cuda-runtime/README.md)
+currently stops on the second GPU channel. These checks use the board’s
+Jetson Linux R32.6.1 CUDA 10.2 libraries.
 
 [Watch the Xavier’s HDMI recording](compat/results/xavier-20270101/gpu/cuda-tide/cuda-tide.mp4)
 

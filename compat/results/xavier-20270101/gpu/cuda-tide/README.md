@@ -94,3 +94,20 @@ recordings and application logs against the [record](record.json).
 Together with `--media` this checks a sample of luma and chroma values
 in every decoded video frame against the physical capture. The archive
 and board libraries stay private.
+
+## Native Wayland buffers on Boot 139
+
+Boot 139 used kernel `89e9ebf3` and the [viewporter presenter](https://github.com/daeken/Keruba/tree/5727be94/compat/xavier/wayland-client) from `5727be94`. Tide read back the same 960 × 540 CUDA images and filled native-size `wl_shm` buffers. The client used `wp_viewporter` to request a 1920 × 1080 destination. Weston scaled the surface on the GV11B through its OpenGL ES renderer with Mesa 26.1.6 Zink and NVK.
+
+The [run receipt](wayland-139.txt) records 240 commits, 240 frame callbacks and 240 releases. The CUDA program checked every guard and alpha byte, compared both loops byte for byte and reported the same stream FNV-1a as Boot 138. The render-loop timer read 24.810 s on Boot 139 and 22.015 s on Boot 138, about 9.7 and 10.9 frames/s. The Wayland timer read 24.946 s and 22.154 s respectively. These are single runs with capture active.
+
+The Elgato recorded [64 HDMI samples](cuda-viewport.mp4), with 61 distinct I420 payloads. The [sample table](frames-139.tsv) records actual elapsed microseconds and uncompressed sample hashes. The preview shows samples 0, 10, 20, 30, 40 and 50.
+
+![Six samples from the native-size Wayland presentation on the Xavier](cuda-viewport.png)
+
+The [Boot 139 checker](check-viewport.py) validates the [new record](record-139.json) independently. `--media` compares the preview against decoded video. `--raw-viewport` checks each I420 sample against the private capture and verifies its manifest when given the ZIP. The Boot 138 checker above remains available.
+
+```sh
+python3 -B compat/results/xavier-20270101/gpu/cuda-tide/check-viewport.py --git . --media
+python3 -B compat/results/xavier-20270101/gpu/cuda-tide/check-viewport.py --media --raw-viewport BOOT139
+```
