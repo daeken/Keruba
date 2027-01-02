@@ -149,6 +149,62 @@ fn netlink_dump_snapshots_interface_state_and_poll_readiness() {
     assert_eq!(net.queued(id), Ok(0));
 }
 
+#[test]
+fn kobject_monitor_memberships_portids_readiness_and_last_close() {
+    let (nic, peer) = Nic::pair();
+    let mut buffers = local_buffers();
+    let mut storage = Storage::empty(&mut buffers);
+    let mut net = network(nic, &mut storage);
+    let route_id = net.routes.open(3).unwrap();
+    net.routes
+        .bind(route::slot(route_id).unwrap(), 0, 42)
+        .unwrap();
+    let first = net.routes.open_protocol(3, uevent::PROTOCOL).unwrap();
+    let second = net.routes.open_protocol(2, uevent::PROTOCOL).unwrap();
+    let a = route::slot(first).unwrap();
+    let b = route::slot(second).unwrap();
+    assert_eq!(net.routes.bind_monitor(a, 0, 42, 3), Ok(()));
+    assert_eq!(net.routes.id(a), 42); // separate protocol from route
+    assert_eq!(net.routes.bind_monitor(b, 42, 42, 2), Err(98));
+    assert_eq!(net.routes.bind_monitor(b, 0, 42, 2), Ok(()));
+    assert_ne!(net.routes.id(b), 42);
+    assert_eq!(net.routes.bind_monitor(a, 0, 42, 1), Err(INVALID));
+    assert_eq!(net.routes.bind_monitor(a, 42, 42, 4), Err(INVALID));
+    let m = net.routes.monitor_mut(a).unwrap();
+    assert_eq!(m.groups(), 3);
+    m.set(270, 2, 2).unwrap(); // leave group two
+    assert_eq!(m.groups(), 1);
+    assert_eq!(m.set(270, 1, 3), Err(INVALID));
+    m.set(270, 1, 2).unwrap();
+    assert_eq!(m.groups(), 3);
+    assert_eq!(m.list_bytes(), 4);
+    m.set(1, 16, 1).unwrap();
+    assert_eq!(m.option(16), Ok(1));
+    m.set(1, 8, 65536).unwrap();
+    assert_eq!(m.option(8), Ok(131072));
+    assert_eq!(net.ready(first), POLLOUT);
+    assert_eq!(net.queued(first), Ok(0));
+    assert_eq!(net.read(first, &mut [0; 16], true), Err(AGAIN));
+    assert_eq!(
+        net.write(
+            first,
+            &[0; 20],
+            42,
+            keruba_linux::vfs::Timespec::default(),
+            true
+        ),
+        Err(NOT_SUPPORTED)
+    );
+    assert_eq!(net.read(second, &mut [0; 16], false), Err(AGAIN));
+    assert!(peer.incoming.borrow().is_empty());
+    net.close(first);
+    assert_eq!(net.routes.open_protocol(3, uevent::PROTOCOL), Ok(first));
+    let m = net.routes.monitor(a).unwrap();
+    assert_eq!((m.groups(), m.list_bytes(), m.option(16)), (0, 0, Ok(0)));
+    assert_eq!(net.routes.id(a), 0);
+    assert_eq!(net.routes.monitor(b).unwrap().groups(), 2);
+}
+
 #[cfg(feature = "xavier-ethernet")]
 fn echo_request<const N: usize>(sequence: u16) -> [u8; N] {
     use smoltcp::wire::Icmpv4Packet;

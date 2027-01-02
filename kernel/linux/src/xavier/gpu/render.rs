@@ -93,13 +93,17 @@ use super::super::{counter_hz, runtime::driver_log};
 use super::{Blitter, Bus, fence_seed, gv11b, storage_window};
 extern crate alloc;
 use alloc::rc::Rc;
-#[cfg(feature = "xavier-kms")]
 use alloc::vec::Vec;
 use core::cell::RefCell;
-use gv11b::{Event, gr_push, graphics::Renderer};
+use gv11b::{
+    Event, gr_push,
+    graphics::{CLIENTS, Renderer},
+};
 use keruba_linux::nouveau::{PUSHES, submit::Push};
 
-static mut ROOTS: [Tables; 2] = [const { Tables::ZERO }; 2];
+// The invalidate register requires a low root. Subordinate tables use the
+// full GV11B DMA address width and stay pinned in their client-owned Vecs.
+static mut ROOTS: [[TablePage; 2]; CLIENTS] = [const { [const { TablePage::ZERO }; 2] }; CLIENTS];
 
 fn bus() -> Bus {
     // SAFETY: GPU platform admission verified these mappings. Only the
@@ -117,98 +121,181 @@ fn trace(e: Event) {
     }
 }
 
-/// # Safety
-/// Lease must cover the whole operation. The physical queue must be fully
-/// withdrawn before this function touches the root or its lower tables.
-unsafe fn roots<'a>(mem: &Memory, ranges: &Ranges) -> Result<[RenderVm<'a>; 2]> {
-    // SAFETY: CPU0 has exclusive access to these inactive, static pages.
-    let [left, right] = unsafe { &mut *(&raw mut ROOTS) };
-    let mut a = left.empty(N)?;
-    let mut b = right.empty(N)?;
-    populate(&mut a, mem, ranges)?;
-    populate(&mut b, mem, ranges)?;
-    Ok([a, b])
+struct Pool {
+    pages: Vec<TablePage>,
+    addresses: Vec<u64>,
+    slots: Vec<Slot>,
+}
+
+impl Pool {
+    fn new(root: u64) -> Result<Self> {
+        if !(0x8000_0000..=0xffff_f000).contains(&root) {
+            return Err(5);
+        }
+        let mut pages = Vec::new();
+        let mut addresses = Vec::new();
+        let mut slots = Vec::new();
+        pages.try_reserve_exact(N - 1).map_err(|_| 12)?;
+        addresses.try_reserve_exact(N).map_err(|_| 12)?;
+        slots.try_reserve_exact(N).map_err(|_| 12)?;
+        pages.resize_with(N - 1, || TablePage::ZERO);
+        slots.resize(N, Slot::EMPTY);
+        addresses.push(root);
+        addresses.extend(
+            pages
+                .iter()
+                .map(|p| super::super::dynamic::table_address(core::ptr::from_ref(p).addr())),
+        );
+        Ok(Self {
+            pages,
+            addresses,
+            slots,
+        })
+    }
+
+    fn empty<'a>(&'a mut self, root: &'a mut TablePage) -> Result<RenderVm<'a>> {
+        RenderVm::with_root(root, &mut self.pages, &self.addresses, &mut self.slots).map_err(errno)
+    }
 }
 
 struct Active {
-    ofd: usize,
-    graphics: Renderer,
+    pools: [Pool; 2],
     completions: u64,
 }
 
+fn root_ptr(slot: usize) -> *mut [TablePage; 2] {
+    assert!(slot < CLIENTS);
+    unsafe { &raw mut ROOTS[slot] }
+}
+
 impl Active {
-    /// A live CE2 session holds the GPU lease, clocks and power and has
-    /// already validated the GPU identity. GR has its own RAMINs and
-    /// runlist. The controller below ensures GR closes before CE2.
-    fn start(mem: &Memory, ofd: usize, ranges: &Ranges, _power: &Blitter) -> Result<Self> {
-        let mut hw = bus();
-        let seed = fence_seed();
-        // SAFETY: the power session is live, no GR instance exists and the
-        // dispatcher holds exclusive control of both queues.
-        let [mut left, mut right] = unsafe { roots(mem, ranges)? };
-        // SAFETY: CE2 is idle. Both PDBs are pinned and the entire upper
-        // half of both address spaces is reserved for GR.
-        let graphics = unsafe { Renderer::open(&mut hw, &mut left, &mut right, seed, &mut trace) }
-            .map_err(|err| {
-                driver_log(format_args!("Keruba render GR open {err:?}\n"));
-                5
-            })?;
-        driver_log(format_args!(
-            "Keruba render opened ofd={ofd} mapped={}\n",
-            ranges.bindings().len()
-        ));
+    fn new(slot: usize) -> Result<Self> {
+        let ptr = root_ptr(slot).cast::<TablePage>();
         Ok(Self {
-            ofd,
-            graphics,
+            pools: [
+                Pool::new(ptr.addr() as u64)?,
+                Pool::new(ptr.wrapping_add(1).addr() as u64)?,
+            ],
             completions: 0,
         })
     }
 
-    fn remap(&mut self, mem: &Memory, ranges: &Ranges) -> Result<()> {
-        let mut hw = bus();
-        self.graphics.pause(&mut hw, &mut trace).map_err(|e| {
-            driver_log(format_args!("Keruba render pause {e:?}\n"));
-            5
-        })?;
-        // SAFETY: successful preemption, withdrawal and cache synchronization.
-        // The unmodified pinned RAMIN and saved context will be reused.
-        let [mut a, mut b] = unsafe { roots(mem, ranges)? };
-        self.graphics.remap(&mut hw, &mut a, &mut b).map_err(|e| {
-            driver_log(format_args!("Keruba render remap {e:?}\n"));
-            5
-        })
-    }
-
-    fn close(self) -> bool {
-        let mut hw = bus();
-        let gr = self.graphics.close(&mut hw, &mut trace);
-        driver_log(format_args!(
-            "Keruba render closed completions={} gr={gr:?}\n",
-            self.completions
-        ));
-        gr.is_ok()
+    /// # Safety
+    /// The runlist has been withdrawn, and this slot exclusively owns its roots.
+    unsafe fn populate(
+        &mut self,
+        slot: usize,
+        mem: &Memory,
+        ranges: &Ranges,
+    ) -> Result<[RenderVm<'_>; 2]> {
+        let [left, right] = unsafe { &mut *root_ptr(slot) };
+        let [a, b] = &mut self.pools;
+        let mut a = a.empty(left)?;
+        let mut b = b.empty(right)?;
+        populate(&mut a, mem, ranges)?;
+        populate(&mut b, mem, ranges)?;
+        Ok([a, b])
     }
 }
 
-// A graphics context can only exist under a live power session. Display
-// uploads and render commands are synchronous on the CPU0 dispatcher, so
-// the other queue has no outstanding requests when a submission begins.
+// CE2 uses its own runlist. The dispatcher issues and completes each job
+// synchronously and retains every client pool through uncertain retirement.
 struct Running {
     power: Blitter,
-    render: Option<Active>,
+    graphics: Option<Renderer>,
+    clients: [Option<Active>; CLIENTS],
 }
 
 impl Running {
-    fn stop(self) -> bool {
-        let gr = self.render.is_none_or(Active::close);
-        // Always release power, even after an unsuccessful GR stop.
+    fn pause(&mut self, hw: &mut Bus) -> Result<()> {
+        if let Some(gr) = &mut self.graphics {
+            gr.pause(hw, &mut trace).map_err(gr_error)?;
+        }
+        Ok(())
+    }
+
+    fn attach(&mut self, slot: usize, mem: &Memory, ranges: &Ranges) -> Result<()> {
+        let mut hw = bus();
+        self.pause(&mut hw)?;
+        let active = self.clients[slot].as_mut().ok_or(5)?;
+        // SAFETY: both GR streams are stopped. The CE2 arena is live but
+        // only this slot's private method pages are touched. Each new
+        // context and its mappings are initialized before first publication.
+        unsafe {
+            super::Arena::clear_gr_methods(&raw mut super::DMA, slot);
+            let mut vms = active.populate(slot, mem, ranges)?;
+            if let Some(gr) = &mut self.graphics {
+                gr.attach(&mut hw, slot, &mut vms, fence_seed(), &mut trace)
+                    .map_err(gr_error)?;
+            } else {
+                self.graphics = Some(
+                    Renderer::open(&mut hw, slot, &mut vms, fence_seed(), &mut trace)
+                        .map_err(gr_error)?,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn remap(&mut self, slot: usize, mem: &Memory, ranges: &Ranges) -> Result<()> {
+        let mut hw = bus();
+        self.pause(&mut hw)?;
+        // SAFETY: preempted and synchronized, all pools and RAMINs stay pinned.
+        let mut vms = unsafe {
+            self.clients[slot]
+                .as_mut()
+                .ok_or(5)?
+                .populate(slot, mem, ranges)?
+        };
+        self.graphics
+            .as_ref()
+            .ok_or(5)?
+            .remap(&mut hw, slot, &mut vms)
+            .map_err(gr_error)
+    }
+
+    fn detach(&mut self, slot: usize) -> Result<()> {
+        let mut hw = bus();
+        self.pause(&mut hw)?;
+        // SAFETY: there are no queued jobs after successful withdrawal.
+        // Clear both roots and wait for TLB acknowledgement before releasing
+        // any lower table or returning control to the BO reaper.
+        unsafe {
+            root_ptr(slot).write_bytes(0, 1);
+        }
+        self.graphics
+            .as_mut()
+            .ok_or(5)?
+            .detach(&mut hw, slot)
+            .map_err(gr_error)?;
+        let completed = self.clients[slot].take().ok_or(5)?.completions;
+        driver_log(format_args!(
+            "Keruba render closed slot={slot} completions={completed}\n"
+        ));
+        Ok(())
+    }
+
+    fn stop(mut self) -> bool {
+        let gr = self
+            .graphics
+            .take()
+            .is_none_or(|g| g.close(&mut bus(), &mut trace).is_ok());
+        // Blitter::stop confirms power-off or halts. Keep clients' DMA
+        // storage until this returns even if queue withdrawal failed.
         self.power.stop() && gr
     }
 }
 
+fn gr_error(e: gv11b::graphics::Error) -> i32 {
+    driver_log(format_args!("Keruba render GR {e:?}\n"));
+    5
+}
+
 struct Engines {
     running: Option<Running>,
-    lost: bool,
+    // Occupied without a live Active means this OFD lost its device. Keep
+    // that error sticky until its own close, even if CE2 is restarted.
+    owners: [Option<usize>; CLIENTS],
     #[cfg(feature = "xavier-kms")]
     frames: Option<Vec<u64>>,
 }
@@ -220,47 +307,58 @@ impl Engines {
             let pages = self.frames.as_deref();
             #[cfg(not(feature = "xavier-kms"))]
             let pages = None;
-            // SAFETY: attach_display pins the upload until detach_display
-            // has stopped both queues. A headless session never issues CE2.
+            // SAFETY: attachment pins the upload until both engines stop.
             let power = unsafe { Blitter::start(pages) }.ok_or(5)?;
             self.running = Some(Running {
                 power,
-                render: None,
+                graphics: None,
+                clients: [const { None }; CLIENTS],
             });
         }
         self.running.as_mut().ok_or(5)
     }
 
     fn drawing(&self) -> bool {
-        self.running.as_ref().is_some_and(|r| r.render.is_some())
+        self.running.as_ref().is_some_and(|r| r.graphics.is_some())
     }
 
     fn stop(&mut self) -> bool {
         self.running.take().is_none_or(Running::stop)
     }
 
-    fn retire(&mut self) {
-        if self.drawing() {
-            self.stop();
+    fn slot(&self, ofd: usize) -> Option<usize> {
+        self.owners.iter().position(|owner| *owner == Some(ofd))
+    }
+
+    fn retire(&mut self, ofd: usize) {
+        let Some(slot) = self.slot(ofd) else {
+            return;
+        };
+        if let Some(running) = &mut self.running
+            && running.clients[slot].is_some()
+        {
+            if running.detach(slot).is_err() || running.clients.iter().all(Option::is_none) {
+                self.stop();
+            }
         }
-        self.lost = false;
+        self.owners[slot] = None;
     }
 
     fn fail(&mut self) -> Result<()> {
         self.stop();
-        self.lost = true;
         Err(5)
     }
 
     fn install(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<()> {
-        // Preflight all address spans before withdrawing or modifying a
-        // live root. An unsuccessful plan keeps all previous mappings.
         stage_render(mem, ranges)?;
-        if let Some(active) = self.running.as_mut().and_then(|r| r.render.as_mut())
-            && active.ofd == ofd
-            && active.remap(mem, ranges).is_err()
-        {
-            return self.fail();
+        if let Some(slot) = self.slot(ofd) {
+            let running = self.running.as_mut().ok_or(5)?;
+            if running.clients[slot].is_none() {
+                return Err(5);
+            }
+            if running.remap(slot, mem, ranges).is_err() {
+                return self.fail();
+            }
         }
         Ok(())
     }
@@ -273,7 +371,13 @@ impl Engines {
         ranges: &Ranges,
         pushes: &[Push],
     ) -> Result<()> {
-        if self.lost {
+        let existing = self.slot(ofd);
+        if let Some(slot) = existing
+            && self
+                .running
+                .as_ref()
+                .is_none_or(|r| r.clients[slot].is_none())
+        {
             return Err(5);
         }
         if pushes.is_empty() {
@@ -287,21 +391,34 @@ impl Engines {
             *entry =
                 gr_push::exec_entry(p.va, p.bytes, u32::from(p.no_prefetch)).map_err(|_| 22)?;
         }
-        let running = self.power()?;
-        if running.render.is_none() {
-            let Ok(active) = Active::start(mem, ofd, ranges, &running.power) else {
+        let slot = if let Some(slot) = existing {
+            slot
+        } else {
+            let slot = self.owners.iter().position(Option::is_none).ok_or(16)?;
+            let client = Active::new(slot)?;
+            self.power()?.clients[slot] = Some(client);
+            self.owners[slot] = Some(ofd);
+            if self
+                .running
+                .as_mut()
+                .ok_or(5)?
+                .attach(slot, mem, ranges)
+                .is_err()
+            {
                 return self.fail();
-            };
-            running.render = Some(active);
-        }
-        let active = running.render.as_mut().ok_or(5)?;
-        if active.ofd != ofd {
-            return Err(16);
-        }
+            }
+            driver_log(format_args!(
+                "Keruba render opened ofd={ofd} slot={slot} mapped={}\n",
+                ranges.bindings().len()
+            ));
+            slot
+        };
+        let running = self.running.as_mut().ok_or(5)?;
+        let active = running.clients[slot].as_mut().ok_or(5)?;
         let mut hw = bus();
         let first = pushes[0];
         driver_log(format_args!(
-            "Keruba render EXEC channel={channel} pushes={} first={:#x}/{}\n",
+            "Keruba render EXEC channel={channel} pushes={} first={:#x}/{} slot={slot} ofd={ofd}\n",
             pushes.len(),
             first.va,
             first.bytes
@@ -310,8 +427,9 @@ impl Engines {
         // bindings, one synchronous job at a time. The 0600 render node is
         // for trusted clients on this experimental board image.
         match unsafe {
-            active.graphics.execute(
+            running.graphics.as_mut().ok_or(5)?.execute(
                 &mut hw,
+                slot,
                 (channel - 1) as usize,
                 &entries[..pushes.len()],
                 &mut trace,
@@ -320,7 +438,7 @@ impl Engines {
             Ok(token) => {
                 active.completions += 1;
                 driver_log(format_args!(
-                    "Keruba render EXEC done={} channel={channel} token={token:#x}\n",
+                    "Keruba render EXEC done={} channel={channel} token={token:#x} slot={slot} ofd={ofd}\n",
                     active.completions
                 ));
                 Ok(())
@@ -349,14 +467,14 @@ impl Hardware {
     pub(crate) fn new() -> Self {
         Self(Rc::new(RefCell::new(Engines {
             running: None,
-            lost: false,
+            owners: [None; CLIENTS],
             #[cfg(feature = "xavier-kms")]
             frames: None,
         })))
     }
 
-    pub(crate) fn retire(&mut self) {
-        self.0.borrow_mut().retire()
+    pub(crate) fn retire(&self, ofd: usize) {
+        self.0.borrow_mut().retire(ofd)
     }
 
     pub(crate) fn install(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<()> {
@@ -396,14 +514,12 @@ impl Hardware {
         if engines.frames.is_none() {
             return false;
         }
-        let drawing = engines.drawing();
         if engines.power().is_ok_and(|session| session.power.blit()) {
             return true;
         }
         // An incomplete CE2 transfer requires a full power cycle. Do not
         // submit further work to a renderer whose state was discarded.
         engines.stop();
-        engines.lost |= drawing;
         false
     }
 
@@ -416,9 +532,6 @@ impl Hardware {
 
     pub(crate) fn detach_display(&self) {
         let mut engines = self.0.borrow_mut();
-        if engines.drawing() {
-            engines.lost = true;
-        }
         engines.stop();
         engines.frames = None;
     }

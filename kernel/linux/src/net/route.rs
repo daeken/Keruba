@@ -1,13 +1,16 @@
-//! Local NETLINK_ROUTE request/reply sockets. No Ethernet traffic, no
-//! multicast subscriptions, no route mutation, one pending dump per socket.
+//! Local netlink port ownership and queues. Route replies and passive
+//! kobject monitors have independent port namespaces and capacities.
 use super::{
-    AGAIN, INVALID, NO_BUFFER, Network, POLLIN, POLLOUT, Result, UNIX_BASE, route_wire, unix,
+    AGAIN, INVALID, NO_BUFFER, NOT_SUPPORTED, Network, POLLIN, POLLOUT, Result, UNIX_BASE,
+    route_wire, uevent, unix,
 };
 
 pub(crate) const FAMILY: u16 = 16;
 pub(crate) const REQUEST: usize = 128;
 pub(crate) const REPLY: usize = 384;
-const SOCKETS: usize = 4;
+const ROUTES: usize = 4;
+const MONITORS: usize = 8;
+const SOCKETS: usize = ROUTES + MONITORS;
 pub(super) const BASE: usize = UNIX_BASE + unix::SOCKETS;
 pub(super) const END: usize = BASE + SOCKETS;
 
@@ -19,6 +22,7 @@ struct Port {
     kind: u32,
     id: u32,
     len: usize,
+    monitor: uevent::Monitor,
     bytes: [u8; REPLY],
 }
 
@@ -27,6 +31,7 @@ impl Port {
         kind: 0,
         id: 0,
         len: 0,
+        monitor: uevent::Monitor::EMPTY,
         bytes: [0; REPLY],
     };
 }
@@ -38,11 +43,24 @@ impl Ports {
         Self([const { Port::EMPTY }; SOCKETS])
     }
 
+    #[cfg(test)]
     pub(crate) fn open(&mut self, kind: u32) -> Result<usize> {
+        self.open_protocol(kind, 0)
+    }
+
+    pub(crate) fn open_protocol(&mut self, kind: u32, protocol: u32) -> Result<usize> {
+        let slots = match protocol {
+            0 => 0..ROUTES,
+            uevent::PROTOCOL => ROUTES..SOCKETS,
+            _ => return Err(97),
+        };
         if !matches!(kind, 2 | 3) {
             return Err(94);
         }
-        let index = self.0.iter().position(|p| p.kind == 0).ok_or(NO_BUFFER)?;
+        let index = slots
+            .into_iter()
+            .find(|&i| self.0[i].kind == 0)
+            .ok_or(NO_BUFFER)?;
         self.0[index].kind = kind;
         Ok(BASE + index)
     }
@@ -60,7 +78,12 @@ impl Ports {
                 Err(INVALID)
             };
         }
-        let free = |id: u32| !self.0.iter().any(|p| p.id == id);
+        let peers = if index < ROUTES {
+            &self.0[..ROUTES]
+        } else {
+            &self.0[ROUTES..]
+        };
+        let free = |id: u32| !peers.iter().any(|p| p.id == id);
         let id = if requested != 0 {
             if !free(requested) {
                 return Err(98);
@@ -76,6 +99,31 @@ impl Ports {
                 .ok_or(NO_BUFFER)?
         };
         self.0[index].id = id;
+        Ok(())
+    }
+
+    pub(crate) fn monitor(&self, index: usize) -> Option<&uevent::Monitor> {
+        (index >= ROUTES).then(|| &self.0[index].monitor)
+    }
+
+    pub(crate) fn monitor_mut(&mut self, index: usize) -> Option<&mut uevent::Monitor> {
+        (index >= ROUTES).then(|| &mut self.0[index].monitor)
+    }
+
+    pub(crate) fn bind_monitor(
+        &mut self,
+        index: usize,
+        requested: u32,
+        pid: i32,
+        groups: u32,
+    ) -> Result<()> {
+        uevent::Monitor::validate(groups)?;
+        let current = self.id(index);
+        if current != 0 && current != requested {
+            return Err(INVALID);
+        }
+        self.bind(index, requested, pid)?;
+        self.monitor_mut(index).ok_or(INVALID)?.bind(groups);
         Ok(())
     }
 
@@ -111,6 +159,9 @@ impl Ports {
 
 impl Network<'_> {
     pub(crate) fn route_request(&mut self, index: usize, pid: i32, data: &[u8]) -> Result<usize> {
+        if self.routes.monitor(index).is_some() {
+            return Err(NOT_SUPPORTED);
+        }
         if data.len() > REQUEST {
             return Err(90);
         }

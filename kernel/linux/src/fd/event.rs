@@ -26,6 +26,9 @@ pub enum EventTarget {
     Signal(usize),
     Timer(usize),
     Pid(usize),
+    /// A completed, immutable fence, exported after synchronous GPU retirement.
+    #[cfg(any(keruba_gv11b_gr, test))]
+    SyncFile,
     #[cfg(feature = "large-root")]
     MountContext(usize),
     #[cfg(feature = "disk")]
@@ -40,6 +43,8 @@ impl EventTarget {
             Self::Signal(_) => b"anon_inode:[signalfd]",
             Self::Timer(_) => b"anon_inode:[timerfd]",
             Self::Pid(_) => b"anon_inode:[pidfd]",
+            #[cfg(any(keruba_gv11b_gr, test))]
+            Self::SyncFile => b"anon_inode:[sync_file]",
             #[cfg(feature = "large-root")]
             Self::MountContext(_) => b"anon_inode:fscontext",
             #[cfg(feature = "disk")]
@@ -328,6 +333,8 @@ impl Events {
                 self.timer_count -= 1;
             }
             Some(EventTarget::Pid(id)) => self.pids[id] = None,
+            #[cfg(any(keruba_gv11b_gr, test))]
+            Some(EventTarget::SyncFile) => {}
             #[cfg(feature = "large-root")]
             Some(EventTarget::MountContext(_)) => {}
             #[cfg(feature = "disk")]
@@ -371,6 +378,8 @@ impl Events {
             EventTarget::Signal(_) => 0,
             EventTarget::Timer(id) => self.timers[id].map_or(0, Timer::ready),
             EventTarget::Pid(_) => 0,
+            #[cfg(any(keruba_gv11b_gr, test))]
+            EventTarget::SyncFile => POLLIN,
             #[cfg(feature = "large-root")]
             EventTarget::MountContext(_) => 0,
             #[cfg(feature = "disk")]

@@ -43,8 +43,8 @@ impl Kernel<'_> {
     // releasing BOs whose last mapping disappeared during close or exec.
     pub(crate) fn service_render(&mut self) {
         if let Some(node) = &mut self.files.render {
-            if node.take_retirement() {
-                self.graphics.retire();
+            while let Some(ofd) = node.take_retirement() {
+                self.graphics.retire(ofd);
             }
             if node.take_reap() {
                 self.memory.reap_gpu_pages();
@@ -88,6 +88,29 @@ impl Kernel<'_> {
             now_ns: memory::nanos(),
             retry: self.task().pending.deadline,
         };
+        if request == nouveau::SYNCOBJ_HANDLE_TO_FD {
+            node.sync_file(ofd, &buf[..input], false)?;
+            let limit = self.process().nofile;
+            let fds = &mut self.tables[self.tasks[self.current].fd_table];
+            let fd = self.files.completed_sync_file(fds, limit)?;
+            buf[8..12].copy_from_slice(&fd.to_le_bytes());
+            if let Err(e) = self.copyout(arg, &buf[..output]) {
+                let fds = &mut self.tables[self.tasks[self.current].fd_table];
+                self.files
+                    .close(fds, fd, &mut self.fs, |_| unreachable!())?;
+                return Err(e);
+            }
+            return Ok(0);
+        }
+        if request == nouveau::SYNCOBJ_FD_TO_HANDLE {
+            use keruba_linux::fd::{EventTarget, Target};
+            let fd = i32::from_le_bytes(buf[8..12].try_into().unwrap());
+            if self.fd_target(fd)? != Target::Event(EventTarget::SyncFile) {
+                return Err(22);
+            }
+            node.sync_file(ofd, &buf[..input], true)?;
+            return Ok(0);
+        }
         if gem::sizes(request).is_ok() {
             if request == gem::NEW {
                 let domain = u32::from_le_bytes(buf[4..8].try_into().unwrap());

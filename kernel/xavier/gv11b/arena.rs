@@ -15,7 +15,8 @@ const BAR2_METHOD_VA: u32 = 0x10000;
 const METHOD_PAGES: usize = 4;
 #[cfg(any(test, keruba_gv11b_gr))]
 pub const GR_METHOD_VA: u32 = BAR2_METHOD_VA + (METHOD_PAGES as u32) * 4096;
-const BAR2_PAGES: usize = METHOD_PAGES + cfg!(any(test, keruba_gv11b_gr)) as usize;
+pub const GR_STREAMS: usize = 4;
+const BAR2_PAGES: usize = METHOD_PAGES + GR_STREAMS * cfg!(any(test, keruba_gv11b_gr)) as usize;
 const RING_VA: u32 = 0x10_0000;
 const PUSH_VA: u32 = RING_VA + PAGE_SIZE as u32;
 const SOURCE_VA: u32 = PUSH_VA + PAGE_SIZE as u32;
@@ -91,7 +92,7 @@ pub struct Arena {
     #[cfg(any(test, feature = "xavier-kms"))]
     source_tables: vm::SourceTables,
     #[cfg(any(test, keruba_gv11b_gr))]
-    gr_method: Page,
+    gr_method: [Page; GR_STREAMS],
 }
 
 impl Arena {
@@ -117,8 +118,20 @@ impl Arena {
         #[cfg(any(test, feature = "xavier-kms"))]
         source_tables: vm::SourceTables::ZERO,
         #[cfg(any(test, keruba_gv11b_gr))]
-        gr_method: [0; PAGE_WORDS],
+        gr_method: [[0; PAGE_WORDS]; GR_STREAMS],
     };
+
+    /// # Safety
+    /// The two selected GR streams must be withdrawn and DMA synchronized.
+    /// CE2 owns different pages. Do not borrow its live arena as a whole.
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub unsafe fn clear_gr_methods(arena: *mut Self, client: usize) {
+        assert!(client < GR_STREAMS / 2);
+        unsafe {
+            let first = (&raw mut (*arena).gr_method).cast::<Page>().add(2 * client);
+            first.write_bytes(0, 2);
+        }
+    }
 
     /// Build the fixed channel and stage its first GPFIFO entry in place.
     ///
@@ -152,13 +165,13 @@ impl Arena {
 
         let method_dma = dma(offset_of!(Self, ce_method));
         let bar2_mappings: [vm::Mapping; BAR2_PAGES] = core::array::from_fn(|index| {
-            // One private method page for GR in addition to the complete,
-            // independently owned CE2 allocation. Neither is user-mapped.
+            // Each GR RAMIN owns a private BAR2 method page alongside CE2.
             #[cfg(any(test, keruba_gv11b_gr))]
-            if index == METHOD_PAGES {
+            if index >= METHOD_PAGES {
+                let offset = (index - METHOD_PAGES) * PAGE_SIZE;
                 return vm::Mapping {
-                    va: GR_METHOD_VA.into(),
-                    pa: dma(offset_of!(Self, gr_method)).into(),
+                    va: u64::from(GR_METHOD_VA) + offset as u64,
+                    pa: dma(offset_of!(Self, gr_method) + offset).into(),
                 };
             }
             vm::Mapping {
@@ -212,7 +225,7 @@ impl Arena {
         }
 
         #[cfg(any(test, keruba_gv11b_gr))]
-        self.gr_method.fill(0);
+        self.gr_method.fill([0; PAGE_WORDS]);
         self.userd.fill(0);
         let config = channel::Channel {
             chid: 0,
@@ -509,7 +522,7 @@ mod tests {
         assert_eq!(core::mem::align_of::<Arena>(), 4096);
         assert_eq!(
             size_of::<Arena>(),
-            0x40000 + vm::SOURCE_TABLES_SIZE + PAGE_SIZE
+            0x40000 + vm::SOURCE_TABLES_SIZE + PAGE_SIZE * GR_STREAMS
         );
         let mut arena = Arena::ZERO;
         let addresses = arena.prepare(BASE, TOKEN).unwrap();
@@ -549,6 +562,23 @@ mod tests {
     }
 
     #[test]
+    fn recycling_one_render_pair_preserves_other_method_buffers_and_ce2() {
+        let mut arena = Arena::ZERO;
+        let _dma = arena.prepare(BASE, TOKEN).unwrap();
+        arena.ce_method[0][3] = 0xab;
+        for (i, page) in arena.gr_method.iter_mut().enumerate() {
+            page.fill(i as u32 + 1);
+        }
+        unsafe {
+            Arena::clear_gr_methods(&raw mut arena, 0);
+        }
+        assert!(arena.gr_method[..2].iter().flatten().all(|&v| v == 0));
+        assert_eq!(arena.gr_method[2][PAGE_WORDS - 1], 3);
+        assert_eq!(arena.gr_method[3][0], 4);
+        assert_eq!(arena.ce_method[0][3], 0xab);
+    }
+
+    #[test]
     fn color_batch_precedes_one_guarded_copy_and_one_release() {
         let mut arena = Arena::ZERO;
         let a = arena.prepare(BASE, TOKEN).unwrap();
@@ -579,9 +609,9 @@ mod tests {
         assert!(arena.prepare(BASE, 0).is_none());
         assert!(arena.prepare(last_base + 4096, TOKEN).is_none());
         let dma = arena.prepare(last_base, TOKEN).unwrap();
-        assert_eq!(dma.fence, 0xfffd_4080);
-        assert_eq!(last_base + offset_of!(Arena, swatch) as u32, 0xffff_a000);
-        assert_eq!(last_base + offset_of!(Arena, gr_method) as u32, 0xffff_f000);
+        assert_eq!(dma.fence, 0xfffd_1080);
+        assert_eq!(last_base + offset_of!(Arena, swatch) as u32, 0xffff_7000);
+        assert_eq!(last_base + offset_of!(Arena, gr_method) as u32, 0xffff_c000);
         assert_eq!(arena.swatches(dma), Some(41));
     }
 

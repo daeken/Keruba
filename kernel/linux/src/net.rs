@@ -9,6 +9,7 @@ pub(crate) use client::ConnectWait;
 mod link;
 pub(crate) mod route;
 mod route_wire;
+pub(crate) mod uevent;
 pub(crate) use link::{Devices, LinkStats};
 #[cfg(feature = "xavier-ethernet")]
 pub(crate) use link::{Ethernet, RandomSource};

@@ -58,7 +58,7 @@ impl Storage {
         topology: &gr_topology::Topology,
         pce: u32,
     ) -> Result<Prepared> {
-        self.prepare_inner(dma, image_bytes, topology, pce, None)
+        self.prepare_inner(dma, image_bytes, topology, pce, 0, None)
     }
 
     /// Initialize a new channel backed by this pinned, low-DMA arena, with
@@ -69,9 +69,10 @@ impl Storage {
         image_bytes: usize,
         topology: &gr_topology::Topology,
         pce: u32,
+        stream: usize,
         vm: &mut render_vm::RenderVm<'_>,
     ) -> Result<Prepared> {
-        self.prepare_inner(dma, image_bytes, topology, pce, Some(vm))
+        self.prepare_inner(dma, image_bytes, topology, pce, stream, Some(vm))
     }
 
     fn prepare_inner(
@@ -80,12 +81,13 @@ impl Storage {
         image_bytes: usize,
         topology: &gr_topology::Topology,
         pce: u32,
+        stream: usize,
         render: Option<&mut render_vm::RenderVm<'_>>,
     ) -> Result<Prepared> {
         if dma < 0x8000_0000 || dma & 4095 != 0 || dma > (1u64 << 32) - size_of::<Self>() as u64 {
             return Err(Error::Dma);
         }
-        if pce != 1 || gr_channel::method_buffer_bytes(pce) > PAGE {
+        if stream >= arena::GR_STREAMS || pce != 1 || gr_channel::method_buffer_bytes(pce) > PAGE {
             return Err(Error::MethodBuffer);
         }
         let write_map = if render.is_some() {
@@ -118,7 +120,7 @@ impl Storage {
             ramin_dma: ramin.into(),
             userd_dma: dma + offset_of!(Self, userd) as u64,
             gpfifo_va: layout.gpfifo_va,
-            method_bar2_va: arena::GR_METHOD_VA.into(),
+            method_bar2_va: u64::from(arena::GR_METHOD_VA) + (stream * PAGE) as u64,
             pce_mask: pce,
             acquire_timeout_ms: gr_channel::XAVIER_WATCHDOG_MS,
         };
@@ -224,7 +226,7 @@ mod tests {
         let mut slots = [render_vm::Slot::EMPTY; 8];
         let mut vm = render_vm::RenderVm::new(&mut pages, &dma, &mut slots).unwrap();
         let p = storage
-            .prepare_render(DMA, BYTES, &top, 1, &mut vm)
+            .prepare_render(DMA, BYTES, &top, 1, 3, &mut vm)
             .unwrap();
         let bit = 0x419ea8 / 4;
         assert_ne!(
@@ -237,6 +239,7 @@ mod tests {
             assert_eq!((word(offset + 4), word(offset)), (0x24, 0xabc0_0c06));
         }
         assert_eq!((word(0x20c), word(0x208)), (0xff, u32::MAX));
+        assert_eq!(word(0x220), arena::GR_METHOD_VA + 3 * PAGE as u32);
         assert_eq!(word(0x214), 0x80);
         assert_eq!(word(0x4c) & 0xff, 0x80);
         assert_eq!(word(0x48), layout.gpfifo_va as u32);

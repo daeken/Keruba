@@ -10,7 +10,7 @@ pub mod syncobj;
 
 use self::alloc::{rc::Rc, vec::Vec};
 use crate::{
-    fd::Target,
+    fd::{MAX_OFD, Target},
     vfs::{Node, Result},
 };
 use device::{Channel, ChannelRequest, Channels, Class, Engine, EngineObject, VmWindow};
@@ -18,6 +18,8 @@ use syncobj::{Outcome, UserMemory};
 
 pub const VERSION: u32 = 0xc040_6400;
 pub const GET_CAP: u32 = 0xc010_640c;
+pub const SYNCOBJ_HANDLE_TO_FD: u32 = 0xc010_64c1;
+pub const SYNCOBJ_FD_TO_HANDLE: u32 = 0xc010_64c2;
 pub const MAX: usize = device::MAX;
 pub const USER_END: u64 = 1 << 39;
 /// Keep one entry for kernel completion and one empty ring slot.
@@ -41,7 +43,7 @@ pub trait Queue: UserMemory {
 pub fn sizes(request: u32) -> Result<(usize, usize)> {
     match request {
         VERSION => Ok((64, 64)),
-        GET_CAP => Ok((16, 16)),
+        GET_CAP | SYNCOBJ_HANDLE_TO_FD | SYNCOBJ_FD_TO_HANDLE => Ok((16, 16)),
         _ if gem::sizes(request).is_ok() => gem::sizes(request),
         _ if submit::sizes(request).is_ok() => submit::sizes(request),
         _ if syncobj::sizes(request).is_ok() => syncobj::sizes(request),
@@ -125,9 +127,8 @@ fn config(revision: u8, available: u64) -> device::Config<'static> {
     }
 }
 
-/// Reserve the graphics channel independently of power. The probing open
-/// queries classes and frees its slot without ever submitting. A later open
-/// can use the same CHID only once its previous owner has released it.
+/// Logical channel IDs are local to an open description. Hardware slots
+/// are assigned at first EXEC, so discovery opens need no physical context.
 #[derive(Default)]
 struct Slot {
     live: u8,
@@ -199,6 +200,7 @@ impl Channels for Slot {
 struct Client {
     ofd: usize,
     device: device::Device,
+    channel: Slot,
     sync: syncobj::Table,
     buffers: gem::Table<Rc<usize>>,
     bindings: Ranges,
@@ -208,7 +210,9 @@ pub struct Render {
     node: Node,
     revision: u8,
     clients: Vec<Client>,
-    channel: Slot,
+    // Closing a descriptor table may retire more than one device before
+    // the dispatcher next runs. Record every owner without allocating.
+    retiring: [u64; MAX_OFD.div_ceil(64)],
     offsets: gem::MmapOffsets,
     reap: bool,
 }
@@ -228,7 +232,7 @@ impl Render {
             node,
             revision,
             clients: Vec::new(),
-            channel: Slot::default(),
+            retiring: [0; MAX_OFD.div_ceil(64)],
             offsets: gem::MmapOffsets::new(),
             reap: false,
         }
@@ -243,10 +247,13 @@ impl Render {
     }
 
     pub fn idle(&self) -> bool {
-        self.clients.is_empty() && self.channel.live == 0
+        self.clients.is_empty()
     }
 
     pub fn open(&mut self, ofd: usize, mode: u32) -> Result<()> {
+        if ofd >= MAX_OFD {
+            return Err(9);
+        }
         if mode != 2 {
             return Err(13);
         }
@@ -257,6 +264,7 @@ impl Render {
         self.clients.push(Client {
             ofd,
             device: device::Device::new(),
+            channel: Slot::default(),
             sync: syncobj::Table::new(),
             buffers: gem::Table::new(),
             bindings: Ranges::new(),
@@ -273,17 +281,26 @@ impl Render {
 
     pub fn release(&mut self, ofd: usize) {
         if let Some(i) = self.clients.iter().position(|c| c.ofd == ofd) {
-            self.clients[i]
-                .device
-                .close(&mut self.channel)
+            let mut c = self.clients.swap_remove(i);
+            c.device
+                .close(&mut c.channel)
                 .expect("owned render channel");
-            self.clients.swap_remove(i);
+            if c.channel.retire {
+                self.retiring[ofd / 64] |= 1 << (ofd % 64);
+            }
             self.reap = true;
         }
     }
 
-    pub fn take_retirement(&mut self) -> bool {
-        core::mem::take(&mut self.channel.retire)
+    pub fn take_retirement(&mut self) -> Option<usize> {
+        for (index, word) in self.retiring.iter_mut().enumerate() {
+            if *word != 0 {
+                let bit = word.trailing_zeros() as usize;
+                *word &= *word - 1;
+                return Some(index * 64 + bit);
+            }
+        }
+        None
     }
 
     pub fn take_reap(&mut self) -> bool {
@@ -313,6 +330,24 @@ impl Render {
             c.device.mark_gem_allocated();
         }
         Ok(())
+    }
+
+    /// Only sync_file snapshots are supported. An opaque syncobj fd
+    /// would instead have to track future replacements of the fence.
+    pub fn sync_file(&mut self, ofd: usize, data: &[u8], import: bool) -> Result<()> {
+        if data.len() != 16 || data[4..8] != 1u32.to_le_bytes() || data[12..16] != [0; 4] {
+            return Err(22);
+        }
+        let c = self.clients.iter_mut().find(|c| c.ofd == ofd).ok_or(9)?;
+        let point = syncobj::Point::Binary(u32::from_le_bytes(data[..4].try_into().unwrap()));
+        if import {
+            c.sync.signal_completed(&[point])
+        } else if c.sync.dependencies_ready(&[point])? {
+            Ok(())
+        } else {
+            // Future asynchronous jobs will require an actual fence waiter.
+            Err(95)
+        }
     }
 
     pub fn submit(&mut self, call: Call, data: &[u8], queue: &mut impl Queue) -> Result<Outcome> {
@@ -379,10 +414,6 @@ impl Render {
             .iter_mut()
             .find(|c| c.ofd == call.ofd)
             .ok_or(9)?;
-        // Both hardware contexts must belong to the same address space.
-        if req == device::CHANNEL_ALLOC && self.channel.live != 0 && c.device.channel().is_none() {
-            return Err(16);
-        }
         match req {
             VERSION => version(data, user)?,
             GET_CAP => {
@@ -400,12 +431,18 @@ impl Render {
                     None => c.sync.ioctl(req, data, user, call.now_ns),
                 };
             }
-            _ => c.device.ioctl(
-                req,
-                data,
-                &config(self.revision, call.available),
-                &mut self.channel,
-            )?,
+            _ => {
+                let result = c.device.ioctl(
+                    req,
+                    data,
+                    &config(self.revision, call.available),
+                    &mut c.channel,
+                );
+                if core::mem::take(&mut c.channel.retire) {
+                    self.retiring[c.ofd / 64] |= 1 << (c.ofd % 64);
+                }
+                result?;
+            }
         }
         Ok(Outcome::Complete)
     }
@@ -437,6 +474,30 @@ mod tests {
     }
 
     #[test]
+    fn fence_export_needs_a_completed_point_and_import_sets_a_binary_point() {
+        let mut node = Render::new(crate::vfs::ROOT, 0xa1);
+        node.open(7, 2).unwrap();
+        let mut obj = [0; 8];
+        node.ioctl(call(7, syncobj::CREATE), &mut obj, &mut Strings([0; 32]))
+            .unwrap();
+        let mut args = [0; 16];
+        args[..4].copy_from_slice(&obj[..4]);
+        assert_eq!(node.sync_file(7, &args, true), Err(22));
+        args[4] = 1;
+        assert_eq!(node.sync_file(7, &args, false), Err(22));
+        let point = syncobj::Point::Binary(u32::from_le_bytes(obj[..4].try_into().unwrap()));
+        let fence = node.clients[0].sync.publish_pending(&[point]).unwrap();
+        assert_eq!(node.sync_file(7, &args, false), Err(95));
+        node.clients[0].sync.complete(fence).unwrap();
+        assert_eq!(node.sync_file(7, &args, false), Ok(()));
+        assert_eq!(node.sync_file(7, &args, true), Ok(()));
+        assert_eq!(node.sync_file(8, &args, true), Err(9));
+        args[12] = 1;
+        assert_eq!(node.sync_file(7, &args, true), Err(22));
+        node.release(7);
+    }
+
+    #[test]
     fn counted_version_and_sync_capabilities() {
         let mut node = Render::new(crate::vfs::ROOT, 0xa1);
         node.open(17, 2).unwrap();
@@ -462,10 +523,11 @@ mod tests {
     }
 
     #[test]
-    fn probe_and_logical_device_have_independent_opens_and_share_chid_only_after_free() {
+    fn clients_can_use_the_same_two_channel_ids_and_retire_independently() {
         let mut node = Render::new(crate::vfs::ROOT, 0xa1);
         let mut user = Strings([0; 32]);
-        for fd in [3, 4] {
+        assert_eq!(node.open(MAX_OFD, 2), Err(9));
+        for fd in [3, 4, 65] {
             node.open(fd, 2).unwrap();
             let mut vm = [0; 16];
             vm[..8].copy_from_slice(&USER_END.to_le_bytes());
@@ -478,10 +540,31 @@ mod tests {
         alloc(&mut node, 3).unwrap();
         alloc(&mut node, 3).unwrap();
         assert_eq!(alloc(&mut node, 3), Err(16));
-        assert_eq!(alloc(&mut node, 4), Err(16));
-        node.release(3);
         alloc(&mut node, 4).unwrap();
+        alloc(&mut node, 4).unwrap();
+        alloc(&mut node, 65).unwrap();
+        assert_eq!(node.take_retirement(), None);
+        node.ioctl(
+            call(4, device::CHANNEL_FREE),
+            &mut 1u32.to_le_bytes(),
+            &mut user,
+        )
+        .unwrap();
+        assert_eq!(node.take_retirement(), None);
+        node.release(65);
+        node.release(3);
+        assert_eq!(node.take_retirement(), Some(3));
+        assert_eq!(node.take_retirement(), Some(65));
+        assert_eq!(node.take_retirement(), None);
+        node.ioctl(
+            call(4, device::CHANNEL_FREE),
+            &mut 2u32.to_le_bytes(),
+            &mut user,
+        )
+        .unwrap();
+        assert_eq!(node.take_retirement(), Some(4));
         node.release(4);
+        assert_eq!(node.take_retirement(), None);
         assert!(node.idle());
     }
 }

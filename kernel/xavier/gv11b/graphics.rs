@@ -17,8 +17,16 @@ const PMU: usize = BASE + 0x10a000;
 const FECS: usize = BASE + 0x409000;
 const GPCCS: usize = BASE + 0x41a000;
 
-static mut STORAGE: gr_image::Storage = gr_image::Storage::ZERO;
-static mut SECOND: gr_image::Storage = gr_image::Storage::ZERO;
+pub const CLIENTS: usize = super::arena::GR_STREAMS / 2;
+static mut STORAGE: [[gr_image::Storage; 2]; CLIENTS] =
+    [const { [const { gr_image::Storage::ZERO }; 2] }; CLIENTS];
+// Never mapped in a GPU VM. Keep the pristine FECS save even when slot zero is reused.
+static mut TEMPLATE: [u8; gr_image::CAPACITY] = [0; gr_image::CAPACITY];
+
+fn storage(slot: usize, channel: usize) -> *mut gr_image::Storage {
+    assert!(slot < CLIENTS && channel < 2);
+    unsafe { &raw mut STORAGE[slot][channel] }
+}
 static mut WORK: acr::Workspace = acr::Workspace::ZERO;
 static CLAIMED: AtomicBool = AtomicBool::new(false);
 
@@ -171,17 +179,18 @@ fn golden(
     net: &netlist::Netlist<'_>,
     topology: &gr_topology::Topology,
     bytes: u32,
+    slot: usize,
     vm: Option<&mut RenderVm<'_>>,
     report: &mut impl FnMut(Event),
 ) -> Result<gr_image::Prepared, Error> {
-    let storage = &raw mut STORAGE;
+    let storage = storage(slot, 0);
     // SAFETY: CPU0 owns this pinned allocation. No controller has been
     // given this PDB or RAMIN. prepare returns a value with no references.
     let dma = storage.addr() as u64;
     let pce = hw.read(BASE + 0x104028);
     let p = unsafe {
         match vm {
-            Some(vm) => (*storage).prepare_render(dma, bytes as usize, topology, pce, vm),
+            Some(vm) => (*storage).prepare_render(dma, bytes as usize, topology, pce, 2 * slot, vm),
             None => (*storage).prepare(dma, bytes as usize, topology, pce),
         }
     }
@@ -258,6 +267,7 @@ fn golden(
 
 fn inspect(
     hw: &mut impl Io,
+    slot: usize,
     vm: Option<&mut RenderVm<'_>>,
     report: &mut impl FnMut(Event),
 ) -> Result<(gr_image::Prepared, gr_topology::Topology), Error> {
@@ -349,7 +359,7 @@ fn inspect(
         state(hw),
     ));
     ready?;
-    let saved = golden(hw, &net, &topology, sizes.golden_bytes, vm, report);
+    let saved = golden(hw, &net, &topology, sizes.golden_bytes, slot, vm, report);
     report(Event::Graphics(
         "context intr/exception/status/engine",
         state(hw),
@@ -428,10 +438,10 @@ impl Reset {
 
 pub fn run(hw: &mut impl Io, seed: u32, report: &mut impl FnMut(Event)) -> Result<(), Error> {
     let reset = enable(hw, report)?;
-    let result = inspect(hw, None, report).and_then(|(prepared, _)| {
+    let result = inspect(hw, 0, None, report).and_then(|(prepared, _)| {
         // SAFETY: CPU0 is the sole owner and all context transfers retired.
         unsafe {
-            super::gr_draw::draw(hw, &raw mut STORAGE, &prepared, seed, |name, values| {
+            super::gr_draw::draw(hw, storage(0, 0), &prepared, seed, |name, values| {
                 report(Event::Graphics(name, values))
             })
         }
@@ -441,100 +451,156 @@ pub fn run(hw: &mut impl Io, seed: u32, report: &mut impl FnMut(Event)) -> Resul
     result
 }
 
-/// Both logical channels use GR runlist 0. They own distinct RAMIN, USERD,
-/// FECS context and PDB pages. The same CHID is reused only after preemption,
-/// withdrawal and unbind have completed. CE2 stays bound on runlist 1.
-#[must_use = "retire GR and release its power domain before reusing any backing"]
+/// One physical GR runlist. Each logical channel has a dedicated RAMIN,
+/// FECS image, BAR2 method buffer, USERD, report and VM root.
+#[must_use = "close GR before releasing its backing or power domain"]
 pub struct Renderer {
     reset: Reset,
-    streams: [gr_exec::Stream; 2],
-    roots: [u32; 2],
+    topology: gr_topology::Topology,
     bytes: usize,
-    current: Option<usize>,
+    pce: u32,
+    clients: [Option<Pair>; CLIENTS],
+    current: Option<(usize, usize)>,
 }
 
-fn storage(index: usize) -> *mut gr_image::Storage {
-    match index {
-        0 => &raw mut STORAGE,
-        1 => &raw mut SECOND,
-        _ => unreachable!(),
+struct Pair {
+    streams: [gr_exec::Stream; 2],
+    roots: [u32; 2],
+}
+
+impl Pair {
+    fn new(
+        hw: &mut impl Io,
+        a: gr_image::Prepared,
+        b: gr_image::Prepared,
+        seed: u32,
+        report: &mut impl FnMut(Event),
+    ) -> Result<Self, Error> {
+        let roots = [a.layout.root_dma, b.layout.root_dma];
+        if roots[0] == roots[1] || roots.iter().any(|&root| root > u32::MAX as u64) {
+            return Err(Error::Image(gr_image::Error::Dma));
+        }
+        let roots = roots.map(|root| root as u32);
+        hw.barrier();
+        for root in roots {
+            hub::graphics_root(hw, root).map_err(Error::Coherence)?;
+        }
+        report(Event::Graphics(
+            "render roots and instances",
+            [roots[0], roots[1], a.instance(), b.instance()],
+        ));
+        Ok(Self {
+            streams: [
+                gr_exec::Stream::new(&a, seed).map_err(Error::Execute)?,
+                gr_exec::Stream::new(&b, seed ^ 0x8000_0000).map_err(Error::Execute)?,
+            ],
+            roots,
+        })
+    }
+}
+
+// Called under the GR device lease while the selected pair is unpublished.
+unsafe fn channel(
+    slot: usize,
+    idx: usize,
+    bytes: usize,
+    topology: &gr_topology::Topology,
+    pce: u32,
+    vm: &mut RenderVm<'_>,
+) -> Result<gr_image::Prepared, Error> {
+    let dst = storage(slot, idx);
+    unsafe {
+        let p = (*dst)
+            .prepare_render(dst.addr() as u64, bytes, topology, pce, 2 * slot + idx, vm)
+            .map_err(Error::Image)?;
+        core::ptr::copy_nonoverlapping(
+            (&raw const TEMPLATE).cast::<u8>(),
+            (&raw mut (*dst).memory.golden).cast::<u8>(),
+            bytes,
+        );
+        (*dst).install(&p).map_err(Error::Image)?;
+        Ok(p)
     }
 }
 
 impl Renderer {
     /// # Safety
-    /// Exclusive CPU0/GR ownership, both VMs in pinned coherent allocations,
-    /// upper halves vacant, previous power cycle confirmed off. Keep all DMA
-    /// backing until close AND domain release, even on a failed open.
+    /// CPU0 owns both engines and the pinned root pairs. The selected VMs
+    /// have vacant upper halves. Keep all DMA pages until clean retirement
+    /// or confirmed power-off, including any failure during attachment.
     pub unsafe fn open(
         hw: &mut impl Io,
-        first: &mut RenderVm<'_>,
-        second: &mut RenderVm<'_>,
+        slot: usize,
+        vms: &mut [RenderVm<'_>; 2],
         seed: u32,
         report: &mut impl FnMut(Event),
     ) -> Result<Self, Error> {
+        if slot >= CLIENTS {
+            return Err(Error::Owned);
+        }
         let reset = enable(hw, report)?;
         let start = (|| {
-            let (a, topology) = inspect(hw, Some(first), report)?;
+            let [first, second] = vms;
+            let (a, topology) = inspect(hw, slot, Some(first), report)?;
             let bytes = a.layout.context.image_bytes;
-            let dst = storage(1);
-            // SAFETY: the initial FECS save and L2 writes have completed.
-            // Neither of these channels has been placed on a runlist. Only
-            // the canonical image prefix is copied. Both use the same VAs
-            // for the private allocations, backed by disjoint physical RAM.
+            // The first FECS save completed and no client has executed.
+            let pce = hw.read(BASE + 0x104028);
             let b = unsafe {
-                let prepared = (*dst)
-                    .prepare_render(
-                        dst.addr() as u64,
-                        bytes,
-                        &topology,
-                        hw.read(BASE + 0x104028),
-                        second,
-                    )
-                    .map_err(Error::Image)?;
                 core::ptr::copy_nonoverlapping(
-                    (&raw const (*storage(0)).memory.golden).cast::<u8>(),
-                    (&raw mut (*dst).memory.golden).cast::<u8>(),
+                    (&raw const (*storage(slot, 0)).memory.golden).cast::<u8>(),
+                    (&raw mut TEMPLATE).cast::<u8>(),
                     bytes,
                 );
-                (*dst).install(&prepared).map_err(Error::Image)?;
-                prepared
+                channel(slot, 1, bytes, &topology, pce, second)?
             };
-            let roots = [a.layout.root_dma, b.layout.root_dma];
-            if roots[0] == roots[1] || roots.iter().any(|&root| root > u32::MAX as u64) {
-                return Err(Error::Image(gr_image::Error::Dma));
-            }
-            let roots = roots.map(|v| v as u32);
-            hw.barrier();
-            hub::graphics_root(hw, roots[1]).map_err(Error::Coherence)?;
-            report(Event::Graphics(
-                "render roots and instances",
-                [roots[0], roots[1], a.instance(), b.instance()],
-            ));
-            let streams = [
-                gr_exec::Stream::new(&a, seed).map_err(Error::Execute)?,
-                gr_exec::Stream::new(&b, seed ^ 0x8000_0000).map_err(Error::Execute)?,
-            ];
-            Ok((streams, roots, bytes))
+            Ok((Pair::new(hw, a, b, seed, report)?, topology, bytes, pce))
         })();
-        match start {
-            Ok((streams, roots, bytes)) => Ok(Self {
-                reset,
-                streams,
-                roots,
-                bytes,
-                current: None,
-            }),
+        let (pair, topology, bytes, pce) = match start {
+            Ok(value) => value,
             Err(e) => {
                 reset.restore(hw, report)?;
-                Err(e)
+                return Err(e);
             }
+        };
+        let mut clients = [const { None }; CLIENTS];
+        clients[slot] = Some(pair);
+        Ok(Self {
+            reset,
+            topology,
+            bytes,
+            pce,
+            clients,
+            current: None,
+        })
+    }
+
+    /// # Safety
+    /// Same DMA backing contract as open. VMs must belong to the vacant slot.
+    pub unsafe fn attach(
+        &mut self,
+        hw: &mut impl Io,
+        slot: usize,
+        vms: &mut [RenderVm<'_>; 2],
+        seed: u32,
+        report: &mut impl FnMut(Event),
+    ) -> Result<(), Error> {
+        if slot >= CLIENTS || self.clients[slot].is_some() || self.current.is_some() {
+            return Err(Error::Owned);
         }
+        let [a, b] = vms;
+        let (a, b) = unsafe {
+            (
+                channel(slot, 0, self.bytes, &self.topology, self.pce, a)?,
+                channel(slot, 1, self.bytes, &self.topology, self.pce, b)?,
+            )
+        };
+        self.clients[slot] = Some(Pair::new(hw, a, b, seed, report)?);
+        Ok(())
     }
 
     pub fn pause(&mut self, hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error> {
-        if let Some(i) = self.current {
-            self.streams[i]
+        if let Some((slot, idx)) = self.current {
+            self.clients[slot].as_mut().ok_or(Error::Owned)?.streams[idx]
                 .stop(hw, |k, v| report(Event::Graphics(k, v)))
                 .map_err(Error::Execute)?;
             self.current = None;
@@ -542,62 +608,82 @@ impl Renderer {
         Ok(())
     }
 
-    /// Reinstall the fixed upper half of both roots after a quiescent VM
-    /// update. Refuse to resume until both invalidations are acknowledged.
-    pub fn remap<'a>(
+    pub fn remap(
         &self,
         hw: &mut impl Io,
-        first: &mut RenderVm<'a>,
-        second: &mut RenderVm<'a>,
+        slot: usize,
+        vms: &mut [RenderVm<'_>; 2],
     ) -> Result<(), Error> {
+        let pair = self
+            .clients
+            .get(slot)
+            .and_then(Option::as_ref)
+            .ok_or(Error::Owned)?;
         if self.current.is_some() {
             return Err(Error::Owned);
         }
-        for (i, vm) in [first, second].into_iter().enumerate() {
-            if vm.root_dma() != self.roots[i] as u64 {
+        for (i, vm) in vms.iter_mut().enumerate() {
+            if vm.root_dma() != u64::from(pair.roots[i]) {
                 return Err(Error::Image(gr_image::Error::Dma));
             }
             super::gr_vm::FirstGr::<{ gr_image::CAPACITY }>::map_render(
-                storage(i).addr() as u64,
+                storage(slot, i).addr() as u64,
                 self.bytes,
                 vm,
             )
             .map_err(|e| Error::Image(gr_image::Error::Mapping(e)))?;
         }
         hw.barrier();
-        for root in self.roots {
+        for root in pair.roots {
             hub::graphics_root(hw, root).map_err(Error::Coherence)?;
         }
         Ok(())
     }
 
+    /// The caller has paused the runlist and cleared this pair's root pages.
+    pub fn detach(&mut self, hw: &mut impl Io, slot: usize) -> Result<(), Error> {
+        if self.current.is_some() {
+            return Err(Error::Owned);
+        }
+        let pair = self
+            .clients
+            .get(slot)
+            .and_then(Option::as_ref)
+            .ok_or(Error::Owned)?;
+        hw.barrier();
+        for root in pair.roots {
+            hub::graphics_root(hw, root).map_err(Error::Coherence)?;
+        }
+        self.clients[slot] = None;
+        Ok(())
+    }
+
     /// # Safety
-    /// Each descriptor references a pinned command span in the current VM.
-    /// Only the trusted, single-owner client may supply raw method streams.
+    /// Entries and mappings belong to the selected trusted client. All BOs
+    /// and queue pages remain pinned throughout publication and retirement.
     pub unsafe fn execute(
         &mut self,
         hw: &mut impl Io,
-        index: usize,
+        slot: usize,
+        idx: usize,
         entries: &[[u32; 2]],
         report: &mut impl FnMut(Event),
     ) -> Result<u32, Error> {
-        if index >= self.streams.len() {
+        if idx >= 2 || self.clients.get(slot).is_none_or(Option::is_none) {
             return Err(Error::Owned);
         }
-        if self.current != Some(index) {
+        if self.current != Some((slot, idx)) {
             self.pause(hw, report)?;
+            let pair = self.clients[slot].as_mut().ok_or(Error::Owned)?;
             hw.barrier();
-            hub::graphics_root(hw, self.roots[index]).map_err(Error::Coherence)?;
-            self.current = Some(index);
-            // SAFETY: previous queue retired. The private pages belong to
-            // this stream until the enclosing session powers down.
-            unsafe { self.streams[index].bind(hw, |k, v| report(Event::Graphics(k, v))) }
+            hub::graphics_root(hw, pair.roots[idx]).map_err(Error::Coherence)?;
+            self.current = Some((slot, idx));
+            unsafe { pair.streams[idx].bind(hw, |k, v| report(Event::Graphics(k, v))) }
                 .map_err(Error::Execute)?;
         }
-        // SAFETY: validated spans held by the open description. The queue
-        // is bound to this storage and the CPU serializes all publications.
+        let pair = self.clients[slot].as_mut().ok_or(Error::Owned)?;
         unsafe {
-            self.streams[index].issue(hw, storage(index), entries, |k, v| {
+            pair.streams[idx].issue(hw, storage(slot, idx), entries, |k, v| {
                 report(Event::Graphics(k, v))
             })
         }
@@ -608,5 +694,64 @@ impl Renderer {
         let stopped = self.pause(hw, report);
         self.reset.restore(hw, report)?;
         stopped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interleaved_clients_switch_roots_and_retiring_one_preserves_the_other() {
+        let topology = gr_topology::Topology::from_registers(0x40004, [5, 10], 2).unwrap();
+        let mut hw = gr_exec::tests::Mock::new(storage(0, 0));
+        hw.regs.insert(0x100c80, 0x18000);
+        let mut log = |_| ();
+        let mut roots = [[0; 2]; CLIENTS];
+        let clients = core::array::from_fn(|slot| {
+            let [a, b] = core::array::from_fn(|idx| {
+                // Synthetic physical addresses. No device consumes these pages.
+                let dma = 0x9000_0000 + ((slot * 2 + idx) as u64) * 0x0100_0000;
+                let p =
+                    unsafe { (*storage(slot, idx)).prepare(dma, 0x37d00, &topology, 1) }.unwrap();
+                roots[slot][idx] = p.layout.root_dma as u32;
+                p
+            });
+            Some(Pair::new(&mut hw, a, b, 11 + slot as u32 * 6, &mut log).unwrap())
+        });
+        let mut renderer = Renderer {
+            reset: Reset {
+                before: 0,
+                engine: 0,
+            },
+            topology,
+            bytes: 0x37d00,
+            pce: 1,
+            clients,
+            current: None,
+        };
+        let mut issue = |r: &mut Renderer, h: &mut gr_exec::tests::Mock, slot, idx| {
+            h.storage = storage(slot, idx);
+            let token = unsafe { r.execute(h, slot, idx, &[], &mut log) }.unwrap();
+            assert_eq!(h.regs[&0x100cb8], (roots[slot][idx] >> 8) | 2);
+            token
+        };
+        assert_eq!(issue(&mut renderer, &mut hw, 0, 0), 11);
+        assert_eq!(issue(&mut renderer, &mut hw, 1, 0), 17);
+        assert_eq!(issue(&mut renderer, &mut hw, 0, 1), 0x8000_000b);
+        assert_eq!(issue(&mut renderer, &mut hw, 1, 1), 0x8000_0011);
+        assert_eq!(issue(&mut renderer, &mut hw, 0, 0), 22);
+        assert_eq!(renderer.detach(&mut hw, 0), Err(Error::Owned));
+        renderer.pause(&mut hw, &mut |_| ()).unwrap();
+        renderer.detach(&mut hw, 0).unwrap();
+        assert_eq!(
+            unsafe { renderer.execute(&mut hw, 0, 0, &[], &mut |_| ()) },
+            Err(Error::Owned)
+        );
+        assert_eq!(issue(&mut renderer, &mut hw, 1, 0), 34);
+        hw.regs.insert(0x100e60, 1 << 31);
+        assert!(renderer.pause(&mut hw, &mut |_| ()).is_err());
+        assert_eq!(renderer.current, Some((1, 0)));
+        assert_eq!(renderer.detach(&mut hw, 1), Err(Error::Owned));
     }
 }

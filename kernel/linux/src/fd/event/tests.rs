@@ -275,3 +275,29 @@ fn signal_and_timer_descriptions_share_state_across_fork_and_restart_clean_on_re
     );
     assert_eq!(files.signalfd_mask(signal_id), Ok(1 << 11));
 }
+
+#[test]
+fn completed_sync_file_is_read_only_pollable_and_not_consumable() {
+    let mut files = Files::new();
+    let mut fds = Fds::new();
+    let mut arena = [0; 4096];
+    let mut fs = Vfs::new(&mut arena);
+    let fd = files
+        .completed_sync_file(&mut fds, FileLimit::INITIAL)
+        .unwrap();
+    assert_eq!(files.getfd(&fds, fd), Ok(FD_CLOEXEC));
+    assert_eq!(files.getfl(&fds, fd), Ok(0));
+    assert_eq!(files.poll(&fds, fd), Ok(POLLIN));
+    let ev = event(&files, &fds, fd);
+    assert_eq!(files.event_read(ev), Err(EINVAL));
+    assert_eq!(files.event_write(ev, 1), Err(EINVAL));
+    let copy = files.dup(&mut fds, FileLimit::INITIAL, fd).unwrap();
+    files
+        .close(&mut fds, fd, &mut fs, |_| unreachable!())
+        .unwrap();
+    assert_eq!(files.poll(&fds, copy), Ok(POLLIN));
+    files
+        .close(&mut fds, copy, &mut fs, |_| unreachable!())
+        .unwrap();
+    files.assert_drained();
+}

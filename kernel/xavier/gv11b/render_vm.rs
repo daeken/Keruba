@@ -132,8 +132,31 @@ impl Slot {
     };
 }
 
+struct PagePool<'a> {
+    root: &'a mut TablePage,
+    rest: &'a mut [TablePage],
+}
+
+impl core::ops::Index<usize> for PagePool<'_> {
+    type Output = TablePage;
+
+    fn index(&self, i: usize) -> &TablePage {
+        if i == 0 { self.root } else { &self.rest[i - 1] }
+    }
+}
+
+impl core::ops::IndexMut<usize> for PagePool<'_> {
+    fn index_mut(&mut self, i: usize) -> &mut TablePage {
+        if i == 0 {
+            self.root
+        } else {
+            &mut self.rest[i - 1]
+        }
+    }
+}
+
 pub struct RenderVm<'a> {
-    tables: &'a mut [TablePage],
+    tables: PagePool<'a>,
     dma: &'a [u64],
     slots: &'a mut [Slot],
     free: usize,
@@ -150,7 +173,19 @@ impl<'a> RenderVm<'a> {
         dma: &'a [u64],
         slots: &'a mut [Slot],
     ) -> Result<Self, Error> {
-        if tables.is_empty() || tables.len() != dma.len() || tables.len() != slots.len() {
+        let (root, rest) = tables.split_first_mut().ok_or(Error::PoolSize)?;
+        Self::with_root(root, rest, dma, slots)
+    }
+
+    /// The low DMA root can live separately from the subordinate table pool.
+    /// The first DMA address names root and each following address names rest[i].
+    pub fn with_root(
+        root: &'a mut TablePage,
+        rest: &'a mut [TablePage],
+        dma: &'a [u64],
+        slots: &'a mut [Slot],
+    ) -> Result<Self, Error> {
+        if rest.len() + 1 != dma.len() || dma.len() != slots.len() {
             return Err(Error::PoolSize);
         }
         if dma.iter().any(|&address| !valid_dma(address)) {
@@ -169,11 +204,11 @@ impl<'a> RenderVm<'a> {
         {
             return Err(Error::PoolAlias);
         }
-        tables[0].0.fill(0);
+        root.0.fill(0);
         slots[0].state = State::Live;
-        let free = tables.len() - 1;
+        let free = rest.len();
         Ok(Self {
-            tables,
+            tables: PagePool { root, rest },
             dma,
             slots,
             free,
@@ -456,6 +491,44 @@ mod tests {
         let mut vm = RenderVm::new(&mut pages, &dma, &mut metadata).unwrap();
         assert_eq!(vm.root_dma(), dma[0]);
         run(&mut vm);
+    }
+
+    #[test]
+    fn separately_pinned_low_root_rebuilds_without_reusing_old_mappings() {
+        let mut root = TablePage::ZERO;
+        let mut pages = Vec::from_iter((0..5).map(|_| TablePage::ZERO));
+        let mut metadata = [Slot::EMPTY; 6];
+        let dma = [
+            0x9110_0000,
+            0x17_0000_1000,
+            0x17_0000_3000,
+            0x12_0000_1000,
+            0x19_0000_9000,
+            0x15_0000_7000,
+        ];
+        {
+            let mut vm = RenderVm::with_root(&mut root, &mut pages, &dma, &mut metadata).unwrap();
+            vm.map(PAGE, &DATA[..2], Kind::PITCH, Access::ReadOnly)
+                .unwrap();
+        }
+        assert_eq!(entry_dma(u64::from_le(root.0[0])), dma[1]);
+        let mut replacement =
+            RenderVm::with_root(&mut root, &mut pages, &dma, &mut metadata).unwrap();
+        replacement
+            .map(PAGE, &DATA[2..3], Kind::BLOCK_LINEAR, Access::ReadWrite)
+            .unwrap();
+        assert_eq!(
+            replacement.entry(PAGE).unwrap(),
+            Entry::Mapped {
+                dma: DATA[2],
+                kind: Kind::BLOCK_LINEAR,
+                access: Access::ReadWrite
+            }
+        );
+        assert_eq!(
+            replacement.entry(2 * PAGE).unwrap(),
+            Entry::Hole(Hole::Fault)
+        );
     }
 
     #[test]

@@ -327,23 +327,23 @@ fn observed(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::{BASE, gr_topology};
     use super::*;
     use std::collections::BTreeMap;
 
     // Model only the queue ownership handshakes, L2 acknowledgements and the
     // two independent DMA writebacks. No commands or device I/O are executed.
-    struct Mock {
-        regs: BTreeMap<usize, u32>,
-        storage: *mut gr_image::Storage,
+    pub(in super::super) struct Mock {
+        pub(in super::super) regs: BTreeMap<usize, u32>,
+        pub(in super::super) storage: *mut gr_image::Storage,
         pending_report: Option<u32>,
         fault_on_release: bool,
         flushes: usize,
     }
 
     impl Mock {
-        fn new(storage: *mut gr_image::Storage) -> Self {
+        pub(in super::super) fn new(storage: *mut gr_image::Storage) -> Self {
             Self {
                 regs: [(0x2390, 1), (0x2394, 1), (0x2398, 2)].into(),
                 storage,

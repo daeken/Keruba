@@ -929,6 +929,20 @@ impl Files {
         }
     }
 
+    /// Export a completed fence. Polling never consumes the signal and the
+    /// resulting open description may be shared via dup or SCM_RIGHTS.
+    #[cfg(any(keruba_gv11b_gr, test))]
+    pub fn completed_sync_file(&mut self, fds: &mut Fds, limit: FileLimit) -> Result<i32> {
+        self.install_named(
+            fds,
+            limit,
+            Target::Event(EventTarget::SyncFile),
+            0,
+            true,
+            None,
+        )
+    }
+
     pub fn eventfd2(
         &mut self,
         fds: &mut Fds,
