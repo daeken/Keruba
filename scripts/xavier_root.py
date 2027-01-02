@@ -149,7 +149,7 @@ def main():
     parser.add_argument('--storage-only', action='store_true',
                         help='use the root workspace without Ethernet or external Cargo packages')
     parser.add_argument('--hdmi-loopback', action='store_true',
-                        help='test only, temporarily draw a moving target on this kit’s CBoot surface')
+                        help='temporarily show a moving test card or, with --gpu, a GPU-drawn sunset')
     parser.add_argument('--gpu', action='store_true',
                         help='include native Xavier GV11B power and copy-engine bring-up')
     parser.add_argument('--capture', action='store_true',

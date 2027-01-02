@@ -6,17 +6,22 @@ use super::super::SCANOUT;
 use super::{driver_log, nanos};
 use alloc::vec::Vec;
 use core::{arch::asm, ptr};
-use keruba_linux::xavier::loopback::{HEIGHT, WIDTH, chart};
+#[cfg(not(feature = "xavier-gpu"))]
+use keruba_linux::xavier::loopback::chart;
+use keruba_linux::xavier::loopback::{HEIGHT, WIDTH};
 
 const PIXELS: usize = WIDTH * HEIGHT;
+#[cfg(not(feature = "xavier-gpu"))]
 const STEP_NS: u64 = 250_000_000;
 const LIMIT: u64 = 120_000_000_000;
 const _: () = assert!(SCANOUT.is_multiple_of(8) && WIDTH.is_multiple_of(2));
 
 pub(super) struct Test {
     saved: Vec<u64>,
+    #[cfg(not(feature = "xavier-gpu"))]
     chart: Vec<u32>,
     start: u64,
+    #[cfg(not(feature = "xavier-gpu"))]
     step: u64,
     changes: u32,
 }
@@ -37,7 +42,9 @@ impl Test {
             return None;
         }
         let mut saved: Vec<u64> = allocated(PIXELS / 2)?;
+        #[cfg(not(feature = "xavier-gpu"))]
         let mut chart: Vec<u32> = allocated(PIXELS)?;
+        #[cfg(not(feature = "xavier-gpu"))]
         chart::draw(&mut chart);
         let begin = nanos();
         for (i, pixel) in saved.iter_mut().enumerate() {
@@ -72,22 +79,64 @@ impl Test {
         }
         let mut test = Self {
             saved,
+            #[cfg(not(feature = "xavier-gpu"))]
             chart,
             start: 0,
+            #[cfg(not(feature = "xavier-gpu"))]
             step: 0,
             changes: 0,
         };
         let now = nanos();
-        test.paint(0, HEIGHT);
-        let start = nanos();
-        driver_log(format_args!(
-            "Keruba loopback 1920x1080 RGB bars step_ms=250 duration_s=120 paint_us={}\n",
-            (start - now) / 1000
-        ));
-        test.start = start;
+        #[cfg(not(feature = "xavier-gpu"))]
+        {
+            test.paint(0, HEIGHT);
+            driver_log(format_args!(
+                "Keruba loopback 1920x1080 RGB bars step_ms=250 duration_s=120 paint_us={}\n",
+                (nanos() - now) / 1000
+            ));
+        }
+        #[cfg(feature = "xavier-gpu")]
+        {
+            use keruba_linux::xavier::loopback::sunset;
+            // Generate an independent comparison buffer only. No CPU path
+            // copies these pixels to scanout in the GPU-enabled image.
+            let mut expected: Vec<u32> = allocated(PIXELS)?;
+            let count = sunset::draw(|[x, y, w, h], pixel| {
+                for row in (y as usize)..((y + h) as usize) {
+                    expected[row * WIDTH + x as usize..row * WIDTH + (x + w) as usize].fill(pixel);
+                }
+                Some(())
+            })?;
+            // SAFETY: this diagnostic image owns precisely the saved
+            // surface and the HDMI source just matched the active scene.
+            if !unsafe { super::super::gpu::sunset() } {
+                driver_log(format_args!("Keruba loopback GPU job declined\n"));
+                return None;
+            }
+            let drawn = nanos();
+            let mut mismatches = 0;
+            for (i, pair) in expected.chunks_exact(2).enumerate() {
+                // SAFETY: the hardware channel has been removed and the
+                // power domain released. The validated CPU alias is live.
+                let actual = unsafe { ptr::read_volatile((SCANOUT as *const u64).add(i)) };
+                mismatches += usize::from(actual as u32 != pair[0]);
+                mismatches += usize::from((actual >> 32) as u32 != pair[1]);
+            }
+            driver_log(format_args!(
+                "Keruba loopback GPU sunset fills={count} pixels={PIXELS} mismatch={mismatches} duration_s=120 setup_us={} check_us={}\n",
+                (drawn - now) / 1000,
+                (nanos() - drawn) / 1000
+            ));
+            if mismatches != 0 {
+                return None;
+            }
+            test.changes = 1;
+        }
+        test.start = nanos();
         Some(test)
     }
 
+    #[cfg(not(feature = "xavier-gpu"))]
     fn paint(&self, y: usize, lines: usize) {
         let base = y * WIDTH;
         let slice = &self.chart[base..base + lines * WIDTH];
@@ -108,16 +157,19 @@ impl Test {
         if age >= LIMIT {
             return true;
         }
-        let step = age / STEP_NS;
-        if step != self.step {
-            self.step = step;
-            let start = chart::Y * WIDTH;
-            chart::marker(
-                &mut self.chart[start..start + chart::MARKER_H * WIDTH],
-                (step % 16) as usize,
-            );
-            self.paint(chart::Y, chart::MARKER_H);
-            self.changes += 1;
+        #[cfg(not(feature = "xavier-gpu"))]
+        {
+            let step = age / STEP_NS;
+            if step != self.step {
+                self.step = step;
+                let start = chart::Y * WIDTH;
+                chart::marker(
+                    &mut self.chart[start..start + chart::MARKER_H * WIDTH],
+                    (step % 16) as usize,
+                );
+                self.paint(chart::Y, chart::MARKER_H);
+                self.changes += 1;
+            }
         }
         false
     }

@@ -283,6 +283,24 @@ impl Arena {
         Some(length)
     }
 
+    /// The caller supplies the exact page-aligned boot framebuffer
+    /// previously validated against the physical display handoff.
+    #[cfg(feature = "xavier-hdmi-test")]
+    pub fn display(
+        &mut self,
+        dma: Addresses,
+        dst: u32,
+        draw: impl FnOnce(&mut paint::Batch<'_>) -> Option<()>,
+    ) -> Option<usize> {
+        let start = u64::from(dma.flush);
+        let target = u64::from(dst);
+        let bytes = 1920 * 1080 * 4;
+        if target == 0 || (target < start + size_of::<Self>() as u64 && start < target + bytes) {
+            return None;
+        }
+        self.paint(dma, dst, 1920, 1080, draw)
+    }
+
     /// Two overlapping clears. Widths deliberately differ from the pitch.
     pub fn swatches(&mut self, dma: Addresses) -> Option<usize> {
         self.swatch.fill(BACKGROUND.to_le());

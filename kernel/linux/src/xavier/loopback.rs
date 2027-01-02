@@ -9,6 +9,9 @@ use crate::layout::PAGE;
 
 #[path = "loopback/chart.rs"]
 pub mod chart;
+#[cfg(feature = "xavier-gpu")]
+#[path = "loopback/sunset.rs"]
+pub mod sunset;
 
 pub const BASE: usize = 0xa06a_a000;
 const RESERVED: usize = 0x80_0000;

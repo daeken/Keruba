@@ -21,7 +21,7 @@ const TRACK: u32 = rgb(31, 47, 67);
 const RULE: u32 = rgb(65, 85, 106);
 
 // Five columns, most significant on the left. Only the chart's legend.
-fn rows(ch: u8) -> [u8; 7] {
+pub(super) fn rows(ch: u8) -> [u8; 7] {
     match ch {
         b'A' => [14, 17, 17, 31, 17, 17, 17],
         b'B' => [30, 17, 17, 30, 17, 17, 30],

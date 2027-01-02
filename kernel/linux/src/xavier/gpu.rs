@@ -14,7 +14,8 @@ use gv11b::{
 };
 
 // Identity-mapped, never lent to the frame allocator or any other device.
-// Stay pinned through power-off, including all timeout paths.
+// Stay pinned through power-off. Only a fully checked, successful
+// release allows preparation of a second job.
 static mut DMA: Arena = Arena::ZERO;
 struct Volatile(*mut Arena);
 
@@ -41,6 +42,29 @@ impl Memory for Volatile {
 /// The physical boot preflight has admitted the GPU resources. Only the
 /// boot CPU uses the privileged Device mappings and the BPMP channel.
 pub(super) unsafe fn probe(uart: &Uart, hz: u64) {
+    // SAFETY: first invocation after the physical FDT preflight.
+    let _passed = unsafe { render(uart, hz, false) };
+    #[cfg(feature = "xavier-hdmi-test")]
+    READY.store(_passed, core::sync::atomic::Ordering::Release);
+}
+
+#[cfg(feature = "xavier-hdmi-test")]
+static READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// # Safety
+/// The calibration driver owns a validated, saved CBoot surface on CPU 0.
+/// It must retain ownership until the display test restores the original.
+#[cfg(feature = "xavier-hdmi-test")]
+pub(super) unsafe fn sunset() -> bool {
+    if !READY.swap(false, core::sync::atomic::Ordering::Acquire) {
+        return false;
+    }
+    let uart = super::runtime::display_uart();
+    // SAFETY: the first power cycle released the device and DMA.
+    unsafe { render(&uart, super::counter_hz(), true) }
+}
+
+unsafe fn render(uart: &Uart, hz: u64, display: bool) -> bool {
     use gv11b::Event;
     // SAFETY: the board, Device mappings and ownership are checked above.
     let mut bus = unsafe { Bus::new(hz, |pa| storage_window::alias(pa).expect("GPU register")) };
@@ -48,7 +72,7 @@ pub(super) unsafe fn probe(uart: &Uart, hz: u64) {
         Ok(fw) => fw,
         Err(error) => {
             uart.write_args(format_args!("Keruba GPU BPMP {error:?}\n"));
-            return;
+            return false;
         }
     };
     let ptr = &raw mut DMA;
@@ -57,21 +81,44 @@ pub(super) unsafe fn probe(uart: &Uart, hz: u64) {
     unsafe { core::arch::asm!("mrs {}, cntpct_el0", out(reg) cycles, options(nostack, nomem)) };
     let token = (cycles as u32 ^ 0x4b45_5255) | 1;
     let Some(dma) = u32::try_from(ptr.addr()).ok().and_then(|base| {
-        // SAFETY: the GPU has never received the arena. No reference lives
+        // SAFETY: the GPU no longer owns the arena. No reference lives
         // past preparation. The adapter uses raw volatile words during DMA.
         unsafe { (*ptr).prepare(base, token) }
     }) else {
         uart.write_line("Keruba GPU could not stage coherent arena");
-        return;
+        return false;
     };
-    // SAFETY: the arena is still CPU-owned and the target lies inside it.
-    let Some(words) = (unsafe { (*ptr).swatches(dma) }) else {
-        uart.write_line("Keruba GPU could not attach test surface");
-        return;
-    };
-    uart.write_args(format_args!(
-        "Keruba GPU surface=32x32 fills=2 words={words}\n"
-    ));
+    // SAFETY: the arena is still CPU-owned. The only external target is
+    // the admitted, saved, privileged boot surface in the loopback image.
+    let arena = unsafe { &mut *ptr };
+    if display {
+        #[cfg(feature = "xavier-hdmi-test")]
+        {
+            use keruba_linux::xavier::loopback::{BASE, sunset};
+            let mut rectangles = 0;
+            let Some(words) = arena.display(dma, BASE as u32, |batch| {
+                rectangles = sunset::draw(|[x, y, w, h], c| batch.fill(x, y, w, h, c))?;
+                Some(())
+            }) else {
+                uart.write_line("Keruba GPU rejected display batch");
+                return false;
+            };
+            uart.write_args(format_args!(
+                "Keruba GPU surface=1920x1080 fills={rectangles} words={words}\n"
+            ));
+        }
+        #[cfg(not(feature = "xavier-hdmi-test"))]
+        return false;
+    } else {
+        let Some(words) = arena.swatches(dma) else {
+            uart.write_line("Keruba GPU could not attach test surface");
+            return false;
+        };
+        uart.write_args(format_args!(
+            "Keruba GPU surface=32x32 fills=2 words={words}\n"
+        ));
+    }
+    let mut powered_down = false;
     let mut memory = Volatile(ptr);
     let mut job = Job {
         dma,
@@ -108,18 +155,24 @@ pub(super) unsafe fn probe(uart: &Uart, hz: u64) {
                 "Keruba GPU {stage} {status:x?}\n")),
             Event::Progress([get, put, fence]) => uart.write_args(format_args!(
                 "Keruba GPU GET={get} PUT={put} fence={fence:#010x}\n")),
-            Event::Released(s) => uart.write_args(format_args!("Keruba GPU released {s:?}\n")),
+            Event::Released(s) => {
+                powered_down = !s.powered;
+                uart.write_args(format_args!("Keruba GPU released {s:?}\n"));
+            }
         }
         uart.sync();
     });
-    match result {
+    let passed = match result {
         Ok(word) => {
             // SAFETY: the channel was preempted, withdrawn and unbound.
             // BAR2 and the owned power domain have both been released.
-            let (valid, colors) = unsafe { ((*ptr).verify(token), (*ptr).check_swatches()) };
-            uart.write_args(format_args!(
-                "Keruba GPU CE2 checked_pixels=1024 colors_and_border={colors}\n"
-            ));
+            let (valid, colors) =
+                unsafe { ((*ptr).verify(token), display || (*ptr).check_swatches()) };
+            if !display {
+                uart.write_args(format_args!(
+                    "Keruba GPU CE2 checked_pixels=1024 colors_and_border={colors}\n"
+                ));
+            }
             uart.write_args(format_args!(
                 "Keruba GPU CE2 copy=64 token={token:#010x} data_and_guards={valid}\n"
             ));
@@ -127,8 +180,19 @@ pub(super) unsafe fn probe(uart: &Uart, hz: u64) {
                 "Keruba GPU GV11B chipset=0x15b revision={:#04x}\n",
                 word & 255
             ));
+            colors && valid
         }
-        Err(error) => uart.write_args(format_args!("Keruba GPU stopped {error:?}\n")),
-    }
+        Err(error) => {
+            uart.write_args(format_args!("Keruba GPU stopped {error:?}\n"));
+            false
+        }
+    };
     uart.sync();
+    if display && !powered_down {
+        // With uncertain DMA ownership, never race a CPU restore.
+        uart.write_line("Keruba GPU uncertain power state, resetting");
+        uart.sync();
+        super::poweroff();
+    }
+    passed
 }

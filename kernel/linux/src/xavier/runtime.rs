@@ -33,6 +33,11 @@ pub(super) fn driver_log(message: core::fmt::Arguments<'_>) {
     Uart::mapped(Board::Xavier).write_args(message);
 }
 
+#[cfg(all(feature = "xavier-hdmi-test", feature = "xavier-gpu"))]
+pub(super) fn display_uart() -> Uart {
+    Uart::mapped(Board::Xavier)
+}
+
 fn counter() -> u64 {
     let value;
     // SAFETY: the EL2 handoff granted access to the physical counter.
