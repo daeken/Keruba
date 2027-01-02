@@ -112,7 +112,7 @@ int main(int argc, char **argv)
     const char *count = argc == 3 ? argv[2] : "";
     char *end;
     long limit = strtol(count, &end, 10);
-    if (*end || limit < 1 || limit > MAX_FRAMES ||
+    if (argc != 3 || *end || limit < 1 || limit > MAX_FRAMES ||
         (!test && strcmp(argv[1], "--console")) || isatty(STDOUT_FILENO)) {
         fputs("usage: display-capture --console|--stdin FRAMES > recording.y4m.zst\n", stderr);
         return 2;

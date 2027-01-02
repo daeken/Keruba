@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""One authenticated SSH smoke test between the Studio and the Xavier."""
+"""One authenticated test or HDMI session between the Studio and the Xavier."""
 import argparse
 import contextlib
 import hashlib

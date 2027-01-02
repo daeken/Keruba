@@ -46,9 +46,12 @@ int main(int argc, char **argv) {
     struct sockaddr_in remote = {0};
     struct in_addr peer;
     socklen_t len = sizeof remote;
-    if (argc != 3 || !address(argv[1], &local.sin_addr) ||
+    // The display streams up to 30 minutes of camera frames. Keep the
+    // short smoke-test deadline unless the operator opts into a session.
+    int display = argc == 4 && !strcmp(argv[3], "--display");
+    if ((argc != 3 && !display) || !address(argv[1], &local.sin_addr) ||
         !address(argv[2], &peer) || local.sin_addr.s_addr == peer.s_addr) {
-        fputs("usage: ssh-once BOARD_IPV4 PEER_IPV4\n", stderr);
+        fputs("usage: ssh-once BOARD_IPV4 PEER_IPV4 [--display]\n", stderr);
         return 2;
     }
 
@@ -91,7 +94,7 @@ int main(int argc, char **argv) {
     if (client > STDOUT_FILENO)
         close(client);
     execl("/usr/local/bin/dropbear", "dropbear", "-i", "-m", "-r", HOST,
-          "-D", RAM, "-I", "45", "-M", "120", (char *)0);
+          "-D", RAM, "-I", "45", "-M", display ? "2100" : "120", (char *)0);
     perror("ssh-once dropbear");
     return 1;
 }
