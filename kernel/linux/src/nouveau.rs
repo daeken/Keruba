@@ -318,6 +318,10 @@ impl Render {
         c.buffers.import(&mut self.offsets, b.layout, b.pages)
     }
 
+    pub fn sync_counts(&self, ofd: usize) -> Option<(usize, usize)> {
+        Some(self.clients.iter().find(|c| c.ofd == ofd)?.sync.counts())
+    }
+
     /// The board UART is synchronous. Sample successful requests so
     /// per-frame fence and binding traffic doesn't pace the compositor.
     pub fn trace_request(&mut self, ofd: usize, request: u32) -> bool {

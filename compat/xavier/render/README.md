@@ -8,6 +8,7 @@ selects another node.
 | Command | Checks |
 | --- | --- |
 | `render-check --discovery` | Nouveau version, GV11B chipset, VM initialization, graphics channel, Volta A class and binary syncobj |
+| `render-check --syncobjs` | Create 1,027 live sync objects without a VM. Replace alternating objects via a duplicate descriptor, then check all wait results and destroy every handle. |
 | `render-check --buffers` | Two independent GEM buffers, shared mappings and page offsets through duplicate file descriptors, and a live mapping after its GEM handle closes |
 | `render-check --bindings` | Sparse VA reservation, mapping replacement and reservation release through `NOUVEAU_VM_BIND` |
 | `render-check --switch` | Two graphics contexts. Draw on the second, then the first, then resume the second without resending its target, rectangle or color. |

@@ -242,6 +242,50 @@ static void wait_sync(int fd, uint32_t handle, int64_t timeout)
     call(fd, SYNC_WAIT, &wait, "SYNCOBJ_WAIT");
 }
 
+// Exercise the compositor's many small sync objects without a VM or
+// submission channel. An alias shares the same handle namespace.
+static void sync_objects(int fd)
+{
+    enum { COUNT = 1027 };
+    uint32_t handles[COUNT];
+    int alias = dup(fd);
+    if (alias < 0)
+        system_fail("dup render node");
+    for (size_t i = 0; i < COUNT; ++i) {
+        handles[i] = sync_create(fd, i % 2 ? CREATE_SIGNALED : 0);
+        if (i + 1 == 64)
+            puts("syncobjs live=64");
+    }
+    printf("syncobjs live=%d\n", COUNT);
+    for (size_t i = 0; i < COUNT; i += 2)
+        sync_destroy(alias, handles[i]);
+    for (size_t i = 0; i < COUNT; i += 2)
+        handles[i] = sync_create(alias, 0);
+    if (close(alias) < 0)
+        system_fail("close render alias");
+    // Wait-any must time out for every group of fresh objects. A single
+    // accidentally signaled replacement would make the wait succeed.
+    for (size_t i = 0; i < COUNT;) {
+        uint32_t fresh[256];
+        uint32_t used = 0;
+        while (i < COUNT && used < 256) {
+            fresh[used++] = handles[i];
+            i += 2;
+        }
+        struct sync_wait wait = {
+            .handles = pointer(fresh), .count = used, .flags = WAIT_FOR_SUBMIT,
+        };
+        if (drm_call(fd, SYNC_WAIT, &wait) != -1 || errno != ETIME)
+            fail("expected a timeout on fresh sync objects");
+    }
+    for (size_t i = 0; i < COUNT; ++i) {
+        if (i % 2)
+            wait_sync(fd, handles[i], 0);
+        sync_destroy(fd, handles[i]);
+    }
+    printf("syncobjs signaled=%d replaced=%d remaining=0\n", COUNT / 2, (COUNT + 1) / 2);
+}
+
 static void discovery(int fd)
 {
     uint32_t channel = alloc_channel(fd);
@@ -599,12 +643,12 @@ static void render(int fd, bool alternate)
 
 static void usage(FILE *stream)
 {
-    fputs("usage: render-check [--discovery | --buffers | --bindings | --switch] [render-node]\n", stream);
+    fputs("usage: render-check [--discovery | --buffers | --bindings | --switch | --syncobjs] [render-node]\n", stream);
 }
 
 int main(int argc, char **argv)
 {
-    enum { ALL, DISCOVERY, BUFFERS, BINDINGS, SWITCH } mode = ALL;
+    enum { ALL, DISCOVERY, BUFFERS, BINDINGS, SWITCH, SYNCOBJS } mode = ALL;
     const char *node = "/dev/dri/renderD128";
     bool selected_node = false;
     for (int i = 1; i < argc; ++i) {
@@ -624,6 +668,8 @@ int main(int argc, char **argv)
             mode = BINDINGS;
         else if (mode == ALL && !strcmp(arg, "--switch"))
             mode = SWITCH;
+        else if (mode == ALL && !strcmp(arg, "--syncobjs"))
+            mode = SYNCOBJS;
         else {
             usage(stderr);
             return 2;
@@ -635,7 +681,10 @@ int main(int argc, char **argv)
     int fd = open(node, O_RDWR | O_CLOEXEC);
     if (fd < 0)
         system_fail(node);
-    open_vm(fd);
+    if (mode == SYNCOBJS)
+        sync_objects(fd);
+    else
+        open_vm(fd);
     if (mode == DISCOVERY || mode == ALL)
         discovery(fd);
     if (mode == BUFFERS || mode == ALL)

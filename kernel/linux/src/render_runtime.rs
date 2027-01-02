@@ -82,6 +82,14 @@ impl Kernel<'_> {
         let result = self.dispatch_render(&mut node, ofd, request, arg);
         let trace =
             result != Err(crate::RETRY) && (result.is_err() || node.trace_request(ofd, request));
+        if trace
+            && let Some((live, peak)) = node.sync_counts(ofd)
+            && peak > 64
+        {
+            self.uart.write_args(format_args!(
+                "Keruba render syncobjs ofd={ofd} live={live} peak={peak}\n"
+            ));
+        }
         self.files.render = Some(node);
         self.service_render();
         if trace {

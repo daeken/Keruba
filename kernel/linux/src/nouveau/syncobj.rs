@@ -8,7 +8,11 @@
 //! https://github.com/torvalds/linux/blob/v6.12/include/uapi/drm/drm.h
 //! https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-25.0.7/src/vulkan/runtime/vk_drm_syncobj.c
 
+extern crate alloc;
+use self::alloc::vec::Vec;
+
 const ENOENT: i32 = 2;
+const ENOMEM: i32 = 12;
 const EFAULT: i32 = 14;
 const EINVAL: i32 = 22;
 const ENOTTY: i32 = 25;
@@ -26,7 +30,6 @@ const TRANSFER_TIMEOUT_NS: u64 = 5_000_000_000;
 
 pub const MAX: usize = 48;
 pub const MAX_POINTS: usize = 256;
-const OBJECTS: usize = 64;
 const LIVE_FENCES: usize = 32;
 const TIMELINE_POINTS: usize = 64;
 
@@ -135,14 +138,17 @@ struct Object {
 
 #[derive(Clone, Copy)]
 struct TimelinePoint {
-    object: usize,
+    handle: u32,
     value: u64,
     /// Includes jobs from preceding points on the same timeline.
     jobs: Jobs,
 }
 
 pub struct Table {
-    objects: [Option<Object>; OBJECTS],
+    // Monotonic handles keep this vector sorted. Unresolved points hold
+    // handles, never indices that could move when an object is destroyed.
+    objects: Vec<Object>,
+    high_water: usize,
     points: [Option<TimelinePoint>; TIMELINE_POINTS],
     generations: [u64; LIVE_FENCES],
     next_handle: u32,
@@ -158,12 +164,17 @@ impl Default for Table {
 impl Table {
     pub const fn new() -> Self {
         Self {
-            objects: [None; OBJECTS],
+            objects: Vec::new(),
+            high_water: 0,
             points: [None; TIMELINE_POINTS],
             generations: [0; LIVE_FENCES],
             next_handle: 1,
             next_generation: 1,
         }
+    }
+
+    pub fn counts(&self) -> (usize, usize) {
+        (self.objects.len(), self.high_water)
     }
 
     /// Existing dependencies must be submitted before the job can be queued.
@@ -221,7 +232,7 @@ impl Table {
             return Err(ENOENT);
         }
         let mask = !(1 << index);
-        for object in self.objects.iter_mut().flatten() {
+        for object in &mut self.objects {
             if let Head::Binary(jobs) = &mut object.head {
                 *jobs &= mask;
             }
@@ -230,8 +241,10 @@ impl Table {
             if let Some(entry) = point {
                 entry.jobs &= mask;
                 if entry.jobs == 0 {
-                    if let Some(object) = &mut self.objects[entry.object]
-                        && let Head::Timeline { signaled, .. } = &mut object.head
+                    if let Ok(index) = self
+                        .objects
+                        .binary_search_by_key(&entry.handle, |o| o.handle)
+                        && let Head::Timeline { signaled, .. } = &mut self.objects[index].head
                     {
                         *signaled = (*signaled).max(entry.value);
                     }
@@ -292,13 +305,12 @@ impl Table {
 
     fn find(&self, handle: u32) -> Result<usize, i32> {
         self.objects
-            .iter()
-            .position(|entry| entry.is_some_and(|object| object.handle == handle))
-            .ok_or(ENOENT)
+            .binary_search_by_key(&handle, |o| o.handle)
+            .map_err(|_| ENOENT)
     }
 
     fn head(&self, index: usize) -> Head {
-        self.objects[index].unwrap().head
+        self.objects[index].head
     }
 
     fn fence_at(&self, index: usize, value: u64) -> Option<Jobs> {
@@ -316,7 +328,9 @@ impl Table {
                 self.points
                     .iter()
                     .flatten()
-                    .filter(|point| point.object == index && point.value >= value)
+                    .filter(|point| {
+                        point.handle == self.objects[index].handle && point.value >= value
+                    })
                     .min_by_key(|point| point.value)
                     .map(|point| point.jobs)
             }
@@ -327,27 +341,29 @@ impl Table {
         if points.len() > MAX_POINTS {
             return Err(EINVAL);
         }
-        let mut last = [0; OBJECTS];
-        let mut pending = [false; OBJECTS];
-        for (index, object) in self.objects.iter().enumerate() {
-            if let Some(object) = object {
-                last[index] = object.head.submitted();
-                pending[index] = self.fence_at(index, 0).is_some_and(|jobs| jobs != 0);
-            }
-        }
-
+        // Stage only this batch. A pending timeline can be replaced by a
+        // binary signal and then restarted, so use the previous occurrence
+        // of this handle, even when other handles are interleaved.
+        let mut pending = [false; MAX_POINTS];
         let mut needed = 0;
-        for &point in points {
+        for (i, &point) in points.iter().enumerate() {
             let (handle, value) = point.parts();
             let index = self.find(handle)?;
             if value == 0 {
-                pending[index] = new_pending;
-            } else {
-                validate_timeline(value, last[index], pending[index] || new_pending)?;
-                pending[index] |= new_pending;
-                needed += usize::from(pending[index]);
+                pending[i] = new_pending;
+                continue;
             }
-            last[index] = value;
+            let (last, was_pending) = match points[..i].iter().rposition(|p| p.parts().0 == handle)
+            {
+                Some(j) => (points[j].parts().1, pending[j]),
+                None => (
+                    self.head(index).submitted(),
+                    self.fence_at(index, 0).is_some_and(|jobs| jobs != 0),
+                ),
+            };
+            pending[i] = was_pending || new_pending;
+            validate_timeline(value, last, pending[i])?;
+            needed += usize::from(pending[i]);
         }
         if needed > self.points.iter().filter(|entry| entry.is_none()).count() {
             return Err(ENOSPC);
@@ -364,14 +380,14 @@ impl Table {
 
     fn clear_timeline(&mut self, index: usize) {
         for point in &mut self.points {
-            if point.is_some_and(|entry| entry.object == index) {
+            if point.is_some_and(|entry| entry.handle == self.objects[index].handle) {
                 *point = None;
             }
         }
     }
 
     fn set_head(&mut self, index: usize, head: Head) {
-        self.objects[index].as_mut().unwrap().head = head;
+        self.objects[index].head = head;
     }
 
     /// The caller has checked ordering and point capacity.
@@ -392,7 +408,7 @@ impl Table {
                 .find(|point| point.is_none())
                 .unwrap();
             *cell = Some(TimelinePoint {
-                object: index,
+                handle: self.objects[index].handle,
                 value,
                 jobs,
             });
@@ -412,19 +428,17 @@ impl Table {
         if flags & !CREATE_SIGNALED != 0 {
             return Err(EINVAL);
         }
-        let slot = self
-            .objects
-            .iter_mut()
-            .find(|object| object.is_none())
-            .ok_or(ENOSPC)?;
         let handle = self.next_handle;
-        self.next_handle = handle.checked_add(1).ok_or(EOVERFLOW)?;
+        let next = handle.checked_add(1).ok_or(EOVERFLOW)?;
+        self.objects.try_reserve(1).map_err(|_| ENOMEM)?;
         let head = if flags == CREATE_SIGNALED {
             Head::Binary(0)
         } else {
             Head::Empty
         };
-        *slot = Some(Object { handle, head });
+        self.objects.push(Object { handle, head });
+        self.high_water = self.high_water.max(self.objects.len());
+        self.next_handle = next;
         put_word(data, 0, handle);
         Ok(())
     }
@@ -435,7 +449,7 @@ impl Table {
         }
         let index = self.find(word(data, 0))?;
         self.clear_timeline(index);
-        self.objects[index] = None;
+        self.objects.remove(index);
         Ok(())
     }
 
@@ -955,6 +969,89 @@ mod tests {
         assert_eq!(
             table.ioctl(WAIT, &mut signaled, &mut mem, 1),
             Ok(Outcome::Complete)
+        );
+    }
+
+    #[test]
+    fn handles_outlive_growth_and_unrelated_removals() {
+        let mut table = Table::new();
+        let old = create(&mut table, true);
+        let live = create(&mut table, false);
+        let stale = create(&mut table, false);
+        let p = Point::of(live, 41);
+        let seed = table.publish_pending(&[p, Point::of(stale, 51)]).unwrap();
+        let extra: Vec<_> = (0..1024).map(|_| create(&mut table, true)).collect();
+        assert_eq!(table.counts(), (1027, 1027));
+        for handle in [old, stale]
+            .into_iter()
+            .chain(extra.iter().step_by(2).copied())
+        {
+            let mut destroy = [0; 8];
+            put_word(&mut destroy, 0, handle);
+            table.destroy(&destroy).unwrap();
+            assert_eq!(table.destroy(&destroy), Err(ENOENT));
+        }
+        let fresh = create(&mut table, false);
+        assert!(fresh > extra[1023]);
+        assert_eq!(table.counts(), (514, 1027));
+        assert_eq!(table.dependencies_ready(&[p]), Ok(false));
+        assert_eq!(query_value(&mut table, live, LAST_SUBMITTED), 41);
+        assert_eq!(query_value(&mut table, live, 0), 0);
+        table.complete(seed).unwrap();
+        assert_eq!(
+            table.dependencies_ready(&[p, Point::Binary(extra[1023])]),
+            Ok(true)
+        );
+        assert_eq!(
+            table.dependencies_ready(&[Point::Binary(stale)]),
+            Err(ENOENT)
+        );
+        assert_eq!(
+            table.dependencies_ready(&[Point::Binary(fresh)]),
+            Err(EINVAL)
+        );
+        assert_eq!(query_value(&mut table, live, 0), 41);
+        assert!(table.points.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn preflight_uses_last_signal_for_each_handle_without_publishing_on_error() {
+        let mut table = Table::new();
+        let a = create(&mut table, true);
+        let b = create(&mut table, false);
+        let pending = table.publish_pending(&[Point::of(a, 31)]).unwrap();
+        let mut batch = [
+            Point::of(b, 12),
+            Point::of(a, 32),
+            Point::of(b, 14),
+            Point::of(a, 32),
+        ];
+        assert_eq!(table.signal_completed(&batch), Err(EINVAL));
+        assert_eq!(query_value(&mut table, a, LAST_SUBMITTED), 31);
+        assert_eq!(query_value(&mut table, b, LAST_SUBMITTED), 0);
+        batch[1] = Point::Binary(a);
+        batch[3] = Point::of(a, 1);
+        table.signal_completed(&batch).unwrap();
+        assert_eq!(query_value(&mut table, a, 0), 1);
+        assert_eq!(query_value(&mut table, b, 0), 14);
+        table.complete(pending).unwrap();
+        assert_eq!(query_value(&mut table, a, 0), 1);
+    }
+
+    #[test]
+    fn exhausted_handle_space_does_not_mutate_the_table_or_output() {
+        let mut table = Table::new();
+        table.next_handle = u32::MAX - 1;
+        let final_handle = create(&mut table, true);
+        assert_eq!(final_handle, u32::MAX - 1);
+        let mut data = [0; 8];
+        put_word(&mut data, 0, 99);
+        assert_eq!(table.create(&mut data), Err(EOVERFLOW));
+        assert_eq!(word(&data, 0), 99);
+        assert_eq!(table.counts(), (1, 1));
+        assert_eq!(
+            table.dependencies_ready(&[Point::Binary(final_handle)]),
+            Ok(true)
         );
     }
 
