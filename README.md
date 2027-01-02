@@ -37,7 +37,8 @@ The [desktop image](compat/xavier/sway/README.md#boot-with-the-desktop-files-alr
 has all the software on NVMe. It unpacks into RAM, runs the three
 applications under Sway, records eight seconds of HDMI and returns
 to the shell. Copy the recording out before shutting down. Ubuntu
-remains the default boot entry.
+remains the default boot entry. The [two-boot test](compat/results/xavier-20270101/gpu/offline-desktop/README.md)
+also covers the smaller demo without CUDA or the recording tool.
 
 Sway and [Weston](compat/xavier/weston/DESKTOP.md) both use Mesa Zink
 and NVK on the integrated GPU.
@@ -87,7 +88,7 @@ the first write took longer than 500 ms. The controller can still
 have a block in flight at that point. Keruba now waits up to two
 seconds for a pending transfer and requires the completion interrupt.
 The [boot log](compat/results/xavier-20270101/emmc-first-write/README.md)
-includes the failed attempts. On the [latest two boots](compat/results/xavier-20270101/emmc-first-write/README.md#larger-file-on-boots-171-and-172),
+includes the failed attempts. On [boots 171 and 172](compat/results/xavier-20270101/emmc-first-write/README.md#larger-file-on-boots-171-and-172),
 an 8,389,156-byte file survived a Sway session and reboots through
 Ubuntu and back to Alpine. Long-term reliability is still open.
 

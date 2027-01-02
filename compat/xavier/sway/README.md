@@ -23,6 +23,8 @@ the files. Further launches during the same boot reuse them. The
 `Showcase logs in` line gives the directory containing `hdmi.y4m` and
 `times.log`. Copy any output you want to keep before exiting Alpine.
 All of `/opt`, including the logs and recordings, is volatile.
+The [two hardware runs](../../results/xavier-20270101/gpu/offline-desktop/README.md)
+left about 10 MiB free on the root filesystem. Use RAM for large files.
 
 | Command | What it does |
 | --- | --- |

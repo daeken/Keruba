@@ -1,0 +1,21 @@
+boot=173 kernel=e32acf1c desktop=b341e9d2 menu_in=8 menu_out=1
+alpine_root=guarded-NVMe-ext4 root_mib=124 blocks_4k=31744 profile=ok manifest=ok
+command=keruba-desktop_demo_--cuda_--capture exit=0 seat=empty Sway=1.10.1 renderer=Zink/NVK-GV11B
+prime_neon_bytes=8294400 wrong_pages=0 first_blit_wrong_u64=0
+vulkan_attaches=420 gles_reported_fps=10 tide_frames=240 commits=240 callbacks=240 releases=240
+tide_stream_fnv1a64=4cdf3a10ab90e3d9 phases=120 repeats=120 comparison=bytes render_s=38.653 wayland_ms=39185
+hdmi samples=64 distinct=64 roi_distinct=1,41,44,45 joint_motion=26/63
+sway transaction_timeouts=7 framebuffer_close_errors=0 primary_node_diagnostics=2 egl_query_errors=2 edid_diagnostics=1
+hdmi_late=0 secondary_cpus_parked=7 nvme_stop=ok ubuntu_fiemap_pages=31746 guards=ok ext4_check=ok
+restored_sha256=eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32
+clip_sha256=1ef59d04ef01145d3e130f54f83a9fd5347320ea40e6fd85e0142d1ece66d7ef
+
+boot=174 kernel=e32acf1c desktop=b341e9d2 menu_in=8 menu_out=1
+alpine_root=guarded-NVMe-ext4 root_mib=124 profile=ok seat=empty base_only_checks=2
+sway_check=0 weston_check=0 default_demo=0 CUDA=0 HDMI_capture=0
+vulkan_attaches=420 gles_reported_fps=13 desktop_ipc=pass terminal_buffer_release=pass
+prime_neon_bytes=8294400 wrong_pages=0 first_blit_wrong_u64=0
+sway_check_transaction_timeouts=1 duo_transaction_timeouts=6 framebuffer_close_errors=0
+primary_node_diagnostics_per_check=2 sway_egl_query_errors_per_session=2 sway_edid_diagnostics_per_session=1
+hdmi_late=0 secondary_cpus_parked=7 nvme_stop=ok ubuntu_fiemap_pages=31746 guards=ok ext4_check=ok
+restored_sha256=eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32

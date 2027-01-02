@@ -146,6 +146,14 @@ Ubuntu verified its digest. The host Mac compared all bytes to the
 expected payload. Boot 172 read it back from eMMC, verified it twice
 and removed the test file. The guards and ext4 checks passed again.
 
+[Boots 173 and 174](../compat/results/xavier-20270101/gpu/offline-desktop/README.md)
+used a 124 MiB Alpine root on NVMe. One command ran Sway, Vulkan,
+OpenGL ES and CUDA from local files. All 64 HDMI samples differed.
+On the next boot Alpine found its saved marker and ran Sway and
+Weston separately, then the two Mesa clients without CUDA. Both
+sessions restored the original HDMI image. Ubuntu checked all 31,746
+pages against the SSD and verified the guards and ext4 on each return.
+
 ## Building inside Keruba
 
 The [first empty-cache cycle](../compat/results/bootstrap-20270101/cold-first/README.md)

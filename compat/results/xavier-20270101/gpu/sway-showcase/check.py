@@ -140,11 +140,11 @@ def windows(log):
     return dict(visit(json.loads(log)))
 
 
-def check_desktop(logs, session, timeouts):
+def check_desktop(logs, session, timeouts, *, empty=False):
     version, inputs, outputs = (json.loads(logs[session + name + "json"]) for name in ("version", "inputs", "outputs"))
     log = logs[session + "swaylog"]
     info = logs[session + "infoerr"]
-    expected = [] if session == "em" else ["keyboard", "pointer"]
+    expected = [] if empty else ["keyboard", "pointer"]
     require(version["human_readable"] == "1.10.1" and sorted(i["type"] for i in inputs) == expected,
             f"{session} Sway version and input seat")
     active = [out["current_mode"] for out in outputs if out["active"]]
@@ -159,7 +159,7 @@ def desktop(logs):
     require(SMOKE in logs["strict"].splitlines() and 'set_title("Keruba' in logs["smterminallog"]
             and re.search(r"wl_buffer#\d+\.release\(", logs["smterminallog"]), "input-equipped desktop smoke")
     for session, timeouts in (("sm", 1), ("fg", 7), ("pkdesk", 6), ("em", 6)):
-        check_desktop(logs, session, timeouts)
+        check_desktop(logs, session, timeouts, empty=session == "em")
     require("PASS drm-clients" in logs["clients"] and "PASS uinput desktop devices=2 destroyed=2" in logs["uidev"]
             and "syncobjs live=1027" in logs["sync"], "DRM, input cleanup and syncobj probes")
 
