@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 // CUDA 10.2 Driver API declarations for Linux LP64.
 // https://docs.nvidia.com/cuda/archive/10.2/cuda-driver-api/index.html
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <inttypes.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -40,6 +43,8 @@ enum {
     BLOCK_X = 16, BLOCK_Y = 8, PERIOD = 120,
     PREFIX_WORDS = 4, GUARD_WORDS = 2,
     GPU_WORDS = PREFIX_WORDS + PIXELS + GUARD_WORDS,
+    MAP_BYTES = (GPU_WORDS * 4 + 4095) & ~4095,
+    CTX_MAP_HOST = 8, HOSTREGISTER_DEVICEMAP = 2,
     ATTR_INTEGRATED = 18, ATTR_COMPUTE_MAJOR = 75, ATTR_COMPUTE_MINOR = 76,
 };
 
@@ -66,13 +71,19 @@ enum {
                       unsigned int, unsigned int, unsigned int, unsigned int, \
                       CUstream, void **, void **))
 
+#define MAPPED_API(X) \
+    X(cuMemHostRegister_v2, (void *, size_t, unsigned int)) \
+    X(cuMemHostGetDevicePointer_v2, (CUdeviceptr *, void *, unsigned int)) \
+    X(cuMemHostUnregister, (void *))
+
 static struct {
 #define DECLARE(name, args) CUresult (*name) args;
     DRIVER_API(DECLARE)
+    MAPPED_API(DECLARE)
 #undef DECLARE
 } cuda;
 
-static bool load_api(void *library)
+static bool load_api(void *library, bool mapped)
 {
     // POSIX dlsym supplies function addresses. Copy the LP64 representation.
 #define LOAD(name, args) do {                                                    \
@@ -88,6 +99,9 @@ static bool load_api(void *library)
     memcpy(&cuda.name, &symbol, sizeof(symbol));                                 \
 } while (0);
     DRIVER_API(LOAD)
+    if (mapped) {
+        MAPPED_API(LOAD)
+    }
 #undef LOAD
     return true;
 }
@@ -136,12 +150,12 @@ done:
 struct options {
     const char *library, *ptx, *output;
     uint64_t frames, start;
-    bool verify_loop, wayland;
+    bool verify_loop, wayland, mapped;
 };
 
 static void usage(void)
 {
-    fputs("usage: tide --library PATH --ptx PATH --frames N [--start N] " OUTPUT_USAGE " [--verify-loop]\n",
+    fputs("usage: tide --library PATH --ptx PATH --frames N [--start N] " OUTPUT_USAGE " [--mapped] [--verify-loop]\n",
           stderr);
 }
 
@@ -168,6 +182,10 @@ static bool parse_options(int argc, char **argv, struct options *opts)
             continue;
         }
 #endif
+        if (!strcmp(flag, "--mapped") && !opts->mapped) {
+            opts->mapped = true;
+            continue;
+        }
         if (!strcmp(flag, "--verify-loop") && !opts->verify_loop) {
             opts->verify_loop = true;
             continue;
@@ -299,6 +317,67 @@ static bool inspect_frame(const uint32_t *pixels, uint64_t frame, uint64_t *hash
     return true;
 }
 
+// Direct CUDA launches into shared pages. Registration holds a given
+// mapping until teardown. Reacquisition still requires wl_buffer.release.
+struct registration {
+    void *base;
+    CUdeviceptr device;
+};
+
+static bool register_frame(struct registration *buffers, unsigned slot, void *base, size_t bytes,
+                           CUdeviceptr *target)
+{
+    if (slot >= 2 || !base || bytes != MAP_BYTES || (uintptr_t)base % 4096)
+        return false;
+    struct registration *r = &buffers[slot];
+    if (!r->base) {
+        if (!cuda_ok("cuMemHostRegister", cuda.cuMemHostRegister_v2(base, bytes, HOSTREGISTER_DEVICEMAP)))
+            return false;
+        r->base = base;
+        if (!cuda_ok("cuMemHostGetDevicePointer", cuda.cuMemHostGetDevicePointer_v2(&r->device, base, 0)))
+            return false;
+        fprintf(stderr, "mapped_slot=%u bytes=%zu guard_offset=%zu\n", slot, bytes, sizeof(head));
+    }
+    if (r->base != base || !r->device || r->device > UINT64_MAX - bytes)
+        return false;
+    *target = r->device + sizeof(head);
+    return *target % 16 == 0;
+}
+
+static bool unregister_frame(void *context, unsigned slot, void *base, size_t bytes)
+{
+    struct registration *buffers = context;
+    if (slot >= 2 || bytes != MAP_BYTES)
+        return false;
+    struct registration *r = &buffers[slot];
+    if (!r->base)
+        return true;
+    if (r->base != base || !cuda_ok("cuMemHostUnregister", cuda.cuMemHostUnregister(base)))
+        return false;
+    *r = (struct registration){0};
+    return true;
+}
+
+static void *mapped_file(void)
+{
+#ifdef __linux__
+    int fd = memfd_create("tide", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0)
+        return MAP_FAILED;
+    void *base = MAP_FAILED;
+    if (!ftruncate(fd, MAP_BYTES) && fcntl(fd, F_ADD_SEALS,
+            F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) == 0)
+        base = mmap(NULL, MAP_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    return base;
+#else
+    errno = ENOSYS;
+    return MAP_FAILED;
+#endif
+}
+
 struct result {
     uint64_t hash;
     double elapsed;
@@ -314,28 +393,44 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
 #ifdef TIDE_WAYLAND
     bool window = false;
 #endif
-    uint32_t *host = malloc((size_t)GPU_WORDS * sizeof(*host));
+    struct registration registrations[2] = {0};
+    void *file_mapping = MAP_FAILED;
+    uint32_t *allocated = opts->mapped ? NULL : malloc((size_t)GPU_WORDS * sizeof(*allocated));
+    CUdeviceptr target = 0;
     struct history history = {0};
     struct timespec begin, end;
     bool ok = false;
-    if (!host || (opts->verify_loop && !(history.pixels = malloc(PERIOD * frame_bytes)))) {
+    if ((!opts->mapped && !allocated) || (opts->verify_loop && !(history.pixels = malloc(PERIOD * frame_bytes)))) {
         perror("allocate frame buffers");
         goto done;
     }
-    CUDA(cuCtxCreate_v2(&context, 0, device));
+    CUDA(cuCtxCreate_v2(&context, opts->mapped ? CTX_MAP_HOST : 0, device));
     CUDA(cuModuleLoadData(&module, ptx));
     CUDA(cuModuleGetFunction(&kernel, module, "tide"));
-    CUDA(cuMemAlloc_v2(&memory, (size_t)GPU_WORDS * sizeof(*host)));
-    CUdeviceptr target = memory + sizeof(head);
-    if (target % 16) {
-        fputs("CUDA frame address is not 16-byte aligned\n", stderr);
-        goto done;
+    if (!opts->mapped) {
+        CUDA(cuMemAlloc_v2(&memory, (size_t)GPU_WORDS * sizeof(*allocated)));
+        target = memory + sizeof(head);
+        if (target % 16) {
+            fputs("CUDA frame address is not 16-byte aligned\n", stderr);
+            goto done;
+        }
+    } else if (!opts->wayland) {
+        file_mapping = mapped_file();
+        if (file_mapping == MAP_FAILED) {
+            perror("map shared frame");
+            goto done;
+        }
+        if (!register_frame(registrations, 0, file_mapping, MAP_BYTES, &target))
+            goto done;
     }
 #ifdef TIDE_WAYLAND
     if (opts->wayland) {
         _Static_assert((int)WIDTH == (int)RGBA_WIDTH && (int)HEIGHT == (int)RGBA_HEIGHT,
                        "Tide and Wayland frame sizes differ");
-        if (window_open("Keruba • CUDA on Wayland", "org.keruba.Tide") != 0)
+        _Static_assert(WINDOW_DIRECT_GUARD == sizeof(head), "direct buffer prefix");
+        const char *title = "Keruba • CUDA on Wayland", *id = "org.keruba.Tide";
+        if (opts->mapped ? window_open_direct(title, id, unregister_frame, registrations)
+                         : window_open(title, id))
             goto done;
         window = true;
     } else
@@ -352,22 +447,38 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
         goto done;
     }
 
-    uint32_t *pixels = host + PREFIX_WORDS;
     unsigned int phase = (unsigned int)(opts->start % PERIOD);
     uint64_t stream_hash = fnv_offset;
     void *args[] = {&target, &phase};
     for (uint64_t i = 0; i < opts->frames; ++i) {
         const uint64_t frame = i + 1;
         uint64_t frame_hash;
+        uint32_t *host = allocated;
+        if (opts->mapped) {
+            host = file_mapping;
+        }
+#ifdef TIDE_WAYLAND
+        struct window_draw_buffer draw = {0};
+        if (window && opts->mapped) {
+            if (!window_acquire_direct(&draw) || draw.width != WIDTH || draw.height != HEIGHT ||
+                draw.stride != WIDTH * 4 ||
+                !register_frame(registrations, draw.slot, draw.base, draw.bytes, &target))
+                goto done;
+            host = draw.base;
+        }
+#endif
+        uint32_t *pixels = host + PREFIX_WORDS;
         // Clear alpha so every output pixel must be written by this launch.
         memset(pixels, 0, frame_bytes);
         memcpy(host, head, sizeof(head));
         memcpy(pixels + PIXELS, tail, sizeof(tail));
-        CUDA(cuMemcpyHtoD_v2(memory, host, (size_t)GPU_WORDS * sizeof(*host)));
+        if (!opts->mapped)
+            CUDA(cuMemcpyHtoD_v2(memory, host, (size_t)GPU_WORDS * sizeof(*host)));
         CUDA(cuLaunchKernel(kernel, (WIDTH + BLOCK_X - 1) / BLOCK_X, (HEIGHT + BLOCK_Y - 1) / BLOCK_Y, 1,
                             BLOCK_X, BLOCK_Y, 1, 0, NULL, args, NULL));
         CUDA(cuCtxSynchronize());
-        CUDA(cuMemcpyDtoH_v2(host, memory, (size_t)GPU_WORDS * sizeof(*host)));
+        if (!opts->mapped)
+            CUDA(cuMemcpyDtoH_v2(host, memory, (size_t)GPU_WORDS * sizeof(*host)));
         if (memcmp(host, head, sizeof(head)) || memcmp(pixels + PIXELS, tail, sizeof(tail))) {
             fprintf(stderr, "frame %" PRIu64 " phase %u overwrote a CUDA guard\n", frame, phase);
             goto done;
@@ -376,8 +487,13 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
             (history.pixels && !check_phase(&history, pixels, phase, frame_hash)))
             goto done;
 #ifdef TIDE_WAYLAND
-        if (window && !window_present((const uint8_t *)pixels, WIDTH, HEIGHT, WIDTH * 4, (uint32_t)i))
-            goto done;
+        if (window) {
+            bool sent = opts->mapped
+                ? window_present_direct(&draw, (uint32_t)i)
+                : window_present((const uint8_t *)pixels, WIDTH, HEIGHT, WIDTH * 4, (uint32_t)i);
+            if (!sent)
+                goto done;
+        }
 #endif
         if (output && fwrite(pixels, 1, frame_bytes, output) != frame_bytes) {
             perror("write RGBA frame");
@@ -405,6 +521,10 @@ done:
     if (window && window_finish(ok ? 0 : 1, 0) != 0)
         ok = false;
 #endif
+    if (file_mapping != MAP_FAILED &&
+        (!unregister_frame(registrations, 0, file_mapping, MAP_BYTES) ||
+         munmap(file_mapping, MAP_BYTES) != 0))
+        ok = false;
     if (output && fclose(output) != 0) {
         perror("close RGBA output");
         ok = false;
@@ -416,7 +536,7 @@ done:
     if (context && !cuda_ok("cuCtxDestroy_v2", cuda.cuCtxDestroy_v2(context)))
         ok = false;
     free(history.pixels);
-    free(host);
+    free(allocated);
     return ok;
 }
 
@@ -446,7 +566,7 @@ int main(int argc, char **argv)
     }
     CUdevice device;
     struct result result = {0};
-    bool ok = load_api(library) && discover(&device) && render(device, ptx, &opts, &result);
+    bool ok = load_api(library, opts.mapped) && discover(&device) && render(device, ptx, &opts, &result);
     if (dlclose(library) != 0) {
         fprintf(stderr, "cannot close CUDA driver (%s)\n", dlerror());
         ok = false;

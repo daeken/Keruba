@@ -46,6 +46,16 @@ ORBIT_VULKAN=26 /opt/wl-client/run --rgba-stdin --frames 3 --hold-ms 3000 < fram
 
 Each frame consists of 540 top-to-bottom rows of 960 pixels in R, G, B, A byte order with no padding or header. The client ignores alpha and presents through the same callback-paced XRGB8888 buffers. It makes no Vulkan calls in this mode. It reads exactly the requested frames and starts the hold after the final callback, even if the producer keeps the pipe open. Early EOF reports the frame number and byte count and exits with failure. The final summary includes commits, callbacks and buffer releases. The producer can use Xavier's own C library while the client runs with the bundled Debian loader.
 
+## CUDA-backed shared buffers
+
+With `tide-wayland --mapped`, CUDA writes RGBA directly into the
+two shared mappings. The compositor must offer `WL_SHM_FORMAT_ABGR8888`.
+An acquired mapping carries a slot and a lease number. The presenter
+only commits the current lease, then waits for release before reusing
+that slot. It keeps the addresses stable until the application finishes
+and unregisters them. The default XRGB path remains available without
+host registration. See [the CUDA example](../cuda/tide/README.md#write-cuda-pixels-into-the-shared-buffer).
+
 ## Shared pool resize check
 
 Compile the standalone client with a Linux C compiler.

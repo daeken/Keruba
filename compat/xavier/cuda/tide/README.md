@@ -96,3 +96,34 @@ The timer in `PASS tide` starts after window setup and ends after the
 last submit. The window's separate elapsed time includes configuration
 and the last frame callback. Keep the pipe variant above for applications
 that use two separate library environments.
+
+## Write CUDA pixels into the shared buffer
+
+On Linux, add `--mapped` to either the offscreen or Wayland command.
+
+```sh
+../../wayland-client/build/tide-wayland --library /path/to/libcuda.so.1 \
+    --ptx tide.ptx --wayland --mapped --frames 240 --verify-loop
+```
+
+This mode needs host memory registration and mapped access on the
+CUDA device. It uses `cuMemHostRegister` and
+`cuMemHostGetDevicePointer` on a size-sealed, writable shared memfd.
+The original file descriptor can close after mmap. The registered
+pages stay live until the CUDA host unregisters each buffer during
+cleanup. Registration failure stops the run.
+
+With Wayland, the presenter requires ABGR8888. On this little-endian
+device its bytes are exactly the RGBA that the CUDA kernel produces.
+Each of the two 2,076,672-byte mappings has a 16-byte prefix before
+the first pixel and room for a suffix guard. The host registers each
+slot on first use. The CUDA kernel writes the pixel area, the client
+synchronizes and checks the results, then commits the same slot.
+It can only draw there again after `wl_buffer.release`. An output size
+other than 960 × 540 needs a same-aspect window and `wp_viewporter`.
+
+The mapped path removes the client’s CUDA upload, readback and
+RGBA-to-XRGB copy. It still clears alpha, checks all pixels on the CPU
+and optionally retains one loop to compare against the second. Weston
+still uploads the `wl_shm` buffer for composition. The compositor and
+the display driver can each make additional copies.

@@ -17,12 +17,18 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
-enum { BUFFERS = 2, STRIDE = RGBA_WIDTH * 4, EVENT_TIMEOUT_MS = 8000 };
+enum {
+    BUFFERS = 2, STRIDE = RGBA_WIDTH * 4, EVENT_TIMEOUT_MS = 8000,
+    DIRECT_ALIGN = 4096, DIRECT_TAIL = 8,
+    DIRECT_BYTES = (WINDOW_DIRECT_GUARD + STRIDE * RGBA_HEIGHT + DIRECT_TAIL + DIRECT_ALIGN - 1)
+                   / DIRECT_ALIGN * DIRECT_ALIGN,
+};
 
 struct client;
 struct frame_buffer {
     struct client *owner;
     struct wl_buffer *buffer;
+    void *mapping;
     uint32_t *pixels;
     int32_t width, height, stride, bytes;
     bool busy;
@@ -36,7 +42,12 @@ struct client {
     struct xdg_wm_base *wm;
     struct wp_viewporter *viewporter;
     struct wp_viewport *viewport;
-    uint32_t viewporter_name;
+    uint32_t compositor_name, shm_name, wm_name, viewporter_name;
+    window_unmap_fn unmap;
+    void *unmap_context;
+    uint64_t draw_sequence, active_lease;
+    unsigned draw_slot;
+    int direct_error;
     bool layout_dirty;
     struct wl_surface *surface;
     struct xdg_surface *shell_surface;
@@ -53,8 +64,8 @@ struct client {
     uint32_t callbacks;
     uint32_t releases;
     bool configured;
-    bool xrgb;
-    bool closed;
+    bool xrgb, abgr;
+    bool closed, started;
     int64_t start_ms;
 };
 
@@ -70,6 +81,12 @@ static int fail(int error)
 {
     errno = error;
     return -1;
+}
+
+static bool reject_draw(int error)
+{
+    errno = error;
+    return false;
 }
 
 static int64_t now_ms(void)
@@ -96,7 +113,8 @@ static void report_error(const struct client *c, const char *operation)
 
 /* A positive result means progress or an interrupted poll worth retrying.
  * Zero means the deadline expired. A prepared read has one matching read
- * or cancellation, including around socket backpressure and termination. */
+ * or cancellation, including around socket backpressure and termination.
+ * A zero deadline polls already available events without blocking. */
 static int pump(struct client *c, int64_t deadline, bool *stdin_ready)
 {
     if (stdin_ready)
@@ -115,13 +133,13 @@ static int pump(struct client *c, int64_t deadline, bool *stdin_ready)
         }
         events |= POLLOUT;
     }
-    int64_t now = now_ms();
+    int64_t now = deadline ? now_ms() : 0;
     if (now < 0) {
         int error = errno;
         wl_display_cancel_read(c->display);
         return fail(error);
     }
-    if (now >= deadline || interrupted) {
+    if ((deadline && now >= deadline) || interrupted) {
         wl_display_cancel_read(c->display);
         return interrupted ? fail(EINTR) : 0;
     }
@@ -156,7 +174,7 @@ static bool ready(const struct client *c, enum wait_for what)
 {
     switch (what) {
     case DISCOVERY: return c->sync == NULL;
-    case FIRST_CONFIGURE: return c->configured && c->xrgb;
+    case FIRST_CONFIGURE: return c->configured && (c->unmap || c->xrgb);
     case NEXT_BUFFER: return c->frame == NULL && c->busy < BUFFERS;
     case LAST_FRAME: return c->frame == NULL;
     }
@@ -169,12 +187,16 @@ static int wait_for(struct client *c, enum wait_for what)
     if (start < 0)
         return -1;
     while (!ready(c, what)) {
+        if (c->direct_error)
+            return fail(c->direct_error);
         if (c->closed)
             return fail(ECANCELED);
         int rc = pump(c, start + EVENT_TIMEOUT_MS, NULL);
         if (rc <= 0)
             return rc < 0 ? -1 : fail(ETIMEDOUT);
     }
+    if (c->direct_error)
+        return fail(c->direct_error);
     return interrupted ? fail(EINTR) : 0;
 }
 
@@ -189,8 +211,11 @@ static const struct xdg_wm_base_listener wm_listener = {.ping = ping};
 static void shm_format(void *data, struct wl_shm *shm, uint32_t format)
 {
     (void)shm;
+    struct client *c = data;
     if (format == WL_SHM_FORMAT_XRGB8888)
-        ((struct client *)data)->xrgb = true;
+        c->xrgb = true;
+    else if (format == WL_SHM_FORMAT_ABGR8888)
+        c->abgr = true;
 }
 
 static const struct wl_shm_listener shm_listener = {.format = shm_format};
@@ -200,10 +225,12 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
 {
     struct client *c = data;
     if (!strcmp(interface, wl_compositor_interface.name) && !c->compositor) {
+        c->compositor_name = name;
         uint32_t supported = WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION;
         c->compositor = wl_registry_bind(registry, name, &wl_compositor_interface,
                                          version < supported ? version : supported);
     } else if (!strcmp(interface, wl_shm_interface.name) && !c->shm) {
+        c->shm_name = name;
         c->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
         if (c->shm)
             wl_shm_add_listener(c->shm, &shm_listener, c);
@@ -212,6 +239,7 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
         c->viewporter_name = name;
         c->layout_dirty = true;
     } else if (!strcmp(interface, xdg_wm_base_interface.name) && !c->wm) {
+        c->wm_name = name;
         c->wm = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
         if (c->wm)
             xdg_wm_base_add_listener(c->wm, &wm_listener, c);
@@ -222,6 +250,11 @@ static void global_remove(void *data, struct wl_registry *registry, uint32_t nam
 {
     struct client *c = data;
     (void)registry;
+    if (c->unmap && (name == c->wm_name || name == c->shm_name || name == c->compositor_name ||
+                     (c->viewporter && name == c->viewporter_name))) {
+        c->direct_error = ENODEV;
+        return;
+    }
     if (c->viewporter && name == c->viewporter_name) {
         if (c->viewport) {
             wp_viewport_destroy(c->viewport);
@@ -245,6 +278,12 @@ static void synced(void *data, struct wl_callback *callback, uint32_t serial)
 
 static const struct wl_callback_listener sync_listener = {.done = synced};
 
+static bool can_viewport(const struct client *c)
+{
+    return c->viewporter && c->width > 0 && c->height > 0 &&
+           (int64_t)c->width * RGBA_HEIGHT == (int64_t)c->height * RGBA_WIDTH;
+}
+
 static void surface_configure(void *data, struct xdg_surface *surface, uint32_t serial)
 {
     struct client *c = data;
@@ -253,6 +292,9 @@ static void surface_configure(void *data, struct xdg_surface *surface, uint32_t 
     c->height = c->pending_height > 0 ? c->pending_height : RGBA_HEIGHT;
     c->configured = true;
     c->layout_dirty = true;
+    if (c->unmap && !c->direct_error && (c->width != RGBA_WIDTH || c->height != RGBA_HEIGHT) &&
+        !can_viewport(c))
+        c->direct_error = ENOTSUP;
 }
 
 static const struct xdg_surface_listener surface_listener = {.configure = surface_configure};
@@ -302,23 +344,32 @@ static void released(void *data, struct wl_buffer *buffer)
 
 static const struct wl_buffer_listener buffer_listener = {.release = released};
 
-static void destroy_buffer(struct frame_buffer *slot)
+static bool destroy_buffer(struct frame_buffer *slot)
 {
+    bool ok = true;
     if (slot->buffer)
         wl_buffer_destroy(slot->buffer);
-    if (slot->pixels)
-        munmap(slot->pixels, (size_t)slot->bytes);
+    if (slot->mapping) {
+        struct client *c = slot->owner;
+        if (c->unmap)
+            ok = c->unmap(c->unmap_context, (unsigned)(slot - c->buffers),
+                          slot->mapping, (size_t)slot->bytes);
+        if (ok)
+            ok = munmap(slot->mapping, (size_t)slot->bytes) == 0;
+    }
     *slot = (struct frame_buffer){0};
+    return ok;
 }
 
 /* Viewport state and the matching buffer attachment take effect on the same
  * commit. Destroying a viewport clears its pending destination on commit. */
 static int update_layout(struct client *c)
 {
+    if (c->direct_error)
+        return fail(c->direct_error);
     if (!c->layout_dirty)
         return 0;
-    if (c->viewporter && c->width > 0 && c->height > 0 &&
-        (int64_t)c->width * RGBA_HEIGHT == (int64_t)c->height * RGBA_WIDTH) {
+    if (can_viewport(c)) {
         if (!c->viewport) {
             c->viewport = wp_viewporter_get_viewport(c->viewporter, c->surface);
             if (!c->viewport)
@@ -337,14 +388,18 @@ static int resize_buffer(struct client *c, struct frame_buffer *slot)
 {
     if (slot->busy)
         return fail(EBUSY);
-    int32_t width = c->viewport ? RGBA_WIDTH : c->width;
-    int32_t height = c->viewport ? RGBA_HEIGHT : c->height;
+    const bool direct = c->unmap != NULL;
+    int32_t width = (direct || c->viewport) ? RGBA_WIDTH : c->width;
+    int32_t height = (direct || c->viewport) ? RGBA_HEIGHT : c->height;
     int64_t stride = (int64_t)width * 4;
     if (width <= 0 || height <= 0 || stride > INT32_MAX || height > INT32_MAX / stride)
         return fail(EOVERFLOW);
     if (slot->width == width && slot->height == height)
         return 0;
-    int32_t bytes = (int32_t)(stride * height);
+    if (direct && slot->mapping)
+        return fail(EBUSY);
+    int32_t bytes = direct ? DIRECT_BYTES : (int32_t)(stride * height);
+    int32_t offset = direct ? WINDOW_DIRECT_GUARD : 0;
     destroy_buffer(slot);
     int fd = memfd_create("orbital-dawn-wl-shm", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (fd < 0)
@@ -357,17 +412,23 @@ static int resize_buffer(struct client *c, struct frame_buffer *slot)
     void *pixels = mmap(NULL, (size_t)bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (pixels == MAP_FAILED)
         goto done;
-    slot->pixels = pixels;
+    slot->mapping = pixels;
+    slot->pixels = (uint32_t *)((uint8_t *)pixels + offset);
     slot->bytes = bytes;
     slot->stride = (int32_t)stride;
     slot->width = width;
     slot->height = height;
     slot->owner = c;
+    if (direct && (uintptr_t)pixels % DIRECT_ALIGN != 0) {
+        errno = EINVAL;
+        goto done;
+    }
     pool = wl_shm_create_pool(c->shm, fd, bytes);
     if (!pool)
         goto done;
-    slot->buffer = wl_shm_pool_create_buffer(pool, 0, slot->width, slot->height, slot->stride,
-                                              WL_SHM_FORMAT_XRGB8888);
+    uint32_t format = direct ? WL_SHM_FORMAT_ABGR8888 : WL_SHM_FORMAT_XRGB8888;
+    slot->buffer = wl_shm_pool_create_buffer(pool, offset, slot->width, slot->height, slot->stride,
+                                              format);
     if (!slot->buffer || wl_buffer_add_listener(slot->buffer, &buffer_listener, slot) < 0)
         goto done;
     printf("wayland_shm width=%d height=%d stride=%d bytes=%d seals=0x%x\n",
@@ -415,6 +476,8 @@ static int connect_window(struct client *c, const char *title, const char *app_i
     wl_surface_commit(c->surface);
     if (wait_for(c, FIRST_CONFIGURE) < 0 || update_layout(c) < 0)
         return -1;
+    if (c->unmap && !c->abgr)
+        return fail(ENOTSUP);
     printf("wayland_xdg_shell=configured width=%d height=%d\n", c->width, c->height);
     for (unsigned i = 0; i < BUFFERS; ++i) {
         if (resize_buffer(c, &c->buffers[i]) < 0)
@@ -471,9 +534,39 @@ static void paint(struct frame_buffer *slot, const uint8_t *rgba, size_t stride)
     }
 }
 
+static bool commit_buffer(struct client *c, unsigned index, uint32_t frame)
+{
+    struct frame_buffer *slot = &c->buffers[index];
+    c->frame = wl_surface_frame(c->surface);
+    if (!c->frame || wl_callback_add_listener(c->frame, &frame_listener, c) < 0) {
+        report_error(c, "Register Wayland frame callback");
+        return false;
+    }
+    wl_surface_attach(c->surface, slot->buffer, 0, 0);
+    xdg_surface_set_window_geometry(c->shell_surface, 0, 0, c->width, c->height);
+    if (wl_surface_get_version(c->surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION)
+        wl_surface_damage_buffer(c->surface, 0, 0, slot->width, slot->height);
+    else
+        wl_surface_damage(c->surface, 0, 0, c->width, c->height);
+    wl_surface_commit(c->surface);
+    slot->busy = true;
+    if (++c->busy > c->busy_peak)
+        c->busy_peak = c->busy;
+    c->next = (index + 1) % BUFFERS;
+    if (++c->committed == 1)
+        printf("wayland_first_frame=%" PRIu32 "\n", frame);
+    if (wl_display_flush(c->display) < 0 && errno != EAGAIN) {
+        report_error(c, "Flush Wayland surface commit");
+        return false;
+    }
+    return true;
+}
+
 bool window_present(const uint8_t *rgba, unsigned width, unsigned height, size_t stride, uint32_t frame)
 {
     struct client *c = &session;
+    if (c->unmap)
+        return reject_draw(EINVAL);
     if (c->closed || interrupted)
         return false;
     if (!rgba || width != RGBA_WIDTH || height != RGBA_HEIGHT || stride < STRIDE ||
@@ -496,26 +589,68 @@ bool window_present(const uint8_t *rgba, unsigned width, unsigned height, size_t
         return false;
     }
     paint(slot, rgba, stride);
-    c->frame = wl_surface_frame(c->surface);
-    if (!c->frame || wl_callback_add_listener(c->frame, &frame_listener, c) < 0) {
-        report_error(c, "Register Wayland frame callback");
-        return false;
+    return commit_buffer(c, index, frame);
+}
+
+/* Process any close or configure that arrived during a direct draw before
+ * committing that lease. There is no extra per-frame Wayland round trip. */
+static int drain_direct(struct client *c)
+{
+    int64_t start = now_ms();
+    if (start < 0)
+        return -1;
+    while (!c->direct_error && !c->closed) {
+        int rc = pump(c, 0, NULL);
+        if (rc <= 0)
+            return rc;
+        int64_t now = now_ms();
+        if (now < 0)
+            return -1;
+        if (now >= start + EVENT_TIMEOUT_MS)
+            return fail(ETIMEDOUT);
     }
-    wl_surface_attach(c->surface, slot->buffer, 0, 0);
-    xdg_surface_set_window_geometry(c->shell_surface, 0, 0, c->width, c->height);
-    if (wl_surface_get_version(c->surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION)
-        wl_surface_damage_buffer(c->surface, 0, 0, slot->width, slot->height);
-    else
-        wl_surface_damage(c->surface, 0, 0, c->width, c->height);
-    wl_surface_commit(c->surface);
-    slot->busy = true;
-    if (++c->busy > c->busy_peak)
-        c->busy_peak = c->busy;
-    c->next = (index + 1) % BUFFERS;
-    if (++c->committed == 1)
-        printf("wayland_first_frame=%" PRIu32 "\n", frame);
-    if (wl_display_flush(c->display) < 0 && errno != EAGAIN) {
-        report_error(c, "Flush Wayland surface commit");
+    return fail(c->direct_error ? c->direct_error : ECANCELED);
+}
+
+bool window_acquire_direct(struct window_draw_buffer *draw)
+{
+    struct client *c = &session;
+    if (!draw || !c->unmap || !c->display)
+        return reject_draw(EINVAL);
+    if (c->active_lease)
+        return reject_draw(EBUSY);
+    if (drain_direct(c) < 0 || wait_for(c, NEXT_BUFFER) < 0 || update_layout(c) < 0)
+        return false;
+    if (c->closed)
+        return reject_draw(ECANCELED);
+    unsigned index = c->next;
+    if (c->buffers[index].busy)
+        index = (index + 1) % BUFFERS;
+    struct frame_buffer *slot = &c->buffers[index];
+    if (slot->busy || !slot->buffer)
+        return reject_draw(EBUSY);
+    if (c->draw_sequence == UINT64_MAX)
+        return reject_draw(EOVERFLOW);
+    c->draw_slot = index;
+    c->active_lease = ++c->draw_sequence;
+    *draw = (struct window_draw_buffer){
+        .base = slot->mapping, .bytes = (size_t)slot->bytes,
+        .slot = index, .lease = c->active_lease,
+        .width = RGBA_WIDTH, .height = RGBA_HEIGHT, .stride = STRIDE,
+    };
+    return true;
+}
+
+bool window_present_direct(const struct window_draw_buffer *draw, uint32_t frame)
+{
+    struct client *c = &session;
+    if (!draw || !c->unmap || !c->display || !c->active_lease ||
+        draw->lease != c->active_lease || draw->slot != c->draw_slot ||
+        draw->base != c->buffers[c->draw_slot].mapping)
+        return reject_draw(EINVAL);
+    c->active_lease = 0;
+    if (drain_direct(c) < 0 || update_layout(c) < 0 || !commit_buffer(c, c->draw_slot, frame)) {
+        c->direct_error = errno ? errno : EIO;
         return false;
     }
     return true;
@@ -592,19 +727,24 @@ static int hold(struct client *c, uint32_t milliseconds)
         int64_t next = now + EVENT_TIMEOUT_MS;
         if (pump(c, end < next ? end : next, NULL) < 0)
             return -1;
+        if (c->direct_error)
+            return fail(c->direct_error);
     }
     return 0;
 }
 
-static void disconnect_window(void)
+static bool close_window(void)
 {
     struct client *c = &session;
     if (!c->display)
-        return;
+        return true;
+    bool ok = true;
+    c->active_lease = 0;
     if (c->frame) wl_callback_destroy(c->frame);
     if (c->sync) wl_callback_destroy(c->sync);
     for (unsigned i = 0; i < BUFFERS; ++i)
-        destroy_buffer(&c->buffers[i]);
+        if (!destroy_buffer(&c->buffers[i]))
+            ok = false;
     if (c->toplevel) xdg_toplevel_destroy(c->toplevel);
     if (c->shell_surface) xdg_surface_destroy(c->shell_surface);
     if (c->viewport) wp_viewport_destroy(c->viewport);
@@ -621,33 +761,76 @@ static void disconnect_window(void)
     printf("wayland_commits=%" PRIu32 " frame_callbacks=%" PRIu32 " buffer_releases=%" PRIu32
            " peak_busy=%u elapsed_ms=%" PRId64 "\n", c->committed, c->callbacks, c->releases,
            c->busy_peak, end >= c->start_ms ? end - c->start_ms : 0);
+    if (!ok && c->unmap)
+        fputs("Could not retire a direct Wayland mapping\n", stderr);
+    return ok || !c->unmap;
 }
 
-int window_open(const char *title, const char *app_id)
+static void disconnect_window(void)
 {
+    (void)close_window();
+}
+
+static int open_window(const char *title, const char *app_id, window_unmap_fn unmap, void *context)
+{
+    if (session.started) {
+        errno = EBUSY;
+        return 1;
+    }
+    session.started = true;
+    session.unmap = unmap;
+    session.unmap_context = context;
     setvbuf(stdout, NULL, _IONBF, 0);
     struct sigaction action = {.sa_handler = stop};
     sigemptyset(&action.sa_mask);
+    /* Direct callers explicitly finish while their cleanup context is alive. */
     if (sigaction(SIGINT, &action, NULL) || sigaction(SIGTERM, &action, NULL) ||
-        sigaction(SIGHUP, &action, NULL) || atexit(disconnect_window)) {
+        sigaction(SIGHUP, &action, NULL) || (!unmap && atexit(disconnect_window))) {
         fputs("Could not install Wayland cleanup\n", stderr);
         return 2;
     }
     session.start_ms = now_ms();
     if (session.start_ms < 0 || connect_window(&session, title, app_id) < 0) {
         report_error(&session, "Open xdg-shell window with sealable wl_shm buffers");
+        if (unmap)
+            close_window();
         return interrupted ? 128 + interrupted : 1;
     }
     return 0;
 }
 
+int window_open(const char *title, const char *app_id)
+{
+    return open_window(title, app_id, NULL, NULL);
+}
+
+int window_open_direct(const char *title, const char *app_id, window_unmap_fn unmap, void *context)
+{
+    const uint32_t little_endian = 1;
+    if (*(const unsigned char *)&little_endian != 1) {
+        errno = ENOTSUP;
+        return 1;
+    }
+    if (!unmap) {
+        errno = EINVAL;
+        return 1;
+    }
+    return open_window(title, app_id, unmap, context);
+}
+
 int window_finish(int status, uint32_t hold_ms)
 {
+    if (status == 0 && session.unmap && (session.direct_error || session.active_lease)) {
+        errno = session.direct_error ? session.direct_error : EBUSY;
+        report_error(&session, "Finish direct Wayland presentation");
+        status = 1;
+    }
     if (status == 0 && (wait_for(&session, LAST_FRAME) < 0 || hold(&session, hold_ms) < 0)) {
         if (!interrupted)
             report_error(&session, "Finish Wayland presentation");
         status = 1;
     }
-    disconnect_window();
+    if (!close_window() && status == 0)
+        status = 1;
     return interrupted ? 128 + interrupted : status;
 }
