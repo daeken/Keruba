@@ -96,8 +96,18 @@ The [first longer run](../../compat/results/xavier-20270101/hdmi/live/README.md)
 delivered 3,600 complete pictures in 71.929 s
 (50.05 per second). In the entire boot, the driver accepted 3,616
 pictures across all four slots and discarded 142 late candidates.
-The first and last saved images showed the same CBoot splash. The kit
-has only been tested with 1080p60 RGB. The driver has a 720p60 mode
+The first and last saved images showed the same CBoot splash.
+
+The [repeat run](../../compat/results/xavier-20270101/hdmi/timing/README.md)
+delivered 3,600 frames in 60.855 s (59.16 per second). The loader
+now cleans each page of code and synchronizes the instruction caches
+once per mapping or fork. That cut the average time to fork, run
+BusyBox `true` and wait for it from 104.733 ms to 14.187 ms on this
+board. Across that boot the card supplied 5,042 accepted frames with
+zero candidates rejected for lateness. A reader can still miss input
+frames between requests.
+
+The kit has only been tested with 1080p60 RGB. The driver has a 720p60 mode
 that still needs a physical test. No audio or compressed stream is
 exposed.
 

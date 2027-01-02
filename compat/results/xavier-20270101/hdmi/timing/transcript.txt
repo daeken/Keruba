@@ -1,0 +1,41 @@
+[run 79]
+Keruba loopback changes=479 original restored=true
+lat sleep ms=7001 calls=2788 max=98697us long=15
+lat busy ms=7000 calls=185869 max=98175us long=15
+lat video ms=7038 calls=347 max=417974us long=11
+lat full ms=7011 calls=378 max=218517us long=10
+lat armed ms=7000 calls=49666 max=85813us long=15
+lat sleep ms=6001 calls=2901 max=2884us long=0
+lat full ms=8008 calls=474 max=34311us long=6
+resumed=0
+lat sleep ms=6000 calls=2482 max=83820us long=13
+sample 0 parent=35222 child=35201 exec=0 total=37473 us (avg x6)
+sample 1 parent=35229 child=35209 exec=27036 total=64271 us (avg x6)
+sample 2 parent=34973 child=34929 exec=0 total=104733 us (avg x6)
+sample 3 parent=35057 child=35015 exec=0 total=104901 us (avg x6)
+childlat=0
+resumed=0
+Keruba HDMI max_poll_us=97522 max_copy_us=7431
+Keruba PCIe C5 DMA off Ok(())
+Keruba HDMI frames=1707 slots=0xf late=58 stop=Ok(())
+Keruba power down
+
+[run 80]
+Keruba loopback changes=479 original restored=true
+sample 0 parent=3432 child=3406 exec=0 total=5903 us (avg x6)
+sample 1 parent=3409 child=3382 exec=7232 total=12610 us (avg x6)
+sample 2 parent=3402 child=3375 exec=0 total=14187 us (avg x6)
+sample 3 parent=3423 child=3395 exec=0 total=15200 us (avg x6)
+childlat=0
+resumed=0
+lat sleep ms=7001 calls=3297 max=9112us long=0
+lat busy ms=7000 calls=219136 max=8941us long=0
+lat video ms=7000 calls=411 max=35120us long=9
+lat full ms=7014 calls=415 max=34793us long=4
+lat armed ms=7000 calls=57593 max=15878us long=0
+saved=minute.y4m frames=3600 elapsed_ms=60855
+minute=0
+Keruba HDMI max_poll_us=8635 max_copy_us=7472
+Keruba PCIe C5 DMA off Ok(())
+Keruba HDMI frames=5042 slots=0xf late=0 stop=Ok(())
+Keruba power down

@@ -1,0 +1,197 @@
+{
+  "commit": "e485e87df9f972db6019a2fb1dcc4b8306a59708",
+  "source_tree": "a8e5985b32bc3a7352e13558f006520e43a6816a",
+  "excerpt_sha256": "7d7b9bdbdbc04fee0c3359cc64f6b4bcf30002b2ad59a057c2684340792b32af",
+  "elapsed_3600_ms": [71929, 60855],
+  "tools": {
+    "hdproc79": {
+      "binary": {
+        "bytes": 600112,
+        "sha256": "89c5fd71df2ac213951c0b2168d968b87ef80d5bf7263deea792ac476568e853"
+      },
+      "source": {
+        "bytes": 1808,
+        "sha256": "5956ede6566eb1f3327a9c3bc54cf0da96a3eecc72ac533b5fe66bea865fcb96"
+      }
+    },
+    "hdlat79": {
+      "binary": {
+        "bytes": 600104,
+        "sha256": "2a2e1f847c1f2f68d5df6cf6fd156bda1c8beabd9de7c6a94efef0c7ad8973b0"
+      },
+      "source": {
+        "bytes": 1838,
+        "sha256": "be6c22f61b2b0f023ef25d14ea0bb83c1b0712eb73c0aabc607ab2758eef096a"
+      }
+    },
+    "hdmi-clip": {
+      "binary": {
+        "bytes": 600104,
+        "sha256": "a5007a911d26ef7e029cd09835162b9cb99ab1157526828797154c0988a51e02"
+      },
+      "source": {
+        "bytes": 3551,
+        "sha256": "4e4f4cc9845cc068fa8e43f03e623c731740d0c472966a0032adf298482d7602"
+      }
+    },
+    "hdmi-read": {
+      "binary": {
+        "bytes": 600128,
+        "sha256": "d5fc1be2f6263c5190a1314ed0f7fc326e25c29b21caab848f55c0b793e134e9"
+      },
+      "source": {
+        "bytes": 11842,
+        "sha256": "8ca8b9fc08834cfc84e6b87559b3742eca3c03229ae216846f0ef19cb4fb347e"
+      }
+    }
+  },
+  "media_80": {
+    "first-pattern.y4m": {
+      "frames": 1,
+      "bytes": 3110472,
+      "sha256": "f7d704275a29c36fa3cc2228ffd72ded79176ed35512ac17a440f6c6c945bc32",
+      "skips": [],
+      "positions": 1,
+      "jump_markers": []
+    },
+    "loop.y4m.gz": {
+      "frames": 64,
+      "bytes": 199066049,
+      "sha256": "a651ab7f56c78cc3fbbb316b562d0bbd5019d8a5472ba647a96eded1c66ba1ab",
+      "skips": [
+        [1, 1]
+      ],
+      "positions": 16,
+      "jump_markers": [
+        [12, 14]
+      ]
+    },
+    "second.y4m.gz": {
+      "frames": 64,
+      "bytes": 199066049,
+      "sha256": "4239dfedb7fd18be14093d504a0a486303cde245b973628f1432399d84da94ae",
+      "skips": [],
+      "positions": 16,
+      "jump_markers": []
+    },
+    "third.y4m.gz": {
+      "frames": 64,
+      "bytes": 199066049,
+      "sha256": "1dd30e86cca54dd4bdf8b165b4feb37cc76a7490e09e7e9ec56ac6beb964dc10",
+      "skips": [],
+      "positions": 16,
+      "jump_markers": []
+    }
+  },
+  "clip_timing": {
+    "79": [
+      {
+        "extent_us": [16139, 7883831],
+        "interval_us": [15774, 117899, 451849],
+        "jumps": [
+          [1, 2, 360325],
+          [39, 1, 451849]
+        ]
+      },
+      {
+        "extent_us": [11512, 8013695],
+        "interval_us": [11562, 119838, 457559],
+        "jumps": [
+          [24, 1, 457559]
+        ]
+      }
+    ],
+    "80": [
+      {
+        "extent_us": [23127, 7895433],
+        "interval_us": [113090, 123413, 135885],
+        "jumps": [
+          [1, 1, 113090]
+        ]
+      },
+      {
+        "extent_us": [19415, 7888652],
+        "interval_us": [111793, 124457, 136544],
+        "jumps": []
+      },
+      {
+        "extent_us": [16925, 7884584],
+        "interval_us": [111029, 121606, 139811],
+        "jumps": []
+      }
+    ]
+  },
+  "postboot_80": {
+    "inner_sha256": "7a81631d66c535617163665940b90d88950fe0035aeac71b33db58c79bce32ce",
+    "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+    "whole_file_sha256": "6719d7999c8fa63afb126429502149eb72b563f0ad91ec34467beb14601205e1",
+    "e2fsck_used_files": 545,
+    "e2fsck_used_blocks": 4100
+  },
+  "inputs": {
+    "79": {
+      "first-serial.bin": {
+        "bytes": 14575,
+        "sha256": "0a2774a422d068f9d037ff59ff95dcb9187d8353ee125397ab3b16f74223b21b"
+      },
+      "first-serial.rx": {
+        "bytes": 58204,
+        "sha256": "81ef1844b1a51d4107884f406d326e4b3514e1f854c6c6e7b9730b06f6675f89"
+      }
+    },
+    "80": {
+      "first-serial.bin": {
+        "bytes": 12859,
+        "sha256": "fd26d5d1a75f12010ac14f1a413627d7dbd290c7bbbd84482b081ad9bb3bd5e1"
+      },
+      "first-serial.rx": {
+        "bytes": 56488,
+        "sha256": "deda5d93945cba9a455fdba186d5ab34e134c9fb2783d8a1d7cb9cc0d381bea4"
+      },
+      "first-restore.bin": {
+        "bytes": 8896,
+        "sha256": "a889e457cda337bc42d5eec77fc43c8901cb95672fa39004c1cc4ab7a3ce6cb5"
+      },
+      "source-tree": {
+        "bytes": 41,
+        "sha256": "d3f4070d9bc8b2b4d505233f689978da1756eaa7454a902efa5b1b97cbd92a65"
+      },
+      "source.tar.gz": {
+        "bytes": 12799094,
+        "sha256": "7be95cf4893353dfe413b461ac7be1b4c1f7d3a2f9c6203c8bc995eb5b0fae41"
+      },
+      "KerubaHD80.Image": {
+        "bytes": 12521584,
+        "sha256": "b926dd2345ebd39e2334dcb3b16fdb2cafaa8b77bd461eee496a2a91d9c99e7b"
+      },
+      "KerubaHD80.elf": {
+        "bytes": 12811488,
+        "sha256": "f627bfdd367842f65e7977c3765d7acaca37aee8f4205776ba88e4f522b3412c"
+      },
+      "postboot-ubuntu.txt": {
+        "bytes": 2505,
+        "sha256": "a9b85d6366772088a8ed00fabf5dfd3c1f7bed51b2f92b06e4b097ec12f7077a"
+      },
+      "after.ext4.gz": {
+        "bytes": 4523108,
+        "sha256": "a8872380098927c50a8f1e6e21f835770a639cae3f5314fdb3a5e4a1b36c2b58"
+      },
+      "first-pattern.y4m": {
+        "bytes": 3110472,
+        "sha256": "f7d704275a29c36fa3cc2228ffd72ded79176ed35512ac17a440f6c6c945bc32"
+      },
+      "loop.y4m.gz": {
+        "bytes": 3190722,
+        "sha256": "9b36900e7b62cb9e54b419e3b0d85a243b7394799df0af3a5faa4db6f86c6faf"
+      },
+      "second.y4m.gz": {
+        "bytes": 3190986,
+        "sha256": "f046071a4a153d54243bd2e72eb859f63ae1dc6efe77d859dac169ea4ef7774e"
+      },
+      "third.y4m.gz": {
+        "bytes": 3190946,
+        "sha256": "c08398e032b437b75f373d4c1c249498c697c6e4bb9dd5facc17cbe45126611e"
+      }
+    }
+  }
+}

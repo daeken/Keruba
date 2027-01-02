@@ -65,8 +65,10 @@ the PCIe slot](kernel/xavier/README.md#hdmi-input), locked to
 1920×1080 RGB at 60 Hz and saved [the first frame](compat/results/xavier-20270101/hdmi/README.md)
 in RAM. Alpine sent it over Ethernet. All 3,110,472 bytes matched on
 the board and both Macs. A [Linux V4L2 client](compat/xavier/hdmi-read.c)
-then read **3,600 live frames in 71.929 seconds** from `/dev/video0`.
-That first run averaged 50.05 frames per second on a still picture.
+then read 3,600 live frames from `/dev/video0` in 71.929 seconds.
+After a [program loader change](compat/results/xavier-20270101/hdmi/timing/README.md)
+the same test took **60.855 seconds, or 59.16 frames per second**.
+Both tests used a still picture.
 
 **We’ve seen Keruba change the screen through the real cable.**
 Keruba painted a [two-minute test card](compat/results/xavier-20270101/hdmi/loopback/README.md)
