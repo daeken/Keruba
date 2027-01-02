@@ -80,17 +80,18 @@ impl Ports {
                     bus: &mut self.bus,
                     last_command: None,
                 };
-                // For an eMMC root always identify the USER area ourselves.
-                // A warm firmware handoff does not establish the assigned RCA.
-                let result = if root == Some(Disk::Mmc) {
-                    emmc::Card::initialize(&mut host, rate as u32)
-                } else {
-                    match emmc::Card::from_firmware(&mut host, rate as u32) {
+                let result = match root {
+                    // CBoot already read our kernel from this card. Keep
+                    // its trained timing and require addressed status before
+                    // mounting the guarded file. Never retry a failed write.
+                    #[cfg(feature = "xavier-root")]
+                    Some(Disk::Mmc) => emmc::Card::firmware_root(&mut host, rate as u32),
+                    _ => match emmc::Card::from_firmware(&mut host, rate as u32) {
                         Err(
                             emmc::Error::Interrupt(_) | emmc::Error::Timeout(emmc::Wait::Command),
                         ) => emmc::Card::initialize(&mut host, rate as u32),
                         result => result,
-                    }
+                    },
                 };
                 match result {
                     Ok(card) => {

@@ -39,7 +39,13 @@ includes the first refusal and both successful runs. Ubuntu checked
 the guards and ran `e2fsck` after each success. We also
 [proved the bounds of each 4 KiB request](verification/xavier-root-window/README.md)
 in the same Rust code that translates disk addresses.
-The rest of the SSD and all of eMMC remain outside Keruba’s write path.
+
+**Alpine can also boot from [writable eMMC](kernel/xavier/README.md#alpine-on-a-guarded-emmc-extent).**
+The first successful run wrote a marker, a 2,097,289-byte download and
+a sparse file on the board’s own flash. After a reboot Ubuntu checked
+both guards, matched all 16,386 pages to a direct read, verified the
+contents and ran all five passes of `e2fsck`. Both drivers restrict writes
+to the selected test filesystem. Ubuntu remains the default boot entry.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP

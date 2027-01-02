@@ -21,6 +21,7 @@ enum State {
 enum Fault {
     None,
     NoInterrupt(u8),
+    Status(u32),
     ReadNotReady,
     NoTransferDone,
     CrcAfterData,
@@ -69,6 +70,7 @@ struct Host {
     events: Vec<Event>,
     reads: usize,
     revision: u8,
+    cmdq_mode: u8,
     cache_ctrl: u8,
     cache_kib: u32,
     write_target: Option<u32>,
@@ -120,6 +122,7 @@ impl Host {
             events: Vec::new(),
             reads: 0,
             revision: 8,
+            cmdq_mode: 0,
             cache_ctrl: 0,
             cache_kib: 0,
             write_target: None,
@@ -148,7 +151,7 @@ impl Host {
         self.commands.push((cmd, arg, word));
         assert_eq!(self.clock & CLOCK_CARD_ENABLE, CLOCK_CARD_ENABLE);
         if self.control == 0x20 {
-            assert!(matches!(cmd, 8 | 17));
+            assert!(matches!(cmd, 6 | 8 | 13 | 17 | 24));
             assert_eq!(self.control2, 3);
         } else {
             assert_eq!(self.control & WIDTH_SPEED_DMA, 0);
@@ -218,8 +221,11 @@ impl Host {
             }
             13 => {
                 assert_eq!(self.state, State::Transfer);
-                assert_eq!(arg, RCA_ARG);
-                self.reply = if self.flushes != 0 && matches!(self.fault, Fault::FlushStatusError) {
+                let expected_rca = if self.control == 0x20 { 2 } else { 1 };
+                assert_eq!(arg, expected_rca << 16);
+                self.reply = if let Fault::Status(reply) = self.fault {
+                    reply
+                } else if self.flushes != 0 && matches!(self.fault, Fault::FlushStatusError) {
                     R1_TRANSFER | R1_READY | (1 << 7)
                 } else if self.written.is_empty() {
                     R1_TRANSFER | R1_READY
@@ -242,6 +248,7 @@ impl Host {
                     self.pending[61] = self.sector_size;
                     self.pending[179] = self.partition;
                     self.pending[EXT_REVISION] = self.revision;
+                    self.pending[EXT_CMDQ_MODE_EN] = self.cmdq_mode;
                     self.pending[EXT_CACHE_CTRL] = self.cache_ctrl;
                     self.pending[EXT_CACHE_SIZE..][..4]
                         .copy_from_slice(&self.cache_kib.to_le_bytes());
@@ -718,6 +725,81 @@ fn firmware_path_requires_ready_high_capacity_user_card() {
         Err(Error::Timeout(Wait::Inhibit))
     );
     assert!(io.commands.is_empty());
+}
+
+#[test]
+fn root_can_keep_firmware_timing_only_after_an_addressed_status() {
+    for cache in [false, true] {
+        let mut io = selected();
+        io.cache_ctrl = u8::from(cache);
+        io.cache_kib = 512;
+        let mut card = Card::firmware_root(&mut io, 102_000_000).unwrap();
+        assert!(card.writable());
+        assert_eq!(card.clock_hz(), 102_000_000);
+        assert_eq!(
+            io.commands
+                .iter()
+                .map(|&(c, a, _)| (c, a))
+                .collect::<Vec<_>>(),
+            [(8, 0), (13, 2 << 16)]
+        );
+        let sample = sector(57);
+        card.write_sector(&mut io, 41, &sample).unwrap();
+        card.flush(&mut io).unwrap();
+        let mut read = [0; SECTOR_BYTES];
+        card.read_sector(&mut io, 41, &mut read).unwrap();
+        assert_eq!(read, sample);
+        assert_eq!(io.flushes, usize::from(cache));
+        assert_eq!(
+            (io.control, io.control2, io.clock, io.partition),
+            (0x20, 3, 7, BOOT_CONFIG)
+        );
+        assert_eq!(io.written, [(41, sample)]);
+    }
+}
+
+#[test]
+fn warm_root_refuses_unconfirmed_address_state_and_cache() {
+    for (fault, expected) in [
+        (Fault::NoInterrupt(13), Error::Timeout(Wait::Command)),
+        (Fault::Status(R1_TRANSFER), Error::Timeout(Wait::CardReady)),
+        (
+            Fault::Status(R1_READY | (3 << 9)),
+            Error::Timeout(Wait::CardReady),
+        ),
+        (
+            Fault::Status(1 << 31),
+            Error::CardStatus {
+                command: 13,
+                status: 1 << 31,
+            },
+        ),
+    ] {
+        let mut io = selected();
+        io.fault = fault;
+        assert_eq!(Card::firmware_root(&mut io, INPUT_HZ), Err(expected));
+        assert!(io.commands.iter().all(|c| matches!(c.0, 8 | 13)));
+        assert!(io.written.is_empty());
+    }
+    let mut io = selected();
+    io.partition |= 1;
+    assert_eq!(
+        Card::firmware_root(&mut io, INPUT_HZ),
+        Err(Error::NonUserPartition(1))
+    );
+    assert_eq!(io.commands.len(), 1);
+    for (queue, cache) in [(1, 0), (0, 1)] {
+        let mut io = selected();
+        io.cmdq_mode = queue;
+        io.cache_ctrl = cache;
+        let mut card = Card::firmware_root(&mut io, INPUT_HZ).unwrap();
+        assert!(!card.writable());
+        assert_eq!(
+            card.write_sector(&mut io, 20, &sector(20)),
+            Err(WriteError::Unavailable)
+        );
+        assert_eq!(io.commands.len(), 1);
+    }
 }
 
 #[test]

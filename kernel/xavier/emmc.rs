@@ -10,6 +10,9 @@
 //!   <https://www.sdcard.org/downloads/pls/archives/>
 //! - JEDEC JESD84-B51, eMMC 5.1, device identification and partition access
 //!   <https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/791/JESD84_2D00_B51-_2800_1_2900_.pdf>
+//! - Linux status transaction and ready-state test
+//!   <https://github.com/torvalds/linux/blob/v6.12/drivers/mmc/core/mmc_ops.c>
+//!   <https://github.com/torvalds/linux/blob/v6.12/include/linux/mmc/mmc.h>
 //! - Linux Tegra SDHCI match data and host reset quirks
 //!   <https://github.com/torvalds/linux/blob/v6.12/drivers/mmc/host/sdhci-tegra.c>
 
@@ -82,7 +85,14 @@ const R1_STATE: u32 = 0x1e00;
 const R1_TRANSFER: u32 = 4 << 9;
 const R1_READY: u32 = 1 << 8;
 const RCA_ARG: u32 = 1 << 16;
+// R32 CBoot sets RCA 2 on this soldered MMC, including its warm path.
+// NVIDIA cboot_src_t19x.tbz2, drivers/sdmmc/tegrabl_sdmmc_protocol.c.
+// https://developer.nvidia.com/embedded/linux-tegra-r3274
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const CBOOT_RCA_ARG: u32 = 2 << 16;
 
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const EXT_CMDQ_MODE_EN: usize = 15;
 #[cfg(any(test, feature = "xavier-storage-write"))]
 const EXT_FLUSH_CACHE: u8 = 32;
 #[cfg(any(test, feature = "xavier-storage-write"))]
@@ -222,7 +232,11 @@ struct Writable {
 
 #[cfg(any(test, feature = "xavier-storage-write"))]
 impl Writable {
-    fn new(ext: &[u8; SECTOR_BYTES]) -> Option<Self> {
+    fn new(ext: &[u8; SECTOR_BYTES], rca: u32) -> Option<Self> {
+        // A card still owned by a command queue cannot accept this PIO path.
+        if ext[EXT_REVISION] >= 8 && ext[EXT_CMDQ_MODE_EN] != 0 {
+            return None;
+        }
         let cache_enabled = match ext[EXT_CACHE_CTRL] {
             0 => false,
             1 if ext[EXT_REVISION] >= 6
@@ -232,10 +246,7 @@ impl Writable {
             }
             _ => return None,
         };
-        Some(Self {
-            rca: RCA_ARG,
-            cache_enabled,
-        })
+        Some(Self { rca, cache_enabled })
     }
 }
 
@@ -246,6 +257,32 @@ impl Card {
     /// Only cards above 2 GiB are unambiguously sector addressed without
     /// the earlier OCR exchange (JESD84-B51, SEC_COUNT).
     pub fn from_firmware(io: &mut impl Io, input_clock_hz: u32) -> Result<Self, Error> {
+        Self::selected(io, input_clock_hz, &mut [0; SECTOR_BYTES])
+    }
+
+    /// CBoot has already trained SDMMC4 and selected its single soldered
+    /// card. A reset to legacy mode can lose that working link. Only the
+    /// disk-root owner can request writes. Require a successful EXT_CSD
+    /// read on this link, an idle data line and a valid CMD13 response
+    /// from RCA 2 in the ready transfer state before accepting that RCA.
+    /// An unresponsive or differently addressed card is left untouched.
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    pub fn firmware_root(io: &mut impl Io, input_clock_hz: u32) -> Result<Self, Error> {
+        let mut ext = [0; SECTOR_BYTES];
+        let mut card = Self::selected(io, input_clock_hz, &mut ext)?;
+        if let Some(state) = Writable::new(&ext, CBOOT_RCA_ARG) {
+            wait_data_idle(io, DATA_TIMEOUT_US)?;
+            wait_card_ready(io, state.rca)?;
+            card.writable = Some(state);
+        }
+        Ok(card)
+    }
+
+    fn selected(
+        io: &mut impl Io,
+        input_clock_hz: u32,
+        ext: &mut [u8; SECTOR_BYTES],
+    ) -> Result<Self, Error> {
         let host = powered_host(io)?;
         let needed = CLOCK_INT_ENABLE | CLOCK_INT_STABLE | CLOCK_CARD_ENABLE;
         if input_clock_hz == 0 || host.clock & (needed | 0x20) != needed {
@@ -257,12 +294,11 @@ impl Card {
         io.write32(INT_SIGNAL, 0);
         io.write8(TIMEOUT, 0x0e);
         io.write32(INT_ENABLE, INT_EVENTS | INT_CMD_DAT_ERRORS);
-        let mut ext = [0; SECTOR_BYTES];
-        if let Err(e) = read_block(io, 8, 0, &mut ext) {
+        if let Err(e) = read_block(io, 8, 0, ext) {
             let _ = reset_lines(io);
             return Err(e);
         }
-        let sectors = user_sectors(&ext)?;
+        let sectors = user_sectors(ext)?;
         if sectors <= (2u32 << 30) / SECTOR_BYTES as u32 || ext[EXT_REVISION] < 2 {
             return Err(Error::InvalidCapacity);
         }
@@ -295,7 +331,7 @@ impl Card {
         result
     }
 
-    /// Only an explicitly initialized USER area can accept writes.
+    /// Only a checked USER area with a confirmed address can accept writes.
     #[cfg(any(test, feature = "xavier-storage-write"))]
     pub fn writable(&self) -> bool {
         self.writable.is_some()
@@ -510,7 +546,7 @@ fn identify_card(io: &mut impl Io, transfer_clock: CardClock) -> Result<Card, Er
         sectors,
         clock_hz: transfer_clock.hz,
         #[cfg(any(test, feature = "xavier-storage-write"))]
-        writable: Writable::new(&ext),
+        writable: Writable::new(&ext, RCA_ARG),
     })
 }
 
