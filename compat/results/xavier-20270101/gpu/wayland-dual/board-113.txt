@@ -1,0 +1,135 @@
+boot 113
+kernel e4b2e7c
+tree 679209f83060875d6f2b57039272b13a030b9e8d
+live-first.rx scoped sha256 49a40dfc5e36202e97d0551e3352dd55e0c87a04b4494fc63a4a3c0537cf039b
+bridge-113.log sha256 b0a38d1be8692992b34a8c50004aa03d2354e55caf70081b34dac5f689609b80
+dual-113.log sha256 5cfa6ea391f63b4f60f9bb05c18da2604190195d179a05d69633e2a5b52da0ff
+dual26-113.log sha256 3f9919f6053f3de4da3bb2253073c8379f8c1ea15538e2af9ca6a559d0a2c853
+visible-113.log sha256 e8a977e203fc1dd23e67586cf42a84768a33d30088668fe7f2657c085a497d86
+motion-113.log sha256 619041524c3439df2f61e283206c561458c146d9ea0188efbcb28a3cb0fe5af9
+bridgeegl-113.log sha256 3c1780ae29bf37613834efebc73572ad8723b395a36a446df4f0345ad25fa0c4
+motion-113.times sha256 fc85af786afe8fefc3bcc79f84e32e93a0136071709dac34d5f793a586dea9b7
+visible-113.y4m sha256 6fbf18fe5ca84770f54997161f72f68ed4b6c4bdc1ec6a3ccc6e9a78612e6b1a
+motion-113.y4m.gz sha256 6a06e4f09f4e49bf3e8de3c77379f87f87b2fbcdea3f5999ed50b3b575ca5d2a
+visible-113.png sha256 fae3ab57f2e93474ea68cef768c462fa99cd7f3c7be2cc5493ca025bc12c04e1
+wayland-live.png sha256 75dc20a55af40a86dcca7362714ba2751237d9d493a9333ebbaa48abf1519144
+wayland-live.mp4 sha256 a35e1790387101a4665ddba39233c3f656213c80ea60f200daf4c82f525b72c1
+
+[serial]
+switching=0
+render-check PASS
+vk-exit=0
+triangle_pixels=864 clear_pixels=3232 pixel_mismatches=0 guard_bytes=1152 guard_errors=0
+NVIDIA_NVK_HARDWARE PASS
+986325734f2bb044f62f6254221edad20103bb720d2efa8cf40dd68be12d16bb  recheck.ppm
+e39a1ba4475811e7405b749c8aa55b0b88db4027d84d1bce40e3e6fcf16ad96d  zink2616.tgz
+eae5cecbf55e6408f53489a37772614c1a45e5a2a3811c18e886eb81a2a3ce63  weston-gbm.tgz
+69c070916a768a342d07cdd9b1d2de2da62b77ae677283ae4e8be34fec118236  wl-client-arm64.tgz
+76542e9c5687b7ba6a20423928efa3cf8bc10e7c5c5a875bca61db37d4328c96  weston-hdmi-arm64.tgz
+e06f9b83b4f3e93755a239f42ca065edf26613e6116ba481a700d0846cd36422  /opt/weston-hdmi/weston-hdmi.so
+Keruba render opened ofd=16 slot=0 mapped=15
+Keruba render EXEC done=1 channel=2 token=0xf87aa1d3 slot=0 ofd=16
+Keruba render ofd=16 ioctl=0xc01064c1 result=Ok(0)
+Keruba render opened ofd=31 slot=1 mapped=6
+Keruba render EXEC done=1 channel=2 token=0x8cd8559b slot=1 ofd=31
+Keruba render closed slot=1 completions=15
+wl-exit=0
+5cfa6ea391f63b4f60f9bb05c18da2604190195d179a05d69633e2a5b52da0ff  dual.log
+Keruba render opened ofd=30 slot=1 mapped=6
+Keruba render closed slot=1 completions=39
+client=0
+6fbf18fe5ca84770f54997161f72f68ed4b6c4bdc1ec6a3ccc6e9a78612e6b1a  visible.y4m
+a5007a911d26ef7e029cd09835162b9cb99ab1157526828797154c0988a51e02  hdmi-clip
+Keruba render opened ofd=30 slot=1 mapped=6
+Keruba render closed slot=1 completions=99
+clip=0
+run=0
+452da17cfab7b966b6ea75eac409f474e9e8be1518613a861b661f40ca7d9e37  motion.y4m
+6a06e4f09f4e49bf3e8de3c77379f87f87b2fbcdea3f5999ed50b3b575ca5d2a  motion.gz
+live=0
+Keruba render opened ofd=31 slot=1 mapped=9
+Keruba render closed slot=1 completions=14
+wl-exit=0
+3f9919f6053f3de4da3bb2253073c8379f8c1ea15538e2af9ca6a559d0a2c853  dual26.log
+Keruba render opened ofd=31 slot=1 mapped=15
+Keruba render ofd=31 ioctl=0xc00c642d result=Err(25)
+Keruba render closed slot=1 completions=3
+rc=137
+Killed
+alive=0
+Keruba render closed slot=0 completions=366
+Keruba GPU CE2 stream closed=88 fence=0x78797a3d data_and_guards=true
+weston-exit=0
+[08:37:25.420] weston-hdmi summary captures=92 changed=88 presented=88 restore=ok
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  post-bridge.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+
+[bridge-113.log]
+[08:34:55.548] weston 14.0.2
+[08:34:55.549] Command line: /opt/weston/bin/weston --no-config --backend=headless --renderer=gl --shell=kiosk-shell.so --width=640 --height=480 --idle-time=0 --socket=wayland-0 --width=1920 --height=1080 --modules=/opt/weston-hdmi/weston-hdmi.so
+[08:34:57.938] Using rendering device: /dev/dri/renderD128
+[08:34:57.941] failed to initialize allocator
+[08:34:57.942] EGL version: 1.5
+[08:34:58.308] GL version: OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1
+[08:34:58.313] GL renderer: zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+[08:34:58.573] Registered plugin API 'weston_windowed_output_api_headless_v2' of size 16
+[08:34:58.607] Output 'headless' enabled with head(s) headless
+[08:34:58.860] weston-hdmi mode=GV11B_HDMI renderer="zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))"
+[08:34:58.928] weston-hdmi capture_buffer=1920x1080 FourCC=0x34325241 bytes=8294400 seals=0x7
+[08:35:00.347] weston-hdmi captured=1 changed=1 presented=1 rgb_fnv1a64=122a73791dee9325
+[08:35:09.776] weston-hdmi captured=2 changed=2 presented=2 rgb_fnv1a64=2da8e88e9c106ca5
+[08:35:51.032] weston-hdmi captured=62 changed=60 presented=60 rgb_fnv1a64=dcaa845aaa6da865
+[08:37:25.306] caught signal 15
+[08:37:25.420] weston-hdmi summary captures=92 changed=88 presented=88 restore=ok
+
+[dual-113.log]
+wayland_xdg_shell=configured width=1920 height=1080
+wayland_shm width=1920 height=1080 stride=7680 bytes=8294400 seals=0x7
+wayland_shm width=1920 height=1080 stride=7680 bytes=8294400 seals=0x7
+mode=NVIDIA_NVK_HARDWARE scene=orbital-dawn width=960 height=540 period=120
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1"
+frame=0 rgba_fnv1a64=c0b44c3dceee92ea luma_min=8 luma_max=234 bright=8483 dark=402723 nonopaque=0 guard_errors=0 submit_ms=61.645
+frame=6 rgba_fnv1a64=d3b06402bfc03f2c luma_min=8 luma_max=234 bright=7193 dark=399698 nonopaque=0 guard_errors=0 submit_ms=15.182
+frame=11 rgba_fnv1a64=b846a8e09573ac97 luma_min=8 luma_max=234 bright=5999 dark=402430 nonopaque=0 guard_errors=0 submit_ms=15.170
+NVIDIA_NVK_HARDWARE PASS
+wayland_commits=12 frame_callbacks=12 buffer_releases=12 peak_busy=1 elapsed_ms=4961
+
+[dual26-113.log]
+wayland_xdg_shell=configured width=1920 height=1080
+wayland_shm width=1920 height=1080 stride=7680 bytes=8294400 seals=0x7
+wayland_shm width=1920 height=1080 stride=7680 bytes=8294400 seals=0x7
+mode=NVIDIA_NVK_HARDWARE scene=orbital-dawn width=960 height=540 period=120
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 driver_id=24 driver="NVK" info="Mesa 26.1.6-1~bpo13+1"
+frame=0 rgba_fnv1a64=c0b44c3dceee92ea luma_min=8 luma_max=234 bright=8483 dark=402723 nonopaque=0 guard_errors=0 submit_ms=21.602
+frame=6 rgba_fnv1a64=4c4007b6ac1618e8 luma_min=8 luma_max=234 bright=7193 dark=399698 nonopaque=0 guard_errors=0 submit_ms=14.054
+frame=11 rgba_fnv1a64=b846a8e09573ac97 luma_min=8 luma_max=234 bright=5999 dark=402430 nonopaque=0 guard_errors=0 submit_ms=25.214
+NVIDIA_NVK_HARDWARE PASS
+wayland_commits=12 frame_callbacks=12 buffer_releases=12 peak_busy=1 elapsed_ms=8292
+
+[visible-113.log]
+wayland_xdg_shell=configured width=1920 height=1080
+wayland_shm width=1920 height=1080 stride=7680 bytes=8294400 seals=0x7
+wayland_shm width=1920 height=1080 stride=7680 bytes=8294400 seals=0x7
+mode=NVIDIA_NVK_HARDWARE scene=orbital-dawn width=960 height=540 period=120
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1"
+frame=0 rgba_fnv1a64=c0b44c3dceee92ea luma_min=8 luma_max=234 bright=8483 dark=402723 nonopaque=0 guard_errors=0 submit_ms=85.834
+frame=6 rgba_fnv1a64=d3b06402bfc03f2c luma_min=8 luma_max=234 bright=7193 dark=399698 nonopaque=0 guard_errors=0 submit_ms=14.895
+frame=35 rgba_fnv1a64=0de4616c54e91d4c luma_min=8 luma_max=234 bright=3125 dark=422181 nonopaque=0 guard_errors=0 submit_ms=40.985
+NVIDIA_NVK_HARDWARE PASS
+wayland_commits=36 frame_callbacks=36 buffer_releases=36 peak_busy=1 elapsed_ms=9600
+
+[motion-113.log]
+wayland_xdg_shell=configured width=1920 height=1080
+wayland_shm width=1920 height=1080 stride=7680 bytes=8294400 seals=0x7
+wayland_shm width=1920 height=1080 stride=7680 bytes=8294400 seals=0x7
+mode=NVIDIA_NVK_HARDWARE scene=orbital-dawn width=960 height=540 period=120
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1"
+frame=0 rgba_fnv1a64=c0b44c3dceee92ea luma_min=8 luma_max=234 bright=8483 dark=402723 nonopaque=0 guard_errors=0 submit_ms=61.834
+frame=6 rgba_fnv1a64=d3b06402bfc03f2c luma_min=8 luma_max=234 bright=7193 dark=399698 nonopaque=0 guard_errors=0 submit_ms=19.172
+frame=95 rgba_fnv1a64=8fe87e670e30f562 luma_min=8 luma_max=234 bright=9157 dark=406634 nonopaque=0 guard_errors=0 submit_ms=30.950
+NVIDIA_NVK_HARDWARE PASS
+wayland_commits=96 frame_callbacks=96 buffer_releases=96 peak_busy=1 elapsed_ms=13522
+
+[bridgeegl-113.log]
+MESA: error: CreateSwapchainKHR failed with VK_ERROR_TOO_MANY_OBJECTS
+MESA: error: zink: could not create swapchain

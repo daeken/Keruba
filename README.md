@@ -169,6 +169,16 @@ frames back through the CPU and sent them to the display. The Xavier
 and restored the original screen. The first run showed where we needed
 more work on fence descriptors and sharing the GPU between processes.
 
+**Weston and a 3D application now share the GPU.** A Vulkan client
+rendered Orbital Dawn while Weston composited it in a separate GPU
+context. [All 156 client frames](compat/results/xavier-20270101/gpu/wayland-dual/README.md)
+matched the earlier offscreen results. The compositor sent 88 changed
+images to HDMI and restored the original screen. The client handed
+pixels to Weston through shared memory. The display module still
+copies the finished image through the CPU.
+
+[Watch the Wayland scene on the Xavier’s HDMI output](compat/results/xavier-20270101/gpu/wayland-dual/wayland-live.mp4)
+
 **CUDA is an open target.** On this board, NVIDIA’s Linux driver ran
 [our CUDA vector test](compat/results/xavier-20270101/gpu/cuda/README.md)
 and got all 257 answers right. The same libraries loaded under Keruba,
