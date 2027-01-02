@@ -1,0 +1,55 @@
+
+Keruba / Jetson AGX Xavier / Tegra194
+Keruba EL2 -> EL1  MIDR 0x4e0f0040  counter 31250000 Hz
+Keruba MMU on / 40-bit PA / boot CPU
+Keruba GICv2 / physical timer PPI 30 acknowledged
+Keruba arm64 / FDT 0x91000000
+Keruba RAM total=34099691520 reserved=763170816 metadata=836763648 managed=32499757056 ranges=9 first=0x131e00000
+Keruba root /dev/vda ext4 read_only=false, 7934511 frames
+Keruba eMMC USER clock=102000000 Hz
+Keruba vda eMMC guarded blocks=16384 read_only=false
+Keruba PCIe C5 starting
+Keruba PCIe C5 power 0x1
+Keruba PCIe C5 clock Hz 0x1dcd6500
+Keruba PCIe C5 root 0x1ad010de
+Keruba PCIe C5 link status 0x3011
+Keruba PCIe C5 01:00.0 id 0x38012ab
+Keruba PCIe C5 01:00.0 class 0x4800000
+Keruba PCIe C5 01:00.0 subsystem 0x61cfa
+Keruba PCIe C5 MaxPayload bytes 0x100
+Keruba PCIe C5 Gen1 x1 Elgato HD60 Pro
+Keruba HD60 handshake 0x14 0xdddddddd 0x0
+Keruba HD60 firmware 0x1 0xb 0xaaaaaaaa
+Keruba HD60 link 0x0 0x0 0x0
+Keruba HD60 link 0x1 0x0 0x7f
+Keruba HD60 timing 0x8980465 0x9480828 0x7800000
+Keruba HD60 timing 0x8980465 0x9460827 0x7800000
+Keruba HD60 locked 0x780 0x438 0x3c
+Keruba HDMI 1920x1080p60 RGB
+Keruba PCIe C5 DMA off Ok(())
+Keruba EQOS Marvell 88E151x rev 4 RGMII-ID 1000 Mb/s full duplex
+Keruba RNG1 hardware random bytes ready clock=115200000 Hz
+Keruba MAX20024 RTC 1798861851 UTC seconds
+Keruba MMU A=5249 B=5250 reissued=5249 stale=denied zero=4096
+Keruba eth0 DHCPv4 started
+Keruba EL0 /sbin/init entry=0xc069ddc sp=0x3feffe70
+Keruba CPU 0 affinity=0x0 timer=30
+Keruba CPU 1 affinity=0x1 timer=30
+Keruba CPU 2 affinity=0x100 timer=30
+Keruba CPU 3 affinity=0x101 timer=30
+Keruba CPU 4 affinity=0x200 timer=30
+Keruba CPU 5 affinity=0x201 timer=30
+Keruba CPU 6 affinity=0x300 timer=30
+Keruba CPU 7 affinity=0x301 timer=30
+Keruba SMP online=8
+xavier-ext4: sysfs mounted
+xavier-ext4: root type=ef53 (ext2/ext3)
+/dev/root / ext4 rw,relatime 0 0
+proc /proc proc rw 0 0
+sysfs /sys sysfs ro,relatime 0 0
+xavier-ext4: marker persisted
+xavier-ext4: ready
+
+Alpine Linux 3.25.1 / aarch64 (ext4 root)
+Type exit to shut down.
+keruba-alpine$ [6n

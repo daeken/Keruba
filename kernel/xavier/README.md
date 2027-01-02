@@ -14,7 +14,7 @@ different images. The table describes what we have run on the kit.
 | eMMC | SDMMC4 reads the 31.3 GB user area, both GPT copies and [42 partition entries](../../compat/results/xavier-20270101/alpine-drives/README.md). Alpine mounted a 64 MiB ext4 root read-write | Writes are confined to a [guarded file](#alpine-on-a-guarded-emmc-extent) on APP. No boot partition or power-loss testing. |
 | Ethernet | [Gigabit EQOS](../../compat/results/xavier-20270101/ethernet/README.md), Marvell PHY, DHCPv4, DNS, ping, TCP, UDP, HTTPS and [SSH](../../compat/results/xavier-20270101/ethernet/ssh/README.md) | One polled queue per direction. No Wi-Fi or Bluetooth driver. |
 | Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1, Tegra RTC and [MAX20024 wall time](#wall-time) | Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
-| HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) trained at Gen1 ×1 and locked to 1080p60 RGB | Frame delivery and continuous capture need testing. |
+| HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) captured a 1920×1080 boot frame from the board’s own HDMI output | One frame saved at boot. Continuous recording remains open. |
 | Video and peripherals | Serial is the working user interface | Native display output, GPU, cameras, audio, accelerator and general expansion bus drivers remain open. |
 
 ## HDMI input
@@ -45,6 +45,25 @@ and measured 1,920 active pixels with 2,200 clocks per line and 1,125
 lines per frame twice. The independent horizontal and vertical timing
 counters agreed with a progressive 60 Hz signal. DMA stayed off during
 this first lock test.
+
+On the [first frame attempt](../../compat/results/xavier-20270101/hdmi/README.md),
+the driver registered four preview buffers and isolated audio sinks in
+a pinned arena below 4 GiB. It enabled bus mastering, received a preview
+in slot zero, stopped the worker and checked both PCI command registers
+before reading the pixels. All 3,110,400 bytes of I420 fit in one slot.
+The image in RAM excludes the unused tail of the slot.
+
+Alpine can copy `/dev/hdmi-boot.y4m` like a regular file. It includes
+a 72-byte Y4M header on the tested 1080p60 RGB input. Decode the file
+on the host with the same limited-range BT.709 conversion used here.
+
+```sh
+ffmpeg -i hdmi-boot.y4m -vf scale=in_color_matrix=bt709:in_range=tv:out_range=pc -frames:v 1 boot.png
+```
+
+The input refresh rate describes the signal. The first run delivered
+one picture of the CBoot splash. The output controller still belongs to
+firmware. No audio or compressed stream is exposed.
 
 The [NVIDIA CBoot source](https://developer.nvidia.com/downloads/embedded/l4t/r32_release_v7.4/sources/t186/cboot_src_t19x.tbz2)
 and the [Tegra194 host driver](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/controller/dwc/pcie-tegra194.c)

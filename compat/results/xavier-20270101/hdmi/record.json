@@ -1,0 +1,474 @@
+{
+  "date_utc": "2027-01-02",
+  "base_commit_before_frame": "4cd2565e3ee68198effa0f1cfb22cb08579d118f",
+  "card": {
+    "model": "Elgato HD60 Pro",
+    "ids": [
+      "12ab:0380",
+      "1cfa:0006"
+    ],
+    "bar_bytes": [
+      1048576,
+      4096
+    ],
+    "first_admitted_aperture_bytes": 2097152
+  },
+  "alpine_fixture_sha256": "345c9bff016380ad8cae6282facb702a53509e405247508ec46bb08ee6477f74",
+  "emmc_payload_sha256": "fe83e4c3752d1e229f8b91aac63922ffb9cbdae6a6d8082c941cc95264f5c12b",
+  "frame": {
+    "bytes": 3110472,
+    "sha256": "eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32",
+    "payload_sha256": "59f73ef7392849d098354cd77ebcddca3c7049aca5f02461a860a96faadf6bcb",
+    "tail_384_sha256": "f83545d43c6939ec393b6b8310959b6174fd764b08a12fc22d908408a7e6a43e",
+    "payload_bytes": 3110400,
+    "header_bytes": 72,
+    "canary_words_tested": 388800
+  },
+  "runs": {
+    "73": {
+      "source_tree": "5659f98a71a2098decd3f1591d44d65c6fb23a0c",
+      "image_sha256": "c59e7b3b8a6cce895a8898587db8d4a4920fc4e5e5738ad62c9c2ec8658e6f43",
+      "archive": {
+        "KerubaCaptureA.Image": {
+          "bytes": 12488816,
+          "sha256": "c59e7b3b8a6cce895a8898587db8d4a4920fc4e5e5738ad62c9c2ec8658e6f43"
+        },
+        "KerubaCaptureA.elf": {
+          "bytes": 12770936,
+          "sha256": "19b8cef0612f5820eab100716e7c537d32d75fb71a8392dc28883fff8e312511"
+        },
+        "source-tree": {
+          "bytes": 41,
+          "sha256": "232952ff5bb7a42ceedbfb32ef51b70a7e485f3354f004f69700cb8dea9ef586"
+        },
+        "source.tar.gz": {
+          "bytes": 12735790,
+          "sha256": "5eae7453d2d9c0fddb703141ef06c89ee987db50ded42c10896355430b00b6fc"
+        },
+        "menu73-in.txt": {
+          "bytes": 154,
+          "sha256": "dd38ab95334ecfcad9db5877b293a71807679f2fee6bd51a85388fb493b4d70c"
+        },
+        "menu73-out.txt": {
+          "bytes": 154,
+          "sha256": "d16c8a4ed2b8274f3b094f1ab92c3d6323cf34a72b71d55727bcb7838228035e"
+        },
+        "postboot-ubuntu.txt": {
+          "bytes": 2505,
+          "sha256": "71ed62f6f291f68f2dfb8783d984addadb55256d2cace3a00b049ef51ea92c11"
+        },
+        "after.ext4.gz": {
+          "bytes": 4523211,
+          "sha256": "e538a9bb1069f6477d60800c1e9f6024ab60c8cc5d35156d726d83d15b7800bc"
+        },
+        "first-prompt.bin": {
+          "bytes": 1761,
+          "sha256": "054060c869620afdc1d32f9f716aff9046006354760e396f84d5d389e93c3606"
+        },
+        "first-prompt.rx": {
+          "bytes": 45410,
+          "sha256": "f2234956f6927e568527eb0ce39527a14d23985892ae58edf8660a8db67bc314"
+        },
+        "first-serial.bin": {
+          "bytes": 2340,
+          "sha256": "bf86101682880a28cda93feb793bb7539afeb08aa0d91eacf7d9ef1a8e148cad"
+        },
+        "first-serial.rx": {
+          "bytes": 45989,
+          "sha256": "262fa996cc48bb78002b35853df4b8ba558d9dece3f7f163618c2ec8b706749b"
+        },
+        "rehearsal/record.json": {
+          "bytes": 753,
+          "sha256": "770ea2ef2e6dc82a8b2a16586c5263cf22065e663669be4e7ac17e63d1e2907c"
+        },
+        "rehearsal/boot-1.bin": {
+          "bytes": 4899,
+          "sha256": "4bff9319d6f3ed99b3101e155327d1ce64710cb6235f31d4906362a109699bcd"
+        },
+        "rehearsal/boot-2.bin": {
+          "bytes": 4887,
+          "sha256": "e9068114dccbfd6ede0799e4aafa85755ffd7d0b31f8c75078ec13e6421fa6ed"
+        }
+      },
+      "prompt": {
+        "rtc_seconds": 1798861574,
+        "firmware_replies": [],
+        "timing": []
+      },
+      "evidence": {
+        "selected_ns": 1798861569997424000,
+        "returned_ns": 1798861606491784000,
+        "emmc_reads_writes_flushes": [
+          2094,
+          20,
+          11
+        ],
+        "ubuntu": {
+          "inner_sha256": "b0c87f9ca7f3c236180ff1cb4884c8d8072f734e2194682eff227d1b22d4ac29",
+          "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+          "whole_file_sha256": "34235a63cf613dd6ec5c6638af32ee60e19cd64d9d2db1fc877afe2b77b3ff8c",
+          "e2fsck_used_files": 545,
+          "e2fsck_used_blocks": 4100
+        },
+        "qemu": [
+          {
+            "boot": 1,
+            "serial": "4bff9319d6f3ed99b3101e155327d1ce64710cb6235f31d4906362a109699bcd",
+            "disk_after": "6b44c64ffcfa36a908b4f21c9877d1c31a1303a03098dd58916116979722a17b"
+          },
+          {
+            "boot": 2,
+            "serial": "e9068114dccbfd6ede0799e4aafa85755ffd7d0b31f8c75078ec13e6421fa6ed",
+            "disk_after": "665519918cc5fe6ce5e9b67d20d0f222a682e42d674684a1929f4f9e4864d387"
+          }
+        ]
+      }
+    },
+    "74": {
+      "source_tree": "2e168922bebc8e35145b8f5562ef7e7d4177dd64",
+      "image_sha256": "3a8c66ead0db0e94fc01ee14b2b690b0d763da7262abeadb15fc6ee7c05f5d85",
+      "archive": {
+        "KerubaCaptureB.Image": {
+          "bytes": 12488816,
+          "sha256": "3a8c66ead0db0e94fc01ee14b2b690b0d763da7262abeadb15fc6ee7c05f5d85"
+        },
+        "KerubaCaptureB.elf": {
+          "bytes": 12771072,
+          "sha256": "9cb9a41b120940c384e34d6a27afad9dcdb137072c9c3cd50da49ca09bf8f2ca"
+        },
+        "source-tree": {
+          "bytes": 41,
+          "sha256": "7affc42e3668feab0aa81c15535651027ed6f8d0d02063054c95dea85e996d74"
+        },
+        "source.tar.gz": {
+          "bytes": 12736306,
+          "sha256": "41e12b3ec4099d599aaa66ec37b0549b3a5000588803d17f5bd487c58d12cbed"
+        },
+        "menu74-in.txt": {
+          "bytes": 154,
+          "sha256": "9e9dc0bb4e5b346854b30633af3c19692e960f4e6e085d13b7316519167028d8"
+        },
+        "menu74-out.txt": {
+          "bytes": 156,
+          "sha256": "19ccd5ffc570bca1e80d89645020a6677c2f50c1f97c8978874639b0ffc53562"
+        },
+        "postboot-ubuntu.txt": {
+          "bytes": 2505,
+          "sha256": "f548b84624d20f14a208343e619b5c4931d212296b012fef2d70195b661bde5b"
+        },
+        "after.ext4.gz": {
+          "bytes": 4523116,
+          "sha256": "be88df186238c7607c038963d1b8ccf41ae70e1432ad746110e57ff97c373b4c"
+        },
+        "first-prompt.bin": {
+          "bytes": 1923,
+          "sha256": "d8d21b3396334c5526ab5f629133f13b44c47ab9415c4d8ca48bdc582e04527a"
+        },
+        "first-prompt.rx": {
+          "bytes": 45572,
+          "sha256": "db7d81f5d1cb10596c6e1e8a7c95fb0a007ffeda6c77ec57af9f94c27dc548cd"
+        },
+        "first-serial.bin": {
+          "bytes": 2900,
+          "sha256": "1671abff2450b1957a54b504ed943608e446a5be7584fd05307a8deca50e51d7"
+        },
+        "first-serial.rx": {
+          "bytes": 46549,
+          "sha256": "f87bdad1a23de2eedddcf5de1d1f1d5192e2fafefd2d1c6790a4f0cef537bd29"
+        },
+        "rehearsal/record.json": {
+          "bytes": 753,
+          "sha256": "aed579d1c7d63ceee7c14394ee7a1af17e39770ab56e9a243e266e7fb49ed5ce"
+        },
+        "rehearsal/boot-1.bin": {
+          "bytes": 4898,
+          "sha256": "1a5b28c888e4e16dba95aaff33bab8fe86c45e904d877697048cb397e2a675a1"
+        },
+        "rehearsal/boot-2.bin": {
+          "bytes": 4887,
+          "sha256": "ffd14ecf13b686c83ff3af4ec225af262227edca7090461dceec5cbff46f82a6"
+        }
+      },
+      "prompt": {
+        "rtc_seconds": 1798861705,
+        "firmware_replies": [
+          "0xbbbbbbbb"
+        ],
+        "timing": []
+      },
+      "evidence": {
+        "selected_ns": 1798861691430469000,
+        "returned_ns": 1798861758587414000,
+        "emmc_reads_writes_flushes": [
+          2094,
+          20,
+          11
+        ],
+        "ubuntu": {
+          "inner_sha256": "19fc71c32cd9503ee6a29e972449c234ba1a6a4baabfcbb8c0bc2c9e3487a003",
+          "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+          "whole_file_sha256": "e0999e03ca5803c1f3a7f7646ea3a6ab8a64acf934db1a62bee815cff4555e2d",
+          "e2fsck_used_files": 545,
+          "e2fsck_used_blocks": 4100
+        },
+        "qemu": [
+          {
+            "boot": 1,
+            "serial": "1a5b28c888e4e16dba95aaff33bab8fe86c45e904d877697048cb397e2a675a1",
+            "disk_after": "7d47145c2c0c5f8ba99f60d09c10adf5c4b38517bd85100209e76a08404238b6"
+          },
+          {
+            "boot": 2,
+            "serial": "ffd14ecf13b686c83ff3af4ec225af262227edca7090461dceec5cbff46f82a6",
+            "disk_after": "4cfc5773356f8fa6bdddd2d25b06ea6c63b787ae2ea8dc94c372a3e3b54df03d"
+          }
+        ]
+      }
+    },
+    "75": {
+      "source_tree": "af716d4fbd7585cc1ccff6c24273d56bf98cd8d5",
+      "image_sha256": "4487461b7f030bd5bd5a6176d346aca21bba8f137e792cea00577f549da93a8e",
+      "archive": {
+        "KerubaHD75.Image": {
+          "bytes": 12488816,
+          "sha256": "4487461b7f030bd5bd5a6176d346aca21bba8f137e792cea00577f549da93a8e"
+        },
+        "KerubaHD75.elf": {
+          "bytes": 12771104,
+          "sha256": "261cf52727a8a4f44648054043388325aecd30a542cf4eca29e5d3bda1869184"
+        },
+        "source-tree": {
+          "bytes": 41,
+          "sha256": "083fbfae64f11064bd833b36da59db4a186215262533c28c3048d39aa2ea7f5b"
+        },
+        "source.tar.gz": {
+          "bytes": 12736434,
+          "sha256": "51750fa256b56db991622822a9d5b3ff70cf0ea699b76de18a5aa4f2c87ec5d5"
+        },
+        "menu75-in.txt": {
+          "bytes": 156,
+          "sha256": "e172b73c1699a318b9d9de5e475ec6f6980c4625f24647ee6b0734191cae3cc3"
+        },
+        "menu75-out.txt": {
+          "bytes": 156,
+          "sha256": "cb87bfa59bdd41fd0730a8075683a71f0e3d1cdf3aceac12a5e3674108988ae2"
+        },
+        "postboot-ubuntu.txt": {
+          "bytes": 2505,
+          "sha256": "0354e7ce88c816ded811ae4da4d42a47e9c41cdc0806fca9852ae1f2af019f52"
+        },
+        "after.ext4.gz": {
+          "bytes": 4523897,
+          "sha256": "5eedb5d82ccf686c6d6de87819cac8e2270ae5929d28404e0a1a478faf760773"
+        },
+        "first-prompt.bin": {
+          "bytes": 2114,
+          "sha256": "50f5a4d8d464e7fc361b5bb815f2fb35b42ce9f8f58053b91ade9b9083161dd3"
+        },
+        "first-prompt.rx": {
+          "bytes": 45743,
+          "sha256": "0a8a3eb9a07c2c0cc9cb0e3db071aa62235788ac8aaa685cd5dba091c6c1ab14"
+        },
+        "first-serial.bin": {
+          "bytes": 2693,
+          "sha256": "035ef2bf62ba6e59c0b92dc086de683c261bcfd1d536a5442d7b9398e2dadc86"
+        },
+        "first-serial.rx": {
+          "bytes": 46322,
+          "sha256": "2deecb532c236f20c6ee5601ec5d0d9a56c69633033697479a56e9151774050f"
+        },
+        "rehearsal/record.json": {
+          "bytes": 753,
+          "sha256": "cca1ad069e406228636fbce4fa9b31794d6f71d279494cf653f327eb19fd7089"
+        },
+        "rehearsal/boot-1.bin": {
+          "bytes": 4899,
+          "sha256": "4e5e5c4c75d69c90552f877e7c7070c7ece4c7356a18cbf0e050b7b803c2f97d"
+        },
+        "rehearsal/boot-2.bin": {
+          "bytes": 4887,
+          "sha256": "cefabe935d2a51566c848a816b18d8374b1bb5913beb8c88e0267fa4f6d8e1b0"
+        }
+      },
+      "prompt": {
+        "rtc_seconds": 1798861851,
+        "firmware_replies": [
+          "0xaaaaaaaa"
+        ],
+        "timing": [
+          [
+            "0x8980465",
+            "0x9480828",
+            "0x7800000"
+          ],
+          [
+            "0x8980465",
+            "0x9460827",
+            "0x7800000"
+          ]
+        ]
+      },
+      "evidence": {
+        "selected_ns": 1798861835338115000,
+        "returned_ns": 1798861882898889000,
+        "emmc_reads_writes_flushes": [
+          2094,
+          20,
+          11
+        ],
+        "ubuntu": {
+          "inner_sha256": "5699c5affdd10101c513fa66ccba3aa29e67487a7bf5eb6f4fd6db45ec82e81f",
+          "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+          "whole_file_sha256": "77b4c0ac43e1b878547bc10af7d06e785e2775d02790b18944a9966358fcb9d8",
+          "e2fsck_used_files": 545,
+          "e2fsck_used_blocks": 4100
+        },
+        "qemu": [
+          {
+            "boot": 1,
+            "serial": "4e5e5c4c75d69c90552f877e7c7070c7ece4c7356a18cbf0e050b7b803c2f97d",
+            "disk_after": "424d1d950834be152f5c4d95d3f4e430c1771b36dfe76c13dc2d73d76451ea89"
+          },
+          {
+            "boot": 2,
+            "serial": "cefabe935d2a51566c848a816b18d8374b1bb5913beb8c88e0267fa4f6d8e1b0",
+            "disk_after": "d7bc45f530319ee1326bbd70ba50e15c887ec8367caabce9825e47b6dd02d83e"
+          }
+        ]
+      }
+    },
+    "76": {
+      "source_tree": "3ee0b0d99f125c8324048d08f7b3cea3ce716455",
+      "image_sha256": "a3ff0f7d60cdfa2b2534c6673f164c52b060ca55317db76926caf79618ba2a7a",
+      "archive": {
+        "KerubaHD76.Image": {
+          "bytes": 12501104,
+          "sha256": "a3ff0f7d60cdfa2b2534c6673f164c52b060ca55317db76926caf79618ba2a7a"
+        },
+        "KerubaHD76.elf": {
+          "bytes": 12785224,
+          "sha256": "406ca67b095dd94750433434e6968511324dc89ba0641a845c83710d3aa51120"
+        },
+        "source-tree": {
+          "bytes": 41,
+          "sha256": "c380a6723a80511e935c4a2d5f8f110c1262ffe98ffde816cabc83598e367dd4"
+        },
+        "source.tar.gz": {
+          "bytes": 12744203,
+          "sha256": "78000c28ca0c704fc108a7fc0a862787a05fcf4f4e66722b08e6ac57421ceeef"
+        },
+        "menu76-in.txt": {
+          "bytes": 156,
+          "sha256": "22240eaac93e3a2e6db59a9ec1347e4f4ed1b1aaaa7c803ecfe864b207df9420"
+        },
+        "menu76-out.txt": {
+          "bytes": 156,
+          "sha256": "e1cfa81796af892ed009045c8e121cf889f510f76e012ae196b9b73f39efbebb"
+        },
+        "postboot-ubuntu.txt": {
+          "bytes": 2505,
+          "sha256": "9bb6f8bfa576e07ffcd241ef7cb69f8905c562fe000550505ce3162bd0f16d85"
+        },
+        "after.ext4.gz": {
+          "bytes": 4523867,
+          "sha256": "b623f2b36ab5e79751e897c26ce75ebf84bde86b217fd94ad54f168323d51ed0"
+        },
+        "first-prompt.bin": {
+          "bytes": 2473,
+          "sha256": "f72bbebe45a79ac6ee13cea61076a5ae10014d8438441cebaf7b3d7729b276ec"
+        },
+        "first-prompt.rx": {
+          "bytes": 46102,
+          "sha256": "fe263564e05898fdec9a7705a85bad0fb8ddf79bbffd476ba4d01c97ba61ef1b"
+        },
+        "first-serial.bin": {
+          "bytes": 5393,
+          "sha256": "a9d5725844efbdac199bf607e7f5f8475f4ce62b6b9fc1e7f0ea34351b105bbf"
+        },
+        "first-serial.rx": {
+          "bytes": 49022,
+          "sha256": "414ebbfa0b10783f9c24ffef0fa105f4ea18f38acc38a38b0da34516fb4b29e7"
+        },
+        "rehearsal/record.json": {
+          "bytes": 753,
+          "sha256": "58c733b8169c6fc3c05fbad20b03e468783d65febc864eda12b3c6ba6718a716"
+        },
+        "rehearsal/boot-1.bin": {
+          "bytes": 4898,
+          "sha256": "a83d987b31031bed9de3b648279ed2dc100ff8e85b5df455f5b3290ae5ddde48"
+        },
+        "rehearsal/boot-2.bin": {
+          "bytes": 4887,
+          "sha256": "9c3e21b328ad9e86341e71acc2433bc8abb1445cd5f6f2adff926cfb35528d13"
+        },
+        "first-transfer.bin": {
+          "bytes": 3854,
+          "sha256": "ea42c94430b4eee5e2c46c06b71a629da7c61f270fe6a9532166eff19056a079"
+        },
+        "first-transfer.rx": {
+          "bytes": 47483,
+          "sha256": "dc5c7afe530a7e5c13da49235e3a5643353d95708585f8de3de5fa7865c43924"
+        },
+        "first-frame.y4m": {
+          "bytes": 3110472,
+          "sha256": "eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32"
+        },
+        "studio-receipt.txt": {
+          "bytes": 140,
+          "sha256": "e2a597d043dffb75d3e293408e35f99faff79bf51f4c08ba6ee7b0501d034cb4"
+        }
+      },
+      "prompt": {
+        "rtc_seconds": 1798862139,
+        "firmware_replies": [
+          "0xbbbbbbbb",
+          "0xaaaaaaaa"
+        ],
+        "timing": [
+          [
+            "0x8980465",
+            "0x9470827",
+            "0x7800000"
+          ],
+          [
+            "0x8980465",
+            "0x9470827",
+            "0x7800000"
+          ]
+        ]
+      },
+      "evidence": {
+        "selected_ns": 1798862121394077000,
+        "returned_ns": 1798862244860122000,
+        "emmc_reads_writes_flushes": [
+          2622,
+          24,
+          12
+        ],
+        "ubuntu": {
+          "inner_sha256": "f1e0f7db58cd49480ab6e2e52e2c194d2cf27f5de1897ef8023e8c213efd0d7a",
+          "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+          "whole_file_sha256": "8fe469fd6ec58539ca9c4a2fa9639411ce84d11f2b8f653fe605cb7983670bc3",
+          "e2fsck_used_files": 545,
+          "e2fsck_used_blocks": 4100
+        },
+        "qemu": [
+          {
+            "boot": 1,
+            "serial": "a83d987b31031bed9de3b648279ed2dc100ff8e85b5df455f5b3290ae5ddde48",
+            "disk_after": "d31d4f5e8f0ad533a4dd1028be622924e28127c3882983b66868720fd76d8f56"
+          },
+          {
+            "boot": 2,
+            "serial": "9c3e21b328ad9e86341e71acc2433bc8abb1445cd5f6f2adff926cfb35528d13",
+            "disk_after": "d902513337f5b95772ea108c8a4ffbc4f1821ba5554d4f8acd8534ba0254b9b5"
+          }
+        ],
+        "transfer": {
+          "guest_utc": "2027-01-02T03:55:53Z",
+          "ram_file_mtime_date": "1970-01-01"
+        }
+      }
+    }
+  }
+}
