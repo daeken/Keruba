@@ -5,6 +5,7 @@
 from compression import zstd
 from io import BytesIO
 from pathlib import Path
+import random
 import subprocess
 import sys
 import unittest
@@ -130,6 +131,21 @@ class CaptureTest(unittest.TestCase):
                 decoded = cli(captured.stdout, *flags)
                 self.assertEqual(decoded.returncode, 0, decoded.stderr)
                 self.assertEqual(decoded.stdout, header + MARKER + pixels)
+
+    def test_detailed_repeated_picture(self):
+        # A narrow range with fine spatial detail, like still water in Tide.
+        # A tiny match table can lose almost all of the previous picture.
+        levels = bytes(64 + (x & 15) for x in range(256))
+        picture = random.Random(181).randbytes(FULL_PIXELS).translate(levels)
+        def encode(n):
+            return subprocess.run([*CAPTURE, "--stdin-half", str(n)], input=picture * n,
+                                  capture_output=True, check=True).stdout
+
+        one = encode(1)
+        three = encode(3)
+        self.assertEqual(read_frames(three, half=True), read_frames(one, half=True) * 3)
+        # Leave space for different zstd versions and block boundaries.
+        self.assertLess(len(three), len(one) * 3 // 2)
 
     def test_capture_short_frame(self):
         for mode in ("--stdin", "--stdin-half"):

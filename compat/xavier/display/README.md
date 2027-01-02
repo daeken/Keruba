@@ -72,8 +72,10 @@ The AArch64 version uses NEON. Full size preserves every camera byte.
 Both modes cap acquisition at eight frames per second. The Y4M rate
 is a target. Actual arrival times vary with the workload.
 
-The sender keeps an 8 MiB Zstandard window to reuse pixels from preceding
-frames, flushes on every picture and ends the stream with a checksum.
+The sender keeps an 8 MiB Zstandard window and a 1 MiB match table
+(`hashLog = 18`). The larger table helps it find detailed pictures in
+the window when the scene pauses. The sender flushes on every picture
+and ends the stream with a checksum.
 [decode.py](decode.py) checks the format, size and stream ending. The
 first complete frame can be displayed before the final checksum arrives.
 A partial frame is never passed to the window. The decoder requires
@@ -113,6 +115,14 @@ python3 -B scripts/xavier_alpine.py --ssh-launcher ssh-once
 cc -std=c11 -O3 -Wall -Wextra -Werror -Wpedantic -s \
   compat/xavier/display/capture.c -lzstd -o display-capture
 ```
+
+For a timing run only, compile with `-DKERUBA_CAPTURE_TIMINGS`. The
+reader buffers one record per picture in memory and prints it to stderr
+after closing the video stream. Each `display-timing` record gives the
+zero-based index, start offset, acquisition, scaling, compression and
+output times in microseconds, then compressed bytes and write calls.
+Times include scheduling delays and time blocked in a system call.
+The header and final checksum are outside the per-frame totals.
 
 Place the launcher, capture reader, [SSH peer](../ssh_peer.py),
 [station program](station.py), local board check and fixture on the serial

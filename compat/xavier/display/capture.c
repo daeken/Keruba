@@ -32,6 +32,18 @@ static uint8_t picture[6 + WIDTH * HEIGHT * 3 / 2];
 static uint8_t half_picture[6 + HALF_WIDTH * HALF_HEIGHT * 3 / 2];
 static uint8_t output[128 * 1024];
 static uint64_t sent;
+#ifdef KERUBA_CAPTURE_TIMINGS
+// Collect wall times without a second pipe write on the per-frame path.
+// Scheduling delays are included in the operation that was interrupted.
+struct sample {
+    int64_t start, acquired, ready, done, output;
+    uint64_t bytes;
+    unsigned calls;
+};
+static struct sample samples[MAX_FRAMES];
+static int64_t output_us;
+static unsigned write_calls;
+#endif
 
 static void half_plane(const uint8_t *restrict src, uint8_t *restrict dst,
                        unsigned width, unsigned height)
@@ -101,12 +113,21 @@ static void emit(ZSTD_CCtx *ctx, const void *data, size_t len, ZSTD_EndDirective
         pending = ZSTD_compressStream2(ctx, &out, &in, mode);
         checked(pending);
         size_t pos = 0;
+#ifdef KERUBA_CAPTURE_TIMINGS
+        int64_t write_start = now();
+#endif
         while (pos < out.pos) {
+#ifdef KERUBA_CAPTURE_TIMINGS
+            write_calls++;
+#endif
             ssize_t n = write(STDOUT_FILENO, output + pos, out.pos - pos);
             if (n < 0 && errno == EINTR) continue;
             if (n <= 0) fail("write display stream");
             pos += (size_t)n;
         }
+#ifdef KERUBA_CAPTURE_TIMINGS
+        output_us += now() - write_start;
+#endif
         sent += out.pos;
     } while (in.pos < in.size || pending);
 }
@@ -180,6 +201,10 @@ int main(int argc, char **argv)
     // Keep more than one 3.1 MB frame in history so unchanged text and
     // backgrounds cost very little. Flush each frame for low latency.
     checked(ZSTD_CCtx_setParameter(ctx, ZSTD_c_windowLog, 23));
+    // The window alone does not make an earlier picture findable. At
+    // level 1 the default hash table can lose nearly all matches for a
+    // paused, detailed 540p scene. Use 2^18 entries (1 MiB) for both modes.
+    checked(ZSTD_CCtx_setParameter(ctx, ZSTD_c_hashLog, 18));
     checked(ZSTD_CCtx_setParameter(ctx, ZSTD_c_checksumFlag, 1));
     emit(ctx, header, strlen(header), ZSTD_e_flush);
     int64_t started = now(), next = started, largest = 0, previous = started;
@@ -192,18 +217,44 @@ int main(int argc, char **argv)
                 fail("console status");
             }
         }
+#ifdef KERUBA_CAPTURE_TIMINGS
+        struct sample *s = &samples[count_out];
+        uint64_t before = sent;
+        output_us = 0;
+        write_calls = 0;
+        s->start = now();
+#endif
         frame(fd, test);
         int64_t at = now();
         if (at - previous > largest) largest = at - previous;
         previous = at;
         next = at + 1000000 / RATE;
         if (half) downsample();
+#ifdef KERUBA_CAPTURE_TIMINGS
+        s->acquired = at;
+        s->ready = now();
+#endif
         emit(ctx, stream_picture, stream_size, ZSTD_e_flush);
+#ifdef KERUBA_CAPTURE_TIMINGS
+        s->done = now();
+        s->output = output_us;
+        s->bytes = sent - before;
+        s->calls = write_calls;
+#endif
     }
     emit(ctx, NULL, 0, ZSTD_e_end);
     checked(ZSTD_freeCCtx(ctx));
     if (close(fd)) fail("close capture");
     fprintf(stderr, "display frames=%ld bytes=%" PRIu64 " elapsed_us=%" PRId64
             " max_gap_us=%" PRId64 "\n", count_out, sent, now() - started, largest);
+#ifdef KERUBA_CAPTURE_TIMINGS
+    for (long i = 0; i < count_out; i++) {
+        const struct sample *s = &samples[i];
+        fprintf(stderr, "display-timing %ld %" PRId64 " %" PRId64 " %" PRId64
+                " %" PRId64 " %" PRId64 " %" PRIu64 " %u\n",
+                i, s->start - started, s->acquired - s->start, s->ready - s->acquired,
+                s->done - s->ready - s->output, s->output, s->bytes, s->calls);
+    }
+#endif
     return count_out > 0 ? 0 : 1;
 }
