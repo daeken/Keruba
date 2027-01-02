@@ -1094,7 +1094,7 @@ impl Files {
             .get(group)
             .and_then(Option::as_ref)
             .is_some_and(|d| d.target == Target::Event(EventTarget::NvGpu(Anonymous::Tsg)))
-            || !(2..6).contains(&id)
+            || id >= 6
         {
             return Err(EINVAL);
         }

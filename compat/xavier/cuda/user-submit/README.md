@@ -17,6 +17,7 @@ Build from the checkout root with the published Jetson Linux headers. Use gcc on
     ./user-submit --cached
     ./user-submit --watchdog
     ./user-submit --multi
+    ./user-submit --tsg-events
 
 With `--power-cycle`, the driver must also advertise deterministic options and deterministic fast submission. After setting up its own channel, the probe allows and then disallows railgating with one channel descriptor per SET_DETERMINISTIC_OPTS request. Both requests must report one processed channel before the probe submits its single HOST release. This checks the channel's power policy permissions. Physical power state is outside the measurement. [R32 option flags and argument layout](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L834-L866) · [R32 policy implementation](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_ctrl.c#L1555-L1661)
 
@@ -67,3 +68,15 @@ Two rounds interleave the five lanes. Each submission sends one ordinary C36F 32
 Expected success after all channel, buffer and shared-resource cleanup
 
     PASS channel setup=usermode submit=multi-host-release lanes=5 tsgs=2 entries=12 reopened=1
+
+## Idle TSG event subscriptions
+
+`--tsg-events` opens idle TSGs through the GPU control fd. It enables each of the six R32 event IDs and checks that each returned fd is blocking, has read/write access and has its close-on-exec flag clear. It checks zero-timeout `poll` and `epoll_wait` for normal, priority and writable readiness. No channels are attached and no GPU work is submitted. [R32 event UAPI](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L1713-L1727) · [R32 event operations](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_tsg.c#L231-L378)
+
+Two idle TSGs independently enable the GR semaphore-write-awaken ID. A duplicate enable on the first TSG must return `EINVAL`, including while only a `dup` of the first event fd remains. Closing the final event fd allows re-enabling the same ID. The probe then closes the first TSG while retaining its event fd, polls and closes that fd, rechecks the independent subscription, and enables the ID on a fresh TSG. R32 detaches event subscriptions during final TSG release. The probe makes no assumption about reused fd numbers or TSG slots. [TSG release](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/common/fifo/tsg.c#L378-L388)
+
+Expected success after cleanup
+
+    PASS tsg_events ids=6 fd=rdwr-blocking-cloexec-clear duplicate=EINVAL event_dup=pass reenable=pass tsg_lifetime=pass poll=empty epoll=empty
+
+An independent positive-delivery experiment could use a C397 graphics-context report semaphore release into its own mapped report buffer with `AWAKEN_ENABLE`. The targeted GR semaphore interrupt handler posts `GR_SEMAPHORE_WRITE_AWAKEN` to the issuing channel's TSG. R32's nonstall path instead routes a wake to the bound channels and posts `BLOCKING_SYNC`. The class header alone does not establish which interrupt the board will deliver for a specific release. A positive test should validate both the report payload and readiness for the selected ID. [C397 report and awaken fields](https://github.com/NVIDIA/open-gpu-doc/blob/master/classes/3d/clc397.h#L3643-L3682) · [Targeted GR handler](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gk20a/gr_gk20a.c#L5386-L5404) · [Nonstall GR handler](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gk20a/gr_gk20a.c#L6287-L6301) · [Blocking-sync notification](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/common/fifo/channel.c#L2407-L2435)

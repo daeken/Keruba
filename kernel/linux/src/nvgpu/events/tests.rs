@@ -129,6 +129,12 @@ fn tsg_event_allocation_and_ioctl_copyout_rollback() {
     let mut arena = [0; 12288];
     let mut f = Fixture::new(&mut arena);
     let (tsgfd, group) = f.group();
+    for id in 0..6 {
+        let (fd, _) = f.subscribe(group, id, FileLimit::INITIAL).unwrap();
+        assert_eq!(f.poll(fd), 0);
+        f.close(fd);
+    }
+    assert_eq!(f.subscribe(group, 6, FileLimit::INITIAL), Err(22));
     let mut full = FileLimit::INITIAL;
     full.set(1, 1).unwrap();
     assert_eq!(f.subscribe(group, 3, full), Err(24));

@@ -371,9 +371,8 @@ pub fn decode(endpoint: Endpoint, request: u32, data: &[u8]) -> Result<Operation
             if word(data, 0) != 1 || word(data, 12) != 0 || event_id >= 6 {
                 return Err(EINVAL);
             }
-            if event_id < 2 {
-                return Err(EOPNOTSUPP);
-            }
+            // R32 permits registration for all six IDs even before
+            // a channel exists. Registration does not enable a source.
             Ok(Operation::TsgEvent { event_id })
         }
         TSG_SET_TIMESLICE if word(data, 4) == 0 => Ok(Operation::TsgSetTimeslice {
@@ -970,8 +969,15 @@ mod tests {
         );
         encode_fd(TSG_EVENT_ID_CTRL, &mut data, 10).unwrap();
         assert_eq!(word(&data, 8), 10);
-        put(&mut data, 4, 1);
-        assert_eq!(decode(Tsg, TSG_EVENT_ID_CTRL, &data), Err(EOPNOTSUPP));
+        for event_id in 0..6 {
+            put(&mut data, 4, event_id);
+            assert_eq!(
+                decode(Tsg, TSG_EVENT_ID_CTRL, &data),
+                Ok(Operation::TsgEvent { event_id })
+            );
+        }
+        put(&mut data, 4, 6);
+        assert_eq!(decode(Tsg, TSG_EVENT_ID_CTRL, &data), Err(EINVAL));
         put(&mut data, 0, 1000);
         put(&mut data, 4, 0);
         assert_eq!(

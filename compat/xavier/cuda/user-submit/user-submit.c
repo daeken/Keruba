@@ -5,11 +5,13 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <time.h>
@@ -25,6 +27,7 @@ _Static_assert(sizeof(void *) == 8 && sizeof(long) == 8, "Linux LP64");
 _Static_assert(sizeof(struct nvgpu_channel_setup_bind_args) == 80, "R32 SETUP_BIND");
 _Static_assert(sizeof(struct nvgpu_gpu_l2_fb_args) == 5 && NVGPU_GPU_IOCTL_FLUSH_L2 == 0xc005470cUL,
                "R32 packed L2 control ioctl");
+_Static_assert(sizeof(struct nvgpu_event_id_ctrl_args) == 16, "R32 TSG_EVENT_ID_CTRL");
 _Static_assert(sizeof(struct nvgpu_channel_wdt_args) == 8, "R32 CHANNEL_WDT");
 _Static_assert(sizeof(struct nvgpu_gpfifo) == 8, "Volta GPFIFO");
 _Static_assert(sizeof(int) == 4 && sizeof(struct nvgpu_gpu_set_deterministic_opts_args) == 16,
@@ -115,13 +118,20 @@ static bool new_fd(const struct probe *p, uint32_t raw, int *target)
     return true;
 }
 
-static bool open_space(struct probe *p, bool power_cycle, uint64_t *flags)
+static bool open_control(struct probe *p)
 {
     p->ctrl = open("/dev/nvhost-ctrl-gpu", O_RDWR | O_CLOEXEC);
     if (p->ctrl < 0) {
         perror("open /dev/nvhost-ctrl-gpu");
         return false;
     }
+    return true;
+}
+
+static bool open_space(struct probe *p, bool power_cycle, uint64_t *flags)
+{
+    if (!open_control(p))
+        return false;
     struct nvgpu_gpu_characteristics gpu = {0};
     struct nvgpu_gpu_get_characteristics query = {
         .gpu_characteristics_buf_addr = (uintptr_t)&gpu,
@@ -660,6 +670,128 @@ static bool multi(void)
     return ok;
 }
 
+static bool close_fd(int *fd)
+{
+    if (*fd < 0)
+        return true;
+    int saved = *fd;
+    *fd = -1;
+    return finish(true, close(saved), "close event probe fd");
+}
+
+static bool event_enable(int tsg, uint32_t id, int *fd)
+{
+    struct nvgpu_event_id_ctrl_args e = {
+        .cmd = NVGPU_IOCTL_CHANNEL_EVENT_ID_CMD_ENABLE, .event_id = id, .event_fd = -1,
+    };
+    if (!CALL(tsg, NVGPU_IOCTL_TSG_EVENT_ID_CTRL, &e))
+        return false;
+    *fd = e.event_fd;
+    int desc = fcntl(*fd, F_GETFD);
+    int status = fcntl(*fd, F_GETFL);
+    if (desc < 0 || status < 0) {
+        perror("fcntl event fd");
+        return false;
+    }
+    if ((desc & FD_CLOEXEC) || (status & (O_ACCMODE | O_NONBLOCK)) != O_RDWR) {
+        fputs("FAIL event fd requires RDWR, blocking, and CLOEXEC clear\n", stderr);
+        return false;
+    }
+    return true;
+}
+
+static bool event_duplicate(int tsg, uint32_t id)
+{
+    struct nvgpu_event_id_ctrl_args e = {
+        .cmd = NVGPU_IOCTL_CHANNEL_EVENT_ID_CMD_ENABLE, .event_id = id, .event_fd = -1,
+    };
+    errno = 0;
+    int rc = ioctl(tsg, NVGPU_IOCTL_TSG_EVENT_ID_CTRL, &e);
+    if (rc == -1 && errno == EINVAL)
+        return true;
+    fprintf(stderr, "FAIL duplicate event enable rc=%d errno=%d expected EINVAL\n", rc, errno);
+    if (rc == 0 && e.event_fd >= 0)
+        (void)close(e.event_fd);
+    return false;
+}
+
+// No channel is ever bound. R32's custom poll method returns an empty mask
+// until an event is posted, including for a caller interested in writability.
+static bool event_idle(int ep, int fd)
+{
+    struct pollfd p = {.fd = fd, .events = POLLIN | POLLPRI | POLLOUT};
+    struct epoll_event interest = {.events = EPOLLIN | EPOLLPRI | EPOLLOUT, .data.u64 = 1};
+    struct epoll_event ready;
+    if (epoll_ctl(ep, EPOLL_CTL_ADD, fd, &interest) < 0) {
+        perror("epoll_ctl event ADD");
+        return false;
+    }
+    int n = poll(&p, 1, 0);
+    if (n < 0) {
+        perror("poll event");
+        return false;
+    }
+    int ne = epoll_wait(ep, &ready, 1, 0);
+    if (ne < 0) {
+        perror("epoll_wait event");
+        return false;
+    }
+    if (n != 0 || p.revents != 0 || ne != 0) {
+        fputs("FAIL idle TSG event reported readiness\n", stderr);
+        return false;
+    }
+    if (epoll_ctl(ep, EPOLL_CTL_DEL, fd, NULL) < 0) {
+        perror("epoll_ctl event DEL");
+        return false;
+    }
+    return true;
+}
+
+static bool tsg_events(void)
+{
+    const uint32_t id = NVGPU_IOCTL_CHANNEL_EVENT_ID_GR_SEMAPHORE_WRITE_AWAKEN;
+    struct probe p = empty_probe;
+    int other = -1, event = -1, alias = -1, peer = -1, extra = -1;
+    int ep = epoll_create1(EPOLL_CLOEXEC);
+    if (ep < 0) {
+        perror("epoll_create1");
+        return false;
+    }
+    bool ok = open_control(&p) && open_tsg(&p, &p.tsg) && open_tsg(&p, &other) &&
+              event_enable(p.tsg, id, &event) && event_idle(ep, event) &&
+              event_enable(other, id, &peer) && event_idle(ep, peer) &&
+              event_duplicate(p.tsg, id);
+    if (ok) {
+        alias = dup(event);
+        if (alias < 0) {
+            perror("dup event");
+            ok = false;
+        }
+    }
+    if (ok)
+        ok = close_fd(&event) && event_duplicate(p.tsg, id) && event_idle(ep, alias) &&
+             close_fd(&alias) && event_enable(p.tsg, id, &event);
+    // Each defined ID can coexist with the retained semaphore subscription.
+    for (uint32_t i = 0; ok && i < NVGPU_IOCTL_CHANNEL_EVENT_ID_MAX; ++i) {
+        if (i != id)
+            ok = event_enable(p.tsg, i, &extra) && event_idle(ep, extra) && close_fd(&extra);
+    }
+    // Last close of the idle TSG unhooks its listeners. The event file can
+    // still be polled and closed, and the independent TSG stays subscribed.
+    if (ok)
+        ok = close_fd(&p.tsg) && event_idle(ep, event) && close_fd(&event) &&
+             event_duplicate(other, id) && event_idle(ep, peer) &&
+             open_tsg(&p, &p.tsg) && event_enable(p.tsg, id, &event) && event_idle(ep, event);
+    int *fds[] = {&ep, &extra, &alias, &peer, &event, &other, &p.tsg, &p.ctrl};
+    for (size_t i = 0; i < sizeof(fds) / sizeof(fds[0]); ++i)
+        if (!close_fd(fds[i]))
+            ok = false;
+    if (ok)
+        puts("PASS tsg_events ids=6 fd=rdwr-blocking-cloexec-clear duplicate=EINVAL "
+             "event_dup=pass reenable=pass tsg_lifetime=pass poll=empty epoll=empty");
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     bool power_cycle = argc == 2 && strcmp(argv[1], "--power-cycle") == 0;
@@ -667,15 +799,18 @@ int main(int argc, char **argv)
     bool cached = argc == 2 && strcmp(argv[1], "--cached") == 0;
     bool watchdog = argc == 2 && strcmp(argv[1], "--watchdog") == 0;
     bool multi_mode = argc == 2 && strcmp(argv[1], "--multi") == 0;
-    if (argc != 1 && !power_cycle && !platform_atomic && !cached && !watchdog && !multi_mode) {
+    bool event_mode = argc == 2 && strcmp(argv[1], "--tsg-events") == 0;
+    if (argc != 1 && !power_cycle && !platform_atomic && !cached && !watchdog && !multi_mode && !event_mode) {
         if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-            puts("usage: user-submit [--power-cycle | --platform-atomic | --cached | --watchdog | --multi]");
+            puts("usage: user-submit [--power-cycle | --platform-atomic | --cached | --watchdog | --multi | --tsg-events]");
             return EXIT_SUCCESS;
         }
-        fputs("usage: user-submit [--power-cycle | --platform-atomic | --cached | --watchdog | --multi]\n", stderr);
+        fputs("usage: user-submit [--power-cycle | --platform-atomic | --cached | --watchdog | --multi | --tsg-events]\n", stderr);
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (event_mode)
+        return tsg_events() ? EXIT_SUCCESS : EXIT_FAILURE;
     if (multi_mode)
         return multi() ? EXIT_SUCCESS : EXIT_FAILURE;
     struct probe p = empty_probe;
