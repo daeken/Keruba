@@ -175,6 +175,30 @@ to present over HDMI. This path still copies the composited image.
 Weston’s native DRM backend and kmscube chose llvmpipe and failed on
 that boot.
 
+[Boot 117](../../compat/results/xavier-20270101/gpu/wayland-refresh/README.md)
+ran Weston directly on DRM with Mesa 26.1.6. Its Zink compositor, a
+Vulkan cube and OpenGL ES clients used the real GV11B. The capture
+card recorded 64 different HDMI samples of glmark2's jellyfish.
+
+## Tegra CUDA interface
+
+[Boot 137](../../compat/results/xavier-20270101/gpu/cuda/README.md)
+ran our PTX vector kernel through the board’s unmodified R32.6.1 CUDA
+driver. The `--gpu-gr` build exposes Tegra control, NvMap, channel,
+scheduling group and host1x interfaces alongside Nouveau. The driver
+can keep six queues per address space and two address spaces active.
+It executes one bounded GPU batch at a time. The preemption control
+changes the FECS save image on each affected lane while the runlist
+is withdrawn. Testing covers setting the modes and subsequent progress.
+It does not establish how quickly a running shader can be interrupted.
+
+The board remains a trusted local development target. Use its installed
+libraries privately as described in the [CUDA probe](../../compat/xavier/cuda/README.md).
+For detailed Tegra ioctl traces, set `KERUBA_GV11B_TRACE_ABI=1` in the
+build environment. Ordinary builds log failed requests, queue errors
+and sampled hardware completions. A single CUDA process can otherwise
+write roughly 100 KiB of diagnostics to the serial port.
+
 ## Linux display interface
 
 Build with `scripts/xavier_root.py --gpu --kms --cpus 8`. Include

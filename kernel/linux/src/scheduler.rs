@@ -543,7 +543,8 @@ impl Kernel<'_> {
         #[cfg(not(keruba_x86))]
         let result = self.dispatch(call.num, call.args);
         #[cfg(keruba_gv11b_gr)]
-        if _fresh
+        if crate::nvgpu_runtime::TRACE_ABI
+            && _fresh
             && result.is_err()
             && matches!(
                 call.num,

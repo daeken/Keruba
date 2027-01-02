@@ -13,6 +13,15 @@ use keruba_linux::{
     vfs::Result,
 };
 
+// A single CUDA context can make thousands of ioctls. Sending all of
+// them over TCU at 115200 baud used to dominate the measured workload.
+// Keep failures and the renderer's sampled completions in ordinary builds.
+// Cargo tracks changes to the compile-time option_env! setting.
+pub(crate) const TRACE_ABI: bool = match option_env!("KERUBA_GV11B_TRACE_ABI") {
+    Some(value) => matches!(value.as_bytes(), b"1"),
+    None => false,
+};
+
 impl nvgpu::queues::UserIo for Kernel<'_> {
     fn read_record(&mut self, id: usize, off: u64, out: &mut [u8]) -> Result<()> {
         self.memory.read_gpu_record(id, off, out)
@@ -22,11 +31,13 @@ impl nvgpu::queues::UserIo for Kernel<'_> {
     }
     fn execute(&mut self, job: nvgpu::queues::Job<'_>) -> Result<nvgpu::events::Observed> {
         let result = self.graphics.execute_tegra(&self.memory, &job, None);
-        self.uart.write_args(format_args!(
-            "Keruba nvgpu user lane={} entries={} result={result:?}\n",
-            job.lane,
-            job.pushes.len()
-        ));
+        if TRACE_ABI || result.is_err() {
+            self.uart.write_args(format_args!(
+                "Keruba nvgpu user lane={} entries={} result={result:?}\n",
+                job.lane,
+                job.pushes.len()
+            ));
+        }
         result
     }
     fn failed(&mut self, ch: usize, errno: i32) {
@@ -124,7 +135,7 @@ impl Kernel<'_> {
         {
             self.memory.reap_gpu_pages();
         }
-        if result != Err(crate::RETRY) {
+        if result != Err(crate::RETRY) && (TRACE_ABI || result.is_err()) {
             self.uart.write_args(format_args!(
                 "Keruba nvgpu {service:?} ioctl={request:#010x} result={result:?}\n"
             ));
@@ -141,7 +152,7 @@ impl Kernel<'_> {
         if output != 0 {
             self.check_write(arg, output)?;
         }
-        if request == nvmap::ALLOC {
+        if TRACE_ABI && request == nvmap::ALLOC {
             self.uart.write_args(format_args!(
                 "Keruba nvmap heap={:#x} flags={:#x} alignment={}\n",
                 u32::from_le_bytes(raw[4..8].try_into().unwrap()),
@@ -262,7 +273,7 @@ impl Kernel<'_> {
         data: &mut [u8],
     ) -> Result<()> {
         use mapping::Operation;
-        if request == mapping::MAP_BUFFER_EX {
+        if TRACE_ABI && request == mapping::MAP_BUFFER_EX {
             self.uart.write_args(format_args!(
                 "Keruba nvgpu map flags={:#x} kind={:#x} page={}\n",
                 u32::from_le_bytes(data[..4].try_into().unwrap()),
@@ -389,7 +400,7 @@ impl Kernel<'_> {
     ) -> Result<Option<i32>> {
         use channel::{Fence, FenceKind, Operation};
         use keruba_linux::fd::{EventTarget, Target};
-        if matches!(request, channel::SETUP_BIND | channel::ALLOC_GPFIFO_EX) {
+        if TRACE_ABI && matches!(request, channel::SETUP_BIND | channel::ALLOC_GPFIFO_EX) {
             self.uart.write_args(format_args!(
                 "Keruba nvgpu setup entries={} jobs={} flags={:#x}\n",
                 u32::from_le_bytes(data[..4].try_into().unwrap()),
@@ -443,10 +454,12 @@ impl Kernel<'_> {
                     |owner, ranges| self.graphics.install(&self.memory, owner, ranges),
                 )?;
                 let va = nvgpu::queues::Syncpoint::address(point.id);
-                self.uart.write_args(format_args!(
-                    "Keruba nvgpu user syncpoint id={} maximum={}\n",
-                    point.id, point.max
-                ));
+                if TRACE_ABI {
+                    self.uart.write_args(format_args!(
+                        "Keruba nvgpu user syncpoint id={} maximum={}\n",
+                        point.id, point.max
+                    ));
+                }
                 channel::encode_user_syncpoint(data, Some(va), point.id, point.max)?;
             }
             Operation::AllocObjectContext {
@@ -625,24 +638,7 @@ impl Kernel<'_> {
         Ok(installed)
     }
 
-    fn nvgpu_dispatch(
-        &mut self,
-        driver: &mut Driver,
-        controller: Option<usize>,
-        service: Service,
-        request: u32,
-        arg: usize,
-    ) -> Result<usize> {
-        let (input, output) = service.sizes(request)?;
-        const _: () = assert!(discovery::MAX <= channel::MAX && host::MAX <= channel::MAX);
-        let mut raw = [0; channel::MAX];
-        if input != 0 {
-            self.copyin(arg, &mut raw[..input])?;
-        }
-        if output != 0 {
-            self.check_write(arg, output)?;
-        }
-        let data = &mut raw[..input.max(output)];
+    fn trace_gpu_request(&mut self, service: Service, request: u32, data: &[u8]) {
         if matches!(service, Service::Space(_)) && request == address_space::ALLOC_SPACE {
             self.uart.write_args(format_args!(
                 "Keruba nvgpu reservation pages={} page={} flags={:#x} offset={:#x}\n",
@@ -693,6 +689,29 @@ impl Kernel<'_> {
                 ));
             }
             _ => {}
+        }
+    }
+
+    fn nvgpu_dispatch(
+        &mut self,
+        driver: &mut Driver,
+        controller: Option<usize>,
+        service: Service,
+        request: u32,
+        arg: usize,
+    ) -> Result<usize> {
+        let (input, output) = service.sizes(request)?;
+        const _: () = assert!(discovery::MAX <= channel::MAX && host::MAX <= channel::MAX);
+        let mut raw = [0; channel::MAX];
+        if input != 0 {
+            self.copyin(arg, &mut raw[..input])?;
+        }
+        if output != 0 {
+            self.check_write(arg, output)?;
+        }
+        let data = &mut raw[..input.max(output)];
+        if TRACE_ABI {
+            self.trace_gpu_request(service, request, data);
         }
         let new_fd = match service {
             Service::Cache => {
