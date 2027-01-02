@@ -115,10 +115,12 @@ tried an idle command and data reset. The same write timed out again.
 On boot 160, `25cbeec8` [calibrated the eMMC pads](../kernel/xavier/README.md#alpine-on-a-guarded-emmc-extent)
 before the first write. That write completed in 42.7 ms and Alpine
 started. Sway closed its framebuffers without the previous warnings.
-The [packaged demo](../compat/xavier/sway/README.md#run-the-gpu-demo)
+The [packaged demo](../compat/results/xavier-20270101/gpu/sway-showcase/README.md)
 ran twice with HDMI capture. Both runs verified 420 Vulkan buffer
 attachments, a minute of OpenGL ES and the same 240 CUDA frames.
-Sway still logged timeouts while resizing windows.
+Both the default Vulkan and OpenGL ES demos also ran with an
+empty input seat after the CUDA paths were removed. Sway still
+logged timeouts while resizing windows.
 
 ## Building inside Keruba
 

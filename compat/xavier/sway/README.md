@@ -59,7 +59,12 @@ export XDG_RUNTIME_DIR=/opt/xdg WAYLAND_DISPLAY=wayland-1
 
 Closing the initial terminal leaves Sway running. Exit via
 `/opt/sway/run msg exit` or send SIGTERM to the launcher. The latter
-returns 143. A second launch in the same directory fails. After an
+returns 143. On boot 160, `msg exit` printed “Unable to receive IPC
+response” as the socket closed. The launcher returned 0, seatd
+stopped and the original picture returned. Check the launcher’s
+status and log if the IPC client loses its connection during exit.
+
+A second launch in the same directory fails. After an
 interrupted session, check for live children before using a fresh
 private runtime directory. The launcher refuses existing session
 sockets and lock files.
@@ -114,7 +119,9 @@ a positive jellyfish frame rate and the expected hardware renderer
 identities. With CUDA it also requires 240 callbacks, 240 releases, a
 matching stream digest and a byte-for-byte repeat of all 120 views.
 The clients close and the desktop stays open. Inspect the captured frames
-separately to check motion. The [first recording](../../results/xavier-20270101/gpu/sway-trio/README.md)
+separately to check motion. The [packaged run](../../results/xavier-20270101/gpu/sway-showcase/README.md)
+includes an HDMI replay check and a run with no CUDA or input devices.
+The [first recording](../../results/xavier-20270101/gpu/sway-trio/README.md)
 used the same three applications with manual window placement.
 
 Run `python3 -B test_showcase.py` to test the script with host fixtures.

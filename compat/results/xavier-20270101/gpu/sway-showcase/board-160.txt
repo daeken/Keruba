@@ -1,0 +1,14 @@
+boot=160 kernel=25cbeec8 runners=4ba8cd11 sway=1.10.1 Mesa=26.1.6 renderer=Zink/NVK-GV11B
+final_arm64_sway_bundle_sha256=27410683b0e9f745a6129157e0379eeebf1788cb3eb936e4d4e7c1832f8b3069
+smoke input=keyboard,pointer session=pass ipc=pass terminal_buffer_release=pass exit=0
+prior_trio cube_attaches=420 gles_reported_fps=10 cuda_commits=240 callbacks=240 releases=240
+final_trio cube_attaches=420 gles_reported_fps=10 cuda_commits=240 callbacks=240 releases=240
+tide_stream_fnv1a64=4cdf3a10ab90e3d9 phases=120 repeats=120 comparison=bytes
+prior_tide render_s=39.790 wayland_ms=40913 final_tide render_s=38.305 wayland_ms=39290
+prior_hdmi samples=64 distinct=59 roi_distinct=1,39,42,45 joint_motion=25/63
+final_hdmi samples=64 distinct=63 roi_distinct=1,42,39,43 joint_motion=19/63
+empty_seat input=none CUDA_opt_in_without_dependencies=exit1 default_duo=pass cube_attaches=420 gles_reported_fps=12
+final_sway transaction_timeouts=6 framebuffer_close_errors=0 primary_node_diagnostics=2
+empty_seat exit_ipc_response_warning=1 launcher_exit=0
+dpms_off=Y17/U128/V128 dpms_on=boot post=boot hdmi_stop=ok emmc_stop=ok ubuntu_fiemap_pages=16386
+boot_dpms_on_and_restored_sha256=eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32
