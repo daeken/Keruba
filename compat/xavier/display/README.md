@@ -1,0 +1,196 @@
+# Keruba Display
+
+On the development Jetson AGX Xavier, Sway renders to the HDMI port.
+The board's PCIe capture card sees that output over a real HDMI cable.
+The [camera reader](capture.c) opens `/dev/video0`, checks the V4L2
+format and sends the picture through a single authenticated SSH session.
+A Mac can show that feed in a native AppKit window. Its keyboard goes
+through the carrier serial adapter and [the existing Sway seat](../sway/README.md#control-sway-over-serial).
+The board needs neither a desktop sharing server nor a USB keyboard.
+
+## Using the lab app
+
+Opening the app leaves the board alone. A **Previous capture** badge
+identifies the optional static preview. The app uses a private relay
+bound to a specific serial host. A stock build has no board address.
+
+1. Choose **540p** for motion or **1080p** for text. HDMI stays at 1080p.
+2. **Boot Xavier** restarts the dedicated test board. Save work on it first.
+   The controller checks the boot files and storage, selects the alternate
+   Keruba entry and starts Alpine, Sway and the terminal. Ubuntu remains
+   the default. This took about 90 seconds in our native app test.
+3. Wait for **Live**. Before typing anything, choose **GPU demo** to run
+   `/opt/sway/showcase --cuda`. It needs an untouched session with one
+   terminal. CUDA draws Tide, Vulkan draws a cube, and glmark2 renders
+   the jellyfish with OpenGL ES. Allow about two minutes for the report.
+4. **Stop** closes the applications, restores the serial terminal and
+   HDMI output and selects Ubuntu on reboot. Wait for **Stopped**.
+   Stop or close before putting either Mac to sleep. Sessions end after
+   about 30 minutes. Files in `/opt` and `/run` disappear at shutdown.
+
+The guest shell is root on an experimental writable system. The app
+accepts US ASCII and navigation keys. Click the video to focus the keyboard.
+Use **Shortcuts** for the full list.
+
+| Keys | What happens |
+| --- | --- |
+| ⌘ Return | Open a terminal |
+| ⌘ arrows | Focus another window |
+| ⌘ F | Toggle fullscreen for the current Wayland window |
+| ⌘ S | Save the current video frame on the Mac as a PNG |
+| Ctrl+] then h or v | Split horizontally or vertically |
+| Ctrl+] then q | Close the focused Wayland window |
+| Ctrl+] then i, j, k or l | Move the guest pointer up, left, down or right |
+| Ctrl+] then Space or r | Click left or right |
+| Ctrl+] then p | Request a full-size HDMI still in guest RAM |
+| Ctrl+] then x | End the session |
+
+If no new frame arrives for three seconds the app labels the last frame
+and suspends keyboard input. It also gates input on the current boot,
+the console's ready signal and a live video connection. Check the
+physical serial console if a session fails to return to Ubuntu.
+Only one operator should use the board at a time.
+
+## Wire format
+
+The Jetson reads complete 1920 × 1080 planar I420 frames with BT.709
+limited-range color. The optional 960 × 540 mode averages each 2 × 2
+group of samples independently in Y, U and V with round-to-nearest.
+The AArch64 version uses NEON. Full size preserves every camera byte.
+Both modes cap acquisition at eight frames per second. The Y4M rate
+is a target. Actual arrival times vary with the workload.
+
+The sender keeps an 8 MiB Zstandard window to reuse pixels from preceding
+frames, flushes on every picture and ends the stream with a checksum.
+[decode.py](decode.py) checks the format, size and stream ending. The
+first complete frame can be displayed before the final checksum arrives.
+A partial frame is never passed to the window. The decoder requires
+Python 3.14 or later with `compression.zstd`. For replay, the optional
+`--metrics` writes the zero-based frame number, elapsed microseconds and
+SHA-256 of the six-byte `FRAME\n` marker plus planar pixels to stderr.
+
+```sh
+python3 -B decode.py --metrics < desktop.y4m.zst > desktop.y4m 2> frames.txt
+python3 -B decode.py --half < preview.y4m.zst > preview.y4m
+```
+
+The original [two-minute recording](../../results/xavier-20270101/gpu/live-display/README.md)
+documents the first interrupted stream. The display launcher now has an
+explicit `--display` option with a 35-minute upper bound. The ordinary
+SSH smoke test still uses its two-minute limit.
+
+## Building for a dedicated lab
+
+The app needs Apple Silicon, macOS 14 or later, Swift command-line tools
+and Homebrew Python. The serial host used here is another Mac on the same
+lab network with Homebrew Python, OpenSSH and a private, pinned connection
+to the Ubuntu recovery installation on the Xavier. Keep the fixture out of
+Git. Only the person operating the kit should be able to modify the files
+or use the relay.
+
+### Board and serial host
+
+Start with the [desktop image](../sway/README.md#boot-with-the-desktop-files-already-installed)
+built with the serial seat, the single-connection Dropbear tools, the
+CUDA packages and the V4L2 loopback. Build the launcher in the checkout.
+Build the capture reader on AArch64 Linux with a glibc and Zstandard
+version compatible with the libraries in the Mesa bundle.
+
+```sh
+python3 -B scripts/xavier_alpine.py --ssh-launcher ssh-once
+cc -std=c11 -O3 -Wall -Wextra -Werror -Wpedantic -s \
+  compat/xavier/display/capture.c -lzstd -o display-capture
+```
+
+Place the launcher, capture reader, [SSH peer](../ssh_peer.py),
+[station program](station.py), local board check and fixture on the serial
+host. The serial monitor must already own the carrier UART at 115200 baud.
+It supplies the following files for the duration of the session.
+
+| File or program | Contract |
+| --- | --- |
+| Recording | Append-only raw bytes from the carrier UART |
+| Control directory | `pid` contains the monitor PID. `tx` is a private FIFO taking `tx ` followed by hex bytes and a newline, one atomic record at a time. |
+| Operator preflight program | An executable called with `check` or `reboot`. It must exit successfully and print `OK check` or `OK reboot` on its last line. |
+
+The preflight is specific to the installed hardware. In our fixture it
+verifies the pinned Ubuntu boot files and Keruba image, the exact boot
+menu, the default entry, the [NVMe extent and its guards](../../../kernel/xavier/README.md#alpine-on-a-writable-nvme-extent),
+direct readback, a read-only ext4 check of a temporary copy and the
+installed desktop bundle checksums. Only `reboot` restarts the board.
+An incorrect extent can direct writes into the host filesystem. If the
+mapping has changed, stop and provision a new guarded image before
+booting Keruba. This software never edits the boot menu.
+
+The fixture is private JSON. Use relative paths from its directory for
+the following keys. Set `host` and `board` to the serial host's and the
+Xavier's expected lab IPv4 addresses. The SHA-256 values cover the exact
+bytes of the local programs and the three installed guest programs.
+
+```json
+{
+  "host": "192.0.2.1",
+  "board": "192.0.2.2",
+  "control": "monitor",
+  "recording": "uart.rx",
+  "monitor_pid": 12345,
+  "preflight": "check-board",
+  "peer": "ssh_peer.py",
+  "launcher": "ssh-once",
+  "capture": "display-capture",
+  "sha256": {
+    "preflight": "...",
+    "peer": "...",
+    "launcher": "...",
+    "capture": "...",
+    "keruba-desktop": "...",
+    "dropbear": "...",
+    "dropbearkey": "..."
+  }
+}
+```
+
+The station waits for one fresh CBoot menu with Ubuntu primary at 1 and
+Keruba desktop at 8. It checks for the expected hardware, storage marker,
+programs and DHCP lease. It exchanges the public keys and capture program
+using the [single-connection protocol](../../../kernel/xavier/README.md#one-ssh-session-on-the-xavier),
+verifying the public digests over the separate serial link. The server
+closes its listening socket before handling the connection. Video travels
+through SSH. Only the serial host submits keyboard input. The session
+ends on Stop, stdin EOF, a timeout or the end of video. The controller
+attempts to restore Ubuntu even if the client disconnects.
+
+### Mac application
+
+Copy the serial host's exact station source and private JSON to the build
+machine, retaining their names. The following commands create a local,
+ad-hoc signed application. Replace the example host and directory. The
+normal SSH client must already recognize the serial host and support
+noninteractive access. A relay built for one fixture checks both file
+digests before starting the controller.
+
+```sh
+cd compat/xavier/display
+python3 -B make-relay.py serial-host /absolute/fixture/directory station.py fixture.json relay
+./build-mac.sh "Keruba Display.app" ./relay
+"Keruba Display.app/Contents/Resources/relay" --check
+open "Keruba Display.app"
+```
+
+Pass a third argument to `build-mac.sh` for an optional previous PNG
+capture. The build runs an offline self-test of color conversion, input
+and session control. The relay's `--check` contacts the lab and runs
+only the board check. The SSH relay and site configuration stay private.
+The source tree contains no board keys, firmware, CUDA libraries or site
+preflight program for this viewer.
+
+## Offline tests
+
+```sh
+cd compat/xavier/display
+python3 -B test-station.py
+python3 -B test-display.py
+# Also exercise both C capture formats on Linux using generated pixels.
+python3 -B test-display.py /path/to/display-capture
+"Keruba Display.app/Contents/MacOS/KerubaDisplay" --self-test
+```

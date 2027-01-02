@@ -47,11 +47,20 @@ to save a still, or **Ctrl+]** then **x** to quit. The
 [interactive run](compat/results/xavier-20270101/gpu/serial-desktop/README.md)
 opened three terminals and ran both Mesa demos together.
 
-The [first live video link](compat/results/xavier-20270101/gpu/live-display/README.md)
-sent 496 complete 1080p frames to a Mac over SSH, with keyboard input
-still going over serial. All three GPU programs passed. Video slowed
-during the demo and the two-minute test connection closed mid-frame.
-The replay checks the complete frames and rejects the truncated stream.
+**[Keruba Display](compat/xavier/display/README.md)** lets us boot and
+operate the development Xavier from an Apple Silicon Mac. It shows
+the board’s HDMI signal over SSH and sends keystrokes through the
+serial adapter. The Mac window reached a live terminal in 91 seconds.
+Its **GPU demo** button launched all three programs, which passed.
+Use 540p for motion and 1080p for small text. The Jetson keeps its
+display at 1080p in either case.
+
+The [first attempt](compat/results/xavier-20270101/gpu/live-display/README.md)
+lost the stream to a two-minute timeout. With a separate time limit
+for the viewer, the Mac received 911 complete frames at 540p in one
+session and 603 at 1080p in another. The feed slows under GPU load.
+The app depends on the lab’s capture card, serial host, network and
+private boot configuration.
 
 Sway and [Weston](compat/xavier/weston/DESKTOP.md) both use Mesa Zink
 and NVK on the integrated GPU.
