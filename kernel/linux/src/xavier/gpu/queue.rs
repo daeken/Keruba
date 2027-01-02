@@ -1,0 +1,142 @@
+//! Hold one CE2 channel while a KMS surface is active. The submitted
+//! packets are immutable. Publish only GP_PUT after staging each image.
+use super::super::{counter_hz, poweroff, runtime::driver_log};
+use super::{Bus, DMA, Volatile, bpmp, fence_seed, gv11b, storage_window};
+use keruba_linux::xavier::loopback::BASE;
+
+pub(crate) struct Blitter {
+    fw: bpmp::Channel,
+    session: gv11b::Session,
+    seed: u32,
+    last: u32,
+    count: u64,
+}
+
+fn record(event: gv11b::Event, released: &mut bool) {
+    use gv11b::Event;
+    match event {
+        Event::Released(state) => {
+            *released = !state.powered;
+            driver_log(format_args!("Keruba GPU released {state:?}\n"));
+        }
+        Event::Register(offset, value) if value != 0 && matches!(offset, 0x100e4c..=0x100e60) => {
+            driver_log(format_args!(
+                "Keruba GPU reg[{offset:#08x}]={value:#010x}\n"
+            ));
+        }
+        Event::Queue("refused", state) => {
+            driver_log(format_args!("Keruba GPU refused {state:x?}\n"));
+        }
+        _ => (),
+    }
+}
+
+fn ensure_off(released: bool) {
+    if !released {
+        // Do not release the upload or let a restore race live DMA.
+        driver_log(format_args!(
+            "Keruba GPU uncertain power state, resetting\n"
+        ));
+        poweroff()
+    }
+}
+
+fn bus() -> Bus {
+    // SAFETY: only the verified head's CPU 0 driver may construct this
+    // channel. BPMP calls are serialized by the dispatcher.
+    unsafe {
+        Bus::new(counter_hz(), |pa| {
+            storage_window::alias(pa).expect("GPU register")
+        })
+    }
+}
+
+impl Blitter {
+    /// # Safety
+    /// The caller owns the GPU and validated scanout, pins every frame
+    /// with stable coherent mappings until stop, and serializes all calls.
+    pub(crate) unsafe fn start(pages: &[u64]) -> Option<Self> {
+        let mut hw = bus();
+        let mut fw = bpmp::Channel::open(&mut hw).ok()?;
+        let ptr = &raw mut DMA;
+        let seed = fence_seed();
+        // SAFETY: no prior session exists. After preparing all descriptors
+        // we retain no reference into the static coherent arena.
+        let arena = unsafe { &mut *ptr };
+        let dma = arena.prepare(u32::try_from(ptr.addr()).ok()?, seed)?;
+        let words = arena.blit(dma, BASE as u32, pages)?;
+        let mut released = false;
+        let session = match gv11b::Session::open(&mut hw, &mut fw, false, dma, seed, &mut |event| {
+            record(event, &mut released)
+        }) {
+            Ok(session) => session,
+            Err(e) => {
+                driver_log(format_args!("Keruba GPU open error {e:?}\n"));
+                ensure_off(released);
+                return None;
+            }
+        };
+        driver_log(format_args!(
+            "Keruba GPU CE2 stream open words={words} seed={seed:#010x}\n"
+        ));
+        Some(Self {
+            fw,
+            session,
+            seed,
+            last: 0,
+            count: 0,
+        })
+    }
+
+    /// Submit the next prebuilt packet. A failure requires immediate stop.
+    pub(crate) fn blit(&mut self) -> bool {
+        let mut hw = bus();
+        let mut memory = Volatile(&raw mut DMA);
+        let mut observed = None;
+        let result = self.session.issue(&mut hw, &mut memory, &mut |e| {
+            if let gv11b::Event::Progress(words) = e {
+                observed = Some(words);
+            }
+        });
+        match result {
+            Ok(fence) => {
+                self.count = self.count.saturating_add(1);
+                self.last = fence;
+                if self.count == 1 || self.count.is_multiple_of(128) {
+                    driver_log(format_args!(
+                        "Keruba GPU CE2 stream completed={} GET/PUT/fence={observed:x?}\n",
+                        self.count
+                    ));
+                }
+                true
+            }
+            Err(e) => {
+                driver_log(format_args!(
+                    "Keruba GPU issue error {e:?} progress={observed:x?}\n"
+                ));
+                false
+            }
+        }
+    }
+
+    pub(crate) fn stop(mut self) -> bool {
+        let mut hw = bus();
+        let mut released = false;
+        let result = self
+            .session
+            .close(&mut hw, &mut self.fw, &mut |e| record(e, &mut released));
+        ensure_off(released);
+        if let Err(e) = result {
+            driver_log(format_args!("Keruba GPU close error {e:?}\n"));
+            return false;
+        }
+        // SAFETY: power-off and engine stop were both confirmed. The last
+        // fence varies by slot, the guarded test data still use the seed.
+        let valid = unsafe { (*(&raw const DMA)).verify_last(self.seed, self.last) };
+        driver_log(format_args!(
+            "Keruba GPU CE2 stream closed={} fence={:#010x} data_and_guards={valid}\n",
+            self.count, self.last
+        ));
+        valid
+    }
+}

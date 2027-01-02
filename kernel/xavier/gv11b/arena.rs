@@ -1,4 +1,4 @@
-//! Pinned coherent memory for the one-channel GV11B copy smoke test.
+//! Pinned coherent memory for the GV11B copy channel.
 
 use super::{channel, copy, paint, vm};
 use core::mem::{offset_of, size_of};
@@ -331,6 +331,23 @@ impl Arena {
         {
             return None;
         }
+        // Prepare all packets before publication. Keep a distinct release
+        // value for each slot, including the 127 -> 0 wrap. One job at a
+        // time, so only a change from the last completed value can retire.
+        let tail = count.checked_sub(copy::COPY_WORD_COUNT)?;
+        let token_index = tail + copy::SEMAPHORE_PAYLOAD;
+        let seed = u32::from_le(self.stream[token_index]);
+        if seed & 1 == 0 || count.checked_mul(channel::GPFIFO_ENTRIES)? > self.stream.len() {
+            return None;
+        }
+        for slot in 1..channel::GPFIFO_ENTRIES {
+            let word = slot * count;
+            let addr = (vm::PUSHBUFFER_VA as u32).checked_add(u32::try_from(4 * word).ok()?)?;
+            let entry = copy::gpfifo_entry(addr, count)?;
+            self.stream.copy_within(..count, word);
+            self.stream[word + token_index] = super::submit::token(seed, slot as u32).to_le();
+            self.ring[2 * slot..2 * slot + 2].copy_from_slice(&entry);
+        }
         Some(count)
     }
 
@@ -367,8 +384,13 @@ impl Arena {
     /// Verify the exact source and destination data, fence token, and every
     /// guard word after the CPU owns the arena again and has acquired DMA.
     pub fn verify(&self, token: u32) -> bool {
+        self.verify_last(token, token)
+    }
+
+    pub fn verify_last(&self, token: u32, last: u32) -> bool {
         token != 0
-            && u32::from_le(self.fence[PAYLOAD_FIRST_WORD]) == token
+            && last != 0
+            && u32::from_le(self.fence[PAYLOAD_FIRST_WORD]) == last
             && self.source[PAYLOAD]
                 .iter()
                 .zip(&self.destination[PAYLOAD])
@@ -417,6 +439,25 @@ mod tests {
             ]
         );
         assert_eq!(&arena.stream[13..28], &arena.push[2..copy::COPY_WORD_COUNT]);
+        let mut seen = std::collections::BTreeSet::new();
+        for slot in 0..channel::GPFIFO_ENTRIES {
+            let address = vm::PUSHBUFFER_VA as u32 + slot as u32 * 28 * 4;
+            assert_eq!(
+                arena.ring[2 * slot..2 * slot + 2],
+                copy::gpfifo_entry(address, 28).unwrap()
+            );
+            let packet = &arena.stream[slot * 28..slot * 28 + 28];
+            assert_eq!(packet[..16], arena.stream[..16]);
+            assert_eq!(packet[17..], arena.stream[17..28]);
+            assert!(seen.insert(packet[16]));
+            assert_eq!(packet[16], TOKEN ^ (slot as u32 * 2));
+        }
+        assert_eq!(arena.userd[channel::USERD_GP_PUT], 0);
+        assert!(
+            arena.ring[2 * channel::GPFIFO_ENTRIES..]
+                .iter()
+                .all(|&x| x == 0)
+        );
         assert!(arena.channel_ramin.contains(&0x013e_8fff));
         let dma = arena.prepare(BASE, TOKEN).unwrap();
         assert_eq!(arena.blit(dma, dst, &pages[..2024]), None);

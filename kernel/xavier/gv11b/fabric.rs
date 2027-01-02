@@ -61,12 +61,33 @@ fn enable(hw: &mut impl Io, value: u32, report: &mut impl FnMut(Event)) -> u32 {
     enabled
 }
 
-pub fn run(
+pub(super) struct Active {
+    pub(super) stream: super::submit::Stream,
+    restore: Restore,
+}
+
+struct Restore {
+    saved: u32,
+    saved_pb: u32,
+    decode: u32,
+}
+
+impl Active {
+    pub(super) fn close(self, hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<()> {
+        let result = self.stream.close(hw, report);
+        self.restore.finish(hw, report)?;
+        result
+    }
+}
+
+pub(super) fn open(
     hw: &mut impl Io,
     route: top::Route,
-    job: &mut super::submit::Job<'_>,
+    inventory: bool,
+    dma: super::arena::Addresses,
+    seed: u32,
     report: &mut impl FnMut(Event),
-) -> Result<()> {
+) -> Result<Active> {
     if !supported(route) {
         return Err(Error::Fabric(Fault::Route));
     }
@@ -108,7 +129,7 @@ pub fn run(
         if ltc & 31 == 0 || mmu_ltc & 31 == 0 || mmu & 0xff0000 == 0 {
             return Err(Error::Fabric(Fault::Memory));
         }
-        if job.inventory {
+        if inventory {
             report(Event::Reservation(super::reservation::measure(hw)));
         }
         // CE was held in reset since power-on. The R32 reset delay is
@@ -129,18 +150,40 @@ pub fn run(
         if (bus & 14) | sys | gpc != 0 {
             return Err(Error::Fabric(Fault::Bus));
         }
-        super::submit::run(hw, pbdma, job, report)
+        super::submit::Stream::open(hw, pbdma, dma, seed, report)
     })();
-    // Withdraw engine enables even on an unsuccessful bind or stop.
-    // The kernel never reuses this boot's dedicated DMA storage.
-    let after = enable(hw, saved, report);
-    hw.delay_us(500);
-    hw.write(DECODE, decode);
-    hw.barrier();
-    if after != saved || hw.read(DECODE) != decode || hw.read(ENABLE_PB) != saved_pb {
-        return Err(Error::Fabric(Fault::Restore));
+    let restore = Restore {
+        saved,
+        saved_pb,
+        decode,
+    };
+    match result {
+        Ok(stream) => Ok(Active { stream, restore }),
+        Err(e) => {
+            restore.finish(hw, report)?;
+            Err(e)
+        }
     }
-    result
+}
+
+impl Restore {
+    fn finish(self, hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<()> {
+        // Withdraw engine enables even on an unsuccessful bind or stop.
+        // DMA ownership stays with the driver until confirmed power-off.
+        let Self {
+            saved,
+            saved_pb,
+            decode,
+        } = self;
+        let after = enable(hw, saved, report);
+        hw.delay_us(500);
+        hw.write(DECODE, decode);
+        hw.barrier();
+        if after != saved || hw.read(DECODE) != decode || hw.read(ENABLE_PB) != saved_pb {
+            return Err(Error::Fabric(Fault::Restore));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

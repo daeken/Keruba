@@ -5,7 +5,8 @@ extern crate alloc;
 
 use crate::{
     fd::Target,
-    vfs::{Node, Result, Vfs},
+    layout::PAGE,
+    vfs::{FileView, Node, Result, Vfs},
 };
 use alloc::boxed::Box;
 pub mod abi;
@@ -19,15 +20,51 @@ use abi::{Action, BOOT_FB_ID};
 use buffers::Buffers;
 
 pub const FRAME_BYTES: usize = buffers::FRAME_BYTES;
+const EIO: i32 = 5;
 const EACCES: i32 = 13;
 const EBUSY: i32 = 16;
 const FB_SLOTS: usize = 8;
+
+/// One page of driver-owned framebuffer upload memory.
+#[repr(C, align(4096))]
+#[derive(Clone)]
+pub struct FramePage(pub [u8; PAGE]);
+const _: () = assert!(size_of::<FramePage>() == PAGE);
+
+/// Fill the requested pages starting at byte zero of the selected image.
+pub type ReadFrame<'a> = dyn FnMut(&mut [FramePage]) -> Result<()> + 'a;
+
+/// Copy the current image into upload pages. Cache entries pair aligned byte
+/// offsets in ascending order with frame indices. An uncached page comes
+/// from the resident file view, including its zero-filled holes.
+pub fn snapshot_pages(
+    view: &FileView<'_>,
+    output: &mut [FramePage],
+    cached: impl Iterator<Item = (usize, usize)>,
+    mut copy_cached: impl FnMut(usize, &mut [u8; PAGE]),
+) -> Result<()> {
+    if core::mem::size_of_val(output) > view.len() {
+        return Err(EIO);
+    }
+    let mut cached = cached.peekable();
+    for (index, page) in output.iter_mut().enumerate() {
+        let offset = index * PAGE;
+        if let Some(&(_, frame)) = cached.peek().filter(|(at, _)| *at == offset) {
+            cached.next();
+            copy_cached(frame, &mut page.0);
+        } else {
+            let count = view.read(offset, &mut page.0);
+            debug_assert_eq!(count, PAGE);
+        }
+    }
+    Ok(())
+}
 
 /// Called synchronously while the dispatcher holds the card exclusively.
 /// A successful present includes GPU completion. A copy does not latch on
 /// vblank, so these timestamps describe completion, not physical retrace.
 pub trait Scanout {
-    fn present(&mut self, fs: &Vfs<'_>, node: Node, gamma: &Gamma) -> Result<()>;
+    fn present(&mut self, read: &mut ReadFrame<'_>, gamma: &Gamma) -> Result<()>;
     fn restore(&mut self);
     fn blank(&mut self);
 }
@@ -130,16 +167,16 @@ impl Device {
 
     fn present(
         &mut self,
-        fs: &mut Vfs<'_>,
+        fs: &Vfs<'_>,
         fb: u32,
-        flush: impl FnOnce(&mut Vfs<'_>, Node),
+        mut read: impl FnMut(&Vfs<'_>, Node, &mut [FramePage]) -> Result<()>,
     ) -> Result<()> {
         if fb == BOOT_FB_ID {
             self.restore();
         } else {
             let framebuffer = self.buffers.framebuffer(fb)?;
-            flush(fs, framebuffer.node);
-            self.display.present(fs, framebuffer.node, &self.gamma)?;
+            self.display
+                .present(&mut |out| read(fs, framebuffer.node, out), &self.gamma)?;
             self.active = Some(fb);
         }
         Ok(())
@@ -153,9 +190,9 @@ impl Device {
     /// buffer has been refreshed. The saved firmware image is never tinted.
     pub fn set_gamma(
         &mut self,
-        fs: &mut Vfs<'_>,
+        fs: &Vfs<'_>,
         gamma: Gamma,
-        flush: impl FnOnce(&mut Vfs<'_>, Node),
+        mut read: impl FnMut(&Vfs<'_>, Node, &mut [FramePage]) -> Result<()>,
     ) -> Result<()> {
         if !self.master {
             return Err(EACCES);
@@ -165,8 +202,8 @@ impl Device {
             && fb != 0
         {
             let node = self.buffers.framebuffer(fb)?.node;
-            flush(fs, node);
-            self.display.present(fs, node, &gamma)?;
+            self.display
+                .present(&mut |out| read(fs, node, out), &gamma)?;
         }
         self.gamma = gamma;
         Ok(())
@@ -177,7 +214,7 @@ impl Device {
         fs: &mut Vfs<'_>,
         action: Action,
         data: &mut [u8],
-        flush: impl FnOnce(&mut Vfs<'_>, Node),
+        read: impl FnMut(&Vfs<'_>, Node, &mut [FramePage]) -> Result<()>,
         now: impl FnOnce() -> u64,
     ) -> Result<()> {
         if self.owner.is_none() {
@@ -190,7 +227,7 @@ impl Device {
             Action::Dirty { fb } => {
                 self.buffers.framebuffer(fb)?;
                 if self.active == Some(fb) {
-                    self.present(fs, fb, flush)?;
+                    self.present(fs, fb, read)?;
                 }
             }
             Action::DisablePlane if !self.master => return Err(EACCES),
@@ -208,12 +245,12 @@ impl Device {
                 self.display.blank();
                 self.active = None;
             }
-            Action::SetCrtc { fb: Some(id) } => self.present(fs, id, flush)?,
+            Action::SetCrtc { fb: Some(id) } => self.present(fs, id, read)?,
             Action::PageFlip { fb, event } => {
                 if event.is_some() && self.event.is_some() {
                     return Err(EBUSY);
                 }
-                self.present(fs, fb, flush)?;
+                self.present(fs, fb, read)?;
                 self.sequence = self.sequence.wrapping_add(1);
                 if let Some(cookie) = event {
                     self.event = Some(abi::flip_event(cookie, self.sequence, now()));

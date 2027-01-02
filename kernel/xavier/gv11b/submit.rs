@@ -1,4 +1,4 @@
-//! A single virtual-addressed CE2 submission. There is no user-supplied
+//! Serialized, virtual-addressed CE2 submissions. There is no user-supplied
 //! command stream. The entire backing allocation stays pinned until reset.
 use super::{BASE, Error, Event, Io, Result, arena::Addresses, fifo, hub};
 
@@ -6,7 +6,7 @@ use super::{BASE, Error, Event, Io, Result, arena::Addresses, fifo, hub};
 pub trait Memory {
     /// The GP_GET, GP_PUT and one-word fence in that order.
     fn progress(&self) -> [u32; 3];
-    fn publish_one(&mut self);
+    fn publish(&mut self, put: u32);
 }
 
 pub struct Job<'a> {
@@ -27,97 +27,199 @@ fn inspect(hw: &mut impl Io, report: &mut impl FnMut(Event)) {
     }
 }
 
-fn dispatch(
-    hw: &mut impl Io,
-    queue: &fifo::Queue,
-    job: &mut Job<'_>,
-    report: &mut impl FnMut(Event),
-) -> Result<()> {
-    report(Event::Queue("empty", queue.snapshot(hw)));
-    if let Err(e) = queue.bind(hw) {
-        report(Event::Queue("refused", queue.snapshot(hw)));
-        if !matches!(e, fifo::Error::InvalidQueue | fifo::Error::Busy) {
-            queue.stop(hw).map_err(Error::Stop)?;
-        }
-        return Err(Error::Channel(e));
+// R32 enables periodic GP_GET writeback for the RAMFC flag at +0xf4.
+const TIMER: usize = BASE + 0x225c;
+const ENTRIES: u32 = super::channel::GPFIFO_ENTRIES as u32;
+const _: () = assert!(ENTRIES > 1 && ENTRIES.is_power_of_two());
+
+// The first packet carries the seed. Subsequent packets preserve its
+// low one bit, so a fence can never be confused with the initial zero.
+pub(super) const fn token(seed: u32, slot: u32) -> u32 {
+    seed ^ (slot << 1)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Cursor {
+    index: u32,
+    fence: u32,
+}
+
+impl Cursor {
+    const START: Self = Self { index: 0, fence: 0 };
+    fn words(self) -> [u32; 3] {
+        [self.index, self.index, self.fence]
     }
-    report(Event::Queue("bound", queue.snapshot(hw)));
-    let result = (|| {
-        hub::clean(hw).map_err(Error::Hub)?;
-        let start = job.memory.progress();
-        report(Event::Progress(start));
-        if start != [0; 3] || job.token == 0 {
+    fn next(self, seed: u32) -> Self {
+        Self {
+            index: (self.index + 1) & (ENTRIES - 1),
+            fence: token(seed, self.index),
+        }
+    }
+    fn complete(self, next: Self, [get, put, fence]: [u32; 3]) -> Result<bool> {
+        if (get != self.index && get != next.index)
+            || put != next.index
+            || (fence != self.fence && fence != next.fence)
+        {
             return Err(Error::Stale);
         }
-        hw.barrier();
-        job.memory.publish_one();
-        queue.ring(hw);
-        hw.barrier();
-        // Limit waiting even if a front end cannot fetch the command.
-        for _ in 0..25_000 {
-            let now = job.memory.progress();
-            if now == [1, 1, job.token] {
-                hw.barrier();
-                return hub::clean(hw).map_err(Error::Hub);
+        Ok(get == next.index && fence == next.fence)
+    }
+}
+
+/// Ties one initialized GPFIFO to its BAR2 binding until stop.
+pub(super) struct Stream {
+    hub: hub::Hub,
+    queue: fifo::Queue,
+    timer: u32,
+    seed: u32,
+    cursor: Cursor,
+    failed: bool,
+}
+
+impl Stream {
+    pub(super) fn open(
+        hw: &mut impl Io,
+        pbdma: u8,
+        a: Addresses,
+        seed: u32,
+        report: &mut impl FnMut(Event),
+    ) -> Result<Self> {
+        if seed == 0 {
+            return Err(Error::Stale);
+        }
+        let queue = fifo::Queue {
+            pbdma,
+            ramin: a.channel_ramin,
+            runlist: a.runlist,
+        };
+        let hub = hub::Hub::claim(hw).map_err(Error::Hub)?;
+        report(Event::Arena(a, seed));
+        if let Err(e) = hub.attach(hw, a) {
+            inspect(hw, report);
+            // An unfinished bind retains its backing through domain reset.
+            if e != hub::Error::Bind {
+                hub.detach(hw).map_err(Error::Hub)?;
             }
-            if now[2] != 0 && now[2] != job.token {
-                return Err(Error::Stale);
+            return Err(Error::Hub(e));
+        }
+        report(Event::Bar(hw.read(BASE + 0x1714)));
+        let timer = hw.read(TIMER);
+        hw.write(TIMER, 100);
+        hw.barrier();
+        report(Event::Queue("empty", queue.snapshot(hw)));
+        if let Err(e) = queue.bind(hw) {
+            report(Event::Queue("refused", queue.snapshot(hw)));
+            inspect(hw, report);
+            if !matches!(e, fifo::Error::InvalidQueue | fifo::Error::Busy) {
+                queue.stop(hw).map_err(Error::Stop)?;
+            }
+            Self::detach(hw, timer, hub, report)?;
+            return Err(Error::Channel(e));
+        }
+        report(Event::Queue("bound", queue.snapshot(hw)));
+        Ok(Self {
+            hub,
+            queue,
+            timer,
+            seed,
+            cursor: Cursor::START,
+            failed: false,
+        })
+    }
+
+    pub(super) fn issue(
+        &mut self,
+        hw: &mut impl Io,
+        memory: &mut dyn Memory,
+        report: &mut impl FnMut(Event),
+    ) -> Result<u32> {
+        if self.failed {
+            return Err(Error::Stale);
+        }
+        // Only a completed fence allows reuse of the upload allocation.
+        self.failed = true;
+        hub::clean(hw).map_err(Error::Hub)?;
+        let start = memory.progress();
+        report(Event::Progress(start));
+        if start != self.cursor.words() {
+            return Err(Error::Stale);
+        }
+        let next = self.cursor.next(self.seed);
+        hw.barrier();
+        memory.publish(next.index);
+        self.queue.ring(hw);
+        hw.barrier();
+        for _ in 0..25_000 {
+            let now = memory.progress();
+            if self.cursor.complete(next, now)? {
+                hw.barrier();
+                hub::clean(hw).map_err(Error::Hub)?;
+                self.cursor = next;
+                self.failed = false;
+                report(Event::Progress(now));
+                return Ok(next.fence);
             }
             hw.delay_us(10);
         }
+        report(Event::Progress(memory.progress()));
         Err(Error::Timeout)
-    })();
-    report(Event::Progress(job.memory.progress()));
-    report(Event::Queue("executed", queue.snapshot(hw)));
-    let stopped = queue.stop(hw);
-    report(Event::Queue("stop", queue.snapshot(hw)));
-    stopped.map_err(Error::Stop)?;
-    result
+    }
+
+    fn detach(
+        hw: &mut impl Io,
+        timer: u32,
+        hub: hub::Hub,
+        report: &mut impl FnMut(Event),
+    ) -> Result<()> {
+        hw.write(TIMER, timer);
+        let drained = hub.drain(hw);
+        let detached = hub.detach(hw);
+        report(Event::Bar(hw.read(BASE + 0x1714)));
+        drained.map_err(Error::Hub)?;
+        detached.map_err(Error::Hub)
+    }
+
+    pub(super) fn close(self, hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<()> {
+        if self.failed {
+            inspect(hw, report);
+        }
+        report(Event::Queue("executed", self.queue.snapshot(hw)));
+        let stopped = self.queue.stop(hw);
+        report(Event::Queue("stop", self.queue.snapshot(hw)));
+        // Never detach a potentially live queue, even on a timeout.
+        stopped.map_err(Error::Stop)?;
+        Self::detach(hw, self.timer, self.hub, report)
+    }
 }
 
-pub fn run(
-    hw: &mut impl Io,
-    pbdma: u8,
-    job: &mut Job<'_>,
-    report: &mut impl FnMut(Event),
-) -> Result<()> {
-    let a = job.dma;
-    let queue = fifo::Queue {
-        pbdma,
-        ramin: a.channel_ramin,
-        runlist: a.runlist,
-    };
-    let hub = hub::Hub::claim(hw).map_err(Error::Hub)?;
-    report(Event::Arena(a, job.token));
-    if let Err(e) = hub.attach(hw, a) {
-        inspect(hw, report);
-        // No queue was created. Leave busy hardware and all DMA storage
-        // to the owned domain reset if BAR2 did not finish binding.
-        if e != hub::Error::Bind {
-            hub.detach(hw).map_err(Error::Hub)?;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completion_requires_fresh_get_put_and_release_across_wrap() {
+        let mut c = Cursor::START;
+        for i in 0..(ENTRIES * 4 + 2) {
+            assert_eq!(c.index, i % ENTRIES);
+            let n = c.next(1);
+            assert_ne!(n.fence, 0);
+            assert_ne!(n.fence, c.fence);
+            assert_eq!(c.complete(n, n.words()), Ok(true));
+            for partial in [
+                [c.index, n.index, c.fence],
+                [n.index, n.index, c.fence],
+                [c.index, n.index, n.fence],
+            ] {
+                assert_eq!(c.complete(n, partial), Ok(false));
+            }
+            for invalid in [
+                c.words(),
+                [n.index, n.index, 0xdeadbeef],
+                [ENTRIES, n.index, n.fence],
+            ] {
+                assert_eq!(c.complete(n, invalid), Err(Error::Stale));
+            }
+            c = n;
         }
-        return Err(Error::Hub(e));
     }
-    report(Event::Bar(hw.read(BASE + 0x1714)));
-    // R32 enables periodic GP_GET writeback for the RAMFC flag at +0xf4.
-    const TIMER: usize = BASE + 0x225c;
-    let timer = hw.read(TIMER);
-    hw.write(TIMER, 100);
-    hw.barrier();
-    let result = dispatch(hw, &queue, job, report);
-    if result.is_err() {
-        inspect(hw, report);
-    }
-    if matches!(result, Err(Error::Stop(_))) {
-        // Never unmap a potentially live queue. Keep the static backing
-        // reserved through engine reset and power-off.
-        return result;
-    }
-    hw.write(TIMER, timer);
-    let drained = hub.drain(hw);
-    let detached = hub.detach(hw);
-    report(Event::Bar(hw.read(BASE + 0x1714)));
-    result?;
-    drained.map_err(Error::Hub)?;
-    detached.map_err(Error::Hub)
 }

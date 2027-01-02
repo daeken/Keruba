@@ -276,6 +276,32 @@ impl Memory {
         }
     }
 
+    #[cfg(feature = "xavier-kms")]
+    pub(crate) fn snapshot_frame(
+        &mut self,
+        fs: &Vfs<'_>,
+        node: Node,
+        output: &mut [keruba_linux::drm::FramePage],
+    ) -> Result<()> {
+        // A running root with file aliases would require the dispatcher
+        // to wait. The cache retains each frame throughout this copy.
+        assert!(!self.runs.must_wait());
+        if fs.on_ext4(node) {
+            return Err(5);
+        }
+        let view = fs.file_view(node)?;
+        let cache = &self.shared.file;
+        let cached = cache.for_file(node, 0).map(|i| {
+            let page = cache.page(i);
+            debug_assert!(!page.disk);
+            (page.offset, page.frame)
+        });
+        let mmu = &mut self.mmu;
+        keruba_linux::drm::snapshot_pages(&view, output, cached, |frame, dst| {
+            mmu.load_cache(frame, dst);
+        })
+    }
+
     fn refresh_file_pages(
         &mut self,
         node: Node,

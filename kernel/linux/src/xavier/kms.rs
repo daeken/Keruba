@@ -6,23 +6,21 @@ use super::{SCANOUT, dynamic, gpu, runtime};
 use alloc::{boxed::Box, vec::Vec};
 use core::{arch::asm, ptr};
 use keruba_linux::{
-    drm::{self, Device, Scanout},
+    drm::{self, Device, FramePage, ReadFrame, Scanout},
     layout::PAGE,
-    vfs::{Node, Result, Vfs},
+    vfs::{Result, Vfs},
     xavier::loopback::{BYTES, PAGES},
 };
 
-#[repr(C, align(4096))]
-#[derive(Clone)]
-struct UploadPage([u8; PAGE]);
-const _: () = assert!(BYTES == drm::FRAME_BYTES && PAGE == size_of::<UploadPage>());
+const _: () = assert!(BYTES == drm::FRAME_BYTES && PAGE == size_of::<FramePage>());
 const EIO: i32 = 5;
 
 struct Display {
     original: Vec<u64>,
-    upload: Vec<UploadPage>,
+    upload: Vec<FramePage>,
     frames: Vec<u64>,
     submitted: u64,
+    stream: Option<gpu::Blitter>,
     retired: bool,
 }
 
@@ -77,7 +75,7 @@ pub(crate) fn install_drm(fs: &mut Vfs<'_>, live_hdmi: bool) -> Result<Option<De
     let mut upload = reserve(PAGES)?;
     let mut frames = reserve(PAGES)?;
     let mut original = reserve(BYTES / 8)?;
-    upload.resize(PAGES, UploadPage([0; PAGE]));
+    upload.resize(PAGES, FramePage([0; PAGE]));
     for p in &upload {
         frames.push(dynamic::table_address(p.0.as_ptr().addr()));
     }
@@ -98,12 +96,27 @@ pub(crate) fn install_drm(fs: &mut Vfs<'_>, live_hdmi: bool) -> Result<Option<De
         upload,
         frames,
         submitted: 0,
+        stream: None,
         retired: false,
     });
     Ok(Some(Device::new(fs.install_drm()?, display)))
 }
 
+impl Drop for Display {
+    fn drop(&mut self) {
+        if self.stream.is_some() {
+            self.restore();
+        }
+    }
+}
+
 impl Display {
+    fn stop(&mut self) {
+        if let Some(stream) = self.stream.take() {
+            self.retired |= !stream.stop();
+        }
+    }
+
     fn write_original(&self, blank: bool) {
         for (i, word) in self.original.iter().enumerate() {
             let pixel = if blank { 0xff00_0000_ff00_0000 } else { *word };
@@ -120,7 +133,7 @@ impl Display {
         for (page, bytes) in self.upload.iter().enumerate() {
             for (i, expected) in bytes.0.chunks_exact(8).enumerate() {
                 let index = page * (PAGE / 8) + i;
-                // SAFETY: the CE job has completed and released the domain.
+                // SAFETY: GET and the CE system-scope fence both completed.
                 // Same validated, bounded reads as the original snapshot.
                 let got = unsafe { ptr::read_volatile((SCANOUT as *const u64).add(index)) };
                 wrong += usize::from(got.to_le_bytes() != expected);
@@ -131,27 +144,27 @@ impl Display {
 }
 
 impl Scanout for Display {
-    fn present(&mut self, fs: &Vfs<'_>, node: Node, gamma: &drm::gamma::Gamma) -> Result<()> {
+    fn present(&mut self, read: &mut ReadFrame<'_>, gamma: &drm::gamma::Gamma) -> Result<()> {
         if self.retired {
             return Err(EIO);
         }
         let start = super::nanos();
-        let view = fs.file_view(node)?;
+        read(&mut self.upload)?;
         let adjust = gamma != &drm::gamma::Gamma::IDENTITY;
-        for (i, page) in self.upload.iter_mut().enumerate() {
-            if view.read(i * PAGE, &mut page.0) != PAGE {
-                return Err(EIO);
-            }
+        for page in &mut self.upload {
             if adjust {
                 gamma.apply(&mut page.0);
             }
             drm::rgb::convert(&mut page.0);
         }
-        // SAFETY: exclusive CPU 0 dispatcher. The upload allocation cannot
-        // move, be modified or drop until the domain has powered down.
-        // Uncertain hardware ownership resets rather than returning here.
         let staged = super::nanos();
-        let mut ok = unsafe { gpu::blit(&self.frames, self.submitted == 0) };
+        if self.stream.is_none() {
+            // SAFETY: exclusive CPU 0 dispatcher. The allocation stays
+            // pinned through stop, including blank, restore and Drop.
+            // Between submissions the idle channel has no published work.
+            self.stream = unsafe { gpu::Blitter::start(&self.frames) };
+        }
+        let mut ok = self.stream.as_mut().is_some_and(gpu::Blitter::blit);
         let completed = super::nanos();
         self.submitted = self.submitted.saturating_add(1);
         if self.submitted == 2 || self.submitted == 3 || self.submitted.is_multiple_of(64) {
@@ -178,10 +191,12 @@ impl Scanout for Display {
     }
 
     fn restore(&mut self) {
+        self.stop();
         self.write_original(false);
     }
 
     fn blank(&mut self) {
+        self.stop();
         self.write_original(true);
     }
 }

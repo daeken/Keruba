@@ -2,7 +2,7 @@
 use crate::{Kernel, Target, memory};
 use keruba_linux::{
     drm::{
-        Device, abi,
+        Device, FramePage, abi,
         gamma::{ENTRIES, Gamma},
     },
     vfs::Result,
@@ -66,29 +66,39 @@ impl Kernel<'_> {
             }
         }
         let card = self.files.drm.as_mut().ok_or(5)?;
-        #[cfg(keruba_file_alias)]
-        let mut flush_ns = 0;
-        let flush = |_fs: &mut crate::Vfs<'_>, _node: crate::Node| {
-            #[cfg(keruba_file_alias)]
+        #[cfg(all(keruba_runtime, keruba_file_alias))]
+        let mut snapshot_ns = 0;
+        let read = |fs: &crate::Vfs<'_>, node: crate::Node, out: &mut [FramePage]| {
+            #[cfg(all(keruba_runtime, keruba_file_alias))]
             {
                 let begin = memory::nanos();
-                self.memory
-                    .flush_shared(_fs, _node, 0..keruba_linux::drm::FRAME_BYTES);
-                flush_ns = memory::nanos().saturating_sub(begin);
+                let result = self.memory.snapshot_frame(fs, node, out);
+                snapshot_ns = memory::nanos().saturating_sub(begin);
+                result
+            }
+            #[cfg(not(all(keruba_runtime, keruba_file_alias)))]
+            {
+                let view = fs.file_view(node)?;
+                keruba_linux::drm::snapshot_pages(
+                    &view,
+                    out,
+                    core::iter::empty(),
+                    |_, _| unreachable!(),
+                )
             }
         };
         if let Some(new) = gamma {
-            card.set_gamma(&mut self.fs, new, flush)?;
+            card.set_gamma(&self.fs, new, read)?;
         } else if !matches!(action, abi::Action::Gamma { .. }) {
-            card.apply(&mut self.fs, action, &mut bytes, flush, memory::nanos)?;
-            #[cfg(keruba_file_alias)]
+            card.apply(&mut self.fs, action, &mut bytes, read, memory::nanos)?;
+            #[cfg(all(keruba_runtime, keruba_file_alias))]
             if matches!(action, abi::Action::PageFlip { .. })
                 && (card.sequence() <= 2 || card.sequence().is_multiple_of(64))
             {
                 self.uart.write_args(format_args!(
-                    "Keruba DRM flip={} shmem_us={}\n",
+                    "Keruba DRM flip={} shmem_snapshot_us={}\n",
                     card.sequence(),
-                    flush_ns / 1000
+                    snapshot_ns / 1000
                 ));
             }
         }

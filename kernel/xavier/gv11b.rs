@@ -1,4 +1,4 @@
-//! Tegra194 GV11B. Bring up the separate GPU domain for one operation
+//! Tegra194 GV11B. Bring up the separate GPU domain for a bounded session
 //! and return to the firmware's initial clock and power votes afterwards.
 use super::bpmp::{self, Channel, GPU_POWER, Io};
 use super::storage_map::gpu::{BASE, FUSE_CLOCK, GPC_CLOCK, POWER_CLOCK};
@@ -174,34 +174,104 @@ impl Votes {
     }
 }
 
+/// The caller owns the arena, upload memory and GPU exclusively up to
+/// close. Errors during submission still require close and power-off.
+#[must_use = "close the GPU session before releasing any DMA storage"]
+pub struct Session {
+    votes: Votes,
+    initial: State,
+    active: fabric::Active,
+    boot: u32,
+}
+
+fn release(
+    hw: &mut impl Io,
+    fw: &mut Channel,
+    initial: State,
+    votes: Votes,
+    report: &mut impl FnMut(Event),
+) -> Result<()> {
+    let after = votes.release(hw, fw)?;
+    report(Event::Released(after));
+    if initial != after {
+        return Err(Error::Restore);
+    }
+    Ok(())
+}
+
+impl Session {
+    pub fn open(
+        hw: &mut impl Io,
+        fw: &mut Channel,
+        inventory: bool,
+        dma: arena::Addresses,
+        seed: u32,
+        report: &mut impl FnMut(Event),
+    ) -> Result<Self> {
+        let initial = State::read(hw, fw)?;
+        report(Event::Initial(initial));
+        let mut votes = Votes::default();
+        let result = votes.acquire(hw, fw, initial, report).and_then(|()| {
+            let boot = hw.read(BASE);
+            hw.barrier();
+            report(Event::Boot(boot));
+            if (boot >> 20) & 0x1ff != 0x15b {
+                return Err(Error::Identity(boot));
+            }
+            let route = top::read(hw, report).map_err(Error::Topology)?;
+            report(Event::Route(route));
+            if initial.powered || initial.clocks[1] || initial.clocks[2] {
+                return Err(Error::Fabric(fabric::Fault::InUse));
+            }
+            let active = fabric::open(hw, route, inventory, dma, seed, report)?;
+            Ok((boot, active))
+        });
+        match result {
+            Ok((boot, active)) => Ok(Self {
+                votes,
+                initial,
+                active,
+                boot,
+            }),
+            Err(e) => {
+                release(hw, fw, initial, votes, report)?;
+                Err(e)
+            }
+        }
+    }
+
+    /// Call once for a single-packet arena. Only Arena::blit prepares
+    /// every ring slot for repeated use. Wait for success between uploads.
+    pub fn issue(
+        &mut self,
+        hw: &mut impl Io,
+        memory: &mut dyn submit::Memory,
+        report: &mut impl FnMut(Event),
+    ) -> Result<u32> {
+        self.active.stream.issue(hw, memory, report)
+    }
+
+    pub fn close(
+        self,
+        hw: &mut impl Io,
+        fw: &mut Channel,
+        report: &mut impl FnMut(Event),
+    ) -> Result<u32> {
+        let result = self.active.close(hw, report);
+        release(hw, fw, self.initial, self.votes, report)?;
+        result?;
+        Ok(self.boot)
+    }
+}
+
 pub fn execute(
     hw: &mut impl Io,
     fw: &mut Channel,
     job: &mut submit::Job<'_>,
     mut report: impl FnMut(Event),
 ) -> Result<u32> {
-    let initial = State::read(hw, fw)?;
-    report(Event::Initial(initial));
-    let mut votes = Votes::default();
-    let result = votes.acquire(hw, fw, initial, &mut report).and_then(|()| {
-        let boot = hw.read(BASE);
-        hw.barrier();
-        report(Event::Boot(boot));
-        if (boot >> 20) & 0x1ff != 0x15b {
-            return Err(Error::Identity(boot));
-        }
-        let route = top::read(hw, &mut report).map_err(Error::Topology)?;
-        report(Event::Route(route));
-        if initial.powered || initial.clocks[1] || initial.clocks[2] {
-            return Err(Error::Fabric(fabric::Fault::InUse));
-        }
-        fabric::run(hw, route, job, &mut report)?;
-        Ok(boot)
-    });
-    let after = votes.release(hw, fw)?;
-    report(Event::Released(after));
-    if initial != after {
-        return Err(Error::Restore);
-    }
-    result
+    let mut s = Session::open(hw, fw, job.inventory, job.dma, job.token, &mut report)?;
+    let issued = s.issue(hw, job.memory, &mut report);
+    let boot = s.close(hw, fw, &mut report)?;
+    issued.map(|_| boot)
 }

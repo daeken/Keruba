@@ -8,8 +8,8 @@ use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Step {
-    Flush(Node),
-    Present(Node, [u8; 4]),
+    Read(Node),
+    Present([u8; 4]),
     Clock,
     Blank,
     Restore,
@@ -24,11 +24,12 @@ struct DisplayLog {
 struct Display(Rc<RefCell<DisplayLog>>);
 
 impl Scanout for Display {
-    fn present(&mut self, fs: &Vfs<'_>, node: Node, _gamma: &Gamma) -> Result<()> {
-        let mut pixel = [0; 4];
-        assert_eq!(fs.read_at(node, 0, &mut pixel)?, pixel.len());
+    fn present(&mut self, read: &mut ReadFrame<'_>, _gamma: &Gamma) -> Result<()> {
+        let mut first = [FramePage([0; PAGE])];
+        read(&mut first)?;
+        let pixel = first[0].0[..4].try_into().unwrap();
         let mut log = self.0.borrow_mut();
-        log.steps.push(Step::Present(node, pixel));
+        log.steps.push(Step::Present(pixel));
         if core::mem::take(&mut log.fail_next) {
             return Err(5);
         }
@@ -58,9 +59,14 @@ fn action(card: &mut Device, fs: &mut Vfs<'_>, action: Action, data: &mut [u8]) 
         fs,
         action,
         data,
-        |_, _| panic!("unexpected framebuffer flush"),
+        |_, _, _| panic!("unexpected framebuffer snapshot"),
         || panic!("unexpected event timestamp"),
     )
+}
+
+fn read_backing(fs: &Vfs<'_>, node: Node, out: &mut [FramePage]) -> Result<()> {
+    let view = fs.file_view(node)?;
+    snapshot_pages(&view, out, core::iter::empty(), |_, _| unreachable!())
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
@@ -122,14 +128,14 @@ fn framebuffer(card: &mut Device, fs: &mut Vfs<'_>) -> Frame {
 }
 
 #[test]
-fn flip_flushes_then_presents_and_keeps_the_event_until_consumed() {
+fn flip_reads_then_presents_and_keeps_the_event_until_consumed() {
     let mut ram = vec![0; FRAME_BYTES + PAGE];
     let (mut fs, _, mut card, log) = fixture(&mut ram);
     card.open(0, 2).unwrap();
     let frame = framebuffer(&mut card, &mut fs);
     let pixel = [0x12, 0x34, 0x56, 0x78];
     let cookie = 0x0102_0304_0506_0708;
-    let presentation = [Step::Flush(frame.node), Step::Present(frame.node, pixel)];
+    let presentation = [Step::Read(frame.node), Step::Present(pixel)];
     assert_eq!(card.event(), None);
     card.apply(
         &mut fs,
@@ -138,9 +144,11 @@ fn flip_flushes_then_presents_and_keeps_the_event_until_consumed() {
             event: Some(cookie),
         },
         &mut [],
-        |fs, node| {
-            log.borrow_mut().steps.push(Step::Flush(node));
-            assert_eq!(fs.write(node, 0, &pixel, false), Ok((4, 4)));
+        |fs, node, out| {
+            log.borrow_mut().steps.push(Step::Read(node));
+            read_backing(fs, node, out)?;
+            out[0].0[..4].copy_from_slice(&pixel);
+            Ok(())
         },
         || {
             let mut log = log.borrow_mut();
@@ -184,7 +192,10 @@ fn flip_flushes_then_presents_and_keeps_the_event_until_consumed() {
             event: Some(cookie + 1),
         },
         &mut [],
-        |_, node| assert_eq!(node, frame.node),
+        |fs, node, out| {
+            assert_eq!(node, frame.node);
+            read_backing(fs, node, out)
+        },
         || 3_000_000_000,
     )
     .unwrap();
@@ -205,12 +216,35 @@ fn a_failed_present_preserves_the_active_frame_and_sequence() {
         &mut fs,
         Action::SetCrtc { fb: Some(first.id) },
         &mut [],
-        |_, node| assert_eq!(node, first.node),
+        |fs, node, out| {
+            assert_eq!(node, first.node);
+            read_backing(fs, node, out)
+        },
         || panic!("SETCRTC has no event"),
     )
     .unwrap();
     let mut ids = [0; FB_SLOTS];
     assert_eq!(card.state(&mut ids).active_fb, first.id);
+
+    assert_eq!(
+        card.apply(
+            &mut fs,
+            Action::PageFlip {
+                fb: second.id,
+                event: Some(20)
+            },
+            &mut [],
+            |_, node, _| {
+                assert_eq!(node, second.node);
+                Err(EIO)
+            },
+            || panic!("failed snapshot has no completion timestamp"),
+        ),
+        Err(EIO)
+    );
+    assert_eq!(card.state(&mut ids).active_fb, first.id);
+    assert_eq!(card.sequence(), 0);
+    assert_eq!(card.event(), None);
 
     log.borrow_mut().fail_next = true;
     assert_eq!(
@@ -221,9 +255,10 @@ fn a_failed_present_preserves_the_active_frame_and_sequence() {
                 event: Some(21)
             },
             &mut [],
-            |_, node| {
+            |fs, node, out| {
                 assert_eq!(node, second.node);
-                log.borrow_mut().steps.push(Step::Flush(node));
+                log.borrow_mut().steps.push(Step::Read(node));
+                read_backing(fs, node, out)
             },
             || panic!("failed present has no completion timestamp"),
         ),
@@ -235,9 +270,9 @@ fn a_failed_present_preserves_the_active_frame_and_sequence() {
     assert_eq!(
         log.borrow().steps,
         [
-            Step::Present(first.node, [0; 4]),
-            Step::Flush(second.node),
-            Step::Present(second.node, [0; 4])
+            Step::Present([0; 4]),
+            Step::Read(second.node),
+            Step::Present([0; 4])
         ],
     );
 
@@ -248,7 +283,7 @@ fn a_failed_present_preserves_the_active_frame_and_sequence() {
             event: Some(22),
         },
         &mut [],
-        |_, _| {},
+        read_backing,
         || 1,
     )
     .unwrap();
@@ -308,7 +343,7 @@ fn master_controls_blank_and_restore_and_removed_ids_stay_stale() {
         &mut fs,
         Action::SetCrtc { fb: Some(frame.id) },
         &mut [],
-        |_, _| {},
+        read_backing,
         || panic!("SETCRTC has no event"),
     )
     .unwrap();
@@ -379,7 +414,7 @@ fn only_the_final_shared_file_description_releases_the_drm_session() {
             event: Some(33),
         },
         &mut [],
-        |_, _| {},
+        read_backing,
         || 1,
     )
     .unwrap();
@@ -399,7 +434,7 @@ fn only_the_final_shared_file_description_releases_the_drm_session() {
     assert!(!card.idle());
     assert_eq!(card.event(), event);
     assert_eq!(card.mapping(frame.cookie, FRAME_BYTES), Ok((frame.node, 0)));
-    assert_eq!(log.borrow().steps, [Step::Present(frame.node, [0; 4])]);
+    assert_eq!(log.borrow().steps, [Step::Present([0; 4])]);
 
     files
         .release_passed(queued, &mut fs, |_| panic!("unexpected socket close"))
@@ -409,10 +444,7 @@ fn only_the_final_shared_file_description_releases_the_drm_session() {
     assert_eq!(card.event(), None);
     assert_eq!(card.mapping(frame.cookie, FRAME_BYTES), Err(22));
     assert_eq!(card.state(&mut [0; FB_SLOTS]), abi::State::BOOT);
-    assert_eq!(
-        log.borrow().steps,
-        [Step::Present(frame.node, [0; 4]), Step::Restore]
-    );
+    assert_eq!(log.borrow().steps, [Step::Present([0; 4]), Step::Restore]);
     assert_eq!(fs.stat(frame.node).unwrap().size, FRAME_BYTES as u64);
     fs.release(frame.node).unwrap();
     assert!(matches!(fs.stat(frame.node), Err(2)));
@@ -432,16 +464,20 @@ fn new_color_ramps_and_plane_capability_last_only_for_the_open_card() {
         &mut fs,
         Action::SetCrtc { fb: Some(frame.id) },
         &mut [],
-        |_, node| assert_eq!(node, frame.node),
+        |fs, node, out| {
+            assert_eq!(node, frame.node);
+            read_backing(fs, node, out)
+        },
         || panic!("unexpected event"),
     )
     .unwrap();
     let gamma = Gamma::from_ramps([[0; 256]; 3]);
     log.borrow_mut().fail_next = true;
-    assert!(card.set_gamma(&mut fs, gamma.clone(), |_, _| {}).is_err());
+    assert!(card.set_gamma(&fs, gamma.clone(), read_backing).is_err());
     assert_eq!(card.gamma(), &Gamma::IDENTITY);
-    card.set_gamma(&mut fs, gamma.clone(), |_, node| {
-        assert_eq!(node, frame.node)
+    card.set_gamma(&fs, gamma.clone(), |fs, node, out| {
+        assert_eq!(node, frame.node);
+        read_backing(fs, node, out)
     })
     .unwrap();
     assert_eq!(card.gamma(), &gamma);
@@ -450,4 +486,48 @@ fn new_color_ramps_and_plane_capability_last_only_for_the_open_card() {
     assert_eq!(card.gamma(), &Gamma::IDENTITY);
     assert!(!card.state(&mut [0; 8]).universal);
     card.release(8, &mut fs).unwrap();
+}
+
+#[test]
+fn snapshot_loads_only_present_cache_pages_and_reads_backing_for_gaps() {
+    let mut fs = Vfs::new_disk_heap(|| (1 << 24, 1 << 24));
+    let node = fs.memfd(b"snapshot", 0).unwrap().node;
+    fs.truncate(node, (6 * PAGE) as u64).unwrap();
+    fs.write(node, PAGE as u64, &[0x15; PAGE], false).unwrap();
+    fs.write(node, (3 * PAGE) as u64, &[0x31; PAGE], false)
+        .unwrap();
+    let backing = fs.file_view(node).unwrap();
+    let mut output = vec![FramePage([0xff; PAGE]); 6];
+    let mut loaded = Vec::new();
+    let cached = [(PAGE, 11), (2 * PAGE, 23), (4 * PAGE, 8)];
+    snapshot_pages(&backing, &mut output, cached.into_iter(), |id, page| {
+        loaded.push(id);
+        page.fill(id as u8);
+    })
+    .unwrap();
+    assert_eq!(loaded, [11, 23, 8]);
+    for (page, value) in output.iter().zip([0, 11, 23, 0x31, 8, 0]) {
+        assert_eq!(page.0, [value; PAGE]);
+    }
+    let mut stored = [0; PAGE];
+    assert_eq!(backing.read(PAGE, &mut stored), PAGE);
+    assert_eq!(stored, [0x15; PAGE]);
+    assert_eq!(backing.read(2 * PAGE, &mut stored), PAGE);
+    assert_eq!(stored, [0; PAGE]);
+}
+
+#[test]
+fn snapshot_checks_eof_before_copying_even_when_the_cache_has_the_tail() {
+    let mut fs = Vfs::new_disk_heap(|| (1 << 24, 1 << 24));
+    let node = fs.memfd(b"short snapshot", 0).unwrap().node;
+    fs.truncate(node, PAGE as u64 - 1).unwrap();
+    let backing = fs.file_view(node).unwrap();
+    let mut output = [FramePage([0x62; PAGE])];
+    assert_eq!(
+        snapshot_pages(&backing, &mut output, [(0, 1)].into_iter(), |_, _| {
+            panic!("snapshot must check EOF before touching any cache frame")
+        }),
+        Err(EIO)
+    );
+    assert_eq!(output[0].0, [0x62; PAGE]);
 }

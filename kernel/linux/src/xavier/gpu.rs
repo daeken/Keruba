@@ -26,14 +26,14 @@ impl Memory for Volatile {
             unsafe { self.0.byte_add(offset).cast::<u32>().read_volatile() }
         })
     }
-    fn publish_one(&mut self) {
+    fn publish(&mut self, put: u32) {
         // SAFETY: the CPU is the sole producer for this channel. All packet
         // and table writes are ordered before the store and the doorbell.
         unsafe {
             self.0
                 .byte_add(GP_PUT_OFFSET)
                 .cast::<u32>()
-                .write_volatile(1)
+                .write_volatile(put)
         };
     }
 }
@@ -81,7 +81,7 @@ pub(super) unsafe fn probe(uart: &Uart, hz: u64) {
     #[cfg(keruba_gv11b_firmware)]
     graphics_image(uart);
     // SAFETY: first invocation after the physical FDT preflight.
-    let _passed = unsafe { render(uart, hz, Output::Swatches, &[]) };
+    let _passed = unsafe { render(uart, hz, Output::Swatches) };
     #[cfg(any(feature = "xavier-hdmi-test", feature = "xavier-kms"))]
     READY.store(_passed, core::sync::atomic::Ordering::Release);
 }
@@ -99,7 +99,7 @@ pub(super) unsafe fn sunset() -> bool {
     }
     let uart = super::runtime::display_uart();
     // SAFETY: the first power cycle released the device and DMA.
-    unsafe { render(&uart, super::counter_hz(), Output::Sunset, &[]) }
+    unsafe { render(&uart, super::counter_hz(), Output::Sunset) }
 }
 
 #[cfg(feature = "xavier-kms")]
@@ -107,31 +107,28 @@ pub(super) fn claim() -> bool {
     READY.swap(false, core::sync::atomic::Ordering::Acquire)
 }
 
-/// # Safety
-/// Called by the sole owner on the boot CPU. All source frames remain
-/// pinned through power-down. A failed job retires the device.
 #[cfg(feature = "xavier-kms")]
-pub(super) unsafe fn blit(pages: &[u64], trace: bool) -> bool {
-    let uart = super::runtime::display_uart();
-    // SAFETY: ownership is exclusive and the last release was successful.
-    unsafe { render(&uart, super::counter_hz(), Output::Blit(trace), pages) }
-}
+#[path = "gpu/queue.rs"]
+mod queue;
+#[cfg(feature = "xavier-kms")]
+pub(super) use queue::Blitter;
 
 #[derive(Clone, Copy)]
 enum Output {
     Swatches,
     #[cfg(feature = "xavier-hdmi-test")]
     Sunset,
-    #[cfg(feature = "xavier-kms")]
-    Blit(bool),
 }
 
-unsafe fn render(uart: &Uart, hz: u64, output: Output, _pages: &[u64]) -> bool {
+fn fence_seed() -> u32 {
+    let cycles: u64;
+    // SAFETY: read the architectural counter for a per-boot semaphore value.
+    unsafe { core::arch::asm!("mrs {}, cntpct_el0", out(reg) cycles, options(nostack, nomem)) };
+    (cycles as u32 ^ 0x4b45_5255) | 1
+}
+
+unsafe fn render(uart: &Uart, hz: u64, output: Output) -> bool {
     let display = !matches!(output, Output::Swatches);
-    #[cfg(feature = "xavier-kms")]
-    let trace = !matches!(output, Output::Blit(false));
-    #[cfg(not(feature = "xavier-kms"))]
-    let trace = true;
     use gv11b::Event;
     // SAFETY: the board, Device mappings and ownership are checked above.
     let mut bus = unsafe { Bus::new(hz, |pa| storage_window::alias(pa).expect("GPU register")) };
@@ -143,10 +140,7 @@ unsafe fn render(uart: &Uart, hz: u64, output: Output, _pages: &[u64]) -> bool {
         }
     };
     let ptr = &raw mut DMA;
-    let cycles: u64;
-    // SAFETY: read the architectural counter for a per-boot semaphore value.
-    unsafe { core::arch::asm!("mrs {}, cntpct_el0", out(reg) cycles, options(nostack, nomem)) };
-    let token = (cycles as u32 ^ 0x4b45_5255) | 1;
+    let token = fence_seed();
     let Some(dma) = u32::try_from(ptr.addr()).ok().and_then(|base| {
         // SAFETY: the GPU no longer owns the arena. No reference lives
         // past preparation. The adapter uses raw volatile words during DMA.
@@ -159,21 +153,6 @@ unsafe fn render(uart: &Uart, hz: u64, output: Output, _pages: &[u64]) -> bool {
     // the admitted, saved, privileged boot surface. Upload pages are pinned.
     let arena = unsafe { &mut *ptr };
     match output {
-        #[cfg(feature = "xavier-kms")]
-        Output::Blit(_) => {
-            let pages = _pages;
-            let Some(words) = arena.blit(dma, keruba_linux::xavier::loopback::BASE as u32, pages)
-            else {
-                uart.write_line("Keruba GPU rejected scanout blit");
-                return false;
-            };
-            if trace {
-                uart.write_args(format_args!(
-                    "Keruba GPU CE2 blit=1920x1080 pages={} words={words}\n",
-                    pages.len()
-                ));
-            }
-        }
         #[cfg(feature = "xavier-hdmi-test")]
         Output::Sunset => {
             use keruba_linux::xavier::loopback::{BASE, sunset};
@@ -208,12 +187,6 @@ unsafe fn render(uart: &Uart, hz: u64, output: Output, _pages: &[u64]) -> bool {
         memory: &mut memory,
     };
     let result = gv11b::execute(&mut bus, &mut channel, &mut job, |event| {
-        if !trace {
-            if let Event::Released(s) = event {
-                powered_down = !s.powered;
-            }
-            return;
-        }
         match event {
             Event::Initial(s) => uart.write_args(format_args!("Keruba GPU initial {s:?}\n")),
             Event::Power(pg) => uart.write_args(format_args!("Keruba GPU PG27={pg}\n")),
@@ -265,7 +238,7 @@ unsafe fn render(uart: &Uart, hz: u64, output: Output, _pages: &[u64]) -> bool {
                     "Keruba GPU CE2 checked_pixels=1024 colors_and_border={colors}\n"
                 ));
             }
-            if trace || !valid {
+            {
                 uart.write_args(format_args!(
                     "Keruba GPU CE2 copy=64 token={token:#010x} data_and_guards={valid}\n"
                 ));

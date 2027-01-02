@@ -13,6 +13,8 @@
 mod gpfifo;
 
 pub const COPY_WORD_COUNT: usize = 17;
+#[cfg(any(test, feature = "xavier-kms"))]
+pub const SEMAPHORE_PAYLOAD: usize = 5;
 
 const WORD_BYTES: u32 = 4;
 const VA_LIMIT: u64 = 1 << 32;
