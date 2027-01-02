@@ -4,7 +4,7 @@
 
 ## Run
 
-Extract `prime-check.tgz` on the guest alongside the Debian arm64 NVK runtime. With no option the probe runs both tests. These two commands isolate failures.
+Extract `prime-check.tgz` on the guest alongside the Debian arm64 NVK runtime. With no option the probe runs the two original boot 114 cases. These commands isolate failures.
 
 ```sh
 tar -C / -xzf prime-check.tgz
@@ -12,7 +12,21 @@ tar -C / -xzf prime-check.tgz
 /opt/nvk/lib/ld-linux-aarch64.so.1 --inhibit-cache --library-path /opt/nvk/lib /opt/prime/bin/prime-check --render-to-render
 ```
 
-Each run prints the actual DRM driver names, PRIME capabilities, GEM placement, tiling, mmap cookies and per-phase byte counts. It validates a different pattern in each direction over the entire allocation. Final success requires zero mismatches, a successful fd-only reimport and a successful read from the final surviving VMA. The checks cover CPU-visible aliasing and object lifetime. GPU execution, presentation and Wayland socket descriptor passing require their own acceptance runs.
+Each original case prints the actual DRM driver names, PRIME capabilities, GEM placement, tiling, mmap cookies and per-phase byte counts. It validates a different pattern in each direction over the entire allocation. Final success requires zero mismatches, a successful fd-only reimport and a successful read from the final surviving VMA.
+
+## Cross-process dma-buf test
+
+Build the current source for the additional mode and run it explicitly.
+
+```sh
+/opt/nvk/lib/ld-linux-aarch64.so.1 --inhibit-cache --library-path /opt/nvk/lib /opt/prime/bin/prime-check --dma-buf
+```
+
+The receiver forks before the sender opens a DRM device. The sender exports a fresh BO, duplicates the dma-buf with `F_DUPFD_CLOEXEC`, closes the original fd and GEM owner, and writes a pattern through a shared mapping of the duplicate. It sends the duplicate over an AF_UNIX stream with `SCM_RIGHTS`, then closes it and its socket. The receiver checks `MSG_CMSG_CLOEXEC` and waits for socket EOF before reading any data.
+
+The test runs KMS→Nouveau and Nouveau→KMS. In each direction, the receiver maps the dma-buf directly, imports it twice into a fresh DRM file description, checks handle reuse and re-exports it. The two dma-buf mappings must see each other's writes across the entire allocation. CPU access through these mappings uses matching `DMA_BUF_IOCTL_SYNC` START and END operations. The receiver also checks the Nouveau GEM mapping in the first direction. In the second it checks the KMS alias if the driver supports `MODE_MAP_DUMB` on imported GEM objects. The line `imported_kms_map_dumb=pass` confirms that extra alias. An unsupported imported-handle mapping is reported separately, and PRIME import, re-export and both dma-buf mappings must still succeed. [Linux dma-buf CPU access](https://docs.kernel.org/driver-api/dma-buf.html#cpu-access-to-dma-buffer-objects)
+
+For each direction the receiver exports a completed read/write sync_file, checks close-on-exec and polls for readability, imports that fence through the re-exported dma-buf, closes the fence fd, then exports and checks a fresh fence. This case covers completed producers and CPU-visible data. Pending GPU fences, display presentation and Wayland protocol exchanges require separate tests. Both directional `PASS dma-buf` lines and a zero process exit status indicate completion. [Linux dma-buf UAPI](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/include/uapi/linux/dma-buf.h?h=v6.12)
 
 ## Object lifetime
 
@@ -22,7 +36,7 @@ Each run prints the actual DRM driver names, PRIME capabilities, GEM placement, 
 
 ## Build
 
-Use a Linux arm64 compiler and the DRM UAPI headers provided with Mesa 26.1.6. A Debian arm64 host can use `cc` in place of the cross compiler. The executable links only to glibc and the arm64 loader. The original Mesa source headers were used for the staged cross-build. QEMU validated the executable and its command-line interface using the guest loader and libraries.
+Use a Linux arm64 compiler, the DRM UAPI headers provided with Mesa 26.1.6, and Linux headers exposing the dma-buf sync_file ioctls. A Debian arm64 host can use `cc` in place of the cross compiler. The executable links only to glibc and the arm64 loader. The original two-case binary was checked with QEMU. On January 2, 2027, all three modes passed on the physical Xavier under Keruba `d106bfa` (Boot 114). Both transfers over a Unix socket preserved the complete data after the sender closed its handles. The receiver also mapped the imported KMS handle and completed both sync-file round trips.
 
 ```sh
 aarch64-linux-gnu-gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -O2 \

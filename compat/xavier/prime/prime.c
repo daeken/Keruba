@@ -3,6 +3,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <linux/dma-buf.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -10,6 +12,8 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <drm.h>
 #include <nouveau_drm.h>
@@ -119,7 +123,7 @@ static uint8_t *map_object(int fd, struct object object)
     void *p = mmap(NULL, object.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd,
                    (off_t)object.offset);
     if (p == MAP_FAILED)
-        syscall_error("mmap GEM");
+        syscall_error("mmap shared buffer");
     return p;
 }
 
@@ -168,6 +172,13 @@ static uint32_t import_handle(int fd, int dma)
     return p.handle;
 }
 
+static int export_handle(int fd, uint32_t handle)
+{
+    struct drm_prime_handle p = {.handle = handle, .flags = DRM_CLOEXEC | DRM_RDWR, .fd = -1};
+    CALL(fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &p);
+    return p.fd;
+}
+
 static void close_handle(int fd, uint32_t handle, bool dumb)
 {
     if (dumb) {
@@ -204,18 +215,17 @@ static void transfer(bool kms)
     else
         access_render(source, a, left, 1, true);
 
-    struct drm_prime_handle p = {.handle = a.handle, .flags = DRM_CLOEXEC | DRM_RDWR, .fd = -1};
-    CALL(source, DRM_IOCTL_PRIME_HANDLE_TO_FD, &p);
-    int fdflags = fcntl(p.fd, F_GETFD);
-    int flags = fcntl(p.fd, F_GETFL);
+    int dma = export_handle(source, a.handle);
+    int fdflags = fcntl(dma, F_GETFD);
+    int flags = fcntl(dma, F_GETFL);
     require(fdflags >= 0 && (fdflags & FD_CLOEXEC) && flags >= 0 &&
             (flags & O_ACCMODE) == O_RDWR, "dma-buf CLOEXEC and RDWR flags");
-    require(lseek(p.fd, 0, SEEK_END) == (off_t)a.size &&
-            lseek(p.fd, 0, SEEK_SET) == 0, "dma-buf size and rewind");
-    require(lseek(p.fd, 0, SEEK_CUR) == -1 && errno == EINVAL, "dma-buf rejects SEEK_CUR");
+    require(lseek(dma, 0, SEEK_END) == (off_t)a.size &&
+            lseek(dma, 0, SEEK_SET) == 0, "dma-buf size and rewind");
+    require(lseek(dma, 0, SEEK_CUR) == -1 && errno == EINVAL, "dma-buf rejects SEEK_CUR");
 
-    uint32_t imported = import_handle(dest, p.fd);
-    require(import_handle(dest, p.fd) == imported, "repeat import must reuse the GEM handle");
+    uint32_t imported = import_handle(dest, dma);
+    require(import_handle(dest, dma) == imported, "repeat import must reuse the GEM handle");
     struct object b = info(dest, imported, a.size);
     uint8_t *right = map_object(dest, b);
     access_render(dest, b, right, 1, false);
@@ -234,9 +244,9 @@ static void transfer(bool kms)
     close_fd(dest);
 
     dest = device(render, "nouveau", DRM_PRIME_CAP_IMPORT);
-    b = info(dest, import_handle(dest, p.fd), a.size);
+    b = info(dest, import_handle(dest, dma), a.size);
     right = map_object(dest, b);
-    close_fd(p.fd);
+    close_fd(dma);
     access_render(dest, b, right, 2, false);
     access_render(dest, b, right, 3, true);
     close_handle(dest, b.handle, false);
@@ -247,18 +257,229 @@ static void transfer(bool kms)
     printf("PASS %s fd-only-reimport and VMA-only-read\n", label);
 }
 
+static void require_cloexec(int fd)
+{
+    int flags = fcntl(fd, F_GETFD);
+    require(flags >= 0 && (flags & FD_CLOEXEC), "descriptor has FD_CLOEXEC");
+}
+
+static void cpu_sync(int fd, uint64_t flags)
+{
+    struct dma_buf_sync sync = {.flags = flags};
+    int rc;
+    do {
+        rc = ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
+    } while (rc == -1 && (errno == EINTR || errno == EAGAIN));
+    if (rc == -1)
+        syscall_error("DMA_BUF_IOCTL_SYNC");
+}
+
+static void access_dma(int fd, uint8_t *map, size_t size, unsigned phase, bool write)
+{
+    uint64_t direction = write ? DMA_BUF_SYNC_WRITE : DMA_BUF_SYNC_READ;
+    cpu_sync(fd, DMA_BUF_SYNC_START | direction);
+    access_bytes(map, size, phase, write);
+    cpu_sync(fd, DMA_BUF_SYNC_END | direction);
+}
+
+static int completed_fence(int dma)
+{
+    struct dma_buf_export_sync_file fence = {.flags = DMA_BUF_SYNC_RW, .fd = -1};
+    CALL(dma, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &fence);
+    require_cloexec(fence.fd);
+    struct pollfd p = {.fd = fence.fd, .events = POLLIN};
+    int rc;
+    do {
+        rc = poll(&p, 1, 2000);
+    } while (rc == -1 && errno == EINTR);
+    require(rc == 1 && (p.revents & POLLIN) &&
+            !(p.revents & (POLLERR | POLLNVAL | POLLHUP)), "completed sync_file readable");
+    return fence.fd;
+}
+
+union rights_control { struct cmsghdr align; char bytes[CMSG_SPACE(sizeof(int))]; };
+
+static void send_rights(int sock, int fd)
+{
+    char tag = 'B';
+    struct iovec iov = {.iov_base = &tag, .iov_len = 1};
+    union rights_control control = {0};
+    struct msghdr msg = {.msg_iov = &iov, .msg_iovlen = 1,
+                         .msg_control = control.bytes, .msg_controllen = sizeof(control.bytes)};
+    struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(c), &fd, sizeof(fd));
+    ssize_t n;
+    do {
+        n = sendmsg(sock, &msg, MSG_NOSIGNAL);
+    } while (n < 0 && errno == EINTR);
+    if (n < 0)
+        syscall_error("sendmsg SCM_RIGHTS");
+    require(n == 1, "sent one byte with fd");
+}
+
+static int receive_rights(int sock)
+{
+    char tag = 0;
+    struct iovec iov = {.iov_base = &tag, .iov_len = 1};
+    union rights_control control = {0};
+    struct msghdr msg = {.msg_iov = &iov, .msg_iovlen = 1,
+                         .msg_control = control.bytes, .msg_controllen = sizeof(control.bytes)};
+    ssize_t n;
+    do {
+        n = recvmsg(sock, &msg, MSG_CMSG_CLOEXEC);
+    } while (n < 0 && errno == EINTR);
+    if (n < 0)
+        syscall_error("recvmsg SCM_RIGHTS");
+    struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+    require(n == 1 && tag == 'B' && !(msg.msg_flags & (MSG_CTRUNC | MSG_TRUNC)) && c &&
+            c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS &&
+            c->cmsg_len == CMSG_LEN(sizeof(int)) && !CMSG_NXTHDR(&msg, c),
+            "received one complete SCM_RIGHTS descriptor");
+    int fd;
+    memcpy(&fd, CMSG_DATA(c), sizeof(fd));
+    require_cloexec(fd);
+    return fd;
+}
+
+static void receive_dma(int sock, bool from_kms)
+{
+    int dma = receive_rights(sock);
+    char end;
+    ssize_t n;
+    do {
+        n = read(sock, &end, 1);
+    } while (n < 0 && errno == EINTR);
+    require(n == 0, "sender closed its buffer descriptors and socket");
+    close_fd(sock);
+    off_t length = lseek(dma, 0, SEEK_END);
+    require(from_kms ? (length >= 1920 * 1080 * 4 && length <= 32 * 1024 * 1024)
+                     : length == 3 * 4096, "received dma-buf length");
+    size_t size = (size_t)length;
+    struct object view = {.size = size};
+    uint8_t *direct = map_object(dma, view);
+    access_dma(dma, direct, size, 10, false);
+
+    int dest = device(from_kms ? render : card, from_kms ? "nouveau" : "keruba",
+                      DRM_PRIME_CAP_IMPORT | DRM_PRIME_CAP_EXPORT);
+    uint32_t h = import_handle(dest, dma);
+    require(import_handle(dest, dma) == h, "repeat received fd import");
+    int again = export_handle(dest, h);
+    require_cloexec(again);
+    uint8_t *alias = map_object(again, view);
+    int fence = completed_fence(dma);
+    struct dma_buf_import_sync_file sync = {.flags = DMA_BUF_SYNC_RW, .fd = fence};
+    CALL(again, DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &sync);
+    close_fd(fence);
+    close_fd(completed_fence(again));
+    puts("completed_sync_file_roundtrip=pass");
+
+    access_dma(again, alias, size, 11, true);
+    access_dma(dma, direct, size, 11, false);
+    access_dma(dma, direct, size, 12, true);
+    access_dma(again, alias, size, 12, false);
+    if (from_kms) {
+        struct object gem = info(dest, h, size);
+        uint8_t *map = map_object(dest, gem);
+        access_render(dest, gem, map, 12, false);
+        access_render(dest, gem, map, 13, true);
+        unmap(map, size);
+        access_dma(dma, direct, size, 13, false);
+    } else {
+        struct drm_mode_map_dumb map = {.handle = h};
+        int rc;
+        do {
+            rc = ioctl(dest, DRM_IOCTL_MODE_MAP_DUMB, &map);
+        } while (rc == -1 && errno == EINTR);
+        if (rc == 0) {
+            require(map.offset <= INT64_MAX && !(map.offset & 4095), "KMS mmap cookie");
+            struct object gem = {.offset = map.offset, .size = size};
+            uint8_t *kms = map_object(dest, gem);
+            access_dma(dma, kms, size, 12, false);
+            access_dma(dma, kms, size, 13, true);
+            unmap(kms, size);
+            access_dma(dma, direct, size, 13, false);
+            puts("imported_kms_map_dumb=pass");
+        } else if (errno == EINVAL || errno == EOPNOTSUPP || errno == ENOSYS || errno == ENOTTY) {
+            printf("imported_kms_map_dumb=unsupported errno=%d\n", errno);
+        } else {
+            syscall_error("MODE_MAP_DUMB on imported handle");
+        }
+    }
+    unmap(alias, size);
+    unmap(direct, size);
+    close_handle(dest, h, false);
+    close_fd(again);
+    close_fd(dma);
+    close_fd(dest);
+}
+
+static void dma_transfer(bool from_kms)
+{
+    const char *label = from_kms ? "kms-to-render" : "render-to-kms";
+    printf("begin=dma-buf %s\n", label);
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) < 0)
+        syscall_error("socketpair");
+    // Fork before opening either device so the receiver cannot inherit a buffer reference.
+    pid_t child = fork();
+    if (child < 0)
+        syscall_error("fork");
+    if (child == 0) {
+        close_fd(pair[0]);
+        receive_dma(pair[1], from_kms);
+        _exit(0);
+    }
+    close_fd(pair[1]);
+    int src = device(from_kms ? card : render, from_kms ? "keruba" : "nouveau",
+                     DRM_PRIME_CAP_EXPORT);
+    struct object bo = create_object(src, from_kms);
+    int dma = export_handle(src, bo.handle);
+    require_cloexec(dma);
+    int duplicate = fcntl(dma, F_DUPFD_CLOEXEC, 0);
+    if (duplicate < 0)
+        syscall_error("F_DUPFD_CLOEXEC");
+    require_cloexec(duplicate);
+    close_fd(dma);
+    close_handle(src, bo.handle, from_kms);
+    close_fd(src);
+    require(lseek(duplicate, 0, SEEK_END) == (off_t)bo.size, "duplicate retains allocation");
+    struct object view = {.size = bo.size};
+    uint8_t *map = map_object(duplicate, view);
+    access_dma(duplicate, map, bo.size, 10, true);
+    unmap(map, bo.size);
+    send_rights(pair[0], duplicate);
+    close_fd(duplicate);
+    close_fd(pair[0]);
+    int status;
+    pid_t result;
+    do {
+        result = waitpid(child, &status, 0);
+    } while (result < 0 && errno == EINTR);
+    require(result == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+            "dma-buf receiver completed");
+    printf("PASS dma-buf %s SCM_RIGHTS and shared data\n", label);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-        puts("prime-check [--kms-to-render|--render-to-render]");
+        puts("prime-check [--kms-to-render|--render-to-render|--dma-buf]");
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--dma-buf") == 0) {
+        dma_transfer(true);
+        dma_transfer(false);
         return 0;
     }
     bool both = argc == 1;
     bool kms = both || (argc == 2 && strcmp(argv[1], "--kms-to-render") == 0);
     bool gem = both || (argc == 2 && strcmp(argv[1], "--render-to-render") == 0);
     if (!kms && !gem) {
-        fputs("usage: prime-check [--kms-to-render|--render-to-render]\n", stderr);
+        fputs("usage: prime-check [--kms-to-render|--render-to-render|--dma-buf]\n", stderr);
         return 2;
     }
     if (kms) transfer(true);
