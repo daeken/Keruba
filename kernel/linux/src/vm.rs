@@ -223,16 +223,6 @@ impl Kernel<'_> {
             }
             Some(node)
         };
-        #[cfg(keruba_gv11b_gr)]
-        let render = if file.is_some() {
-            let mapping = self.render_mapping(fd as i32, offset as u64, bytes)?;
-            if mapping.is_some() && (!shared || perm == Perm::Execute) {
-                return Err(22);
-            }
-            mapping
-        } else {
-            None
-        };
         // A DRM mmap offset names a private shmem object in this file
         // description. The shared-file cache holds its own backing reference.
         #[cfg(feature = "xavier-kms")]
@@ -244,6 +234,24 @@ impl Kernel<'_> {
             (Some(backing), base)
         } else {
             (file, offset)
+        };
+        #[cfg(keruba_gv11b_gr)]
+        let render = if let Some(node) = file {
+            // KMS mmap cookies resolve to the backing inode above. A dma-buf
+            // fd names that same inode directly. Both use the render VM's
+            // frames and can outlive every handle which created the aliases.
+            let mapping = if let Some(buffer) = self.files.prime.get(node) {
+                Some((*buffer.pages, offset as u64))
+            } else {
+                self.render_mapping(fd as i32, offset as u64, bytes)?
+            };
+            if mapping.is_some() && (!shared || perm == Perm::Execute) {
+                return Err(22);
+            }
+            let may_write = self.files.getfl(self.fds(), fd as i32)? & 2 != 0;
+            mapping.map(|(id, off)| (id, off, may_write))
+        } else {
+            None
         };
         let replace = flags & FIXED != 0 && flags & NOREPLACE == 0;
         let mut start = if fixed { hint } else { hint & !(PAGE - 1) };
@@ -296,10 +304,17 @@ impl Kernel<'_> {
             self.spaces[mm].search = search;
         }
         #[cfg(keruba_gv11b_gr)]
-        if let Some((id, offset)) = render {
+        if let Some((id, offset, may_write)) = render {
             let space = self.spaces[mm].space_mut();
-            self.memory
-                .map_gpu_pages(space, start..start + bytes, id, offset, perm, replace)?;
+            self.memory.map_gpu_pages(
+                space,
+                start..start + bytes,
+                id,
+                offset,
+                perm,
+                may_write,
+                replace,
+            )?;
             return Ok(start);
         }
         if shared && file.is_none() {

@@ -25,6 +25,8 @@ mod memory;
 mod mount;
 #[cfg(keruba_network)]
 mod net;
+#[cfg(keruba_gv11b_gr)]
+mod prime_runtime;
 mod priority;
 mod process;
 #[cfg(feature = "xavier-storage")]

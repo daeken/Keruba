@@ -140,6 +140,28 @@ impl Memory {
         self.gpu_store.live(id)
     }
 
+    /// All DMA has completed before the dispatcher hands the BO to KMS.
+    /// A framebuffer may point at the prefix of a padded GBM allocation.
+    #[cfg(feature = "xavier-kms")]
+    pub(crate) fn snapshot_gpu(
+        &mut self,
+        id: usize,
+        output: &mut [keruba_linux::drm::FramePage],
+    ) -> Result<()> {
+        assert!(!self.runs.must_wait());
+        let frames = self
+            .gpu_store
+            .live(id)?
+            .frames
+            .get(..output.len())
+            .ok_or(EINVAL)?;
+        super::render_barrier();
+        for (&frame, page) in frames.iter().zip(output) {
+            self.mmu.load_cache(frame as usize, &mut page.0);
+        }
+        Ok(())
+    }
+
     pub(crate) fn map_gpu_pages(
         &mut self,
         space: &mut Space,
@@ -147,6 +169,7 @@ impl Memory {
         id: usize,
         offset: u64,
         perm: Perm,
+        may_write: bool,
         replace: bool,
     ) -> Result<()> {
         self.authorize(space);
@@ -154,7 +177,7 @@ impl Memory {
         if !Self::valid(start, end) {
             return Err(EINVAL);
         }
-        if perm == Perm::Execute {
+        if perm == Perm::Execute || (!may_write && perm == Perm::Write) {
             return Err(EACCES);
         }
         let source = page_range(offset, (end - start) as u64)?;
@@ -180,7 +203,7 @@ impl Memory {
                 .as_ref()
                 .expect("live GPU backing")
                 .frames[page];
-            self.attach_alias(space, va, Entry::new(frame as usize, perm));
+            self.attach_alias(space, va, Entry::gpu(frame as usize, perm, may_write));
         }
         Ok(())
     }

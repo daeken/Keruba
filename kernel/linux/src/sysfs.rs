@@ -833,6 +833,14 @@ impl Kernel<'_> {
         }
         let node = self.fs_fd_node(fd, ESPIPE)?;
         #[cfg(keruba_gv11b_gr)]
+        if let Some((_, buffer)) = self.files.dma_buf(self.fds(), fd)? {
+            return match (offset, whence) {
+                (0, 0) => Ok(0),
+                (0, 2) => Ok(buffer.layout.size as usize),
+                _ => Err(EINVAL),
+            };
+        }
+        #[cfg(keruba_gv11b_gr)]
         if self.files.render_client(self.fds(), fd)?.is_some() {
             return Err(ESPIPE);
         }

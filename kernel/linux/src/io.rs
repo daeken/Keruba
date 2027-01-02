@@ -508,6 +508,10 @@ impl Kernel<'_> {
             iov[0] = (a[1], a[2]);
             1
         };
+        #[cfg(keruba_gv11b_gr)]
+        if self.files.dma_buf(self.fds(), fd)?.is_some() {
+            return Err(EINVAL);
+        }
         if let Target::Event(event) = target {
             return self.transfer_event(event, pos, flags, op, &iov[..count]);
         }
@@ -784,6 +788,25 @@ impl Kernel<'_> {
         #[cfg(keruba_network)]
         if let Target::Socket(id) = target {
             return self.socket_ioctl(id, request, arg);
+        }
+        #[cfg(keruba_gv11b_gr)]
+        if self.files.dma_buf(self.fds(), fd)?.is_some() {
+            return self.dma_buf_ioctl(request, arg);
+        }
+        #[cfg(keruba_gv11b_gr)]
+        if matches!(request, fd::prime::HANDLE_TO_FD | fd::prime::FD_TO_HANDLE) {
+            let render = self.files.render_client(self.fds(), fd)?;
+            #[cfg(feature = "xavier-kms")]
+            let card = self.drm_for(target).is_some();
+            #[cfg(not(feature = "xavier-kms"))]
+            let card = false;
+            if render.is_some() || card {
+                let result = self.prime_ioctl(render, request, arg);
+                self.uart.write_args(format_args!(
+                    "Keruba PRIME render={render:?} ioctl={request:#010x} result={result:?}\n"
+                ));
+                return result;
+            }
         }
         #[cfg(keruba_gv11b_gr)]
         if let Some(ofd) = self.files.render_client(self.fds(), fd)? {

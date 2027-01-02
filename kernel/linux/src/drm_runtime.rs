@@ -91,6 +91,19 @@ impl Kernel<'_> {
                 gamma = Some(Gamma::from_ramps(ramps));
             }
         }
+        #[cfg(keruba_gv11b_gr)]
+        let allocation = if let abi::Action::CreateDumb { width, height, bpp } = action {
+            // Allocate coherent pages from the outset. A PRIME export must
+            // preserve existing KMS mappings, including ones in other tasks.
+            use keruba_linux::{fd::prime::Buffer, nouveau::gem::Allocation};
+            let size = Device::linear_size(width, height, bpp)?;
+            let layout = Allocation::linear_kms(size)?;
+            self.files.prime.reserve()?;
+            let pages = self.memory.allocate_gpu_pages(size)?;
+            Some(Buffer { layout, pages })
+        } else {
+            None
+        };
         let card = self.files.drm.as_mut().ok_or(5)?;
         #[cfg(all(keruba_runtime, keruba_file_alias))]
         let mut snapshot_ns = 0;
@@ -98,6 +111,13 @@ impl Kernel<'_> {
             #[cfg(all(keruba_runtime, keruba_file_alias))]
             {
                 let begin = memory::nanos();
+                #[cfg(keruba_gv11b_gr)]
+                let result = if let Some(b) = self.files.prime.get(node) {
+                    self.memory.snapshot_gpu(*b.pages, out)
+                } else {
+                    self.memory.snapshot_frame(fs, node, out)
+                };
+                #[cfg(not(keruba_gv11b_gr))]
                 let result = self.memory.snapshot_frame(fs, node, out);
                 snapshot_ns = memory::nanos().saturating_sub(begin);
                 result
@@ -116,13 +136,26 @@ impl Kernel<'_> {
         if let Some(new) = gamma {
             card.set_gamma(&self.fs, new, read)?;
         } else if !matches!(action, abi::Action::Gamma { .. }) {
-            card.apply(&mut self.fs, action, &mut bytes, read, memory::nanos)?;
+            let applied = card.apply(&mut self.fs, action, &mut bytes, read, memory::nanos);
+            #[cfg(keruba_gv11b_gr)]
+            if let Some(buffer) = allocation {
+                if let Err(error) = applied {
+                    drop(buffer);
+                    self.memory.reap_gpu_pages();
+                    return Err(error);
+                }
+                let handle = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
+                self.files.prime.pin_card(card.handle_node(handle)?, buffer);
+            }
+            applied?;
+            #[cfg(keruba_gv11b_gr)]
+            self.files.prime.collect_card(card);
             #[cfg(all(keruba_runtime, keruba_file_alias))]
             if matches!(action, abi::Action::PageFlip { .. })
                 && (card.sequence() <= 2 || card.sequence().is_multiple_of(64))
             {
                 self.uart.write_args(format_args!(
-                    "Keruba DRM flip={} shmem_snapshot_us={}\n",
+                    "Keruba DRM flip={} snapshot_us={}\n",
                     card.sequence(),
                     snapshot_ns / 1000
                 ));

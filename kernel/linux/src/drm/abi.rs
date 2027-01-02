@@ -334,7 +334,14 @@ fn get_cap(data: &mut [u8]) -> Result<(), i32> {
     let value = match wide(data, 0) {
         1 | 6 | 0x12 => 1, // dumb, monotonic event clock, event CRTC ID
         3 => 24,           // preferred depth of XRGB8888
-        2 | 4 | 5 | 7..=9 | 0x10 | 0x11 | 0x13..=0x15 => 0,
+        5 => {
+            if cfg!(keruba_gv11b_gr) {
+                3
+            } else {
+                0
+            }
+        } // PRIME import and export
+        2 | 4 | 7..=9 | 0x10 | 0x11 | 0x13..=0x15 => 0,
         _ => return Err(EINVAL),
     };
     put_wide(data, 8, value);
@@ -637,7 +644,8 @@ mod tests {
             Err(EFAULT)
         );
 
-        for (cap, value) in [(1, 1), (3, 24), (5, 0), (6, 1), (0x10, 0), (0x12, 1)] {
+        let prime = if cfg!(keruba_gv11b_gr) { 3 } else { 0 };
+        for (cap, value) in [(1, 1), (3, 24), (5, prime), (6, 1), (0x10, 0), (0x12, 1)] {
             put_wide(&mut request, 0, cap);
             assert_eq!(
                 ioctl(GET_CAP, &mut request, &mut user, State::BOOT),

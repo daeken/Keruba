@@ -12,7 +12,7 @@
 
 extern crate alloc;
 
-use self::alloc::vec::Vec;
+use self::alloc::{rc::Rc, vec::Vec};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 const ENOENT: i32 = 2;
@@ -71,6 +71,36 @@ pub struct Allocation {
 }
 
 impl Allocation {
+    /// Layout of an existing CPU-visible linear KMS buffer mapped with 4 KiB
+    /// GART pages. The caller supplies the actual, already rounded byte size.
+    pub fn linear_kms(size: u64) -> Result<Self, i32> {
+        let request = Self {
+            size,
+            alignment: PAGE as u32,
+            placement: Placement::Gart,
+            mappable: true,
+            coherent: true,
+            no_share: false,
+            allow_noncontiguous: true,
+            tile_mode: 0,
+            kind: 0,
+        };
+        request.validate_layout()?;
+        Ok(request)
+    }
+
+    fn validate_layout(self) -> Result<(), i32> {
+        if self.size == 0
+            || !self.size.is_multiple_of(PAGE)
+            || self.alignment < PAGE as u32
+            || !self.alignment.is_power_of_two()
+            || self.alignment > i32::MAX as u32
+        {
+            return Err(EINVAL);
+        }
+        Ok(())
+    }
+
     fn decode(data: &[u8]) -> Result<Self, i32> {
         let domain = word(data, 4);
         if domain & !(CPU | VRAM | GART | MAPPABLE | COHERENT | NO_SHARE) != 0 {
@@ -85,18 +115,12 @@ impl Allocation {
             Placement::System
         };
         let size = u64::from_le_bytes(data[8..16].try_into().unwrap());
-        if size == 0 {
-            return Err(EINVAL);
-        }
         let size = size.checked_next_multiple_of(PAGE).ok_or(EOVERFLOW)?;
         let alignment = word(data, 44).max(PAGE as u32);
-        if !alignment.is_power_of_two() || alignment > i32::MAX as u32 {
-            return Err(EINVAL);
-        }
         let flags = word(data, 36);
         // Volta consumes PTE kind [15:8] and NONCONTIG. The remaining
         // bits describe earlier chip families and are ignored by Nouveau.
-        Ok(Self {
+        let request = Self {
             size,
             alignment,
             placement,
@@ -106,7 +130,9 @@ impl Allocation {
             allow_noncontiguous: flags & TILE_NONCONTIG != 0,
             tile_mode: word(data, 32),
             kind: (flags >> 8) as u8,
-        })
+        };
+        request.validate_layout()?;
+        Ok(request)
     }
 }
 
@@ -245,14 +271,7 @@ impl<T> Table<T> {
         Err(EINVAL)
     }
 
-    fn create<B: Backend<Object = T>>(
-        &mut self,
-        data: &mut [u8],
-        offsets: &MmapOffsets,
-        backend: &mut B,
-        copyout: impl FnOnce(&mut B, &[u8]) -> Result<(), i32>,
-    ) -> Result<(), i32> {
-        let request = Allocation::decode(data)?;
+    fn reserve_handle(&mut self) -> Result<u32, i32> {
         let slot = self.free;
         let handle = u32::try_from(slot)
             .ok()
@@ -261,6 +280,30 @@ impl<T> Table<T> {
         if slot == self.slots.len() {
             self.slots.try_reserve(1).map_err(|_| ENOMEM)?;
         }
+        Ok(handle)
+    }
+
+    fn publish(&mut self, buffer: Buffer<T>) {
+        if self.free == self.slots.len() {
+            self.slots.push(Some(buffer));
+        } else {
+            self.slots[self.free] = Some(buffer);
+        }
+        self.free += 1;
+        while self.slots.get(self.free).is_some_and(Option::is_some) {
+            self.free += 1;
+        }
+    }
+
+    fn create<B: Backend<Object = T>>(
+        &mut self,
+        data: &mut [u8],
+        offsets: &MmapOffsets,
+        backend: &mut B,
+        copyout: impl FnOnce(&mut B, &[u8]) -> Result<(), i32>,
+    ) -> Result<(), i32> {
+        let request = Allocation::decode(data)?;
+        let handle = self.reserve_handle()?;
         let backing = backend.allocate(request)?;
         if request.mappable && !backing.cpu_visible {
             backend.release(backing.object);
@@ -289,15 +332,7 @@ impl<T> Table<T> {
             return Err(err);
         }
         // Capacity, handle and copyout are already secured. Commit under the open lock.
-        if slot == self.slots.len() {
-            self.slots.push(Some(buffer));
-        } else {
-            self.slots[slot] = Some(buffer);
-        }
-        self.free += 1;
-        while self.slots.get(self.free).is_some_and(Option::is_some) {
-            self.free += 1;
-        }
+        self.publish(buffer);
         Ok(())
     }
 
@@ -361,10 +396,53 @@ impl<T> Table<T> {
     }
 }
 
+impl Table<Rc<usize>> {
+    /// Export one owned reference and the original layout of shareable pages.
+    pub fn export(&self, handle: u32) -> Result<(Allocation, Rc<usize>), i32> {
+        let buffer = self.lookup(handle)?;
+        if buffer.allocation.no_share || !buffer.backing.cpu_visible {
+            return Err(EINVAL);
+        }
+        Ok((buffer.allocation, Rc::clone(&buffer.backing.object)))
+    }
+
+    /// Import an owned reference to shareable, CPU-visible pages. The caller
+    /// supplies their original layout, from an export or the linear KMS bridge.
+    /// A repeated import in the same open description returns its live handle.
+    pub fn import(
+        &mut self,
+        offsets: &mut MmapOffsets,
+        request: Allocation,
+        object: Rc<usize>,
+    ) -> Result<u32, i32> {
+        request.validate_layout()?;
+        if request.no_share {
+            return Err(EINVAL);
+        }
+        if let Some(slot) = self.slots.iter().position(|slot| {
+            slot.as_ref()
+                .is_some_and(|buffer| Rc::ptr_eq(&buffer.backing.object, &object))
+        }) {
+            return Ok(slot as u32 + 1);
+        }
+        let handle = self.reserve_handle()?;
+        let map_handle = offsets.reserve(request.size)?;
+        self.publish(Buffer {
+            backing: Backing {
+                object,
+                cpu_visible: true,
+            },
+            allocation: request,
+            map_handle,
+        });
+        Ok(handle)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::rc::{Rc, Weak};
+    use alloc::rc::Weak;
 
     #[derive(Default)]
     struct Mock {
@@ -547,6 +625,138 @@ mod tests {
         b.close_all(&mut hw);
         a.close_all(&mut hw);
         assert_eq!(hw.released, [1, 3, 2]);
+    }
+
+    #[test]
+    fn shared_render_pages_keep_layout_and_get_one_handle_per_open() {
+        let mut offsets = MmapOffsets::new();
+        let (mut a, mut b) = (Table::new(), Table::new());
+        let mut hw = Mock::default();
+        let mut bytes = new_buffer(PAGE + 1, GART | COHERENT, 65536);
+        bytes[36..40].copy_from_slice(&0x0208u32.to_le_bytes());
+        a.ioctl(NEW, &mut bytes, &offsets, &mut hw, |_, _| Ok(()))
+            .unwrap();
+
+        let (layout, lease) = a.export(1).unwrap();
+        assert_eq!(layout, hw.calls[0]);
+        assert!(!layout.mappable); // Visibility came from the backend, not this hint.
+        let physical = Rc::downgrade(&lease);
+        let original = a.lookup(1).unwrap().map_handle;
+        assert_eq!(a.import(&mut offsets, layout, Rc::clone(&lease)), Ok(1));
+        assert_eq!(a.lookup(1).unwrap().map_handle, original);
+
+        let imported = b.import(&mut offsets, layout, Rc::clone(&lease)).unwrap();
+        let cookie = b.lookup(imported).unwrap().map_handle;
+        assert_ne!(cookie, original);
+        assert_eq!(
+            b.import(&mut offsets, layout, Rc::clone(&lease)),
+            Ok(imported)
+        );
+        assert_eq!(b.lookup(imported).unwrap().map_handle, cookie);
+        assert_eq!(Rc::strong_count(&lease), 3); // One handle in each open and the export.
+        let other = b.import(&mut offsets, layout, Rc::new(*lease)).unwrap();
+        assert_ne!(other, imported); // Same payload is not the same Rc identity.
+        assert_eq!(b.lookup(other).unwrap().map_handle, cookie + layout.size);
+        assert_eq!(b.export(imported).unwrap().0, layout);
+        assert!(a.mapping(cookie, PAGE).is_err());
+        assert!(b.mapping(original, PAGE).is_err());
+        let mapping = b.mapping(cookie + PAGE, PAGE).unwrap();
+        assert_eq!(mapping.byte_offset, PAGE);
+        assert!(Rc::ptr_eq(&mapping.buffer.backing.object, &lease));
+        drop(lease);
+
+        a.ioctl(CLOSE, &mut close_data(1), &offsets, &mut hw, no_output)
+            .unwrap();
+        assert!(physical.upgrade().is_some());
+        assert!(b.mapping(cookie, PAGE).is_ok());
+        b.ioctl(
+            CLOSE,
+            &mut close_data(imported),
+            &offsets,
+            &mut hw,
+            no_output,
+        )
+        .unwrap();
+        assert!(physical.upgrade().is_none());
+        assert!(b.mapping(cookie, PAGE).is_err());
+        assert_eq!(hw.released, [1, 1]);
+        b.close_all(&mut hw);
+        assert_eq!(hw.released, [1, 1, 1]);
+        assert_eq!(hw.calls.len(), 1);
+    }
+
+    #[test]
+    fn kms_import_is_linear_and_failures_do_not_publish_handles() {
+        assert_eq!(Allocation::linear_kms(0), Err(EINVAL));
+        assert_eq!(Allocation::linear_kms(PAGE + 1), Err(EINVAL));
+        let layout = Allocation::linear_kms(2 * PAGE).unwrap();
+        assert_eq!(layout.alignment, 4096);
+        assert_eq!(layout.placement, Placement::Gart);
+        assert_eq!((layout.kind, layout.tile_mode), (0, 0));
+        assert!(layout.coherent && layout.mappable && !layout.no_share);
+
+        let mut table = Table::new();
+        let mut offsets = MmapOffsets::new();
+        for invalid in [
+            Allocation { size: 0, ..layout },
+            Allocation { size: 1, ..layout },
+            Allocation {
+                alignment: 0,
+                ..layout
+            },
+            Allocation {
+                alignment: 8193,
+                ..layout
+            },
+            Allocation {
+                alignment: 1 << 31,
+                ..layout
+            },
+            Allocation {
+                no_share: true,
+                ..layout
+            },
+        ] {
+            let lease = Rc::new(10);
+            let weak = Rc::downgrade(&lease);
+            assert_eq!(table.import(&mut offsets, invalid, lease), Err(EINVAL));
+            assert!(weak.upgrade().is_none());
+            assert!(table.lookup(1).is_err());
+        }
+        let lease = Rc::new(11);
+        let weak = Rc::downgrade(&lease);
+        let mut exhausted = MmapOffsets(AtomicU64::new(1 << 63));
+        assert_eq!(table.import(&mut exhausted, layout, lease), Err(ENOSPC));
+        assert!(weak.upgrade().is_none());
+        assert!(table.lookup(1).is_err());
+        assert_eq!(table.import(&mut offsets, layout, Rc::new(12)), Ok(1));
+        assert_eq!(table.lookup(1).unwrap().map_handle, 1 << 32);
+        assert!(table.mapping(1 << 32, layout.size).is_ok());
+    }
+
+    #[test]
+    fn export_rejects_nonshareable_and_cpu_inaccessible_pages() {
+        let offsets = MmapOffsets::new();
+        let mut table = Table::new();
+        let mut hw = Mock::default();
+        let mut private = new_buffer(1, GART | NO_SHARE, 0);
+        table
+            .ioctl(NEW, &mut private, &offsets, &mut hw, |_, _| Ok(()))
+            .unwrap();
+        hw.inaccessible = true;
+        let mut invisible = new_buffer(1, GART, 0);
+        table
+            .ioctl(NEW, &mut invisible, &offsets, &mut hw, |_, _| Ok(()))
+            .unwrap();
+        assert_eq!(table.export(1), Err(EINVAL));
+        assert_eq!(table.export(2), Err(EINVAL));
+        assert_eq!(table.export(3), Err(ENOENT));
+        assert_eq!(
+            Rc::strong_count(&table.lookup(1).unwrap().backing.object),
+            1
+        );
+        table.close_all(&mut hw);
+        assert_eq!(hw.released, [1, 2]);
     }
 
     #[test]

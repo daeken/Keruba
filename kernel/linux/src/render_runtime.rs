@@ -42,13 +42,15 @@ impl Kernel<'_> {
     // All render opens use the same dispatcher. Retire hardware before
     // releasing BOs whose last mapping disappeared during close or exec.
     pub(crate) fn service_render(&mut self) {
+        let mut reap = self.files.prime.take_reap();
         if let Some(node) = &mut self.files.render {
             while let Some(ofd) = node.take_retirement() {
                 self.graphics.retire(ofd);
             }
-            if node.take_reap() {
-                self.memory.reap_gpu_pages();
-            }
+            reap |= node.take_reap();
+        }
+        if reap {
+            self.memory.reap_gpu_pages();
         }
     }
 

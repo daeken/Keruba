@@ -93,18 +93,7 @@ impl Buffers {
         bpp: u32,
     ) -> Result<Dumb> {
         let (pitch, size) = layout(width, height, bpp)?;
-        let slot = self
-            .objects
-            .iter()
-            .position(Option::is_none)
-            .ok_or(ENOSPC)?;
-        let handle = self.next_handle;
-        let next_handle = handle.checked_add(1).ok_or(EOVERFLOW)?;
-        let cookie = self.next_cookie;
-        let next_cookie = cookie.checked_add(size + PAGE as u64).ok_or(EOVERFLOW)?;
-        if next_cookie > i64::MAX as u64 {
-            return Err(EOVERFLOW);
-        }
+        let slot = self.reserve_object(size)?;
 
         // MAP_SHARED owns the cache's inode pins. This initial reference
         // belongs to the handle and never becomes a guest file descriptor.
@@ -120,19 +109,88 @@ impl Buffers {
             return Err(error);
         }
 
-        self.objects[slot] = Some(Object {
-            handle,
-            node,
-            cookie,
-            size,
-        });
-        self.next_handle = next_handle;
-        self.next_cookie = next_cookie;
+        let handle = self.publish_object(slot, node, size);
         Ok(Dumb {
             handle,
             pitch,
             size,
         })
+    }
+
+    fn reserve_object(&self, size: u64) -> Result<(usize, u32, u64)> {
+        let slot = self
+            .objects
+            .iter()
+            .position(Option::is_none)
+            .ok_or(ENOSPC)?;
+        let next_handle = self.next_handle.checked_add(1).ok_or(EOVERFLOW)?;
+        let next_cookie = self
+            .next_cookie
+            .checked_add(size + PAGE as u64)
+            .filter(|&next| next <= i64::MAX as u64)
+            .ok_or(EOVERFLOW)?;
+        Ok((slot, next_handle, next_cookie))
+    }
+
+    fn publish_object(&mut self, reservation: (usize, u32, u64), node: Node, size: u64) -> u32 {
+        let (slot, next_handle, next_cookie) = reservation;
+        let handle = self.next_handle;
+        self.objects[slot] = Some(Object {
+            handle,
+            node,
+            cookie: self.next_cookie,
+            size,
+        });
+        self.next_handle = next_handle;
+        self.next_cookie = next_cookie;
+        handle
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub(super) fn handle_node(&self, handle: u32) -> Result<Node> {
+        Ok(self.objects[self.object_slot(handle)?].ok_or(ENOENT)?.node)
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub(super) fn owns_node(&self, node: Node) -> bool {
+        self.objects
+            .iter()
+            .flatten()
+            .any(|object| object.node == node)
+            || self
+                .framebuffers
+                .iter()
+                .flatten()
+                .any(|framebuffer| framebuffer.node == node)
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub(super) fn import_linear(&mut self, fs: &mut Vfs<'_>, node: Node, size: u64) -> Result<u32> {
+        if size == 0 || !size.is_multiple_of(PAGE as u64) {
+            return Err(EINVAL);
+        }
+        if size > i32::MAX as u64 {
+            return Err(EOVERFLOW);
+        }
+        fs.memfd_seals(node)?; // Check that the node is a live memfd.
+        if fs.stat(node)?.size != size {
+            return Err(EINVAL);
+        }
+        if let Some(object) = self
+            .objects
+            .iter()
+            .flatten()
+            .find(|object| object.node == node)
+        {
+            return if object.size == size {
+                Ok(object.handle)
+            } else {
+                Err(EINVAL)
+            };
+        }
+        let reservation = self.reserve_object(size)?;
+        fs.retain(node)?;
+        Ok(self.publish_object(reservation, node, size))
     }
 
     fn object_slot(&self, handle: u32) -> Result<usize> {
@@ -388,6 +446,40 @@ mod tests {
             Err(ENOSPC)
         );
         buffers.clear(&mut fs).unwrap();
+        fs.assert_drained();
+    }
+
+    #[test]
+    fn imports_require_sized_memfds_and_respect_the_handle_limit() {
+        use crate::vfs::ROOT;
+
+        let mut ram = vec![0; PAGE * 16];
+        let mut fs = Vfs::new(&mut ram);
+        let mut buffers = Buffers::new();
+        let size = PAGE as u64;
+        assert_eq!(buffers.import_linear(&mut fs, ROOT, size), Err(EINVAL));
+        let memfd = fs.memfd(b"import", memfd::ALLOW_SEALING).unwrap().node();
+        assert_eq!(buffers.import_linear(&mut fs, memfd, size), Err(EINVAL));
+        fs.truncate(memfd, size).unwrap();
+        assert_eq!(buffers.import_linear(&mut fs, memfd, size - 1), Err(EINVAL));
+        assert_eq!(buffers.import_linear(&mut fs, memfd, size * 2), Err(EINVAL));
+        assert!(!buffers.owns_node(memfd));
+
+        let handle = buffers.import_linear(&mut fs, memfd, size).unwrap();
+        assert_eq!(buffers.map_offset(handle), Ok(size));
+        for _ in 1..DUMB_SLOTS {
+            buffers.create(&mut fs, 1, 1, 32).unwrap();
+        }
+        assert_eq!(buffers.import_linear(&mut fs, memfd, size), Ok(handle));
+        let extra = fs.memfd(b"extra", memfd::ALLOW_SEALING).unwrap().node();
+        fs.truncate(extra, size).unwrap();
+        assert_eq!(buffers.import_linear(&mut fs, extra, size), Err(ENOSPC));
+        fs.release(extra).unwrap();
+        assert_eq!(fs.stat(extra), Err(ENOENT));
+
+        fs.release(memfd).unwrap();
+        buffers.clear(&mut fs).unwrap();
+        assert_eq!(fs.stat(memfd), Err(ENOENT));
         fs.assert_drained();
     }
 }

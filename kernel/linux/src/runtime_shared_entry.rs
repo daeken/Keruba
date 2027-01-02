@@ -3,6 +3,13 @@
 //! and immutable text entries.
 use super::Perm;
 
+// GPU mappings can also be read-only for the entire VMA lifetime. On
+// GV11B the DMA aperture has at most 26 bits of 4 KiB page indices.
+#[cfg(keruba_gv11b_gr)]
+const GPU_READONLY: u32 = 1 << 27;
+#[cfg(keruba_gv11b_gr)]
+const FRAME_MASK: u32 = GPU_READONLY - 1;
+#[cfg(not(keruba_gv11b_gr))]
 const FRAME_MASK: u32 = (1 << 28) - 1;
 const READ: u32 = 1 << 28;
 const WRITE: u32 = 1 << 29;
@@ -24,6 +31,12 @@ impl Entry {
     pub(super) fn new(frame: usize, perm: Perm) -> Self {
         assert_ne!(perm, Perm::Execute);
         Self::encode(frame, perm, 0)
+    }
+
+    #[cfg(keruba_gv11b_gr)]
+    pub(super) fn gpu(frame: usize, perm: Perm, may_write: bool) -> Self {
+        assert!(perm != Perm::Execute && (may_write || perm != Perm::Write));
+        Self::encode(frame, perm, if may_write { 0 } else { GPU_READONLY })
     }
 
     fn encode(frame: usize, perm: Perm, kind: u32) -> Self {
@@ -84,6 +97,10 @@ impl Entry {
     }
 
     pub(super) fn allows(self, perm: Perm) -> bool {
+        #[cfg(keruba_gv11b_gr)]
+        if self.0 & GPU_READONLY != 0 {
+            return matches!(perm, Perm::Read | Perm::None);
+        }
         #[cfg(feature = "server-root")]
         if self.is_text() {
             return super::retirement::permitted(true, perm);

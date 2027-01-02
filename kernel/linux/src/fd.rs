@@ -7,6 +7,8 @@ mod copy;
 pub mod event;
 #[cfg(feature = "server-root")]
 mod kmsg;
+#[cfg(any(test, keruba_gv11b_gr))]
+pub mod prime;
 mod record_lock;
 #[macro_use]
 mod record_owner;
@@ -315,6 +317,8 @@ impl Default for Fds {
     }
 }
 pub struct Files {
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub prime: prime::Prime,
     #[cfg(keruba_gv11b_gr)]
     pub render: Option<crate::nouveau::Render>,
     #[cfg(feature = "xavier-kms")]
@@ -364,6 +368,8 @@ impl Files {
         Self {
             #[cfg(keruba_gv11b_gr)]
             render: None,
+            #[cfg(any(test, keruba_gv11b_gr))]
+            prime: prime::Prime::new(),
             #[cfg(feature = "xavier-kms")]
             drm: None,
             ofds: [None; MAX_OFD],
@@ -755,7 +761,11 @@ impl Files {
         #[cfg(feature = "xavier-kms")]
         if let Some(card) = &mut self.drm {
             card.release(index, fs)?;
+            #[cfg(any(test, keruba_gv11b_gr))]
+            self.prime.collect_card(card);
         }
+        #[cfg(any(test, keruba_gv11b_gr))]
+        self.prime.release(index);
         self.ofds[index] = None;
         self.events.release(
             index,

@@ -118,6 +118,33 @@ impl Device {
         target == Target::File(self.node)
     }
 
+    /// Calculate the byte size of a linear buffer using CREATE_DUMB geometry.
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn linear_size(width: u32, height: u32, bpp: u32) -> Result<u64> {
+        buffers::layout(width, height, bpp).map(|(_, size)| size)
+    }
+
+    /// Borrow the backing identity while the open card owns the handle.
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn handle_node(&self, handle: u32) -> Result<Node> {
+        self.owner.ok_or(EACCES)?;
+        self.buffers.handle_node(handle)
+    }
+
+    /// A live handle or framebuffer on the open card owns a reference.
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn owns_node(&self, node: Node) -> bool {
+        self.owner.is_some() && self.buffers.owns_node(node)
+    }
+
+    /// Retain the already sized linear memfd for a KMS handle. The caller
+    /// keeps its own reference, and reimporting a live handle does not pin twice.
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn import_linear(&mut self, fs: &mut Vfs<'_>, node: Node, size: u64) -> Result<u32> {
+        self.owner.ok_or(EACCES)?;
+        self.buffers.import_linear(fs, node, size)
+    }
+
     pub(crate) fn idle(&self) -> bool {
         self.owner.is_none()
     }
@@ -319,5 +346,75 @@ impl Device {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod sharing_tests {
+    use super::*;
+    use crate::vfs::{ROOT, memfd};
+
+    struct IdleDisplay;
+
+    impl Scanout for IdleDisplay {
+        fn present(&mut self, _: &mut ReadFrame<'_>, _: &Gamma) -> Result<()> {
+            unreachable!("sharing helpers never present")
+        }
+
+        fn restore(&mut self) {}
+        fn blank(&mut self) {}
+    }
+
+    #[test]
+    fn sharing_requires_an_open_owner_and_retains_through_the_framebuffer() {
+        let mut ram = alloc::vec![0; FRAME_BYTES + PAGE];
+        let mut fs = Vfs::new(&mut ram);
+        let mut card = Device::new(ROOT, Box::new(IdleDisplay));
+        let node = fs.memfd(b"shared", memfd::ALLOW_SEALING).unwrap().node();
+        let size = Device::linear_size(buffers::WIDTH, buffers::HEIGHT, 32).unwrap();
+        assert_eq!(size, FRAME_BYTES as u64);
+        assert_eq!(Device::linear_size(0, 1, 32), Err(22));
+        fs.truncate(node, size).unwrap();
+
+        assert_eq!(card.import_linear(&mut fs, node, size), Err(EACCES));
+        assert_eq!(card.handle_node(1), Err(EACCES));
+        assert!(!card.owns_node(node));
+        card.open(7, 2).unwrap();
+        assert_eq!(card.handle_node(1), Err(2));
+
+        let first = card.import_linear(&mut fs, node, size).unwrap();
+        let old_cookie = card.buffers.map_offset(first).unwrap();
+        assert_eq!(card.import_linear(&mut fs, node, size), Ok(first));
+        assert_eq!(card.handle_node(first), Ok(node));
+        assert_eq!(card.mapping(old_cookie, FRAME_BYTES), Ok((node, 0)));
+        assert!(card.owns_node(node));
+        let fb = card
+            .buffers
+            .add_fb(
+                &mut fs,
+                first,
+                buffers::WIDTH,
+                buffers::HEIGHT,
+                buffers::PITCH,
+                buffers::FORMAT,
+            )
+            .unwrap();
+        fs.release(node).unwrap(); // The exporting owner gives up its reference.
+        card.buffers.destroy(&mut fs, first).unwrap();
+        assert_eq!(card.handle_node(first), Err(2));
+        assert!(card.mapping(old_cookie, 1).is_err());
+        assert!(card.owns_node(node)); // The framebuffer alone owns it now.
+        assert_eq!(card.buffers.framebuffer(fb).unwrap().node, node);
+
+        let second = card.import_linear(&mut fs, node, size).unwrap();
+        assert_ne!(first, second);
+        let new_cookie = card.buffers.map_offset(second).unwrap();
+        assert!(new_cookie > old_cookie + size);
+        assert_eq!(card.mapping(new_cookie, FRAME_BYTES), Ok((node, 0)));
+        card.release(7, &mut fs).unwrap();
+        assert!(!card.owns_node(node));
+        assert_eq!(card.handle_node(second), Err(EACCES));
+        assert_eq!(fs.stat(node), Err(2));
+        fs.assert_drained();
     }
 }

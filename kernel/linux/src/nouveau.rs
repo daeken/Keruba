@@ -303,6 +303,17 @@ impl Render {
         None
     }
 
+    pub fn export(&self, ofd: usize, handle: u32) -> Result<crate::fd::prime::Buffer> {
+        let c = self.clients.iter().find(|c| c.ofd == ofd).ok_or(9)?;
+        let (layout, pages) = c.buffers.export(handle)?;
+        Ok(crate::fd::prime::Buffer { layout, pages })
+    }
+
+    pub fn import(&mut self, ofd: usize, b: crate::fd::prime::Buffer) -> Result<u32> {
+        let c = self.clients.iter_mut().find(|c| c.ofd == ofd).ok_or(9)?;
+        c.buffers.import(&mut self.offsets, b.layout, b.pages)
+    }
+
     pub fn take_reap(&mut self) -> bool {
         core::mem::take(&mut self.reap)
     }
@@ -419,7 +430,8 @@ impl Render {
             GET_CAP => {
                 let value = match arg(data, 0) {
                     0x13 | 0x14 => 1u64, // binary and timeline syncobjs
-                    1 | 2 | 3 | 4 | 5 | 7 | 8 | 9 | 0x10 | 0x11 | 0x12 => 0,
+                    5 => 3,              // PRIME import and export
+                    1 | 2 | 3 | 4 | 7 | 8 | 9 | 0x10 | 0x11 | 0x12 => 0,
                     6 => 1, // monotonic timestamps
                     _ => return Err(22),
                 };
@@ -511,12 +523,12 @@ mod tests {
         assert_eq!(&strings.0[8..13], b"nouvU");
         assert_eq!(arg(&data, 0), (3 << 32) | 1);
         assert_eq!(arg(&data, 8), 1);
-        for cap in [0x13, 0x14] {
+        for (cap, expected) in [(0x13, 1), (0x14, 1), (5, 3)] {
             let mut param = [0; 16];
             param[0] = cap;
             node.ioctl(call(17, GET_CAP), &mut param, &mut strings)
                 .unwrap();
-            assert_eq!(arg(&param, 8), 1);
+            assert_eq!(arg(&param, 8), expected);
         }
         node.release(17);
         assert!(node.idle());
