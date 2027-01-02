@@ -8,6 +8,10 @@
 
 use super::{BASE, Io};
 
+#[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gr_fifo.rs"]
+pub(super) mod gr;
+
 const PBDMA_COUNT: u8 = 3;
 const PBDMA_STRIDE: usize = 0x2000;
 
@@ -197,17 +201,7 @@ impl Queue {
 
     /// Read raw status without acknowledging interrupts or fault state.
     pub fn snapshot(&self, hw: &mut impl Io) -> Snapshot {
-        let pbdma = (self.pbdma < PBDMA_COUNT).then(|| {
-            let base = BASE + PBDMA_BASE + usize::from(self.pbdma) * PBDMA_STRIDE;
-            PbdmaSnapshot {
-                status: self.pbdma_status(hw),
-                gp_put: hw.read(base),
-                gp_get: hw.read(base + 0x14),
-                gp_fetch: hw.read(base + 0x50),
-                pb_fetch: hw.read(base + 0x54),
-                intr: [hw.read(base + 0x108), hw.read(base + 0x148)],
-            }
-        });
+        let pbdma = (self.pbdma < PBDMA_COUNT).then(|| snapshot_pbdma(hw, self.pbdma));
         Snapshot {
             instance: hw.read(BASE + CCSR_INSTANCE),
             channel: hw.read(BASE + CCSR_CHANNEL),
@@ -241,12 +235,28 @@ impl Queue {
     }
 
     fn pbdma_status(&self, hw: &mut impl Io) -> u32 {
-        hw.read(BASE + PBDMA_STATUS + usize::from(self.pbdma) * 4)
+        pbdma_status(hw, self.pbdma)
     }
 
     fn idle(&self, hw: &mut impl Io) -> bool {
         self.pbdma_status(hw) & CONTEXT_STATUS == 0
             && hw.read(BASE + CE2_ENGINE_STATUS) & (CONTEXT_STATUS | ENGINE_BUSY) == 0
+    }
+}
+
+fn pbdma_status(hw: &mut impl Io, pbdma: u8) -> u32 {
+    hw.read(BASE + PBDMA_STATUS + usize::from(pbdma) * 4)
+}
+
+fn snapshot_pbdma(hw: &mut impl Io, pbdma: u8) -> PbdmaSnapshot {
+    let base = BASE + PBDMA_BASE + usize::from(pbdma) * PBDMA_STRIDE;
+    PbdmaSnapshot {
+        status: pbdma_status(hw, pbdma),
+        gp_put: hw.read(base),
+        gp_get: hw.read(base + 0x14),
+        gp_fetch: hw.read(base + 0x50),
+        pb_fetch: hw.read(base + 0x54),
+        intr: [hw.read(base + 0x108), hw.read(base + 0x148)],
     }
 }
 

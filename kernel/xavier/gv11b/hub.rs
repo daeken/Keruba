@@ -74,6 +74,24 @@ fn flush(hw: &mut impl Io, reg: usize) -> Result<()> {
     Ok(())
 }
 
+/// Single-owner Xavier GR context transfer with all queue work drained.
+/// Match gv11b_mm_l2_flush(true) in R32 (no BAR1 on this SoC).
+#[cfg(any(test, keruba_gv11b_gr))]
+pub fn synchronize_graphics(hw: &mut impl Io) -> Result<()> {
+    flush(hw, FLUSH)?;
+    flush(hw, WRITETHROUGH)?;
+    flush(hw, BASE + 0x70004)?;
+    flush(hw, FLUSH)?;
+    clean(hw)
+}
+
+#[cfg(any(test, keruba_gv11b_gr))]
+pub fn graphics_root(hw: &mut impl Io, root: u32) -> Result<()> {
+    flush(hw, FLUSH)?;
+    invalidate(hw, root, false)?;
+    clean(hw)
+}
+
 pub fn clean(hw: &mut impl Io) -> Result<()> {
     if hw.read(BUS) & 14 != 0
         || hw.read(INTR) & 0xfc00_0000 != 0

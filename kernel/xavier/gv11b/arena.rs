@@ -13,6 +13,9 @@ const BAR2_LIMIT: u64 = 0x01ff_ffff;
 const CHANNEL_LIMIT: u64 = 0x001f_ffff;
 const BAR2_METHOD_VA: u32 = 0x10000;
 const METHOD_PAGES: usize = 4;
+#[cfg(any(test, keruba_gv11b_gr))]
+pub const GR_METHOD_VA: u32 = BAR2_METHOD_VA + (METHOD_PAGES as u32) * 4096;
+const BAR2_PAGES: usize = METHOD_PAGES + cfg!(any(test, keruba_gv11b_gr)) as usize;
 const RING_VA: u32 = 0x10_0000;
 const PUSH_VA: u32 = RING_VA + PAGE_SIZE as u32;
 const SOURCE_VA: u32 = PUSH_VA + PAGE_SIZE as u32;
@@ -87,6 +90,8 @@ pub struct Arena {
     swatch: Page,
     #[cfg(any(test, feature = "xavier-kms"))]
     source_tables: vm::SourceTables,
+    #[cfg(any(test, keruba_gv11b_gr))]
+    gr_method: Page,
 }
 
 impl Arena {
@@ -111,6 +116,8 @@ impl Arena {
         swatch: [0; PAGE_WORDS],
         #[cfg(any(test, feature = "xavier-kms"))]
         source_tables: vm::SourceTables::ZERO,
+        #[cfg(any(test, keruba_gv11b_gr))]
+        gr_method: [0; PAGE_WORDS],
     };
 
     /// Build the fixed channel and stage its first GPFIFO entry in place.
@@ -144,11 +151,21 @@ impl Arena {
         };
 
         let method_dma = dma(offset_of!(Self, ce_method));
-        let bar2_mappings: [vm::Mapping; METHOD_PAGES] =
-            core::array::from_fn(|index| vm::Mapping {
+        let bar2_mappings: [vm::Mapping; BAR2_PAGES] = core::array::from_fn(|index| {
+            // One private method page for GR in addition to the complete,
+            // independently owned CE2 allocation. Neither is user-mapped.
+            #[cfg(any(test, keruba_gv11b_gr))]
+            if index == METHOD_PAGES {
+                return vm::Mapping {
+                    va: GR_METHOD_VA.into(),
+                    pa: dma(offset_of!(Self, gr_method)).into(),
+                };
+            }
+            vm::Mapping {
                 va: u64::from(BAR2_METHOD_VA) + (index * PAGE_SIZE) as u64,
                 pa: u64::from(method_dma) + (index * PAGE_SIZE) as u64,
-            });
+            }
+        });
         let mapping = |va: u32, pa: u32| vm::Mapping {
             va: u64::from(va),
             pa: u64::from(pa),
@@ -194,6 +211,8 @@ impl Arena {
             page.fill(0);
         }
 
+        #[cfg(any(test, keruba_gv11b_gr))]
+        self.gr_method.fill(0);
         self.userd.fill(0);
         let config = channel::Channel {
             chid: 0,
@@ -472,7 +491,10 @@ mod tests {
     #[test]
     fn stages_contiguous_aligned_memory_and_one_unpublished_command() {
         assert_eq!(core::mem::align_of::<Arena>(), 4096);
-        assert_eq!(size_of::<Arena>(), 0x40000 + vm::SOURCE_TABLES_SIZE);
+        assert_eq!(
+            size_of::<Arena>(),
+            0x40000 + vm::SOURCE_TABLES_SIZE + PAGE_SIZE
+        );
         let mut arena = Arena::ZERO;
         let addresses = arena.prepare(BASE, TOKEN).unwrap();
         assert_eq!(
@@ -541,8 +563,9 @@ mod tests {
         assert!(arena.prepare(BASE, 0).is_none());
         assert!(arena.prepare(last_base + 4096, TOKEN).is_none());
         let dma = arena.prepare(last_base, TOKEN).unwrap();
-        assert_eq!(dma.fence, 0xfffd_5080);
-        assert_eq!(last_base + offset_of!(Arena, swatch) as u32, 0xffff_b000);
+        assert_eq!(dma.fence, 0xfffd_4080);
+        assert_eq!(last_base + offset_of!(Arena, swatch) as u32, 0xffff_a000);
+        assert_eq!(last_base + offset_of!(Arena, gr_method) as u32, 0xffff_f000);
         assert_eq!(arena.swatches(dma), Some(41));
     }
 

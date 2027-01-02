@@ -1,0 +1,220 @@
+//! First GV11B graphics channel. The boot owner holds this storage pinned
+//! until power-down. Keep CPU access separate from FECS DMA. The caller
+//! synchronizes before changing targets or reading the saved image.
+//! R32.6.1 gk20a/gr_gk20a.c:gr_gk20a_init_golden_ctx_image and
+//! include/nvgpu/hw/gv11b/hw_ctxsw_prog_gv11b.h.
+use super::{arena, gr_buffers, gr_channel, gr_topology, gr_vm, vm};
+use core::mem::offset_of;
+
+const CAPACITY: usize = 0x40000;
+const MAGIC: u32 = 0x600d_c0de;
+const PAGE: usize = vm::PAGE_SIZE;
+const WORDS: usize = PAGE / 4;
+const TAIL: u8 = 0x6d;
+pub const CHANNEL: u16 = 1;
+
+#[repr(C, align(4096))]
+pub struct Storage {
+    pub memory: gr_vm::FirstGr<CAPACITY>,
+    ramin: [u32; WORDS],
+    pub userd: [u32; WORDS],
+    runlist: [u32; WORDS],
+}
+
+pub struct Prepared {
+    pub layout: gr_vm::Layout,
+    pub ramin: u32,
+    pub runlist: u32,
+    pub buffers: gr_buffers::Program,
+    channel: gr_channel::Prepared,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Dma,
+    Mapping(gr_vm::Error),
+    MethodBuffer,
+    Channel(gr_channel::Error),
+    Globals(gr_buffers::Error),
+    Header(u32, u32),
+    Tail,
+    Empty,
+}
+
+type Result<T> = core::result::Result<T, Error>;
+
+impl Storage {
+    pub const ZERO: Self = Self {
+        memory: gr_vm::FirstGr::ZERO,
+        ramin: [0; WORDS],
+        userd: [0; WORDS],
+        runlist: [0; WORDS],
+    };
+
+    pub fn prepare(
+        &mut self,
+        dma: u64,
+        image_bytes: usize,
+        topology: &gr_topology::Topology,
+        pce: u32,
+    ) -> Result<Prepared> {
+        if dma < 0x8000_0000 || dma & 4095 != 0 || dma > (1u64 << 32) - size_of::<Self>() as u64 {
+            return Err(Error::Dma);
+        }
+        if pce != 1 || gr_channel::method_buffer_bytes(pce) > PAGE {
+            return Err(Error::MethodBuffer);
+        }
+        let layout = self
+            .memory
+            .prepare(dma, image_bytes)
+            .map_err(Error::Mapping)?;
+        let buffers =
+            gr_buffers::Program::new(layout.context.globals, topology.pes_masks(), layout.va_end)
+                .map_err(Error::Globals)?;
+        gr_buffers::write_priv_access_map(&mut self.memory.priv_access_map)
+            .map_err(Error::Globals)?;
+        self.memory.golden[image_bytes..].fill(TAIL);
+        self.memory.main[image_bytes..].fill(TAIL);
+        let ramin = (dma + offset_of!(Self, ramin) as u64) as u32;
+        let runlist = (dma + offset_of!(Self, runlist) as u64) as u32;
+        self.ramin.fill(0);
+        self.userd.fill(0);
+        self.runlist.fill(0);
+        if !vm::program_ramin(&mut self.ramin, layout.root_dma, layout.va_end - 1) {
+            return Err(Error::Dma);
+        }
+        let config = gr_channel::Channel {
+            chid: CHANNEL,
+            tsgid: CHANNEL,
+            ramin_dma: ramin.into(),
+            userd_dma: dma + offset_of!(Self, userd) as u64,
+            gpfifo_va: layout.gpfifo_va,
+            method_bar2_va: arena::GR_METHOD_VA.into(),
+            pce_mask: pce,
+            acquire_timeout_ms: gr_channel::XAVIER_WATCHDOG_MS,
+        };
+        let channel = config
+            .configure(
+                layout.context,
+                layout.va_end,
+                &mut self.ramin,
+                self.userd.first_chunk_mut().unwrap(),
+                self.memory.veid_header.first_chunk_mut().unwrap(),
+            )
+            .map_err(Error::Channel)?;
+        self.runlist[..channel.runlist().len()].copy_from_slice(channel.runlist());
+        Ok(Prepared {
+            layout,
+            ramin,
+            runlist,
+            buffers,
+            channel,
+        })
+    }
+
+    pub fn seed(&mut self, p: &Prepared) -> Result<()> {
+        p.channel
+            .seed_golden(&self.memory.main, &mut self.memory.golden)
+            .map_err(Error::Channel)?;
+        p.channel.set_target(
+            self.memory.veid_header.first_chunk_mut().unwrap(),
+            gr_channel::Target::Golden,
+        );
+        Ok(())
+    }
+
+    pub fn inventory(&self, p: &Prepared) -> [u32; 4] {
+        let contents = &self.memory.golden[..p.layout.context.image_bytes];
+        let word = |i| u32::from_le_bytes(contents[i..i + 4].try_into().unwrap());
+        let written = contents[0x100..]
+            .chunks_exact(4)
+            .filter(|bytes| bytes.iter().any(|&v| v != 0))
+            .count();
+        [word(0xfc), word(8), contents.len() as u32, written as u32]
+    }
+
+    pub fn install(&mut self, p: &Prepared) -> Result<()> {
+        let [magic, gpcs, n, nonzero] = self.inventory(p);
+        if magic != MAGIC || gpcs != 1 {
+            return Err(Error::Header(magic, gpcs));
+        }
+        if nonzero == 0 {
+            return Err(Error::Empty);
+        }
+        let buf = &mut self.memory;
+        if buf.golden[n as usize..]
+            .iter()
+            .chain(&buf.main[n as usize..])
+            .any(|v| *v != TAIL)
+            || !buf.surface_guards_intact()
+        {
+            return Err(Error::Tail);
+        }
+        p.channel
+            .load_golden(&buf.golden, &mut buf.main)
+            .map_err(Error::Channel)?;
+        p.buffers
+            .write_access_map_header(&mut buf.main)
+            .map_err(Error::Globals)?;
+        p.buffers
+            .write_patch(&mut buf.patch, &mut buf.main)
+            .map_err(Error::Globals)?;
+        p.channel.set_target(
+            buf.veid_header.first_chunk_mut().unwrap(),
+            gr_channel::Target::Main,
+        );
+        Ok(())
+    }
+}
+
+impl Prepared {
+    pub fn instance(&self) -> u32 {
+        self.channel.instance_word()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn storage() -> Box<Storage> {
+        let mut bytes = Box::<Storage>::new_uninit();
+        // SAFETY: Storage consists solely of fixed arrays of integers.
+        unsafe {
+            bytes.as_mut_ptr().write_bytes(0, 1);
+            bytes.assume_init()
+        }
+    }
+    #[test]
+    fn channel_and_two_distinct_save_targets_require_a_complete_image() {
+        let mut s = storage();
+        let top = gr_topology::Topology::from_registers(0x40004, [5, 10], 2).unwrap();
+        for addr in [1, 0x90000100, 0xfffff000, u64::MAX] {
+            assert!(matches!(s.prepare(addr, 0x37d00, &top, 1), Err(Error::Dma)))
+        }
+        assert!(matches!(
+            s.prepare(0x90000000, 0x37d00, &top, 3),
+            Err(Error::MethodBuffer)
+        ));
+        let p = s.prepare(0x90000000, 0x37d00, &top, 1).unwrap();
+        assert_eq!(p.instance(), 0xa0000000 | p.ramin >> 12);
+        assert_eq!(s.runlist[2], 1);
+        assert_eq!(s.ramin[0x220 / 4], arena::GR_METHOD_VA);
+        assert!(s.userd.iter().all(|&v| v == 0));
+        let normal = s.memory.veid_header;
+        s.seed(&p).unwrap();
+        assert_ne!(normal, s.memory.veid_header);
+        assert_eq!(s.install(&p), Err(Error::Header(0, 0)));
+        s.memory.golden[0xfc..0x100].copy_from_slice(&MAGIC.to_le_bytes());
+        s.memory.golden[8] = 1;
+        assert_eq!(s.install(&p), Err(Error::Empty));
+        s.memory.golden[0x200] = 0xab;
+        s.memory.golden[0x37d00] = 0;
+        assert_eq!(s.install(&p), Err(Error::Tail));
+        s.memory.golden[0x37d00] = TAIL;
+        s.install(&p).unwrap();
+        assert_eq!(s.memory.main[0x200], 0xab);
+        assert_eq!(s.memory.veid_header, normal);
+        assert!(s.memory.patch.iter().any(|&v| v != 0));
+        assert!(s.memory.priv_access_map.iter().any(|&v| v != 0));
+    }
+}

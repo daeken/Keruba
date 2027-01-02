@@ -96,6 +96,10 @@ impl Topology {
         })
     }
 
+    pub fn pes_masks(&self) -> [u8; 2] {
+        self.pes
+    }
+
     pub fn tpc_mask(&self) -> u8 {
         self.pes[0] | self.pes[1]
     }

@@ -33,6 +33,7 @@ const WAIT_US: u32 = 100_000;
 #[derive(Debug, Eq, PartialEq)]
 pub enum Error {
     Instance,
+    Power,
     Table(gr_tables::Error),
     Operation,
     Scrubbing,
@@ -170,6 +171,38 @@ impl<I: Io> gr_methods::Registers for Registers<'_, I> {
     }
 }
 
+// R32 gr_gk20a_init_golden_ctx_image: reset the three classes of
+// context state while leaving the already running engines enabled.
+pub fn reset_context(hw: &mut impl Io) -> Result<()> {
+    const FE_POWER: usize = BASE + 0x404170;
+    const RESET: usize = FECS + 0x614;
+    fn select(hw: &mut impl Io, mode: u32) -> bool {
+        hw.write(FE_POWER, 0x10 | mode);
+        hw.barrier();
+        poll(hw, WAIT_US, |io| io.read(FE_POWER) & 0x10 == 0)
+    }
+    if !select(hw, 2) {
+        return Err(Error::Power);
+    }
+    for ctl in [0x70, 0x770] {
+        hw.write(RESET, ctl);
+        hw.barrier();
+        let _ = hw.read(RESET);
+        hw.delay_us(10);
+    }
+    if !select(hw, 0) {
+        return Err(Error::Power);
+    }
+    hw.write(BASE + 0x40802c, 1);
+    hw.barrier();
+    Ok(())
+}
+
+pub fn release_context(hw: &mut impl Io) {
+    hw.write(CURRENT, 0);
+    hw.barrier();
+}
+
 fn handshake(hw: &mut impl Io, log: &mut Log<'_>) -> Result<gr_methods::ContextSizes> {
     hw.write(GPCCS + START, 2);
     hw.write(CLEAR0, !0);
@@ -273,6 +306,9 @@ mod tests {
         }
         fn write(&mut self, addr: usize, val: u32) {
             self.writes.push((addr, val));
+            if addr == BASE + 0x404170 && !self.hold {
+                return;
+            }
             if addr == CMD && !self.hold {
                 return;
             }
@@ -345,6 +381,27 @@ mod tests {
         assert!(!idle(&mut hw, Idle::Graphics, 0));
         hw.registers.insert(STATUS, !0);
         assert!(!idle(&mut hw, Idle::FrontEnd, 0));
+    }
+
+    #[test]
+    fn context_clear_never_resets_an_engine_and_waits_for_fe_power() {
+        let mut hw = Mock::default();
+        reset_context(&mut hw).unwrap();
+        assert_eq!(
+            hw.writes,
+            [
+                (BASE + 0x404170, 0x12),
+                (FECS + 0x614, 0x70),
+                (FECS + 0x614, 0x770),
+                (BASE + 0x404170, 0x10),
+                (BASE + 0x40802c, 1)
+            ]
+        );
+        assert_eq!(hw.elapsed, 20);
+        hw.writes.clear();
+        hw.hold = true;
+        assert_eq!(reset_context(&mut hw), Err(Error::Power));
+        assert_eq!(hw.writes, [(BASE + 0x404170, 0x12)]);
     }
 
     #[test]

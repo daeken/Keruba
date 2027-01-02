@@ -30,12 +30,15 @@ mod gr_boot;
 #[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_buffers.rs"]
 mod gr_buffers;
-#[cfg(test)]
+#[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_channel.rs"]
 mod gr_channel;
 #[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_device.rs"]
 mod gr_device;
+#[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gv11b/gr_image.rs"]
+mod gr_image;
 #[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_methods.rs"]
 mod gr_methods;
@@ -48,7 +51,7 @@ pub mod gr_tables;
 #[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_topology.rs"]
 mod gr_topology;
-#[cfg(test)]
+#[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_vm.rs"]
 mod gr_vm;
 #[cfg(keruba_gv11b_gr)]

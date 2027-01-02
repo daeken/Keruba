@@ -4,7 +4,7 @@
 //! common/mc/mc_gm20b.c:gm20b_mc_reset, gp106/pmu_gp106.c:gp106_pmu_engine_reset.
 use super::super::storage_map::gpu;
 use super::{BASE, Event, Io, acr, firmware, gr_topology, netlist, reservation, top};
-use super::{gr_boot, gr_device, gr_platform, gr_tables};
+use super::{gr_boot, gr_device, gr_image, gr_methods, gr_platform, gr_tables, hub};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 const GR: u32 = 1 << 12;
@@ -14,6 +14,7 @@ const PMU: usize = BASE + 0x10a000;
 const FECS: usize = BASE + 0x409000;
 const GPCCS: usize = BASE + 0x41a000;
 
+static mut STORAGE: gr_image::Storage = gr_image::Storage::ZERO;
 static mut WORK: acr::Workspace = acr::Workspace::ZERO;
 static CLAIMED: AtomicBool = AtomicBool::new(false);
 
@@ -33,6 +34,9 @@ pub enum Error {
     Device(gr_device::Error),
     Platform(gr_platform::Error),
     Interrupt(u32),
+    Image(gr_image::Error),
+    Method(gr_methods::Error),
+    Coherence(hub::Error),
     Restore,
 }
 
@@ -156,6 +160,95 @@ fn configure(
     Ok(())
 }
 
+fn golden(
+    hw: &mut impl Io,
+    net: &netlist::Netlist<'_>,
+    topology: &gr_topology::Topology,
+    bytes: u32,
+    report: &mut impl FnMut(Event),
+) -> Result<gr_image::Prepared, Error> {
+    let storage = &raw mut STORAGE;
+    // SAFETY: CPU0 owns this pinned allocation. No controller has been
+    // given this PDB or RAMIN. prepare returns a value with no references.
+    let p = unsafe {
+        (*storage).prepare(
+            storage.addr() as u64,
+            bytes as usize,
+            topology,
+            hw.read(BASE + 0x104028),
+        )
+    }
+    .map_err(Error::Image)?;
+    let root = p.layout.root_dma as u32;
+    report(Event::Graphics(
+        "channel PDB/instance/runlist/VEID header",
+        [
+            root,
+            p.instance(),
+            p.runlist,
+            p.layout.context.veid_header_va as u32,
+        ],
+    ));
+    hw.barrier();
+    hub::graphics_root(hw, root).map_err(Error::Coherence)?;
+    gr_boot::reset_context(hw).map_err(Error::Controllers)?;
+    gr_methods::Fecs::new(&mut gr_boot::Registers(hw), 500_000)
+        .bind_channel(p.ramin.into())
+        .map_err(Error::Method)?;
+    report(Event::Graphics(
+        "FECS bound current/new/mailbox/intr",
+        [
+            hw.read(FECS + 0xb00),
+            hw.read(FECS + 0xb04),
+            hw.read(FECS + 0x800),
+            hw.read(BASE + 0x400100),
+        ],
+    ));
+    let mut io = Programmer {
+        hw,
+        budget: 1_000_000,
+    };
+    gr_device::load_golden(
+        &mut io,
+        topology,
+        STEPPING,
+        net,
+        &p.buffers,
+        gr_platform::disable_gr_blcg,
+    )
+    .map_err(Error::Device)?;
+    let status = state(hw);
+    report(Event::Graphics(
+        "golden tables intr/exception/status/engine",
+        status,
+    ));
+    if status[0] != 0 {
+        return Err(Error::Interrupt(status[0]));
+    }
+    hub::synchronize_graphics(hw).map_err(Error::Coherence)?;
+    // SAFETY: No FIFO channel is scheduled on this VM. FECS has completed
+    // the bind and all engine activity is idle and synchronized with RAM.
+    unsafe { (*storage).seed(&p) }.map_err(Error::Image)?;
+    hw.barrier();
+    gr_methods::Fecs::new(&mut gr_boot::Registers(hw), 500_000)
+        .save_golden(p.ramin.into())
+        .map_err(Error::Method)?;
+    hub::synchronize_graphics(hw).map_err(Error::Coherence)?;
+    // SAFETY: the save method acknowledged completion. L2 has written
+    // back and invalidated the image. No runlist points at these pages.
+    unsafe {
+        report(Event::Graphics(
+            "golden magic/GPC/bytes/nonzero words",
+            (*storage).inventory(&p),
+        ));
+        (*storage).install(&p).map_err(Error::Image)?;
+    }
+    hw.barrier();
+    gr_boot::release_context(hw);
+    hub::graphics_root(hw, root).map_err(Error::Coherence)?;
+    Ok(p)
+}
+
 fn inspect(hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error> {
     let cfg = capacity(hw, PMU)?;
     let fecs = capacity(hw, FECS)?;
@@ -235,7 +328,7 @@ fn inspect(hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error
         report(Event::Graphics(name, values))
     })
     .map_err(Error::Management)?;
-    super::gr_boot::start(hw, &net, queues, input.graphics_inst, |name, values| {
+    let sizes = gr_boot::start(hw, &net, queues, input.graphics_inst, |name, values| {
         report(Event::Graphics(name, values))
     })
     .map_err(Error::Controllers)?;
@@ -245,6 +338,23 @@ fn inspect(hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error
         state(hw),
     ));
     ready?;
+    let saved = golden(hw, &net, &topology, sizes.golden_bytes, report);
+    report(Event::Graphics(
+        "context intr/exception/status/engine",
+        state(hw),
+    ));
+    if saved.is_err() {
+        report(Event::Graphics(
+            "context current/mailbox/FB intr/fault",
+            [
+                hw.read(FECS + 0xb00),
+                hw.read(FECS + 0x800),
+                hw.read(BASE + 0x100a20),
+                hw.read(BASE + 0x100e60),
+            ],
+        ));
+    }
+    let _prepared = saved?;
     Ok(())
 }
 
