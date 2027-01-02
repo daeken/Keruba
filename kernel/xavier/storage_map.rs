@@ -7,6 +7,9 @@ pub mod c5;
 #[cfg(any(test, feature = "xavier-ethernet"))]
 #[path = "ethernet_map.rs"]
 pub mod ethernet;
+#[cfg(any(test, feature = "xavier-gpu"))]
+#[path = "gpu_map.rs"]
+pub mod gpu;
 #[cfg(any(test, feature = "xavier-ethernet"))]
 #[path = "rng1_map.rs"]
 pub mod rng1;

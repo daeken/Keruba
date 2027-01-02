@@ -255,6 +255,12 @@ unsafe fn start_personality(
             };
             let disk = request.disk;
             let label = disk.label();
+            #[cfg(feature = "xavier-gpu")]
+            {
+                // SAFETY: Xavier preflight checked the physical FDT. No
+                // disk, Ethernet or capture transaction is in progress.
+                unsafe { gpu::probe(&uart, counter_hz()) }
+            }
             // SAFETY: exclusive ownership of the checked storage mappings.
             // The filesystem keeps this handle through the final flush.
             let mut io = unsafe { ports::Ports::claim() };

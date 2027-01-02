@@ -150,6 +150,8 @@ def main():
                         help='use the root workspace without Ethernet or external Cargo packages')
     parser.add_argument('--hdmi-loopback', action='store_true',
                         help='test only, temporarily draw a moving target on this kit’s CBoot surface')
+    parser.add_argument('--gpu', action='store_true',
+                        help='include native Xavier GV11B power and identification')
     parser.add_argument('--capture', action='store_true',
                         help='include the AGX Xavier C5 and HD60 Pro capture driver')
     parser.add_argument('--kernel', type=Path, metavar='IMAGE',
@@ -159,6 +161,8 @@ def main():
     args = parser.parse_args()
     if args.hdmi_loopback and not args.capture:
         parser.error('--hdmi-loopback requires --capture')
+    if args.gpu and (args.kernel or args.storage_only):
+        parser.error('--gpu requires a fresh network build')
     if args.capture and (args.kernel or args.storage_only):
         parser.error('--capture requires a fresh network build')
     if args.kernel is not None:
@@ -183,6 +187,9 @@ def main():
         if args.hdmi_loopback:
             folder = OUT / 'root-loopback'
             features += ',xavier-hdmi-test'
+    if args.gpu:
+        folder = OUT / 'root-gpu'
+        features += ',xavier-gpu'
     build_images(folder, features, {})
     if args.smoke:
         smoke(args.qemu, args.smoke, folder, cpus=args.cpus, ethernet=not args.storage_only)

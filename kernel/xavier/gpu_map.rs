@@ -1,0 +1,132 @@
+//! NVIDIA R32 GV11B handoff on the AGX Xavier developer kit.
+//! This consumer owns neither the display heads nor the host1x syncpoints.
+use super::{Board, Visitor, board, cells, spans};
+
+pub const BASE: usize = 0x1700_0000;
+pub const FUSE_CLOCK: u16 = 40;
+pub const GPC_CLOCK: u16 = 41;
+pub const POWER_CLOCK: u16 = 42;
+
+const GPU: u8 = 1;
+const FUSE: u8 = 2;
+const CHOSEN: u8 = 4;
+const ALL: u32 = (1 << 13) - 1;
+
+#[derive(Default)]
+struct Map {
+    node: u8,
+    seen: u8,
+    fields: u32,
+}
+
+impl Visitor<'_> for Map {
+    fn begin(&mut self, depth: usize, name: &[u8]) -> Option<()> {
+        if depth == 2 {
+            self.node = match name {
+                b"gv11b" => GPU,
+                b"efuse@3820000" => FUSE,
+                b"chosen" => CHOSEN,
+                _ => 0,
+            };
+            if self.seen & self.node != 0 {
+                return None;
+            }
+            self.seen |= self.node;
+        }
+        Some(())
+    }
+
+    fn property(&mut self, depth: usize, key: &[u8], v: &[u8]) -> Option<()> {
+        if depth != 2 {
+            return Some(());
+        }
+        let (field, matches) = match (self.node, key) {
+            (GPU, b"compatible") => (0, v == b"nvidia,gv11b\0"),
+            (GPU, b"reg") => (
+                1,
+                spans(
+                    v,
+                    &[
+                        (BASE, 0x100_0000),
+                        (0x1800_0000, 0x100_0000),
+                        (0x03b4_1000, 0x1000),
+                    ],
+                ),
+            ),
+            (GPU, b"interrupts") => (2, cells(v, &[0, 70, 4, 0, 71, 4])),
+            (GPU, b"interrupt-names") => (3, v == b"stall\0nonstall\0"),
+            (GPU, b"clocks") => (
+                4,
+                cells(v, &[4, GPC_CLOCK as usize, 4, POWER_CLOCK as usize]),
+            ),
+            (GPU, b"clock-names") => (5, v == b"gpu\0gpu_sys\0"),
+            (GPU, b"resets") => (6, cells(v, &[5, 19])),
+            (GPU, b"dma-coherent") => (7, v.is_empty()),
+            (GPU, b"status") => (8, v == b"okay\0"),
+            (FUSE, b"compatible") => (9, v == b"nvidia,tegra194-efuse\0"),
+            (FUSE, b"clocks") => (10, cells(v, &[4, FUSE_CLOCK as usize, 4, 14])),
+            (FUSE, b"clock-names") => (11, v == b"fuse\0clk_m\0"),
+            (FUSE, b"status") => (12, v == b"okay\0"),
+            // Different power or address-space owners need a different driver.
+            (CHOSEN, b"nvidia,tegra-joint_xpu_rail")
+            | (GPU, b"iommus" | b"power-domains" | b"vdd-supply") => return None,
+            _ => return Some(()),
+        };
+        let bit = 1 << field;
+        if !matches || self.fields & bit != 0 {
+            return None;
+        }
+        self.fields |= bit;
+        Some(())
+    }
+}
+
+pub fn valid(tree: &[u8]) -> bool {
+    let mut map = Map::default();
+    board::inspect(tree, &mut map) == Some(Board::Xavier)
+        && map.seen == GPU | FUSE | CHOSEN
+        && map.fields == ALL
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_mismatched_resources_and_a_joint_rail() {
+        let mut m = Map::default();
+        m.begin(2, b"gv11b").unwrap();
+        assert!(m.property(2, b"reg", &[0; 48]).is_none());
+        assert!(m.property(2, b"status", b"disabled\0").is_none());
+        assert!(m.property(2, b"clocks", &[0; 16]).is_none());
+        assert!(m.property(2, b"iommus", b"").is_none());
+        m.property(2, b"clock-names", b"gpu\0gpu_sys\0").unwrap();
+        assert!(m.property(2, b"clock-names", b"gpu\0gpu_sys\0").is_none());
+        assert!(m.begin(2, b"gv11b").is_none());
+        m.begin(2, b"chosen").unwrap();
+        assert!(m.property(2, b"nvidia,tegra-joint_xpu_rail", b"").is_none());
+        assert!(!valid(&[]));
+    }
+
+    #[test]
+    #[ignore = "requires the AGX Xavier CBoot FDT"]
+    fn captured_gpu_resources_and_altered_boot_trees() {
+        let tree = std::fs::read(std::env::var("XAVIER_DTB").unwrap()).unwrap();
+        assert!(valid(&tree));
+        for needle in [
+            b"nvidia,gv11b\0".as_slice(),
+            b"gpu\0gpu_sys\0",
+            b"stall\0nonstall\0",
+            b"nvidia,tegra194-efuse\0",
+            b"fuse\0clk_m\0",
+        ] {
+            let at = tree
+                .windows(needle.len())
+                .position(|w| w == needle)
+                .unwrap();
+            let mut changed = tree.clone();
+            changed[at] ^= 1;
+            assert!(!valid(&changed));
+        }
+    }
+}

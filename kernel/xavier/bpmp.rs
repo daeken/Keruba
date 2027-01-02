@@ -43,6 +43,8 @@ fn doorbell(dim: u32) -> Option<usize> {
         .then_some(HSP + (block as usize * 65536) + 3 * 256)
 }
 
+#[cfg(any(test, feature = "xavier-gpu"))]
+pub const GPU_POWER: u16 = 27;
 pub const C0_CLOCK: u16 = 220;
 pub const C0_POWER: u16 = 21;
 #[cfg(any(test, feature = "xavier-capture"))]
@@ -261,6 +263,36 @@ impl Channel {
     pub fn enable_c5_power(&mut self, hw: &mut impl Io) -> Result<(), Error> {
         self.request(hw, 66, [1, u32::from(C5_POWER), 1])
             .map(|_| ())
+    }
+
+    #[cfg(any(test, feature = "xavier-gpu"))]
+    pub fn gpu_power(&mut self, hw: &mut impl Io, on: bool) -> Result<(), Error> {
+        self.request(hw, 66, [1, u32::from(GPU_POWER), u32::from(on)])
+            .map(|_| ())
+    }
+
+    #[cfg(any(test, feature = "xavier-gpu"))]
+    pub fn gpu_clock(&mut self, hw: &mut impl Io, id: u16, on: bool) -> Result<(), Error> {
+        use super::storage_map::gpu::{FUSE_CLOCK, GPC_CLOCK, POWER_CLOCK};
+        if !matches!(id, FUSE_CLOCK | GPC_CLOCK | POWER_CLOCK) {
+            return Err(Error::Reply);
+        }
+        let op = if on { 7 } else { 8 };
+        self.request(hw, 22, [(op << 24) | u32::from(id), 0, 0])
+            .map(|_| ())
+    }
+
+    #[cfg(any(test, feature = "xavier-gpu"))]
+    pub fn gpu_minimum(&mut self, hw: &mut impl Io, id: u16) -> Result<u64, Error> {
+        // Low operating point observed on this kit with the R32 driver.
+        use super::storage_map::gpu::{GPC_CLOCK, POWER_CLOCK};
+        let hz = match id {
+            GPC_CLOCK => 114_750_000,
+            POWER_CLOCK => 204_000_000,
+            _ => return Err(Error::Reply),
+        };
+        let [lo, hi] = self.request(hw, 22, [(2 << 24) | u32::from(id), 0, hz])?;
+        Ok(u64::from(lo) | (u64::from(hi) << 32))
     }
 
     pub fn reset(&mut self, hw: &mut impl Io, line: Reset, asserted: bool) -> Result<(), Error> {

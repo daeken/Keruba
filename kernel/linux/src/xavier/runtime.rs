@@ -116,6 +116,12 @@ pub(super) unsafe fn preflight(dtb: usize) -> Handoff {
         uart.sync();
         reset()
     }
+    #[cfg(feature = "xavier-gpu")]
+    if board == Board::Xavier && !xavier::storage_map::gpu::valid(tree) {
+        uart.write_line("Keruba boot refused unexpected GV11B resources");
+        uart.sync();
+        reset()
+    }
     #[cfg(keruba_runtime)]
     let Some((_, boot, cpus, map)) =
         xavier::parse_memory(tree, (&raw const super::__image_end) as usize, dtb)

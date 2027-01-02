@@ -16,7 +16,8 @@ const EQOS_DMA: usize = EQOS + PAGE;
 #[cfg(feature = "xavier-ethernet")]
 const EQOS_PADS: usize = EQOS + 8 * PAGE;
 
-const BASE: [usize; 19 + 6 * cfg!(feature = "xavier-ethernet") as usize] = [
+const BASE: [usize;
+    19 + 6 * cfg!(feature = "xavier-ethernet") as usize + cfg!(feature = "xavier-gpu") as usize] = [
     0x03c0_0000,
     0x03c9_0000, // HSP dimensions and BPMP doorbell
     0x4004_e000,
@@ -48,6 +49,8 @@ const BASE: [usize; 19 + 6 * cfg!(feature = "xavier-ethernet") as usize] = [
     #[cfg(feature = "xavier-ethernet")]
     super::storage_map::rng1::BASE,
     super::rtc::BASE, // seconds latch and milliseconds only
+    #[cfg(feature = "xavier-gpu")]
+    super::storage_map::gpu::BASE,
 ];
 #[cfg(not(feature = "xavier-capture"))]
 pub const PAGES: [usize; BASE.len()] = BASE;
@@ -97,6 +100,11 @@ mod tests {
             #[cfg(not(feature = "xavier-capture"))]
             0x141a_0000,
             0x141a_1000,
+            #[cfg(not(feature = "xavier-gpu"))]
+            0x1700_0000,
+            0x1700_1000,
+            0x1800_0000,
+            0x0382_0000,
             0x1f_4000_1000,
             0x1f_4010_1000,
             DBI + PAGE,

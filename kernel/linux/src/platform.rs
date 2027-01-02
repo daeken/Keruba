@@ -31,6 +31,9 @@ const _: () = {
 #[cfg(feature = "xavier-capture")]
 #[path = "xavier/capture.rs"]
 mod capture;
+#[cfg(feature = "xavier-gpu")]
+#[path = "xavier/gpu.rs"]
+mod gpu;
 #[cfg(feature = "xavier-ethernet")]
 #[path = "xavier/entropy.rs"]
 mod entropy;
@@ -441,7 +444,14 @@ impl Tables {
                 for (slot, pa) in PAGES.into_iter().enumerate() {
                     assert_eq!(self.scratch.get(SLOT + slot), 0);
                     assert_eq!(self.worker_gic.get(SLOT + slot), 0);
-                    self.scratch.set(SLOT + slot, pa as u64 | DEVICE | 3);
+                    let word = pa as u64 | DEVICE | 3;
+                    #[cfg(feature = "xavier-gpu")]
+                    let word = if pa == keruba_linux::xavier::storage_map::gpu::BASE {
+                        word | RO
+                    } else {
+                        word
+                    };
+                    self.scratch.set(SLOT + slot, word);
                 }
             }
             #[cfg(feature = "xavier-hdmi-test")]

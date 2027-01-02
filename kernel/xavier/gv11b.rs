@@ -1,0 +1,147 @@
+//! Tegra194 GV11B. Bring up the separate GPU domain for one operation
+//! and return to the firmware's initial clock and power votes afterwards.
+use super::bpmp::{self, Channel, GPU_POWER, Io};
+use super::storage_map::gpu::{BASE, FUSE_CLOCK, GPC_CLOCK, POWER_CLOCK};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Firmware(bpmp::Error),
+    Domain(u32),
+    Clock(u16, u64),
+    Identity(u32),
+    Restore,
+}
+impl From<bpmp::Error> for Error {
+    fn from(e: bpmp::Error) -> Self {
+        Self::Firmware(e)
+    }
+}
+
+type Result<T> = core::result::Result<T, Error>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct State {
+    pub powered: bool,
+    // Shared FUSE, GPC and GPU_PWR, in acquisition order.
+    pub clocks: [bool; 3],
+}
+
+const CLOCKS: [u16; 3] = [FUSE_CLOCK, GPC_CLOCK, POWER_CLOCK];
+
+impl State {
+    fn read(hw: &mut impl Io, fw: &mut Channel) -> Result<Self> {
+        let powered = match fw.power(hw, GPU_POWER)? {
+            0 => false,
+            1 => true,
+            other => return Err(Error::Domain(other)),
+        };
+        let mut clocks = [false; 3];
+        for (i, id) in CLOCKS.into_iter().enumerate() {
+            clocks[i] = fw.clock_enabled(hw, id)?;
+        }
+        Ok(Self { powered, clocks })
+    }
+}
+
+#[derive(Debug)]
+pub enum Event {
+    Initial(State),
+    Power(u32),
+    Clock(u16, u64),
+    Boot(u32),
+    Released(State),
+}
+
+#[derive(Default)]
+struct Votes {
+    power: bool,
+    clocks: [bool; 3],
+}
+
+impl Votes {
+    fn acquire(
+        &mut self,
+        hw: &mut impl Io,
+        fw: &mut Channel,
+        initial: State,
+        report: &mut impl FnMut(Event),
+    ) -> Result<()> {
+        // The R32 platform acquires the shared fuse clock first. BPMP
+        // controls the rail and reset. Never access the fuse bank here.
+        for (i, id) in CLOCKS.into_iter().enumerate() {
+            if id == GPC_CLOCK {
+                if !initial.powered {
+                    fw.gpu_power(hw, true)?;
+                    self.power = true;
+                    hw.delay_us(100);
+                }
+                let pg = fw.power(hw, GPU_POWER)?;
+                report(Event::Power(pg));
+                if pg != 1 {
+                    return Err(Error::Domain(pg));
+                }
+            }
+            if !initial.clocks[i] {
+                fw.gpu_clock(hw, id, true)?;
+                self.clocks[i] = true;
+            }
+            if !fw.clock_enabled(hw, id)? {
+                return Err(Error::Clock(id, 0));
+            }
+            let mut hz = fw.rate(hw, id)?;
+            if hz == 0 && id != FUSE_CLOCK && self.clocks[i] {
+                fw.gpu_minimum(hw, id)?;
+                hz = fw.rate(hw, id)?;
+            }
+            report(Event::Clock(id, hz));
+            let valid = match id {
+                FUSE_CLOCK => hz == 38_400_000,
+                GPC_CLOCK => (114_750_000..=1_377_000_000).contains(&hz),
+                POWER_CLOCK => hz == 204_000_000,
+                _ => false,
+            };
+            if !valid {
+                return Err(Error::Clock(id, hz));
+            }
+        }
+        hw.delay_us(100);
+        hw.barrier();
+        Ok(())
+    }
+
+    // Call after the last GPU register read. If BPMP no longer accepts
+    // requests, stop at the first error instead of gating a dependency.
+    fn release(self, hw: &mut impl Io, fw: &mut Channel) -> Result<State> {
+        hw.barrier();
+        for i in (0..CLOCKS.len()).rev() {
+            if i == 0 && self.power {
+                fw.gpu_power(hw, false)?;
+            }
+            if self.clocks[i] {
+                fw.gpu_clock(hw, CLOCKS[i], false)?;
+            }
+        }
+        State::read(hw, fw)
+    }
+}
+
+pub fn identify(hw: &mut impl Io, fw: &mut Channel, mut report: impl FnMut(Event)) -> Result<u32> {
+    let initial = State::read(hw, fw)?;
+    report(Event::Initial(initial));
+    let mut votes = Votes::default();
+    let result = votes.acquire(hw, fw, initial, &mut report).and_then(|()| {
+        let boot = hw.read(BASE);
+        hw.barrier();
+        report(Event::Boot(boot));
+        if (boot >> 20) & 0x1ff != 0x15b {
+            return Err(Error::Identity(boot));
+        }
+        Ok(boot)
+    });
+    let after = votes.release(hw, fw)?;
+    report(Event::Released(after));
+    if initial != after {
+        return Err(Error::Restore);
+    }
+    result
+}

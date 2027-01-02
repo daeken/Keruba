@@ -24,7 +24,7 @@ fn main() {
     // The standalone storage probe shares drivers with this image.
     println!("cargo:rustc-check-cfg=cfg(disk_read)");
     println!(
-        "cargo:rustc-check-cfg=cfg(feature, values(\"xavier-storage\", \"xavier-storage-write\", \"xavier-ethernet\", \"xavier-root\", \"xavier-capture\"))"
+        "cargo:rustc-check-cfg=cfg(feature, values(\"xavier-storage\", \"xavier-storage-write\", \"xavier-ethernet\", \"xavier-root\", \"xavier-capture\", \"xavier-gpu\"))"
     );
     // The NVMe root owns the controller from mount to shutdown. Only
     // initrd profiles register the read-only raw block endpoints.
