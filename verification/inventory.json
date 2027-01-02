@@ -1510,6 +1510,22 @@
       ]
     },
     {
+      "id": "XAVIER-NVMAP-REGISTRATION",
+      "profiles": ["xavier-gpu", "xavier-gpu-capture"],
+      "call_sites": [
+        {"path": "kernel/linux/src/nvgpu/nvmap.rs", "anchor": "registration::rounded(address, word(data, 8), wide(data, 16), supported)"},
+        {"path": "kernel/linux/src/nvgpu_runtime.rs", "anchor": "self.memory.pin_gpu_mapping(space, fs, address, rounded)"}
+      ],
+      "use": "The Tegra memory driver checks the explicit byte count and rounded span before pinning a shared memory range for the GPU.",
+      "scope": "kernel/linux/src/nvgpu/nvmap/registration.rs and verification/nvmap-registration/proof.rs, arithmetic on decoded lengths, base address and a supplied flag decision",
+      "status": "verified",
+      "claim": "The short length takes priority unless zero. Success returns the smallest whole-page span containing every requested byte, starting at a nonzero aligned address with a representable exclusive end. Rejections follow the specified error precedence. Byte extraction, flags, mapping rights, pin lifetime and DMA are outside this proof.",
+      "check": "python3 -B verification/nvmap-registration/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-VIRTQUEUE-CURSOR",
       "profiles": ["disk", "network"],
       "call_sites": [

@@ -1455,7 +1455,7 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **65 verified claims,
+The [inventory](../verification/inventory.json) has **66 verified claims,
 six conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
@@ -1477,8 +1477,11 @@ and page-table observations.
   accept after a submit, including the transition through zero. The
   [KMS proof](../verification/xavier-color/README.md) checks the
   calculation of the three output colors and opaque alpha for one
-  pixel. Display calibration, device behavior and clock accuracy
-  remain hardware tests.
+  pixel. The [NvMap proof](../verification/nvmap-registration/README.md)
+  checks the length and address arithmetic for registering existing
+  pages with the GPU. It leaves the actual mapping and its lifetime
+  to the kernel. Display calibration, device behavior and clock
+  accuracy remain hardware tests.
 - [Memory placement](../verification/mmap-placement/README.md) checks
   how a first-fit search skips occupied pages without losing small holes.
   The caller must report the occupied pages correctly and rewind the

@@ -11,6 +11,8 @@
 
 use crate::nouveau::syncobj::UserMemory;
 
+mod registration;
+
 const EBADF: i32 = 9;
 const EFAULT: i32 = 14;
 const ENODEV: i32 = 19;
@@ -243,21 +245,9 @@ pub fn decode(request: u32, data: &[u8], argument: u64) -> Result<Operation, i32
         }
         FROM_VA => {
             let address = wide(data, 0);
-            let size = match word(data, 8) {
-                0 => wide(data, 16),
-                n => u64::from(n),
-            };
             let flags = word(data, 12);
-            if address == 0 || !address.is_multiple_of(PAGE) {
-                return Err(EINVAL);
-            }
-            // An implicit length to the end of the VMA, read-only GPU
-            // mappings and special heaps have no representation here.
-            if size == 0 || flags & !(TAG_MASK | CACHE_MASK | CACHE_SYNC) != 0 {
-                return Err(EOPNOTSUPP);
-            }
-            let rounded = size.checked_next_multiple_of(PAGE).ok_or(EOVERFLOW)?;
-            address.checked_add(rounded).ok_or(EOVERFLOW)?;
+            let supported = flags & !(TAG_MASK | CACHE_MASK | CACHE_SYNC) == 0;
+            let rounded = registration::rounded(address, word(data, 8), wide(data, 16), supported)?;
             Ok(Operation::FromVa {
                 address,
                 rounded,
@@ -473,6 +463,27 @@ mod tests {
             put(&mut data, 12, &(flag | 3).to_le_bytes());
             assert_eq!(decode(FROM_VA, &data, 0), Err(EOPNOTSUPP));
         }
+    }
+
+    #[test]
+    fn from_va_checks_the_exclusive_end_after_rounding() {
+        let highest_aligned = u64::MAX - (PAGE - 1);
+        let address = highest_aligned - PAGE;
+        let mut data = [0; 24];
+        put(&mut data, 0, &address.to_le_bytes());
+        put(&mut data, 8, &(PAGE as u32).to_le_bytes());
+        put(&mut data, 12, &CACHE_SYNC.to_le_bytes());
+        assert_eq!(
+            decode(FROM_VA, &data, 0),
+            Ok(Operation::FromVa {
+                address,
+                rounded: PAGE,
+                flags: CACHE_SYNC,
+            })
+        );
+        // The requested body fits here, but adding a second full page wraps.
+        put(&mut data, 8, &(PAGE as u32 + 1).to_le_bytes());
+        assert_eq!(decode(FROM_VA, &data, 0), Err(EOVERFLOW));
     }
 
     #[test]
