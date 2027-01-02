@@ -41,11 +41,14 @@ enum {
                      NVGPU_AS_MAP_BUFFER_FLAGS_FIXED_OFFSET,
     ATOMIC_MAP_FLAGS = BASE_MAP_FLAGS | NVGPU_AS_MAP_BUFFER_FLAGS_IO_COHERENT |
                        NVGPU_AS_MAP_BUFFER_FLAGS_PLATFORM_ATOMIC,
+    CACHED_MAP_FLAGS = BASE_MAP_FLAGS | NVGPU_AS_MAP_BUFFER_FLAGS_IO_COHERENT |
+                       NVGPU_AS_MAP_BUFFER_FLAGS_CACHEABLE,
     TIMEOUT_MS = 5000,
     IOVMM = 1u << 30,
     CPU_CACHEABLE = 3,
     VOLTA_COMPUTE_A = 0xc3c0,
 };
+_Static_assert(CACHED_MAP_FLAGS == 0x115, "R32 coherent GPU-cacheable fixed mapping");
 _Static_assert(ATOMIC_MAP_FLAGS == 0x311, "R32 coherent platform-atomic fixed mapping");
 _Static_assert(2 * SEM_WORDS <= REPORT_WORD && REPORT_WORD < ATOMIC_WORD &&
                ATOMIC_WORD < PAGE_BYTES / 4, "single-page push and reports are disjoint");
@@ -54,6 +57,7 @@ static const uint32_t host_iadd = 6u | (5u << 27) | (UINT32_C(1) << 31);
 static const uint32_t atomic_seed = UINT32_C(0x12345670);
 static const uint32_t atomic_addend = UINT32_C(0x29);
 static const uint32_t release_value = UINT32_C(0x93d4087b);
+static const uint32_t second_release = UINT32_C(0x64b19ea3);
 static const uint32_t guard = UINT32_C(0xa5a5a5a5);
 
 struct buffer {
@@ -64,7 +68,7 @@ struct buffer {
 
 struct probe {
     int ctrl, as, tsg, channel, nvmap;
-    bool bound, mapped, platform_atomic;
+    bool bound, mapped, platform_atomic, cached;
     uint64_t job_va;
     void *doorbell;
     struct buffer userd, ring, job;
@@ -125,8 +129,9 @@ static bool open_channel(struct probe *p, bool power_cycle, uint64_t *flags)
         fputs("FAIL --power-cycle requires deterministic channel and policy support\n", stderr);
         return false;
     }
-    if (p->platform_atomic && !(gpu.flags & NVGPU_GPU_FLAGS_SUPPORT_IO_COHERENCE)) {
-        fputs("FAIL --platform-atomic requires IO coherence\n", stderr);
+    if ((p->platform_atomic || p->cached) && !(gpu.flags & NVGPU_GPU_FLAGS_SUPPORT_IO_COHERENCE)) {
+        fprintf(stderr, "FAIL %s requires IO coherence\n",
+                p->cached ? "--cached" : "--platform-atomic");
         return false;
     }
     *flags = gpu.flags;
@@ -189,10 +194,15 @@ static bool map_job(struct probe *p, uint64_t flags)
         fprintf(stderr, "FAIL invalid job GPU VA\n");
         return false;
     }
+    uint32_t map_flags = BASE_MAP_FLAGS;
+    if (flags & NVGPU_GPU_FLAGS_SUPPORT_IO_COHERENCE)
+        map_flags |= NVGPU_AS_MAP_BUFFER_FLAGS_IO_COHERENT;
+    if (p->cached)
+        map_flags = CACHED_MAP_FLAGS;
+    if (p->platform_atomic)
+        map_flags = ATOMIC_MAP_FLAGS;
     struct nvgpu_as_map_buffer_ex_args map = {
-        .flags = p->platform_atomic ? ATOMIC_MAP_FLAGS : BASE_MAP_FLAGS |
-                 ((flags & NVGPU_GPU_FLAGS_SUPPORT_IO_COHERENCE) ?
-                    NVGPU_AS_MAP_BUFFER_FLAGS_IO_COHERENT : 0),
+        .flags = map_flags,
         .compr_kind = NV_KIND_INVALID, .incompr_kind = 0,
         .dmabuf_fd = (uint32_t)p->job.fd, .page_size = PAGE_BYTES,
         .mapping_size = p->job.bytes, .offset = p->job_va,
@@ -204,9 +214,9 @@ static bool map_job(struct probe *p, uint64_t flags)
         fputs("FAIL fixed mapping was moved\n", stderr);
         return false;
     }
-    if (p->platform_atomic)
+    if (p->platform_atomic || p->cached)
         printf("map=pass heap=iovmm bytes=%" PRIu32 " page_size=%d flags=%#x\n",
-               p->job.bytes, PAGE_BYTES, ATOMIC_MAP_FLAGS);
+               p->job.bytes, PAGE_BYTES, map_flags);
     return true;
 }
 
@@ -225,7 +235,7 @@ static bool activate_queue(struct probe *p, uint64_t flags, uint32_t *token)
     }
     if (!alloc_buffer(p, &p->userd, PAGE_BYTES) ||
         !alloc_buffer(p, &p->ring, PAGE_BYTES) ||
-        !alloc_buffer(p, &p->job, p->platform_atomic ? PAGE_BYTES : JOB_BYTES) ||
+        !alloc_buffer(p, &p->job, (p->platform_atomic || p->cached) ? PAGE_BYTES : JOB_BYTES) ||
         !map_job(p, flags))
         return false;
 
@@ -302,7 +312,16 @@ static int64_t monotonic_ms(void)
     return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
-static bool wait_for_release(const struct probe *p, const uint32_t *packet, size_t words)
+// R32 control ioctl writes dirty GPU L2 data back, invalidates clean lines,
+// and flushes FB. NvMap CACHE handles the CPU side of the same handoff.
+static bool flush_gpu_cache(const struct probe *p)
+{
+    struct nvgpu_gpu_l2_fb_args flush = {.l2_flush = 1, .l2_invalidate = 1, .fb_flush = 1};
+    return CALL(p->ctrl, NVGPU_GPU_IOCTL_FLUSH_L2, &flush);
+}
+
+static bool wait_for_release(const struct probe *p, const uint32_t *packet, size_t words,
+                             uint32_t expected_get, uint32_t payload)
 {
     const volatile uint32_t *userd = p->userd.cpu;
     const uint32_t offset = p->job.bytes - PAGE_BYTES;
@@ -312,11 +331,16 @@ static bool wait_for_release(const struct probe *p, const uint32_t *packet, size
         return false;
     const int64_t deadline = start + TIMEOUT_MS;
     for (;;) {
-        if (!cache_region(p, &p->job, offset, PAGE_BYTES, NVMAP_CACHE_OP_INV) ||
-            !cache_region(p, &p->userd, 0, PAGE_BYTES, NVMAP_CACHE_OP_INV))
+        if (!cache_region(p, &p->userd, 0, PAGE_BYTES, NVMAP_CACHE_OP_INV))
             return false;
-        if (report[REPORT_WORD] == release_value && userd[GP_GET] == 1)
-            break;
+        if (userd[GP_GET] == expected_get) {
+            // GP_GET alone can advance before the semaphore write becomes visible.
+            if ((p->cached && !flush_gpu_cache(p)) ||
+                !cache_region(p, &p->job, offset, PAGE_BYTES, NVMAP_CACHE_OP_INV))
+                return false;
+            if (report[REPORT_WORD] == payload)
+                break;
+        }
         int64_t now = monotonic_ms();
         if (now < 0)
             return false;
@@ -329,7 +353,7 @@ static bool wait_for_release(const struct probe *p, const uint32_t *packet, size
         (void)nanosleep(&nap, NULL);
     }
     for (size_t i = 0; i < PAGE_BYTES / sizeof(*report); ++i) {
-        uint32_t expected = i == REPORT_WORD ? release_value : guard;
+        uint32_t expected = i == REPORT_WORD ? payload : guard;
         if (p->platform_atomic && i == ATOMIC_WORD) {
             uint32_t actual = report[i];
             if (actual != atomic_seed + atomic_addend) {
@@ -339,7 +363,7 @@ static bool wait_for_release(const struct probe *p, const uint32_t *packet, size
             }
             continue;
         }
-        if (p->platform_atomic && i < words)
+        if ((p->platform_atomic || p->cached) && i < words)
             expected = packet[i];
         if (report[i] != expected) {
             fprintf(stderr, "FAIL report guard word %zu\n", i);
@@ -366,45 +390,55 @@ static void semaphore(uint32_t words[static SEM_WORDS], uint64_t address,
     words[5] = execute;
 }
 
-static bool submit_one(struct probe *p, uint32_t token)
+static bool submit_one(struct probe *p, uint32_t token, uint32_t slot, uint32_t payload)
 {
     volatile uint32_t *userd = p->userd.cpu;
     if (!cache_region(p, &p->userd, 0, PAGE_BYTES, NVMAP_CACHE_OP_INV))
         return false;
-    if (userd[GP_GET] != 0 || userd[GP_PUT] != 0) {
-        fputs("FAIL newly allocated queue is not empty\n", stderr);
+    if (userd[GP_GET] != slot || userd[GP_PUT] != slot) {
+        fputs(slot == 0 ? "FAIL newly allocated queue is not empty\n" :
+                          "FAIL first submission has not retired\n", stderr);
         return false;
     }
     const uint32_t offset = p->job.bytes - PAGE_BYTES;
     const uint64_t report_va = p->job_va + offset;
     uint32_t packet[2 * SEM_WORDS];
     size_t words = 0;
-    memset(p->job.cpu, 0xa5, p->job.bytes);
+    if (slot == 0) {
+        if (p->cached && !flush_gpu_cache(p))
+            return false;
+        memset(p->job.cpu, 0xa5, p->job.bytes);
+    }
     if (p->platform_atomic) {
         uint32_t *report = (uint32_t *)p->job.cpu + offset / sizeof(*report);
         report[ATOMIC_WORD] = atomic_seed;
         semaphore(packet, report_va + ATOMIC_WORD * 4, atomic_addend, host_iadd);
         words += SEM_WORDS;
     }
-    semaphore(packet + words, report_va + REPORT_WORD * 4, release_value, 1u | (1u << 20));
+    semaphore(packet + words, report_va + REPORT_WORD * 4, payload, 1u | (1u << 20));
     words += SEM_WORDS;
     const struct nvgpu_gpfifo entry = {
         .entry0 = (uint32_t)p->job_va,
         .entry1 = (uint32_t)(p->job_va >> 32) | ((uint32_t)words << 10),
     };
-    memcpy(p->job.cpu, packet, words * sizeof(*packet));
-    memcpy(p->ring.cpu, &entry, sizeof(entry));
+    if (slot == 0) {
+        memcpy(p->job.cpu, packet, words * sizeof(*packet));
+    } else {
+        // Reuse the same GPU VA and push cache line. Only SEM_PAYLOAD_LO changes.
+        ((uint32_t *)p->job.cpu)[3] = payload;
+    }
+    ((struct nvgpu_gpfifo *)p->ring.cpu)[slot] = entry;
     if (!cache_region(p, &p->job, 0, p->job.bytes, NVMAP_CACHE_OP_WB_INV) ||
         !cache_region(p, &p->ring, 0, PAGE_BYTES, NVMAP_CACHE_OP_WB))
         return false;
-    userd[GP_PUT] = 1;
+    userd[GP_PUT] = slot + 1;
     if (!cache_region(p, &p->userd, 0, PAGE_BYTES, NVMAP_CACHE_OP_WB))
         return false;
 
     // Publish USERD and the push before the one documented C361 store.
     __asm__ __volatile__("dsb sy" ::: "memory");
     ((volatile uint32_t *)p->doorbell)[NOTIFY_CHANNEL_PENDING] = token;
-    return wait_for_release(p, packet, words);
+    return wait_for_release(p, packet, words, slot + 1, payload);
 }
 
 static bool finish(bool ok, int rc, const char *name)
@@ -453,27 +487,31 @@ int main(int argc, char **argv)
 {
     bool power_cycle = argc == 2 && strcmp(argv[1], "--power-cycle") == 0;
     bool platform_atomic = argc == 2 && strcmp(argv[1], "--platform-atomic") == 0;
-    if (argc != 1 && !power_cycle && !platform_atomic) {
+    bool cached = argc == 2 && strcmp(argv[1], "--cached") == 0;
+    if (argc != 1 && !power_cycle && !platform_atomic && !cached) {
         if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-            puts("usage: user-submit [--power-cycle | --platform-atomic]");
+            puts("usage: user-submit [--power-cycle | --platform-atomic | --cached]");
             return EXIT_SUCCESS;
         }
-        fputs("usage: user-submit [--power-cycle | --platform-atomic]\n", stderr);
+        fputs("usage: user-submit [--power-cycle | --platform-atomic | --cached]\n", stderr);
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
     struct probe p = {
         .ctrl = -1, .as = -1, .tsg = -1, .channel = -1, .nvmap = -1,
-        .doorbell = MAP_FAILED, .platform_atomic = platform_atomic,
+        .doorbell = MAP_FAILED, .platform_atomic = platform_atomic, .cached = cached,
         .userd = {.fd = -1, .cpu = MAP_FAILED}, .ring = {.fd = -1, .cpu = MAP_FAILED},
         .job = {.fd = -1, .cpu = MAP_FAILED},
     };
     uint64_t flags;
     uint32_t token;
     bool ok = open_channel(&p, power_cycle, &flags) && activate_queue(&p, flags, &token) &&
-              (!power_cycle || exercise_power_policy(&p)) && submit_one(&p, token);
+              (!power_cycle || exercise_power_policy(&p)) && submit_one(&p, token, 0, release_value) &&
+              (!cached || submit_one(&p, token, 1, second_release));
     ok = cleanup(&p, ok);
-    if (ok && platform_atomic)
+    if (ok && cached)
+        puts("PASS channel setup=usermode submit=cached-host-release entries=2");
+    else if (ok && platform_atomic)
         puts("PASS channel setup=usermode submit=host-iadd+release entries=1");
     else if (ok)
         puts("PASS channel setup=usermode submit=host-release entries=1");

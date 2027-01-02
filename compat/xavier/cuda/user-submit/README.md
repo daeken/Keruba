@@ -14,6 +14,7 @@ Build from the checkout root with the published Jetson Linux headers. Use gcc on
     ./user-submit
     ./user-submit --power-cycle
     ./user-submit --platform-atomic
+    ./user-submit --cached
 
 With `--power-cycle`, the driver must also advertise deterministic options and deterministic fast submission. After setting up its own channel, the probe allows and then disallows railgating with one channel descriptor per SET_DETERMINISTIC_OPTS request. Both requests must report one processed channel before the probe submits its single HOST release. This checks the channel's power policy permissions. Physical power state is outside the measurement. [R32 option flags and argument layout](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L834-L866) · [R32 policy implementation](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_ctrl.c#L1555-L1661)
 
@@ -32,3 +33,16 @@ Expected output includes the following lines.
     map=pass heap=iovmm bytes=4096 page_size=4096 flags=0x311
     host_iadd=pass seed=0x12345670 addend=0x29 result=0x12345699
     PASS channel setup=usermode submit=host-iadd+release entries=1
+
+## GPU-cacheable command reuse
+
+`--cached` requests an I/O-coherent, GPU-cacheable IOVMM mapping with fixed VA, linear kind and flags `0x115`. One 4 KiB page holds the push at byte zero and a report word at byte 128. Ring slot zero submits a C36F HOST release of `0x93d4087b`. After GP_GET advances to 1, the CPU checks the release, command and guards. It then rewrites only the command's payload at byte 12. Ring slot one submits the same push VA. The second pass requires GP_GET 2, the new report value `0x64b19ea3`, the updated command and intact guards. Each pass has its own five-second polling deadline. [R32 mapping flags](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L1906-L1939) · [C36F HOST release](https://github.com/NVIDIA/open-gpu-doc/blob/master/classes/host/clc36f.h#L200-L229)
+
+This mode uses the public control ioctl `NVGPU_GPU_IOCTL_FLUSH_L2` with L2 writeback, clean-line invalidation and FB flush before the first CPU initialization and when checking a consumed submission. It also uses NvMap CPU cache maintenance before publishing a push and before reading the report. A pass establishes CPU-to-GPU command reuse and GPU-to-CPU readback with explicit maintenance. Cache hit rates and automatic coherence are outside the measurement. [R32 cache ioctl](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L403-L409) · [Driver implementation](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_ctrl.c#L602-L645)
+
+Expected output includes the following lines.
+
+    map=pass heap=iovmm bytes=4096 page_size=4096 flags=0x115
+    release=0x93d4087b gp_get=1 guards=unchanged
+    release=0x64b19ea3 gp_get=2 guards=unchanged
+    PASS channel setup=usermode submit=cached-host-release entries=2
