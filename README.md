@@ -172,10 +172,12 @@ This was an offscreen test.
 
 **A stock OpenGL application can drive HDMI directly.** With no
 compositor running, Debian’s `kmscube` drew a shaded cube on the
-Xavier through Mesa’s GBM, Zink and NVK. It measured 419 frames in
-12.43 seconds (33.7 fps) while the PCIe card sampled HDMI eight times
-a second. [Watch the eight-second clip](compat/results/xavier-20270101/gpu/kmscube/kmscube-live.mp4)
-or [inspect the runs and frame hashes](compat/results/xavier-20270101/gpu/kmscube/README.md).
+Xavier through Mesa’s GBM, Zink and NVK. [Watch the first recording](compat/results/xavier-20270101/gpu/kmscube/kmscube-live.mp4).
+After fixing page flip timing, we ran a [controlled 1080p comparison](compat/results/xavier-20270101/gpu/scanout/README.md).
+Batching the memory mappings and using Arm NEON for color conversion
+cut median CPU frame preparation from 12.56 to 5.03 ms. Median cube
+throughput rose from 28.38 to 30.82 fps over three runs per kernel.
+The seven reference images still matched byte for byte on HDMI.
 
 **Wayland runs with hardware 3D on HDMI.** Stock Weston 14 now drives
 the Xavier’s HDMI output through its native DRM backend. The compositor

@@ -278,14 +278,33 @@ passes. QEMU skips the hardware path.
 
 [The first libdrm run](../../compat/results/xavier-20270101/gpu/kms/README.md)
 used one read/write open file description on `/dev/dri/card0` (226, 0).
-It owns up to eight 1920×1080 XRGB8888 dumb buffers and eight framebuffer
-IDs. `dup`, `fork` and descriptor passing share that owner. Mappings keep
-their own references to the underlying memory and can outlive the card.
+The first open controls the display. Up to seven other read/write opens
+can each allocate and import buffers independently. Each file has 32
+GEM handle slots. The display owner has eight framebuffer slots. `dup`,
+`fork` and descriptor passing share the originating file, including
+any pending flip. Closing a separate allocator file leaves the display
+alone. Mappings keep their own references and can outlive the card.
+
+The legacy Linux [DRM interface](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/drm_ioctl.c)
+lets a display owner confirm a second open with `GET_MAGIC` and
+`AUTH_MAGIC`. The client still cannot change the mode. There are no
+leases or hardware cursor plane. A request to withdraw a cursor is
+valid. The connector’s DPMS property supports blanking and restoring
+the selected framebuffer. The HDMI link stays powered.
+
 The dispatcher reads current shared pages directly into a pinned upload
 buffer, falling back to the file for gaps. Presentation leaves dirty
 state and ordinary file writeback alone. The CPU converts channel order
 and color transfer. The GPU has read-only access to the upload pages.
 Applications never map registers or the boot framebuffer.
+
+[The 1080p comparison](../../compat/results/xavier-20270101/gpu/scanout/README.md)
+measured the same binary and userspace against three kernels. PRIME
+snapshots now map up to 128 pages at a time. The first frame with a
+shared color curve is converted with NEON and scalar code. If any page
+differs, this head uses the scalar path thereafter. Independent channel
+curves always use the scalar path. The [verification notes](../../verification/xavier-color/README.md)
+separate the table model from the hardware tests.
 
 [The reusable CE2 channel](../../compat/results/xavier-20270101/gpu/stream/README.md)
 holds the GPU power vote, BAR2 binding, page tables and runlist while
