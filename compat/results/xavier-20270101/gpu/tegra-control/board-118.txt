@@ -1,0 +1,122 @@
+boot 118
+kernel bdea1b4
+tree e007c9dfcadc126faab339fa1689ab4676252263
+live-first.rx scoped sha256 f0bfb6ee8ae1d0d026d348f48203823e03939e9f49d7afe5cea58be41effbabd
+cuda111/query.log sha256 f824114755555460dfec4dc15787a69cb505825c40fa8b462210ba2a4bad672a
+native118/memory118.txt sha256 fe597d102ca193951c2f3ca4c8575856f91adb8823ad88f6fc7d21805a58aec5
+query-118.log sha256 b26abd1288356983d480131b3a38395de18f7c89c2b30a23ce86264bdb962160
+memory-118.log sha256 36058a3d7c463e6827578c196cc6b38aff900a4813f44ad24834ab4771936a09
+info-118.log sha256 d77c407762b13135d74b1cd9e1ed4c3cdb3a415980fea44a46d5e8411621c03e
+vector-118.log sha256 d77c407762b13135d74b1cd9e1ed4c3cdb3a415980fea44a46d5e8411621c03e
+dma-118.log sha256 493948da268fa5387ba93d5c73797792369384bb69136cae5663b76e5f05ee50
+
+[serial]
+dma=0
+PASS dma-buf kms-to-render SCM_RIGHTS and shared data
+PASS dma-buf render-to-kms SCM_RIGHTS and shared data
+493948da268fa5387ba93d5c73797792369384bb69136cae5663b76e5f05ee50  dma.log
+f4f4935e0f12ab1a267efaa036aa44b5c2ac7467daa322c3dfb45a506a9bf5a6  nvgpu-discovery111
+b4998346b53bb27544b2e86ff37a4ced69e9711efb6450426d55c59cd0b388cd  as-smoke118
+be3fda1501f59a2a0747f4b0f0f99f1b13a52d83f42279e3c1eadd9e174e3e5d  nvmap-smoke118
+query=0
+b26abd1288356983d480131b3a38395de18f7c89c2b30a23ce86264bdb962160  query.log
+36058a3d7c463e6827578c196cc6b38aff900a4813f44ad24834ab4771936a09  memory.log
+Keruba nvgpu Cache ioctl=0x80184301 result=Ok(0)
+Keruba nvgpu Control(Gpu) ioctl=0xc0104705 result=Ok(0)
+cuda-exit=139
+Segmentation fault
+d77c407762b13135d74b1cd9e1ed4c3cdb3a415980fea44a46d5e8411621c03e  info.log
+Keruba nvgpu Cache ioctl=0x80184301 result=Ok(0)
+Keruba nvgpu Control(Gpu) ioctl=0xc0104705 result=Ok(0)
+cuda-exit=139
+Segmentation fault
+d77c407762b13135d74b1cd9e1ed4c3cdb3a415980fea44a46d5e8411621c03e  vector.log
+
+[common query]
+reference=jetson-linux-r32.6.1-uapi
+device path=/dev/nvhost-ctrl-gpu status=open
+ioctl name=NVGPU_GPU_IOCTL_GET_CHARACTERISTICS status=ok rc=0
+gpu_topology num_gpc=1 gpc_mask=0x1 tpc_per_gpc_max=4 fbp_mask=0x1 num_ltc=2 lts_per_ltc=2 sm=0x702 spa=0x702 warps_per_sm=128
+gpu_memory l2_bytes=524288 onboard_bytes=0 max_freq_hz=1377000000 big_page=0 big_page_mask=0x0 compression_page=65536 va_bits=40
+gpu_classes twod=0x902d threed=0xc397 compute=0xc3c0 gpfifo=0xc36f inline=0xa140 dma_copy=0xc3b5
+tpc_mask gpc=0 value=0xf
+fbp_l2_mask fbp=0 value=0x3
+vsms count=8
+zcull_context bytes=164352
+clock domain=1 min_hz=114000000 max_hz=1377000000
+device path=/dev/nvhost-ctrl status=open
+nvhost_version value=2
+device path=/dev/nvmap status=open
+discovery=complete
+
+[cuda111/query.log]
+gpu chip="gv11b" arch=0x150 impl=0xb rev=0xa2 bus=0x20 flags=0x17fdd03df bytes=256
+gpu_ioctl_last ctrl=40 tsg=12 debug=26 channel=128 as=12
+nvhost flags=0x7 mutexes=32 syncpts=704 syncpts_base=0 syncpts_limit=704 hw_syncpts=704 bytes=32
+nvmap_heaps mask=0x12000000
+nvmap_heap bit=25 mask=0x2000000 flags=0x0 contiguous=0 total_bytes=4194304 free_bytes=0 largest_free_bytes=4096
+nvmap_heap bit=28 mask=0x10000000 flags=0x0 contiguous=0 total_bytes=704643072 free_bytes=0 largest_free_bytes=4096
+
+[query-118.log]
+gpu chip="gv11b" arch=0x150 impl=0xb rev=0xa2 bus=0x20 flags=0x900002 bytes=256
+gpu_ioctl_last ctrl=38 tsg=-1 debug=-1 channel=-1 as=11
+nvhost flags=0x0 mutexes=0 syncpts=0 syncpts_base=0 syncpts_limit=0 hw_syncpts=0 bytes=32
+nvmap_heaps mask=0x40000000
+nvmap_heap bit=30 mask=0x40000000 flags=0x0 contiguous=0 total_bytes=32470433792 free_bytes=32367132672 largest_free_bytes=4096
+
+[native118/memory118.txt]
+running=./as-smoke118
+va_region=0 start=0x4000000 end_exclusive=0x1f00000000 page_size=4096 pages=32489472
+sync_ro_map=reported gpu_va=0x1f00000000 sync_size=4096
+PASS address-space reserved_and_released=0x1efc000000 pages=2
+exit=0
+running=./nvmap-smoke118
+nvmap bytes=65536 heap=0x40000000 align=4096 coherency=3 contiguous=0
+PASS nvmap cpu_alias_bytes=65536 phases=2 gpu_map=unrequested
+exit=0
+running=./nvmap-smoke118 --as-map
+nvmap bytes=65536 heap=0x40000000 align=4096 coherency=3 contiguous=0
+gpu_map_unmap=pass va=0x1efc000000 pages=16
+PASS nvmap cpu_alias_bytes=65536 phases=2 gpu_map=tested
+exit=0
+
+[memory-118.log]
+running=./as-smoke118
+va_region=0 start=0x4000000 end_exclusive=0x1f00000000 page_size=4096 pages=32489472
+sync_ro_map=query_error optional=1 errno=22 message=Invalid argument
+PASS address-space reserved_and_released=0x4000000 pages=2
+exit=0
+running=./nvmap-smoke118
+nvmap bytes=65536 heap=0x40000000 align=4096 coherency=3 contiguous=0
+PASS nvmap cpu_alias_bytes=65536 phases=2 gpu_map=unrequested
+exit=0
+running=./nvmap-smoke118 --as-map
+nvmap bytes=65536 heap=0x40000000 align=4096 coherency=3 contiguous=0
+gpu_map_unmap=pass va=0x4000000 pages=16
+PASS nvmap cpu_alias_bytes=65536 phases=2 gpu_map=tested
+exit=0
+
+[info-118.log]
+Segmentation fault
+
+[vector-118.log]
+Segmentation fault
+
+[dma-118.log]
+begin=dma-buf kms-to-render
+phase=10 verified_bytes=8294400 mismatches=0
+completed_sync_file_roundtrip=pass
+phase=11 verified_bytes=8294400 mismatches=0
+phase=12 verified_bytes=8294400 mismatches=0
+phase=12 verified_bytes=8294400 mismatches=0
+phase=13 verified_bytes=8294400 mismatches=0
+PASS dma-buf kms-to-render SCM_RIGHTS and shared data
+begin=dma-buf render-to-kms
+phase=10 verified_bytes=12288 mismatches=0
+completed_sync_file_roundtrip=pass
+phase=11 verified_bytes=12288 mismatches=0
+phase=12 verified_bytes=12288 mismatches=0
+phase=12 verified_bytes=12288 mismatches=0
+phase=13 verified_bytes=12288 mismatches=0
+imported_kms_map_dumb=pass
+PASS dma-buf render-to-kms SCM_RIGHTS and shared data

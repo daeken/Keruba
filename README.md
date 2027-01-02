@@ -199,8 +199,12 @@ to HDMI and restored the original screen.
 **CUDA is an open target.** On this board, NVIDIA’s Linux driver ran
 [our CUDA vector test](compat/results/xavier-20270101/gpu/cuda/README.md)
 and got all 257 answers right. The same libraries loaded under Keruba,
-where the first attempt stopped at `cuInit`. The CUDA driver expects
-Tegra device interfaces that Mesa’s Vulkan driver doesn’t use.
+where the first attempt stopped at `cuInit`. Keruba now supports the
+[first Tegra controls and memory mappings](compat/results/xavier-20270101/gpu/tegra-control/README.md).
+The same test programs on Linux and Keruba shared 64 KiB between two
+CPU mappings and mapped those pages into GPU address space. On the
+next CUDA attempt the driver read the GPU characteristics and then
+stopped during initialization.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP
