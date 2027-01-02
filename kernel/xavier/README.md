@@ -15,7 +15,7 @@ different images. The table describes what we have run on the kit.
 | Ethernet | [Gigabit EQOS](../../compat/results/xavier-20270101/ethernet/README.md), Marvell PHY, DHCPv4, DNS, ping, TCP, UDP, HTTPS and [SSH](../../compat/results/xavier-20270101/ethernet/ssh/README.md) | One polled queue per direction. No Wi-Fi or Bluetooth driver. |
 | Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1, Tegra RTC and [MAX20024 wall time](#wall-time) | Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
 | HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) captured the boot screen and Keruba’s moving test card at 1080p through `/dev/video0` | One fixed RGB input. No V4L2 streaming queue, hot-plug support or HDMI audio. |
-| Integrated GPU | [GV11B](#integrated-gpu) power, chip ID, engine discovery, scheduler and CE2 initialization | Command submission, rendering and a userspace graphics interface remain open. |
+| Integrated GPU | [GV11B](#integrated-gpu) power, hardware queues, fenced CE2 DMA and color fills | Shader execution and a userspace graphics interface remain open. |
 | Video and peripherals | Serial is the working user interface | Native display output, cameras, audio, accelerator and general expansion bus drivers remain open. |
 
 ## Integrated GPU
@@ -36,6 +36,20 @@ the asynchronous CE2. Keruba enabled PFIFO and CE2, read back
 `MC_ENABLE=0x40200100`, checked the bus and MMU status, and restored
 `0x40000000` before releasing its BPMP votes. That test used no GPU
 buffers. The HDMI capture card and CBoot display run independently.
+
+The [first hardware submission](../../compat/results/xavier-20270101/gpu/copy/README.md)
+at `fd343e9` used the independent CE2 queue with a nonprivileged
+channel. Keruba built the page tables and commands, then published
+one GPFIFO entry. The GPU fetched it, copied a 64-byte pattern, and
+released a one-word semaphore. After stopping the channel and powering
+down the GPU, Keruba compared all three pages including their guards.
+
+At `d1b2c70` the driver added a read-only command mapping and a writable
+surface. Two overlapping color fills and the original copy used one
+41-word batch. All 1,024 pixels matched, including the untouched border.
+The [descriptor proof](../../verification/gv11b-gpfifo/README.md)
+covers the word count and fetch extent. Separate hardware checks cover
+the mappings, command execution and completion.
 
 The register names and topology fields follow NVIDIA’s [GV11B
 definitions](https://github.com/OE4T/linux-nvgpu/tree/cd26a9e24802bf0c6be4c9d7faa112906c1b8977/drivers/gpu/nvgpu/include/nvgpu/hw/gv11b).

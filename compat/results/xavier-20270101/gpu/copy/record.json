@@ -1,0 +1,75 @@
+{
+  "date_utc": "2027-01-02",
+  "runs": {
+    "84": {
+      "commit": "d3663a1",
+      "tree": "be14e78a03147f9bab082c20f987e78463fedac7",
+      "transcript": "first-fabric.txt",
+      "public": {
+        "bytes": 821,
+        "sha256": "19a761fc2abecad06d2ee95f0dcf02ed3579d5066e955d22dede132f36ca12c6"
+      },
+      "raw": {
+        "first-gpu.bin": {
+          "bytes": 2500,
+          "sha256": "1be19c9b9cc81f863c77f7e6bf9ea63d342a0a82bfc321929b55c72f72869683"
+        },
+        "first-gpu.rx": {
+          "bytes": 46133,
+          "sha256": "32f3953213440f45df825a0ee4380078d7bd92e0fce0e62c56c98e05accd45ac"
+        },
+        "source-tree": {
+          "bytes": 41,
+          "sha256": "3f3be0f5c9f75f0578648c47510d8ba76c5d521d49fd1a957da37b67ae1a6b19"
+        },
+        "source.tar.gz": {
+          "bytes": 12897762,
+          "sha256": "fe0455e6d78cc9492adec89d81bdb6db77e61c3b25ed54d243d8445bddb7fc36"
+        },
+        "KerubaHD84.Image": {
+          "bytes": 12546160,
+          "sha256": "6638a0874691ea1a183c01e266a108f730c4a73c0c9fc64af9631f03d606c0f2"
+        },
+        "KerubaHD84.elf": {
+          "bytes": 12836016,
+          "sha256": "9c379ef899ddcd04a0bbd996b9b67a35595da0c51650302efae814ce0d8f08f9"
+        }
+      }
+    },
+    "85": {
+      "commit": "fd343e9",
+      "tree": "51e9cb1d58331067c8fef086e9aae98795ff7165",
+      "transcript": "first-copy.txt",
+      "public": {
+        "bytes": 1976,
+        "sha256": "4b538a09d78049c0f8954563e2acb036f4d0151f41bfdea191bb6c931047e817"
+      },
+      "raw": {
+        "first-gpu.bin": {
+          "bytes": 4297,
+          "sha256": "272b7a444b308f1bd920f1f91f8cc26307a3d3bd6d35bd925c291e837aa47d93"
+        },
+        "first-gpu.rx": {
+          "bytes": 47926,
+          "sha256": "dc6bc8d25c0294fddcef6e9e4689744d0efb04d9483187ab9332c32cf1080a87"
+        },
+        "source-tree": {
+          "bytes": 41,
+          "sha256": "06a286124e0d79018e738614b51c74cd1d03c4f641ecce783251c9eb84306187"
+        },
+        "source.tar.gz": {
+          "bytes": 12914723,
+          "sha256": "5f1ed2a0e1bc3a7fb17f425d7375e4b147666e9541fb82a531f046cfd18cae52"
+        },
+        "KerubaHD85.Image": {
+          "bytes": 12562544,
+          "sha256": "6b9efcb5e5e2a73f024d99931b1bc6249f2f1c2d6ca3bd05f80a6df144234f9a"
+        },
+        "KerubaHD85.elf": {
+          "bytes": 12855656,
+          "sha256": "4bc426947ec4290e5b59d40c9293ceab4fbfda242520f66f6c307fde31f2d7bf"
+        }
+      }
+    }
+  }
+}

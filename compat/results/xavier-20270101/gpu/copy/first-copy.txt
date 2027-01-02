@@ -1,0 +1,29 @@
+Keruba GPU initial State { powered: false, clocks: [true, false, false] }
+Keruba GPU clock=40 hz=38400000
+Keruba GPU PG27=1
+Keruba GPU clock=41 hz=114750000
+Keruba GPU clock=42 hz=204000000
+Keruba GPU BOOT0=0x15b000a1
+Keruba GPU MC=0x40000000 TOP gpc=1 tpc/gpc=4 fbp=1 ce=3
+Keruba GPU GR runlist=0 async CE2 runlist=1
+Keruba GPU reg[0x000200]=0x40000100
+Keruba GPU reg[0x002004]=0x00200003
+Keruba GPU reg[0x002008]=0x00000200
+Keruba GPU PBDMA=[1, 1, 2]
+Keruba GPU CE2 served by PBDMA2
+Keruba GPU reg[0x100800]=0x00000002
+Keruba GPU reg[0x100ec0]=0x00000002
+Keruba GPU reg[0x100c80]=0x08208001
+Keruba GPU reg[0x000200]=0x40200100
+Keruba GPU reg[0x104028]=0x00000001
+Keruba GPU BAR2=bound
+Keruba GPU bound Snapshot { instance: bound, channel: 3, runlist_base: owned, runlist_status: 2, scheduler: 0, preempt: 0, fifo_intr: 0, userd_timer: 64, engine_status: 10011004, pbdma: Some(PbdmaSnapshot { status: 11011000, gp_put: 0, gp_get: 0, gp_fetch: 0, pb_fetch: 0, intr: [0, 0] }), ce_intr: 0, mmu_fault: 0 }
+Keruba GPU GET=0 PUT=0 fence=0x00000000
+Keruba GPU GET=1 PUT=1 fence=0x6b72dc13
+Keruba GPU executed Snapshot { instance: bound, channel: 3, runlist_base: owned, runlist_status: 2, scheduler: 0, preempt: 0, fifo_intr: 0, userd_timer: 64, engine_status: 10003000, pbdma: Some(PbdmaSnapshot { status: 10003000, gp_put: 1, gp_get: 1, gp_fetch: 1, pb_fetch: mapped, intr: [0, 0] }), ce_intr: 0, mmu_fault: 0 }
+Keruba GPU stop Snapshot { instance: 0, channel: 0, runlist_base: owned, runlist_status: 0, scheduler: 0, preempt: 1000000, fifo_intr: 0, userd_timer: 64, engine_status: 10001000, pbdma: Some(PbdmaSnapshot { status: 10001000, gp_put: 1, gp_get: 1, gp_fetch: 1, pb_fetch: mapped, intr: [0, 0] }), ce_intr: 0, mmu_fault: 0 }
+Keruba GPU BAR2=0x40000000
+Keruba GPU reg[0x000200]=0x40000000
+Keruba GPU released State { powered: false, clocks: [true, false, false] }
+Keruba GPU CE2 copy=64 token=0x6b72dc13 data_and_guards=true
+Keruba GPU GV11B chipset=0x15b revision=0xa1

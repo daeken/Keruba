@@ -67,7 +67,10 @@ The HD60 Pro captured a [moving test card](../compat/results/xavier-20270101/hdm
 through the real HDMI cable. Keruba then [identified the integrated
 GV11B](../compat/results/xavier-20270101/gpu/discovery/README.md) and
 started its independent copy engine at `d3663a1`. No jobs were submitted
-in those first three GPU boots.
+in those first three GPU boots. The [next image](../compat/results/xavier-20270101/gpu/copy/README.md)
+submitted the first CE2 job. The GPU copied 64 bytes and wrote the
+expected fence. A second test verified every pixel of a 32×32 image
+drawn by two CE2 fills.
 
 ## Building inside Keruba
 
