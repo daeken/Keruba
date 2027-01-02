@@ -1,0 +1,157 @@
+#!/bin/sh
+# One foreground desktop session on the dedicated Xavier root.
+set -u
+umask 077
+check=0
+export WESTON_REQUIRE_INPUT=${WESTON_REQUIRE_INPUT:-0}
+for opt do
+    case "$opt" in
+        --check) check=1 ;;
+        --require-input) WESTON_REQUIRE_INPUT=1 ;;
+        *) echo 'usage: start-desktop [--check] [--require-input]' >&2; exit 2 ;;
+    esac
+done
+case $WESTON_REQUIRE_INPUT in 0|1) ;; *) echo 'WESTON_REQUIRE_INPUT must be 0 or 1' >&2; exit 2 ;; esac
+w=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+run=$w/run
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/opt/xdg}
+export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0}
+default_seat=/run/seatd.sock
+export SEATD_SOCK=${SEATD_SOCK:-$default_seat}
+case $XDG_RUNTIME_DIR in /*) ;; *) echo 'XDG_RUNTIME_DIR must be absolute' >&2; exit 2 ;; esac
+case $WAYLAND_DISPLAY in .|..|*/*) echo 'WAYLAND_DISPLAY must be a socket name' >&2; exit 2 ;; esac
+[ -x "$run" ] && [ -x "$w/session" ] || { echo 'Install the Weston desktop bundle first' >&2; exit 1; }
+[ -d "$XDG_RUNTIME_DIR" ] || mkdir -m 700 "$XDG_RUNTIME_DIR" || exit 1
+socket=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY
+lock=$XDG_RUNTIME_DIR/.start-desktop.lock
+seat= weston= terminal= info= locked=0 interrupted=0 smoke_ready=0
+fail() { echo "start-desktop: $*" >&2; exit 1; }
+signal_check() { [ "$interrupted" -eq 0 ] || exit "$interrupted"; }
+
+# Shell-launched children remain associated with their job until wait.
+stop() {
+    [ -n "$1" ] || return 0
+    if kill -0 "$1" 2>/dev/null; then
+        kill -TERM "$1" 2>/dev/null || :
+        i=0
+        while kill -0 "$1" 2>/dev/null && [ "$i" -lt 5 ]; do sleep 1; i=$((i+1)); done
+        if kill -0 "$1" 2>/dev/null; then
+            echo "start-desktop: $2 needed SIGKILL" >&2
+            kill -KILL "$1" 2>/dev/null || :
+            [ "$status" -ne 0 ] || status=1
+        fi
+    fi
+    wait "$1" 2>/dev/null
+    rc=$?
+    # weston-terminal normally exits on our SIGTERM. The two daemons
+    # handle the signal and return zero after restoring their devices.
+    case "$2/$rc" in
+        */0|terminal/143) ;;
+        *)
+            echo "start-desktop: $2 exited with status $rc during shutdown" >&2
+            [ "$status" -ne 0 ] || status=$rc
+            ;;
+    esac
+}
+cleanup() {
+    status=$?
+    trap - 0
+    trap '' HUP INT TERM
+    [ "$interrupted" -eq 0 ] || status=$interrupted
+    stop "$terminal" terminal
+    stop "$info" wayland-info
+    stop "$weston" weston
+    stop "$seat" seatd
+    [ "$locked" -eq 0 ] || rmdir "$lock" || status=1
+    if [ "$status" -eq 0 ] && [ "$smoke_ready" -eq 1 ]; then
+        echo 'PASS Weston HDMI, NVK GV11B, Wayland globals and terminal session'
+    fi
+    exit "$status"
+}
+trap cleanup 0
+trap 'interrupted=129' HUP
+trap 'interrupted=130' INT
+trap 'interrupted=143' TERM
+mkdir "$lock" || fail "another launcher holds $lock"
+locked=1
+signal_check
+[ ! -e "$socket" ] && [ ! -L "$socket" ] || fail "display path already exists: $socket"
+log=$(mktemp -d "$XDG_RUNTIME_DIR/desktop.XXXXXX") || exit 1
+echo "desktop logs: $log"
+alive() { kill -0 "$1" 2>/dev/null; }
+require_live() {
+    [ -n "$2" ] || return 0
+    alive "$2" && return 0
+    wait "$2"; rc=$?
+    case $1 in seatd) seat= ;; weston) weston= ;; terminal) terminal= ;; esac
+    echo "start-desktop: $1 exited during startup (status $rc); see $log" >&2
+    [ "$rc" -ne 0 ] || rc=1
+    exit "$rc"
+}
+await() {
+    phase=$1; shift
+    n=0
+    while :; do
+        signal_check
+        require_live seatd "$seat"
+        require_live weston "$weston"
+        require_live terminal "$terminal"
+        "$@" && return 0
+        [ "$n" -lt 30 ] || fail "timed out waiting for $phase; see $log"
+        sleep 1
+        n=$((n+1))
+    done
+}
+if [ ! -S "$SEATD_SOCK" ]; then
+    [ "$SEATD_SOCK" = "$default_seat" ] || fail "external seatd socket is absent: $SEATD_SOCK"
+    [ ! -e "$SEATD_SOCK" ] && [ ! -L "$SEATD_SOCK" ] || fail "expected a seatd socket at $SEATD_SOCK"
+    "$run" seatd >"$log/seatd.log" 2>&1 & seat=$!
+    await seatd test -S "$SEATD_SOCK"
+fi
+
+"$run" desktop >"$log/weston.log" 2>&1 & weston=$!
+desktop_ready() {
+    [ -S "$socket" ] && grep -Fq 'GL renderer:' "$log/weston.log" &&
+        grep -Fq "Output 'HDMI-A-1' enabled" "$log/weston.log" &&
+        grep -Fq "launching '$w/desktop-client'" "$log/weston.log"
+}
+await HDMI desktop_ready
+grep -Eq 'GL renderer: zink Vulkan .*\(NVK GV11B\) \(MESA_NVK\)' "$log/weston.log" ||
+    fail "unexpected hardware renderer; see $log/weston.log"
+grep -Fq "Seat opened with backend 'seatd'" "$log/weston.log" || fail "seatd did not open the seat"
+"$run" info >"$log/info.log" 2>"$log/info.err" & info=$!
+info_done() { ! alive "$info"; }
+await wayland-info info_done
+wait "$info"; rc=$?; info=
+[ "$rc" -eq 0 ] || fail "wayland-info exited with status $rc"
+globals='wl_compositor wl_shm wl_output xdg_wm_base'
+[ "$WESTON_REQUIRE_INPUT" -eq 0 ] || globals="$globals wl_seat"
+for g in $globals; do
+    grep -Fq "interface: '$g'," "$log/info.log" || fail "missing Wayland global $g"
+done
+if [ "$check" -eq 1 ]; then
+    WAYLAND_DEBUG=client "$run" terminal --shell="$w/session" >"$log/terminal.log" 2>&1 & terminal=$!
+    terminal_ready() {
+        grep -Fq '.set_title("Keruba  /  aarch64")' "$log/terminal.log" &&
+            grep -Eq 'wl_buffer[#@][0-9]+\.release\(' "$log/terminal.log"
+    }
+    await 'terminal session and buffer release' terminal_ready
+    smoke_ready=1
+    exit 0
+fi
+"$run" terminal --shell="$w/session" >"$log/terminal.log" 2>&1 & terminal=$!
+signal_check
+require_live terminal "$terminal"
+echo "Weston desktop ready on $WAYLAND_DISPLAY; launched terminal PID $terminal"
+while alive "$weston"; do
+    signal_check
+    require_live seatd "$seat"
+    if [ -n "$terminal" ] && ! alive "$terminal"; then
+        wait "$terminal"; rc=$?; terminal=
+        [ "$rc" -eq 0 ] || echo "terminal exited with status $rc; see $log/terminal.log" >&2
+    fi
+    sleep 1
+done
+signal_check
+wait "$weston"; rc=$?; weston=
+exit "$rc"

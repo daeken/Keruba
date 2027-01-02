@@ -122,6 +122,8 @@ def main():
             raise ValueError("mismatched libinput rules and library")
         for script in ("desktop-client", "terminal", "triangle", "session"):
             install(here/script, top/script)
+        if not args.reference:
+            install(here/"start-desktop", top/"start-desktop")
 
     def needed(path):
         if not re.search(r"Machine:\s*"+machine+r"\s*$",run("readelf","-hW",path),re.M):
