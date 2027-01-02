@@ -23,6 +23,8 @@
 _Static_assert(sizeof(void *) == 8 && sizeof(long) == 8, "Linux LP64");
 _Static_assert(sizeof(struct nvgpu_channel_setup_bind_args) == 80, "R32 SETUP_BIND");
 _Static_assert(sizeof(struct nvgpu_gpfifo) == 8, "Volta GPFIFO");
+_Static_assert(sizeof(int) == 4 && sizeof(struct nvgpu_gpu_set_deterministic_opts_args) == 16,
+               "R32 deterministic policy ioctl");
 
 enum {
     PAGE_BYTES = 4096,
@@ -85,7 +87,7 @@ static bool new_fd(const struct probe *p, uint32_t raw, int *target)
     return true;
 }
 
-static bool open_channel(struct probe *p, uint64_t *flags)
+static bool open_channel(struct probe *p, bool power_cycle, uint64_t *flags)
 {
     p->ctrl = open("/dev/nvhost-ctrl-gpu", O_RDWR | O_CLOEXEC);
     if (p->ctrl < 0) {
@@ -102,6 +104,12 @@ static bool open_channel(struct probe *p, uint64_t *flags)
     if (gpu.arch != NVGPU_GPU_ARCH_GV110 || gpu.impl != NVGPU_GPU_IMPL_GV11B ||
         gpu.compute_class != VOLTA_COMPUTE_A || !(gpu.flags & NVGPU_GPU_FLAGS_SUPPORT_USERMODE_SUBMIT)) {
         fprintf(stderr, "FAIL driver does not advertise GV11B Volta userspace submission\n");
+        return false;
+    }
+    const uint64_t policy = NVGPU_GPU_FLAGS_SUPPORT_DETERMINISTIC_OPTS |
+                            NVGPU_GPU_FLAGS_SUPPORT_DETERMINISTIC_SUBMIT_NO_JOBTRACKING;
+    if (power_cycle && (gpu.flags & policy) != policy) {
+        fputs("FAIL --power-cycle requires deterministic channel and policy support\n", stderr);
         return false;
     }
     *flags = gpu.flags;
@@ -237,6 +245,32 @@ static bool activate_queue(struct probe *p, uint64_t flags, uint32_t *token)
     return true;
 }
 
+static bool set_railgating(const struct probe *p, uint32_t flags, const char *step)
+{
+    const int channel = p->channel;
+    struct nvgpu_gpu_set_deterministic_opts_args args = {
+        .num_channels = 1, .flags = flags, .channels = (uintptr_t)&channel,
+    };
+    if (!call(p->ctrl, NVGPU_GPU_IOCTL_SET_DETERMINISTIC_OPTS, &args, step))
+        return false;
+    if (args.num_channels != 1) {
+        fprintf(stderr, "FAIL %s returned channel count %u\n", step, args.num_channels);
+        return false;
+    }
+    return true;
+}
+
+static bool exercise_power_policy(const struct probe *p)
+{
+    if (!set_railgating(p, NVGPU_GPU_SET_DETERMINISTIC_OPTS_FLAGS_ALLOW_RAILGATING,
+                       "SET_DETERMINISTIC_OPTS allow") ||
+        !set_railgating(p, NVGPU_GPU_SET_DETERMINISTIC_OPTS_FLAGS_DISALLOW_RAILGATING,
+                       "SET_DETERMINISTIC_OPTS disallow"))
+        return false;
+    puts("power_policy=pass allow_channels=1 disallow_channels=1");
+    return true;
+}
+
 static int64_t monotonic_ms(void)
 {
     struct timespec now;
@@ -361,12 +395,13 @@ static bool cleanup(struct probe *p, bool ok)
 
 int main(int argc, char **argv)
 {
-    if (argc != 1) {
+    bool power_cycle = argc == 2 && strcmp(argv[1], "--power-cycle") == 0;
+    if (argc != 1 && !power_cycle) {
         if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-            puts("usage: user-submit");
+            puts("usage: user-submit [--power-cycle]");
             return EXIT_SUCCESS;
         }
-        fputs("usage: user-submit\n", stderr);
+        fputs("usage: user-submit [--power-cycle]\n", stderr);
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -378,7 +413,8 @@ int main(int argc, char **argv)
     };
     uint64_t flags;
     uint32_t token;
-    bool ok = open_channel(&p, &flags) && activate_queue(&p, flags, &token) && submit_one(&p, token);
+    bool ok = open_channel(&p, power_cycle, &flags) && activate_queue(&p, flags, &token) &&
+              (!power_cycle || exercise_power_policy(&p)) && submit_one(&p, token);
     ok = cleanup(&p, ok);
     if (ok)
         puts("PASS channel setup=usermode submit=host-release entries=1");
