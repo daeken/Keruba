@@ -132,6 +132,19 @@ The rehearsal boots each archive separately. The probes include a
 register migration test and a shutdown with work still running.
 The test archive requests a reset when it finishes.
 
+For an Alpine disk boot, `smp.tar` contains the same six executables
+from that build. Copy it to a temporary directory on the board, check
+its printed SHA-256, extract it there and run the commands below. Each
+of the first five should report success. The last starts busy workers
+and shuts the board down, so save your work first.
+
+```sh
+tar xf smp.tar
+./smp && ./smp-context && ./smp-lifetime && ./smp-job-control && ./smp-times
+sync
+./smp-stop
+```
+
 An example separate CBoot test entry uses the SMP Image and
 `smp.cpio` under these names.
 

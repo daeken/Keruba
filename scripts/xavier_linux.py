@@ -4,6 +4,7 @@
 import argparse
 from dataclasses import replace
 from hashlib import sha256
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 import linux_shell
@@ -89,15 +91,26 @@ def check_smp(raw, cpus, *, physical):
         raise ValueError(str(error)) from error
 
 
-def smp_archive(busybox, folder):
-    """Use the same init, six ELF probes and shutdown test as linux_smp.py."""
+def smp_archives(busybox, folder):
+    """Package one compilation for both the initramfs and an existing Alpine shell."""
     with tempfile.TemporaryDirectory(dir=folder) as path:
         temp = Path(path)
         (temp / 'busybox').write_bytes(busybox)
         tools = linux_smp.smoke
         linux_smp.build_probes(temp, tools.executable('clang'),
                                tools.linker_for(tools.executable('rustc')))
-        return linux_smp.archive(temp)
+        # Never pick up loose *.elf files left by an earlier build. The
+        # programs in the tar must be the ones just added to the initramfs.
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode='w', format=tarfile.USTAR_FORMAT) as tar:
+            for name in linux_smp.PROBES:
+                program = temp / (name + '.elf')
+                info = tarfile.TarInfo(name)
+                info.mode = 0o755
+                info.size = program.stat().st_size
+                with program.open('rb') as source:
+                    tar.addfile(info, source)
+        return {'smp.cpio': linux_smp.archive(temp), 'smp.tar': data.getvalue()}
 
 
 def build(busybox, cpus):
@@ -105,11 +118,10 @@ def build(busybox, cpus):
     folder.mkdir(parents=True, exist_ok=True)
     binary = busybox.read_bytes()
     archive = initrd(binary)
-    probes = smp_archive(binary, folder) if cpus > 1 else None
     features = 'xavier,paired' if cpus > 1 else 'xavier'
     files = {'initrd.cpio': archive}
-    if probes:
-        files['smp.cpio'] = probes
+    if cpus > 1:
+        files.update(smp_archives(binary, folder))
     return build_images(folder, features, files)
 
 
