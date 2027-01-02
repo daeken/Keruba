@@ -6,15 +6,15 @@ use super::{
 };
 use smoltcp::{
     iface::{SocketHandle, SocketSet},
-    socket::{icmp, raw},
-    wire::{Icmpv4Message, Icmpv4Packet, IpProtocol, IpVersion, Ipv4Packet},
+    socket::icmp,
+    wire::{Icmpv4Message, Icmpv4Packet, IpProtocol, Ipv4Packet},
 };
 
 const CLIENTS: usize = 2;
 const DEPTH: usize = 2;
 const MTU: usize = 1500;
 pub(crate) const MAX: usize = MTU - 20;
-pub(super) const HANDLES: usize = CLIENTS + 1;
+pub(super) const HANDLES: usize = CLIENTS;
 const BASE: usize = route::END;
 
 pub(crate) fn slot(id: usize) -> Option<usize> {
@@ -22,8 +22,6 @@ pub(crate) fn slot(id: usize) -> Option<usize> {
 }
 
 pub(super) struct Buffers {
-    rx: [u8; MTU],
-    rx_meta: [raw::PacketMetadata; 1],
     tx: [[u8; MAX * DEPTH]; CLIENTS],
     tx_meta: [[icmp::PacketMetadata; DEPTH]; CLIENTS],
     clients: [Client; CLIENTS],
@@ -32,8 +30,6 @@ pub(super) struct Buffers {
 impl Buffers {
     pub(super) const fn empty() -> Self {
         Self {
-            rx: [0; MTU],
-            rx_meta: [raw::PacketMetadata::EMPTY],
             tx: [[0; MAX * DEPTH]; CLIENTS],
             tx_meta: [[icmp::PacketMetadata::EMPTY; DEPTH]; CLIENTS],
             clients: [const { Client::EMPTY }; CLIENTS],
@@ -41,12 +37,6 @@ impl Buffers {
     }
 
     pub(super) fn attach<'a>(&'a mut self, sockets: &mut SocketSet<'a>) -> Service<'a> {
-        let rx = sockets.add(raw::Socket::new(
-            Some(IpVersion::Ipv4),
-            Some(IpProtocol::Icmp),
-            raw::PacketBuffer::new(&mut self.rx_meta[..], &mut self.rx[..]),
-            raw::PacketBuffer::new(&mut [][..], &mut [][..]),
-        ));
         let mut queues = self.tx.iter_mut().zip(self.tx_meta.iter_mut());
         let tx = core::array::from_fn(|_| {
             let (data, meta) = queues.next().unwrap();
@@ -56,7 +46,6 @@ impl Buffers {
             ))
         });
         Service {
-            rx,
             tx,
             clients: &mut self.clients,
         }
@@ -64,7 +53,6 @@ impl Buffers {
 }
 
 pub(super) struct Service<'a> {
-    rx: SocketHandle,
     tx: [SocketHandle; CLIENTS],
     clients: &'a mut [Client; CLIENTS],
 }
@@ -192,7 +180,7 @@ impl Service<'_> {
         self.clients[slot].pop(out, peek)
     }
 
-    fn deliver(&mut self, packet: &[u8], local: [u8; 4]) {
+    pub(super) fn deliver(&mut self, packet: &[u8], local: [u8; 4]) {
         let Ok(ip) = Ipv4Packet::new_checked(packet) else {
             return;
         };
@@ -228,12 +216,6 @@ impl Network<'_> {
             }
         }
         Err(NO_BUFFER)
-    }
-
-    pub(super) fn collect_echo(&mut self) {
-        if let Ok(packet) = self.sockets.get_mut::<raw::Socket>(self.echo.rx).recv() {
-            self.echo.deliver(packet, self.addr);
-        }
     }
 
     pub(super) fn echo_ready(&self, i: usize) -> u16 {

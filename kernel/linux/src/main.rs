@@ -540,7 +540,7 @@ impl Kernel<'_> {
             279 => self.memfd_create(a[0], a[1] as u32),
             #[cfg(keruba_network)]
             198..=212 | 242 | 278 => self.socket_call(num, a),
-            #[cfg(all(keruba_network, feature = "bootstrap"))]
+            #[cfg(keruba_net_client)]
             269 => self.socket_call(num, a),
             _ => self.system_call(num, a),
         };

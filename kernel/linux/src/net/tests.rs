@@ -566,7 +566,7 @@ fn datagrams_preserve_packet_boundaries_peer_addresses_and_readiness() {
 #[cfg(keruba_net_client)]
 #[path = "tests/client.rs"]
 mod client;
-#[cfg(feature = "bootstrap")]
+#[cfg(keruba_net_client)]
 #[path = "tests/datagram.rs"]
 mod datagram;
 

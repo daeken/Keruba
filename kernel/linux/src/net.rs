@@ -18,7 +18,7 @@ mod dhcp;
 pub(crate) mod echo;
 #[cfg(test)]
 mod tests;
-#[cfg(feature = "bootstrap")]
+#[cfg(keruba_net_client)]
 pub(crate) mod udp_error;
 
 use crate::{memory, unix};
@@ -43,7 +43,7 @@ const COUNT: usize = STREAMS + DATAGRAMS;
 const LINK_SOCKETS: usize = 1 + echo::HANDLES; // DHCP and bounded IPv4 echo
 #[cfg(not(feature = "xavier-ethernet"))]
 const LINK_SOCKETS: usize = 0;
-const PROVIDERS: usize = COUNT + cfg!(feature = "bootstrap") as usize + LINK_SOCKETS;
+const PROVIDERS: usize = COUNT + cfg!(keruba_net_client) as usize + LINK_SOCKETS;
 pub(crate) const UNIX_BASE: usize = COUNT;
 const BUFFER: usize = 16384;
 // A larger receive window lets a routed TCP connection keep more than one
@@ -63,7 +63,7 @@ const POLLRDHUP: u16 = 0x2000;
 
 pub struct Storage<'a> {
     sockets: [SocketStorage<'a>; PROVIDERS],
-    #[cfg(feature = "bootstrap")]
+    #[cfg(keruba_net_client)]
     error_buffers: udp_error::Buffers,
     tcp_receive: [[u8; TCP_RECEIVE_BUFFER]; STREAMS],
     tcp_transmit: [[u8; BUFFER]; STREAMS],
@@ -78,7 +78,7 @@ impl Storage<'_> {
     pub const fn empty() -> Self {
         Self {
             sockets: [const { SocketStorage::EMPTY }; PROVIDERS],
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             error_buffers: udp_error::Buffers::empty(),
             tcp_receive: [[0; TCP_RECEIVE_BUFFER]; STREAMS],
             tcp_transmit: [[0; BUFFER]; STREAMS],
@@ -139,11 +139,11 @@ struct Entry {
     keepalive: bool,
     #[cfg(keruba_net_client)]
     keepidle: Option<u32>,
-    #[cfg(feature = "bootstrap")]
+    #[cfg(keruba_net_client)]
     recv_errors: bool,
-    #[cfg(feature = "bootstrap")]
+    #[cfg(keruba_net_client)]
     last_datagram: Option<Address>,
-    #[cfg(feature = "bootstrap")]
+    #[cfg(keruba_net_client)]
     pending_error: Option<i32>,
     read_closed: bool,
     write_closed: bool,
@@ -171,7 +171,7 @@ pub struct Network<'a> {
     dhcp: Option<SocketHandle>,
     #[cfg(feature = "xavier-ethernet")]
     dns: [[u8; 4]; 3],
-    #[cfg(feature = "bootstrap")]
+    #[cfg(keruba_net_client)]
     datagram_errors: udp_error::Errors<'a>,
     entries: [Entry; COUNT],
     addr: [u8; 4],
@@ -242,10 +242,10 @@ impl<'a> Network<'a> {
         });
         #[cfg(feature = "xavier-ethernet")]
         let echo = storage.echo.attach(&mut sockets);
-        #[cfg(feature = "bootstrap")]
+        #[cfg(keruba_net_client)]
         let datagram_errors = storage.error_buffers.attach(&mut sockets);
         Self {
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             datagram_errors,
             iface,
             devices,
@@ -381,6 +381,13 @@ impl<'a> Network<'a> {
         (u32::from_be_bytes(self.addr) ^ u32::from_be_bytes(ip)) & u32::from_be_bytes(self.mask())
             == 0
     }
+    fn datagram_reachable(&self, remote: Address) -> bool {
+        let reachable = self.on_link(remote.ip);
+        #[cfg(feature = "xavier-ethernet")]
+        let reachable = reachable
+            || (self.dhcp.is_some() && self.iface.routes().get_default_ipv4_route().is_some());
+        reachable && self.iface.get_source_address(&remote.ip()).is_some()
+    }
     fn tcp(&self, i: usize) -> &tcp::Socket<'a> {
         self.sockets.get(self.handles[i])
     }
@@ -408,16 +415,14 @@ impl<'a> Network<'a> {
             ) {
                 break;
             }
-            #[cfg(feature = "xavier-ethernet")]
-            self.collect_echo();
             #[cfg(keruba_net_client)]
             self.update_clients(ns);
-            #[cfg(feature = "bootstrap")]
-            self.collect_datagram_error();
+            #[cfg(keruba_net_client)]
+            self.collect_icmp();
         }
         #[cfg(keruba_net_client)]
         self.update_clients(ns);
-        #[cfg(feature = "bootstrap")]
+        #[cfg(keruba_net_client)]
         {
             for i in STREAMS..COUNT {
                 self.filter_datagrams(i);
@@ -489,7 +494,7 @@ impl<'a> Network<'a> {
             Role::Free | Role::Closing => unreachable!("duplicate final socket close"),
             Role::Datagram => {
                 self.udp_mut(i).close();
-                #[cfg(feature = "bootstrap")]
+                #[cfg(keruba_net_client)]
                 self.datagram_errors.clear(i);
             }
             Role::Stream => {}
@@ -606,7 +611,7 @@ impl<'a> Network<'a> {
             self.entries[i].peer.ok_or(NOT_CONNECTED)
         } else {
             let entry = self.entries[i];
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             if entry.role == Role::Datagram && entry.peer.is_some() {
                 return Ok(Address {
                     ip: self.addr,
@@ -642,7 +647,7 @@ impl<'a> Network<'a> {
             Role::Datagram => {
                 let udp = self.udp(i);
                 let mut flags = if udp.can_send() { POLLOUT } else { 0 };
-                #[cfg(feature = "bootstrap")]
+                #[cfg(keruba_net_client)]
                 if entry.pending_error.is_some() || self.datagram_errors.queued(i) {
                     flags |= POLLERR;
                 }
@@ -700,7 +705,7 @@ impl<'a> Network<'a> {
     pub fn receive(&mut self, i: usize, out: &mut [u8], peek: bool) -> Result<(usize, Address)> {
         let entry = self.entries[i];
         if entry.role == Role::Datagram {
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             if let Some(errno) = self.entries[i].pending_error.take() {
                 return Err(errno);
             }
@@ -714,7 +719,7 @@ impl<'a> Network<'a> {
             };
             let n = out.len().min(data.len());
             out[..n].copy_from_slice(&data[..n]);
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             if !peek {
                 self.filter_datagrams(i);
             }
@@ -762,7 +767,7 @@ impl<'a> Network<'a> {
             if entry.write_closed {
                 return Err(32);
             }
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             if let Some(errno) = self.entries[i].pending_error.take() {
                 return Err(errno);
             }
@@ -774,11 +779,7 @@ impl<'a> Network<'a> {
                 return Err(101);
             }
             let dest = IpEndpoint::new(remote.ip(), remote.port);
-            let reachable = self.on_link(remote.ip);
-            #[cfg(feature = "xavier-ethernet")]
-            let reachable = reachable
-                || (self.dhcp.is_some() && self.iface.routes().get_default_ipv4_route().is_some());
-            if self.iface.get_source_address(&dest.addr).is_none() || !reachable {
+            if !self.datagram_reachable(remote) {
                 return Err(101);
             }
             self.autobind(i)?;
@@ -788,7 +789,7 @@ impl<'a> Network<'a> {
                     udp::SendError::BufferFull => AGAIN,
                     udp::SendError::Unaddressable => INVALID,
                 })?;
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             {
                 self.entries[i].last_datagram = Some(remote);
             }
@@ -885,7 +886,7 @@ impl<'a> Network<'a> {
         let tcp = !self.datagram(i);
         let e = &mut self.entries[i];
         match (level, opt) {
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             (0, 11) if !tcp => {
                 e.recv_errors = value != 0;
                 if !e.recv_errors {
@@ -912,7 +913,7 @@ impl<'a> Network<'a> {
     pub fn get_opt(&self, i: usize, level: i32, opt: i32) -> Result<i32> {
         let e = self.entries[i];
         match (level, opt) {
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             (0, 11) if self.datagram(i) => Ok(e.recv_errors as i32),
             (1, 2) => Ok(e.reuse as i32),
             (1, 3) => Ok(if self.datagram(i) { 2 } else { 1 }),

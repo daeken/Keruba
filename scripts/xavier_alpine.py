@@ -145,6 +145,8 @@ def archive(path, headers, packages, clang, *, capacity=False, shared=False, arc
         if storage or ethernet:
             check(arch == 'aarch64', 'physical device tests require Xavier')
             items.extend(board_probes(Path(work) / 'board', headers, clang, ethernet))
+        if ethernet and not any(item.name == 'etc/resolv.conf' for item in items):
+            items.append(REF.Entry('etc/resolv.conf', stat.S_IFLNK | 0o777, b'/proc/net/pnp'))
         tools = [('ram-check', 0), ('inode-check', 1)] if capacity else []
         if shared:
             tools.append(('shared-check', 0))

@@ -1,4 +1,4 @@
-//! Connected and addressed UDP messages for the developer profile.
+//! Connected and addressed UDP messages for client networking profiles.
 use super::{AGAIN, DONTWAIT, NOSIGNAL, NOT_SUPPORTED, PEEK, encode, write_control};
 use crate::Kernel;
 use crate::net::udp_error::Report;

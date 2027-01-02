@@ -61,18 +61,13 @@ impl Network<'_> {
     }
 
     // The guest resolver uses connect(2) for datagrams to its local
-    // nameserver. Keep the same on-link limit as sendto(2). UDP chooses
+    // nameserver. Use the same routes as sendto(2). UDP chooses
     // a default destination immediately and never owns a TCP wait ticket.
-    #[cfg(feature = "bootstrap")]
     fn connect_datagram(&mut self, i: usize, remote: Address) -> Result<()> {
         if remote.port == 0 || remote.ip == [0; 4] || remote.ip[0] >= 224 {
             return Err(INVALID);
         }
-        if !self.up
-            || self.addr == [0; 4]
-            || !self.on_link(remote.ip)
-            || self.iface.get_source_address(&remote.ip()).is_none()
-        {
+        if !self.up || self.addr == [0; 4] || !self.datagram_reachable(remote) {
             return Err(NETWORK_UNREACHABLE);
         }
         self.autobind(i)?;
@@ -84,7 +79,6 @@ impl Network<'_> {
     // smoltcp binds a UDP socket to its local endpoint only. Keep its
     // head packet eligible for reads, poll and FIONREAD. Each removal
     // consumes one of at most eight queued packets, including empty ones.
-    #[cfg(feature = "bootstrap")]
     pub(super) fn filter_datagrams(&mut self, i: usize) {
         let Some(peer) = self.entries[i].peer else {
             return;
@@ -108,10 +102,7 @@ impl Network<'_> {
         match self.entries[i].role {
             Role::Client => return self.finish_connect(i, nonblock, false),
             Role::Accepted | Role::Listening => return Err(IS_CONNECTED),
-            #[cfg(feature = "bootstrap")]
             Role::Datagram => return self.connect_datagram(i, remote),
-            #[cfg(not(feature = "bootstrap"))]
-            Role::Datagram => return Err(super::NOT_SUPPORTED),
             Role::Stream => (),
             _ => unreachable!("closed socket has no descriptor"),
         }
@@ -329,7 +320,6 @@ impl Network<'_> {
 
     pub(super) fn socket_error(&self, i: usize) -> i32 {
         let entry = self.entries[i];
-        #[cfg(feature = "bootstrap")]
         if let Some(error) = entry.pending_error {
             return error;
         }
@@ -338,10 +328,7 @@ impl Network<'_> {
 
     pub(crate) fn clear_socket_error(&mut self, i: usize) {
         let entry = &mut self.entries[i];
-        #[cfg(feature = "bootstrap")]
-        {
-            entry.pending_error = None;
-        }
+        entry.pending_error = None;
         if let Some(client) = &mut entry.client {
             client.error = None;
         }

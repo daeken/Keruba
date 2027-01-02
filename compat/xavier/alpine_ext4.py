@@ -81,6 +81,11 @@ tar -xzf archive.tar.gz -C root
 test -f root/etc/inittab && test ! -L root/etc/inittab
 mkdir -p root/usr/local/bin root/usr/local/sbin root/usr/local/share root/etc/profile.d
 tar xf overlay.tar -C root
+# Follow lease changes without overwriting a resolver file or dangling link.
+if [ ! -e root/etc/resolv.conf ] && [ ! -L root/etc/resolv.conf ]; then
+    ln -s /proc/net/pnp root/etc/resolv.conf
+    touch -h -d @1700000000 root/etc/resolv.conf
+fi
 find root -type d -exec touch -d @1700000000 {} +
 truncate -s "$1" image
 mke2fs -q -F -t ext4 -b 4096 -I 256 -N 4096 -m 0 -U "$2" \

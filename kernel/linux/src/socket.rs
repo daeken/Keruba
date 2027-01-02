@@ -1,7 +1,7 @@
 //! AArch64 Linux socket ABI. Only staged copies cross this boundary. A retry
 //! holds syscall scalars and is resolved against the caller's descriptors.
 
-#[cfg(feature = "bootstrap")]
+#[cfg(keruba_net_client)]
 mod datagram;
 #[cfg(feature = "xavier-ethernet")]
 mod echo;
@@ -370,17 +370,17 @@ impl Kernel<'_> {
                     Ok(0)
                 }
                 210 => self.net.shutdown(id, a[1] as i32).map(|_| 0),
-                #[cfg(feature = "bootstrap")]
+                #[cfg(keruba_net_client)]
                 211 if self.net.datagram(id) => self.udp_sendmsg(id, a[1], a[2] as u32),
-                #[cfg(feature = "bootstrap")]
+                #[cfg(keruba_net_client)]
                 212 if self.net.datagram(id) => self.udp_recvmsg(id, a[1], a[2] as u32),
-                #[cfg(feature = "bootstrap")]
+                #[cfg(keruba_net_client)]
                 269 if self.net.datagram(id) => self.udp_sendmmsg(id, a),
                 _ => Err(NOT_SUPPORTED),
             }
         };
         if result == Err(AGAIN) && !nonblock {
-            #[cfg(feature = "bootstrap")]
+            #[cfg(keruba_net_client)]
             if num == 212 && a[2] as u32 & datagram::ERRQUEUE != 0 {
                 return Err(AGAIN);
             }

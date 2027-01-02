@@ -1,4 +1,4 @@
-//! One outstanding IPv4 error report per UDP endpoint in the developer VM.
+//! One outstanding IPv4 error report per UDP endpoint on client builds.
 //! Only the kernel uses this receive-only ICMP tap. It has no user descriptor.
 use super::{Address, DATAGRAMS, Network, Role, STREAMS};
 use smoltcp::{
@@ -136,11 +136,13 @@ fn report(packet: &[u8], local: [u8; 4]) -> Option<(u16, Report)> {
 
 impl Network<'_> {
     // Called once per ingress frame, before polling for the next one.
-    pub(super) fn collect_datagram_error(&mut self) {
+    pub(super) fn collect_icmp(&mut self) {
         let receiver = self
             .sockets
             .get_mut::<raw::Socket>(self.datagram_errors.handle);
         let Ok(packet) = receiver.recv() else { return };
+        #[cfg(feature = "xavier-ethernet")]
+        self.echo.deliver(packet, self.addr);
         let Some((port, report)) = report(packet, self.addr) else {
             return;
         };
