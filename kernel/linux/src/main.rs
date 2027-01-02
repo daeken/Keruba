@@ -621,7 +621,7 @@ impl Kernel<'_> {
             }
             129..=139 => self.signal_call(num, a),
             #[cfg(keruba_file_alias)]
-            227 => self.vm_call(num, a),
+            216 | 227 => self.vm_call(num, a),
             214 | 215 | 222 | 226 => self.vm_call(num, a),
             279 => self.memfd_create(a[0], a[1] as u32),
             #[cfg(keruba_network)]

@@ -110,6 +110,10 @@ impl Device {
         }
     }
 
+    pub fn node(&self) -> Node {
+        self.node
+    }
+
     pub fn matches(&self, target: Target) -> bool {
         target == Target::File(self.node)
     }

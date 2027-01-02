@@ -1,4 +1,4 @@
-//! A read-only view of the online CPUs and, when registered, the GV11B DRM render node.
+//! A read-only view of the online CPUs and registered DRM devices.
 use super::*;
 
 #[cfg(keruba_xavier)]
@@ -12,25 +12,39 @@ impl Vfs<'_> {
         self.mount_sysfs_contents(covered, flags, cpus, |_, _| Ok(()))
     }
 
-    /// Publish render metadata only while the registered inode still names the
-    /// render endpoint. A disk node with the same dev_t cannot stand in for it.
-    #[cfg(any(test, keruba_gv11b_gr))]
-    pub fn mount_sysfs_with_render(
+    /// Publish DRM metadata only for the live registered character inodes.
+    #[cfg(any(test, feature = "xavier-kms", keruba_gv11b_gr))]
+    pub fn mount_sysfs_with_drm(
         &mut self,
         covered: Node,
         flags: usize,
         cpus: usize,
+        card: Option<Node>,
         render: Option<Node>,
     ) -> Result<()> {
-        if let Some(node) = render
-            && self.lookup(ROOT, b"/dev/dri/renderD128", false) == Ok(node)
-            && self.stat(node).is_ok_and(|stat| {
-                stat.mode & S_IFMT == S_IFCHR && (stat.major, stat.minor) == (226, 128)
+        let registered = |node: Option<Node>, path: &[u8], minor| {
+            node.is_some_and(|node| {
+                self.lookup(ROOT, path, false) == Ok(node)
+                    && self.stat(node).is_ok_and(|stat| {
+                        stat.mode & S_IFMT == S_IFCHR && (stat.major, stat.minor) == (226, minor)
+                    })
             })
-        {
-            return self.mount_sysfs_contents(covered, flags, cpus, Self::populate_render_sysfs);
+        };
+        let card = registered(card, b"/dev/dri/card0", 0);
+        let render = registered(render, b"/dev/dri/renderD128", 128);
+        if !card && !render {
+            return self.mount_sysfs(covered, flags, cpus);
         }
-        self.mount_sysfs(covered, flags, cpus)
+        self.mount_sysfs_contents(covered, flags, cpus, |fs, root| {
+            fs.populate_drm_dirs(root)?;
+            if card {
+                fs.populate_card_sysfs(root)?;
+            }
+            if render {
+                fs.populate_render_sysfs(root)?;
+            }
+            Ok(())
+        })
     }
 
     fn mount_sysfs_contents(
@@ -102,12 +116,8 @@ impl Vfs<'_> {
         Ok(())
     }
 
-    /// libdrm 2.4.124 reads the platform uevent and subsystem link via
-    /// /sys/dev/char/<major>:<minor>/device. Its render-node lookup lists drm/.
-    /// https://gitlab.freedesktop.org/mesa/drm/-/blob/libdrm-2.4.124/xf86drm.c#L3315-3325
-    /// https://gitlab.freedesktop.org/mesa/drm/-/blob/libdrm-2.4.124/xf86drm.c#L4276-4357
-    #[cfg(any(test, keruba_gv11b_gr))]
-    fn populate_render_sysfs(&mut self, root: Node) -> Result<()> {
+    #[cfg(any(test, feature = "xavier-kms", keruba_gv11b_gr))]
+    fn populate_drm_dirs(&mut self, root: Node) -> Result<()> {
         #[cfg(not(feature = "large-root"))]
         for path in [b"bus".as_slice(), b"class", b"dev"] {
             self.mkdir(root, path, 0o555, 0)?;
@@ -121,6 +131,66 @@ impl Vfs<'_> {
         ] {
             self.mkdir(root, path, 0o555, 0)?;
         }
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "xavier-kms", keruba_gv11b_gr))]
+    fn drm_attribute(&mut self, node: Node, name: &[u8], data: &[u8]) -> Result<()> {
+        self.add(
+            node,
+            Name::new(name)?,
+            Stat {
+                mode: S_IFREG | 0o444,
+                ..Stat::default()
+            },
+            data,
+        )?;
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "xavier-kms", keruba_gv11b_gr))]
+    fn populate_card_sysfs(&mut self, root: Node) -> Result<()> {
+        let device = self.mkdir(root, b"devices/platform/15200000.nvdisplay", 0o555, 0)?;
+        let drm = self.mkdir(device, b"drm", 0o555, 0)?;
+        let card = self.mkdir(drm, b"card0", 0o555, 0)?;
+        self.drm_attribute(
+            device,
+            b"uevent",
+            b"DRIVER=keruba\n\
+              OF_NAME=nvdisplay\n\
+              OF_FULLNAME=/host1x/nvdisplay@15200000\n\
+              OF_COMPATIBLE_0=nvidia,tegra194-dc\n\
+              OF_COMPATIBLE_N=1\n",
+        )?;
+        self.drm_attribute(card, b"uevent", b"MAJOR=226\nMINOR=0\nDEVNAME=dri/card0\n")?;
+        self.drm_attribute(card, b"dev", b"226:0\n")?;
+        let card_path = b"../../devices/platform/15200000.nvdisplay/drm/card0";
+        self.symlink(card_path, root, b"dev/char/226:0")?;
+        self.symlink(card_path, root, b"class/drm/card0")?;
+        self.symlink(
+            b"../../../devices/platform/15200000.nvdisplay",
+            root,
+            b"bus/platform/devices/15200000.nvdisplay",
+        )?;
+        self.mkdir(root, b"bus/platform/drivers", 0o555, 0)?;
+        let driver = self.mkdir(root, b"bus/platform/drivers/keruba", 0o555, 0)?;
+        self.symlink(
+            b"../../../../devices/platform/15200000.nvdisplay",
+            driver,
+            b"15200000.nvdisplay",
+        )?;
+        self.symlink(b"../../../bus/platform/drivers/keruba", device, b"driver")?;
+        self.symlink(b"../../../bus/platform", device, b"subsystem")?;
+        self.symlink(b"../../../../../class/drm", card, b"subsystem")?;
+        self.symlink(b"../..", card, b"device")
+    }
+
+    /// libdrm 2.4.124 reads the platform uevent and subsystem link via
+    /// /sys/dev/char/<major>:<minor>/device. Its render-node lookup lists drm/.
+    /// https://gitlab.freedesktop.org/mesa/drm/-/blob/libdrm-2.4.124/xf86drm.c#L3315-3325
+    /// https://gitlab.freedesktop.org/mesa/drm/-/blob/libdrm-2.4.124/xf86drm.c#L4276-4357
+    #[cfg(any(test, feature = "xavier-kms", keruba_gv11b_gr))]
+    fn populate_render_sysfs(&mut self, root: Node) -> Result<()> {
         let device = self.mkdir(root, b"devices/platform/gv11b", 0o555, 0)?;
         let drm = self.mkdir(device, b"drm", 0o555, 0)?;
         let render = self.mkdir(drm, b"renderD128", 0o555, 0)?;
@@ -138,15 +208,7 @@ impl Vfs<'_> {
             ),
             (render, b"dev", b"226:128\n"),
         ] {
-            self.add(
-                parent,
-                Name::new(name)?,
-                Stat {
-                    mode: S_IFREG | 0o444,
-                    ..Stat::default()
-                },
-                data,
-            )?;
+            self.drm_attribute(parent, name, data)?;
         }
         let render_path = b"../../devices/platform/gv11b/drm/renderD128";
         self.symlink(render_path, root, b"dev/char/226:128")?;
@@ -167,8 +229,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registered_render_node_has_platform_metadata_and_stays_separate_from_kms() {
-        let mut ram = std::vec![0; 128 * 1024];
+    fn registered_drm_nodes_have_separate_platform_devices() {
+        let mut ram = std::vec![0; 256 * 1024];
         let mut fs = Vfs::new(&mut ram);
         #[cfg(feature = "xavier-root")]
         let mut disk = crate::ext4::tests::image(256);
@@ -183,8 +245,9 @@ mod tests {
             .unwrap();
         fs.volatile_endpoint(dri, b"renderD128", S_IFCHR | 0o660, 226, 128)
             .unwrap();
+        let card = fs.lookup(dri, b"card0", false).unwrap();
         let render = fs.lookup(dri, b"renderD128", false).unwrap();
-        fs.mount_sysfs_with_render(covered, MS_NODEV, 1, Some(render))
+        fs.mount_sysfs_with_drm(covered, MS_NODEV, 1, Some(card), Some(render))
             .unwrap();
 
         let root = fs.lookup(ROOT, b"/sys", true).unwrap();
@@ -227,14 +290,62 @@ mod tests {
             Ok(&b"MAJOR=226\nMINOR=128\nDEVNAME=dri/renderD128\n"[..])
         );
 
-        assert_eq!(fs.lookup(root, b"dev/char/226:0", true), Err(ENOENT));
-        assert_eq!(fs.lookup(root, b"class/drm/card0", true), Err(ENOENT));
+        let kms = fs.chdir(root, b"class/drm/card0").unwrap();
+        assert_eq!(fs.chdir(root, b"dev/char/226:0"), Ok(kms));
+        assert_eq!(
+            fs.chdir(root, b"devices/platform/15200000.nvdisplay/drm/card0"),
+            Ok(kms)
+        );
+        assert_eq!(fs.chdir(kms, b"subsystem"), fs.chdir(root, b"class/drm"));
+        let kms_parent = fs.chdir(kms, b"device").unwrap();
+        assert_ne!(kms_parent, device);
+        assert_eq!(
+            fs.chdir(root, b"bus/platform/devices/15200000.nvdisplay"),
+            Ok(kms_parent)
+        );
+        assert_eq!(
+            fs.chdir(kms_parent, b"subsystem"),
+            fs.chdir(root, b"bus/platform")
+        );
+        assert_eq!(
+            fs.chdir(kms_parent, b"driver"),
+            fs.chdir(root, b"bus/platform/drivers/keruba")
+        );
+        assert_eq!(
+            fs.chdir(root, b"bus/platform/drivers/keruba/15200000.nvdisplay"),
+            Ok(kms_parent)
+        );
+        let kms_drm = fs.chdir(kms_parent, b"drm").unwrap();
+        let entry = fs.next_dirent(kms_drm, 2).unwrap().unwrap();
+        assert_eq!(entry.name, b"card0");
+        assert!(fs.next_dirent(kms_drm, entry.next).unwrap().is_none());
+        assert_eq!(
+            fs.regular(fs.lookup(kms, b"dev", true).unwrap()),
+            Ok(&b"226:0\n"[..])
+        );
+        assert_eq!(
+            fs.regular(fs.lookup(kms, b"uevent", true).unwrap()),
+            Ok(&b"MAJOR=226\nMINOR=0\nDEVNAME=dri/card0\n"[..])
+        );
+        let kms_event = fs.lookup(kms_parent, b"uevent", true).unwrap();
+        let text = fs.regular(kms_event).unwrap();
+        for attribute in [
+            b"DRIVER=keruba".as_slice(),
+            b"OF_FULLNAME=/host1x/nvdisplay@15200000",
+            b"OF_COMPATIBLE_0=nvidia,tegra194-dc",
+        ] {
+            assert!(
+                text.split(|&byte| byte == b'\n')
+                    .any(|line| line == attribute)
+            );
+        }
+        assert!(fs.statfs(kms).unwrap().readonly);
         assert!(fs.statfs(endpoint).unwrap().readonly);
         assert_eq!(fs.write(uevent, 0, b"replaced", false), Err(30));
     }
 
     #[test]
-    fn sysfs_requires_the_live_registered_character_inode() {
+    fn sysfs_requires_each_live_registered_character_inode() {
         let mut ram = std::vec![0; 128 * 1024];
         let mut fs = Vfs::new(&mut ram);
         #[cfg(feature = "xavier-root")]
@@ -246,37 +357,49 @@ mod tests {
         fs.volatile_endpoint(dev, b"dri", S_IFDIR | 0o755, 0, 0)
             .unwrap();
         let dri = fs.chdir(dev, b"dri").unwrap();
-        fs.volatile_endpoint(dri, b"renderD128", S_IFCHR | 0o660, 226, 128)
-            .unwrap();
-        let registered = fs.lookup(dri, b"renderD128", false).unwrap();
-
-        fn assert_absent(fs: &mut Vfs<'_>, covered: Node, render: Option<Node>) {
-            fs.mount_sysfs_with_render(covered, 0, 1, render).unwrap();
-            let root = fs.chdir(ROOT, b"sys").unwrap();
-            assert_eq!(fs.lookup(root, b"dev/char/226:128", true), Err(ENOENT));
-            assert_eq!(
-                fs.lookup(root, b"devices/platform/gv11b", true),
-                Err(ENOENT)
-            );
-            fs.umount_tmpfs(root).unwrap();
-        }
-
-        assert_absent(&mut fs, covered, None);
-        fs.unlink(dri, b"renderD128", false).unwrap();
-        assert_absent(&mut fs, covered, Some(registered));
-
-        fs.volatile_endpoint(dri, b"renderD128", S_IFCHR | 0o660, 226, 128)
-            .unwrap();
-        assert_ne!(fs.lookup(dri, b"renderD128", false), Ok(registered));
-        assert_absent(&mut fs, covered, Some(registered));
-        fs.unlink(dri, b"renderD128", false).unwrap();
-
-        for (mode, minor) in [(S_IFREG, 128), (S_IFCHR, 0)] {
-            fs.volatile_endpoint(dri, b"renderD128", mode | 0o660, 226, minor)
+        for (name, minor, char_path, other_char) in [
+            (
+                b"card0".as_slice(),
+                0,
+                b"dev/char/226:0".as_slice(),
+                b"dev/char/226:128".as_slice(),
+            ),
+            (b"renderD128", 128, b"dev/char/226:128", b"dev/char/226:0"),
+        ] {
+            let verify = |fs: &mut Vfs<'_>, node, present| {
+                let (card, render) = if minor == 0 {
+                    (node, None)
+                } else {
+                    (None, node)
+                };
+                fs.mount_sysfs_with_drm(covered, 0, 1, card, render)
+                    .unwrap();
+                let root = fs.chdir(ROOT, b"sys").unwrap();
+                assert_eq!(fs.lookup(root, char_path, true).is_ok(), present);
+                assert_eq!(fs.lookup(root, other_char, true), Err(ENOENT));
+                fs.umount_tmpfs(root).unwrap();
+            };
+            fs.volatile_endpoint(dri, name, S_IFCHR | 0o660, 226, minor)
                 .unwrap();
-            let wrong = fs.lookup(dri, b"renderD128", false).unwrap();
-            assert_absent(&mut fs, covered, Some(wrong));
-            fs.unlink(dri, b"renderD128", false).unwrap();
+            let registered = fs.lookup(dri, name, false).unwrap();
+            verify(&mut fs, None, false);
+            verify(&mut fs, Some(registered), true);
+            fs.unlink(dri, name, false).unwrap();
+            verify(&mut fs, Some(registered), false);
+
+            fs.volatile_endpoint(dri, name, S_IFCHR | 0o660, 226, minor)
+                .unwrap();
+            assert_ne!(fs.lookup(dri, name, false), Ok(registered));
+            verify(&mut fs, Some(registered), false);
+            fs.unlink(dri, name, false).unwrap();
+
+            for (mode, wrong_minor) in [(S_IFREG, minor), (S_IFCHR, minor ^ 128)] {
+                fs.volatile_endpoint(dri, name, mode | 0o660, 226, wrong_minor)
+                    .unwrap();
+                let wrong = fs.lookup(dri, name, false).unwrap();
+                verify(&mut fs, Some(wrong), false);
+                fs.unlink(dri, name, false).unwrap();
+            }
         }
     }
 

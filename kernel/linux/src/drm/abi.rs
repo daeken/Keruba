@@ -231,9 +231,10 @@ pub fn ioctl(
             let height = word(data, 0);
             let width = word(data, 4);
             let bpp = word(data, 8);
-            if (width, height, bpp, word(data, 12)) != (WIDTH, HEIGHT, 32, 0) {
+            if word(data, 12) != 0 {
                 return Err(EINVAL);
             }
+            super::buffers::layout(width, height, bpp)?;
             return Ok(Action::CreateDumb { width, height, bpp });
         }
         MAP_DUMB => {

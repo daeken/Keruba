@@ -29,6 +29,20 @@ impl Memory {
             .expect("published file frame")
     }
 
+    /// Resolve the actual page pin, even if the original file descriptor
+    /// was closed or sent to another process after mmap.
+    pub(crate) fn shared_file_page(
+        &self,
+        s: &Space,
+        va: usize,
+    ) -> Option<(Node, usize, Perm, bool)> {
+        self.authorize(s);
+        let entry = self.alias(s, va).filter(|entry| entry.is_file())?;
+        let page = self.shared.file.page(self.file_page(entry));
+        let node = page.file;
+        Some((node, page.offset, entry.perm(), entry.writable()))
+    }
+
     pub(crate) fn has_shared_writer(&self, file: Node) -> bool {
         self.shared
             .file

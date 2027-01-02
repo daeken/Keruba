@@ -75,6 +75,8 @@ pub(crate) const LOW_MMAP_BYTES: usize = if cfg!(all(keruba_x86, keruba_runtime)
 
 mod heap;
 mod placement;
+#[cfg(keruba_file_alias)]
+mod remap;
 #[cfg(feature = "disk")]
 mod snapshot;
 use heap::{HEAP_END, rounded_end};
@@ -473,6 +475,8 @@ impl Kernel<'_> {
                 self.memory.unmap(vm.space_mut(), a[0], end)?;
                 Ok(0)
             }
+            #[cfg(keruba_file_alias)]
+            216 => self.remap_shared(a),
             222 => self.mmap(a),
             #[cfg(keruba_file_alias)]
             227 => {

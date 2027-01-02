@@ -1,4 +1,4 @@
-//! Dumb buffers for the fixed XRGB8888 primary plane of a single DRM OFD.
+//! Linear allocations and fixed 1080p XRGB8888 scanout on a single DRM OFD.
 
 use crate::{
     layout::PAGE,
@@ -20,7 +20,23 @@ const EOVERFLOW: i32 = 75;
 const DUMB_SLOTS: usize = 8;
 const FB_SLOTS: usize = 8;
 const FIRST_FB: u32 = 0x100;
-const COOKIE_STRIDE: u64 = (FRAME_BYTES + PAGE) as u64;
+// GBM may allocate linear images with different dimensions from the
+// connector mode. Only framebuffer registration constrains scanout.
+pub(super) fn layout(width: u32, height: u32, bpp: u32) -> Result<(u32, u64)> {
+    if width == 0 || height == 0 || !matches!(bpp, 8 | 16 | 24 | 32 | 64) {
+        return Err(EINVAL);
+    }
+    let pitch = width
+        .checked_mul(bpp / 8)
+        .and_then(|row| row.checked_next_multiple_of(64))
+        .ok_or(EOVERFLOW)?;
+    let size = u64::from(pitch)
+        .checked_mul(u64::from(height))
+        .and_then(|len| len.checked_next_multiple_of(PAGE as u64))
+        .filter(|len| *len <= i32::MAX as u64)
+        .ok_or(EOVERFLOW)?;
+    Ok((pitch, size))
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Dumb {
@@ -34,6 +50,7 @@ struct Object {
     handle: u32,
     node: Node,
     cookie: u64,
+    size: u64,
 }
 
 /// A copied descriptor. The registered framebuffer owns its backing reference.
@@ -75,9 +92,7 @@ impl Buffers {
         height: u32,
         bpp: u32,
     ) -> Result<Dumb> {
-        if (width, height, bpp) != (WIDTH, HEIGHT, 32) {
-            return Err(EINVAL);
-        }
+        let (pitch, size) = layout(width, height, bpp)?;
         let slot = self
             .objects
             .iter()
@@ -86,7 +101,7 @@ impl Buffers {
         let handle = self.next_handle;
         let next_handle = handle.checked_add(1).ok_or(EOVERFLOW)?;
         let cookie = self.next_cookie;
-        let next_cookie = cookie.checked_add(COOKIE_STRIDE).ok_or(EOVERFLOW)?;
+        let next_cookie = cookie.checked_add(size + PAGE as u64).ok_or(EOVERFLOW)?;
         if next_cookie > i64::MAX as u64 {
             return Err(EOVERFLOW);
         }
@@ -98,7 +113,7 @@ impl Buffers {
             .node();
         let seals = memfd::SEAL_SHRINK | memfd::SEAL_GROW | memfd::SEAL_SEAL;
         if let Err(error) = fs
-            .truncate(node, FRAME_BYTES as u64)
+            .truncate(node, size)
             .and_then(|()| fs.add_memfd_seals(node, seals, false))
         {
             fs.release(node)?;
@@ -109,13 +124,14 @@ impl Buffers {
             handle,
             node,
             cookie,
+            size,
         });
         self.next_handle = next_handle;
         self.next_cookie = next_cookie;
         Ok(Dumb {
             handle,
-            pitch: PITCH,
-            size: FRAME_BYTES as u64,
+            pitch,
+            size,
         })
     }
 
@@ -136,13 +152,13 @@ impl Buffers {
     /// result synchronously to install a shared mapping and let the VM cache
     /// pin the inode. The kernel caller checks OFD access and mapping flags.
     pub(crate) fn mapping(&self, cookie: u64, len: usize) -> Result<(Node, usize)> {
-        if cookie == 0 || !cookie.is_multiple_of(PAGE as u64) || !(1..=FRAME_BYTES).contains(&len) {
+        if cookie == 0 || !cookie.is_multiple_of(PAGE as u64) || len == 0 {
             return Err(EINVAL);
         }
         self.objects
             .iter()
             .flatten()
-            .find(|object| object.cookie == cookie)
+            .find(|object| object.cookie == cookie && len as u64 <= object.size)
             .map(|object| (object.node, 0))
             .ok_or(EINVAL)
     }
@@ -168,6 +184,9 @@ impl Buffers {
             return Err(EINVAL);
         }
         let object = self.objects[self.object_slot(handle)?].ok_or(ENOENT)?;
+        if object.size < FRAME_BYTES as u64 {
+            return Err(EINVAL);
+        }
         let slot = self
             .framebuffers
             .iter()
@@ -286,12 +305,37 @@ mod tests {
     }
 
     #[test]
+    fn linear_images_are_page_sized_and_scanout_still_needs_a_complete_frame() {
+        assert_eq!(layout(1, 0, 32), Err(EINVAL));
+        assert_eq!(layout(u32::MAX, 1, 8), Err(EOVERFLOW));
+        assert_eq!(layout(128, u32::MAX, 32), Err(EOVERFLOW));
+        assert_eq!(layout(1920, 1088, 32), Ok((7680, 8355840)));
+        let mut ram = vec![0; PAGE * 12];
+        let mut fs = Vfs::new(&mut ram);
+        let mut buffers = Buffers::new();
+        let a = buffers.create(&mut fs, 65, 33, 32).unwrap();
+        let b = buffers.create(&mut fs, 1, 1, 8).unwrap();
+        assert_eq!((a.pitch, a.size), (320, 12288));
+        assert_eq!((b.pitch, b.size), (64, 4096));
+        let cookie = buffers.map_offset(a.handle).unwrap();
+        assert!(buffers.map_offset(b.handle).unwrap() > cookie + a.size);
+        assert!(buffers.mapping(cookie, a.size as usize).is_ok());
+        assert_eq!(buffers.mapping(cookie, a.size as usize + 1), Err(EINVAL));
+        assert_eq!(
+            buffers.add_fb(&mut fs, a.handle, WIDTH, HEIGHT, PITCH, FORMAT),
+            Err(EINVAL)
+        );
+        buffers.clear(&mut fs).unwrap();
+        fs.assert_drained();
+    }
+
+    #[test]
     fn validates_geometry_mmap_and_final_cleanup() {
         let mut ram = vec![0; FRAME_BYTES * 2 + PAGE];
         let mut fs = Vfs::new(&mut ram);
         let mut buffers = Buffers::new();
-        assert_eq!(buffers.create(&mut fs, WIDTH - 1, HEIGHT, 32), Err(EINVAL));
-        assert_eq!(buffers.create(&mut fs, WIDTH, HEIGHT, 24), Err(EINVAL));
+        assert_eq!(buffers.create(&mut fs, 0, HEIGHT, 32), Err(EINVAL));
+        assert_eq!(buffers.create(&mut fs, WIDTH, HEIGHT, 31), Err(EINVAL));
         let first = dumb(&mut buffers, &mut fs);
         let cookie = buffers.map_offset(first.handle).unwrap();
         let (node, _) = buffers.mapping(cookie, 1).unwrap();

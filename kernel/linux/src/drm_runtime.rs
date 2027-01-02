@@ -46,6 +46,17 @@ impl Kernel<'_> {
         if output != 0 {
             self.check_write(arg, output)?;
         }
+        #[cfg(keruba_gv11b_gr)]
+        if request == abi::CREATE_DUMB {
+            let get = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+            self.uart.write_args(format_args!(
+                "Keruba DRM linear width={} height={} bpp={} flags={:#x}\n",
+                get(4),
+                get(0),
+                get(8),
+                get(12),
+            ));
+        }
         let mut ids = [0; 8];
         let state = self.files.drm.as_ref().ok_or(5)?.state(&mut ids);
         let action = abi::ioctl(request, &mut bytes, self, state)?;

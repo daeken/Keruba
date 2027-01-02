@@ -35,6 +35,8 @@ pub(crate) fn common_number(n: usize) -> Option<usize> {
         20 => 66,  // writev
         24 => 124, // sched_yield
         #[cfg(keruba_file_alias)]
+        25 => 216, // mremap
+        #[cfg(keruba_file_alias)]
         26 => 227, // msync
         32 => 23,  // dup
         35 => 101, // nanosleep

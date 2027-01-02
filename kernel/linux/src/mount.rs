@@ -206,14 +206,25 @@ impl Kernel<'_> {
                 if !options.is_empty() {
                     return Err(UNSUPPORTED);
                 }
-                #[cfg(keruba_gv11b_gr)]
-                self.fs.mount_sysfs_with_render(
-                    root,
-                    flags & PROC_FLAGS,
-                    self.cpus,
-                    self.files.render.as_ref().map(|r| r.node()),
-                )?;
-                #[cfg(not(keruba_gv11b_gr))]
+                #[cfg(any(feature = "xavier-kms", keruba_gv11b_gr))]
+                {
+                    #[cfg(feature = "xavier-kms")]
+                    let card = self.files.drm.as_ref().map(|d| d.node());
+                    #[cfg(not(feature = "xavier-kms"))]
+                    let card = None;
+                    #[cfg(keruba_gv11b_gr)]
+                    let render = self.files.render.as_ref().map(|r| r.node());
+                    #[cfg(not(keruba_gv11b_gr))]
+                    let render = None;
+                    self.fs.mount_sysfs_with_drm(
+                        root,
+                        flags & PROC_FLAGS,
+                        self.cpus,
+                        card,
+                        render,
+                    )?;
+                }
+                #[cfg(not(any(feature = "xavier-kms", keruba_gv11b_gr)))]
                 self.fs.mount_sysfs(root, flags & PROC_FLAGS, self.cpus)?;
             }
             b"proc" => {

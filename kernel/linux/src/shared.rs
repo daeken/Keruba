@@ -545,6 +545,22 @@ impl Memory {
         Ok(plan)
     }
 
+    /// Resolve the actual page pin, even if the original file descriptor
+    /// was closed or sent to another process after mmap.
+    pub(crate) fn shared_file_page(
+        &self,
+        s: &Space,
+        va: usize,
+    ) -> Option<(Node, usize, Perm, bool)> {
+        self.authorize(s);
+        let entry = self.alias(s, va)?;
+        let page = self.shared.pages.get(entry.index())?;
+        let Backing::File(node) = page.backing else {
+            return None;
+        };
+        Some((node, page.offset, entry.perm(), entry.writable()))
+    }
+
     pub(crate) fn has_shared_writer(&self, node: Node) -> bool {
         self.shared
             .live_pages()
