@@ -362,3 +362,22 @@ Use disposable storage. After returning to Linux, run
 and `e2fsck -fn after.ext4`. Compare both guards and the contents of
 `/var/lib/xavier-ext4-marker`. A second Keruba boot must report
 `xavier-ext4: marker persisted`.
+
+For a round trip through the disk, start the [fixed-content peer](../../compat/xavier/root_peer.py)
+on the Studio with `python3 compat/xavier/root_peer.py "$PEER_IP" "$BOARD_IP"`.
+In Alpine, set `PEER_IP` to the Studio's address. Work in `/var/lib` on
+the ext4 filesystem. Stop if a command fails.
+
+```sh
+cd /var/lib
+wget -qO wire.part "http://$PEER_IP:18456/disk"
+sha256sum wire.part
+fsync wire.part && mv wire.part keruba-wire.bin && sync
+```
+
+Check the size and digest against the peer. After a new boot, start the
+same peer with the current lease and `--receive`, then run
+`nc -n -w 15 "$PEER_IP" 18458 < /var/lib/keruba-wire.bin`.
+The peer compares the data stream with the same byte pattern.
+The expected length of 2 MiB plus 137 bytes exercises a partial last
+block on both boots.

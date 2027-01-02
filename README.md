@@ -15,15 +15,23 @@ in one process. Each unmap restored the exact free-memory count.
 On that boot, [one directory held a million live files](compat/results/xavier-20270101/memory/README.md).
 We replaced half of them and checked all million again. Parent and
 child also shared a 2 GiB mapping in both directions.
-The board boots from a [RAM root](compat/alpine/ram/README.md)
-loaded by the firmware from eMMC. **Alpine can read the real eMMC
-and the 512 GB NVMe SSD through Keruba.** Keruba trained the
+The [RAM root](compat/alpine/ram/README.md) boots from eMMC. **Alpine
+can read the real eMMC and the 512 GB NVMe SSD through Keruba.**
+Keruba trained the
 PCIe Gen 3 ×4 link and exposed all 43 partitions as read-only
 block devices. [The same program on Ubuntu and Keruba](compat/results/xavier-20270101/alpine-drives/README.md)
 verified both copies of each partition table and read both ext4
 superblocks. All five sampled SHA-256 digests matched, including
-a read 384 GiB into the SSD partition. Booting from those disks
-and writing to them on the board are still ahead.
+a read 384 GiB into the SSD partition.
+
+**Alpine now also boots from writable ext4 on the physical SSD.**
+CBoot loads the kernel from eMMC, with no initrd. The kernel mounts
+[a dedicated 64 MiB filesystem](kernel/xavier/README.md#alpine-on-a-writable-nvme-extent)
+inside a guarded, contiguous file on the NVMe drive. Alpine downloaded
+2,097,289 bytes over Ethernet and synced the file. After a reboot into
+Ubuntu and a second Keruba boot, the Mac Studio got every byte back.
+Ubuntu verified both guard pages and ran `e2fsck` after each boot.
+The rest of the SSD and all of eMMC remain outside Keruba’s write path.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP
