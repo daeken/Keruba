@@ -232,6 +232,13 @@ includes the first failures, the [fix](https://github.com/daeken/Keruba/commit/c
 and the matching Vulkan run. These tests use Jetson Linux R32.6.1 CUDA
 10.2 libraries. Keruba still submits one batch at a time.
 
+**The Xavier runs a windowed desktop.** We
+started Weston’s desktop shell from the serial console, opened an
+[Alpine terminal](compat/results/xavier-20270101/gpu/desktop/first-terminal-144.png)
+on a real PTY and ran Tide in front of it. The [first desktop
+run](compat/results/xavier-20270101/gpu/desktop/README.md) also exposed
+a limit on the number of GPU clients we could start together.
+
 **NVIDIA’s cuBLAS library runs too.** One matrix product and a batch
 of three gave [884 exact results](compat/results/xavier-20270101/gpu/cuda-blas/README.md).
 The test checks every output, both inputs and the padding around them.

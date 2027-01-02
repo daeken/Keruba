@@ -180,6 +180,12 @@ ran Weston directly on DRM with Mesa 26.1.6. Its Zink compositor, a
 Vulkan cube and OpenGL ES clients used the real GV11B. The capture
 card recorded 64 different HDMI samples of glmark2's jellyfish.
 
+[Boot 144](../../compat/results/xavier-20270101/gpu/desktop/README.md)
+ran Weston’s desktop shell, `weston-terminal` with a PTY and the CUDA
+client in a second window. A separate EGL client could run after Tide
+closed. Starting it while Tide was drawing exhausted the two available
+GPU address spaces on this kernel.
+
 ## Tegra CUDA interface
 
 [Boot 137](../../compat/results/xavier-20270101/gpu/cuda/README.md)

@@ -1,0 +1,19 @@
+wayland_xdg_shell=configured width=960 height=540
+nvmap_export slot=0 plane_bytes=2076672 offset=0
+wayland_dmabuf format=AB24 modifier=0 width=960 height=540 stride=3840 mapping_bytes=2080768 pixel_offset=4096
+nvmap_export slot=1 plane_bytes=2076672 offset=0
+wayland_dmabuf format=AB24 modifier=0 width=960 height=540 stride=3840 mapping_bytes=2080768 pixel_offset=4096
+mapped_slot=0 bytes=2080768 guard_offset=4096
+frame=1 phase=0 fnv1a64=8bf90e463904023b guards=pass alpha=pass
+mapped_slot=1 bytes=2080768 guard_offset=4096
+frame=30 phase=29 fnv1a64=c74a1ab48ba8ed63 guards=pass alpha=pass
+frame=60 phase=59 fnv1a64=861fae0658823193 guards=pass alpha=pass
+frame=90 phase=89 fnv1a64=d946372bd45d9abc guards=pass alpha=pass
+frame=120 phase=119 fnv1a64=bd6a24b54977e27d guards=pass alpha=pass
+frame=150 phase=29 fnv1a64=c74a1ab48ba8ed63 guards=pass alpha=pass
+frame=180 phase=59 fnv1a64=861fae0658823193 guards=pass alpha=pass
+frame=210 phase=89 fnv1a64=d946372bd45d9abc guards=pass alpha=pass
+frame=240 phase=119 fnv1a64=bd6a24b54977e27d guards=pass alpha=pass
+wayland_commits=240 frame_callbacks=240 buffer_releases=240 peak_busy=2 elapsed_ms=24054
+loop=pass unique_phases=120 repeated_frames=120 comparison=bytes
+PASS tide frames=240 rgba=960x540 elapsed_s=23.810 stream_fnv1a64=4cdf3a10ab90e3d9 guards=pass alpha=pass

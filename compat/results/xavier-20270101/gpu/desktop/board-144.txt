@@ -1,0 +1,10 @@
+boot=144 kernel=659f55e9 desktop_client=77d80384
+weston=14.0.2 backend=drm renderer=gl shell=desktop-shell output=HDMI-A-1
+renderer_api=OpenGL_ES_3.2 mesa=26.1.6 renderer=Zink gpu=GV11B backend=NVK
+terminal app=weston-terminal shell_title=Keruba_aarch64 pty_slave=present surface_commits=3
+window_trace scene=960x540 geometry=960x572 imported_dmabufs=2
+first_overlap nouveau_exec=EBUSY egl_initialization=failed tide_frames=120
+separate_egl frames=67 interval_s=5 exit=0
+capture source=HDMI frames=64 distinct_i420=64
+fullscreen_reference boot=143 kernel=dbaf4724 shell=kiosk
+fullscreen_reference plane=AB24 commits=240 callbacks=240 releases=240 render_s=23.476 wayland_ms=23630
