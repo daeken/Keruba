@@ -3,10 +3,24 @@
 use super::bpmp::{self, Channel, GPU_POWER, Io};
 use super::storage_map::gpu::{BASE, FUSE_CLOCK, GPC_CLOCK, POWER_CLOCK};
 
+#[path = "gv11b/arena.rs"]
+pub mod arena;
+#[path = "gv11b/channel.rs"]
+mod channel;
+#[path = "gv11b/copy.rs"]
+mod copy;
 #[path = "gv11b/fabric.rs"]
 mod fabric;
+#[path = "gv11b/fifo.rs"]
+mod fifo;
+#[path = "gv11b/hub.rs"]
+mod hub;
+#[path = "gv11b/submit.rs"]
+pub mod submit;
 #[path = "gv11b/top.rs"]
 mod top;
+#[path = "gv11b/vm.rs"]
+mod vm;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -16,6 +30,11 @@ pub enum Error {
     Identity(u32),
     Topology(top::Invalid),
     Fabric(fabric::Fault),
+    Hub(hub::Error),
+    Channel(fifo::Error),
+    Stop(fifo::Error),
+    Stale,
+    Timeout,
     Restore,
 }
 impl From<bpmp::Error> for Error {
@@ -63,6 +82,10 @@ pub enum Event {
     Route(top::Route),
     Register(usize, u32),
     Dma(u8),
+    Arena(arena::Addresses, u32),
+    Bar(u32),
+    Queue(&'static str, fifo::Snapshot),
+    Progress([u32; 3]),
     Released(State),
 }
 
@@ -127,7 +150,7 @@ impl Votes {
         Ok(())
     }
 
-    // Call after the last GPU register read. If BPMP no longer accepts
+    // Call after the last GPU operation. If BPMP no longer accepts
     // requests, stop at the first error instead of gating a dependency.
     fn release(self, hw: &mut impl Io, fw: &mut Channel) -> Result<State> {
         hw.barrier();
@@ -143,7 +166,12 @@ impl Votes {
     }
 }
 
-pub fn identify(hw: &mut impl Io, fw: &mut Channel, mut report: impl FnMut(Event)) -> Result<u32> {
+pub fn execute(
+    hw: &mut impl Io,
+    fw: &mut Channel,
+    job: &mut submit::Job<'_>,
+    mut report: impl FnMut(Event),
+) -> Result<u32> {
     let initial = State::read(hw, fw)?;
     report(Event::Initial(initial));
     let mut votes = Votes::default();
@@ -159,7 +187,7 @@ pub fn identify(hw: &mut impl Io, fw: &mut Channel, mut report: impl FnMut(Event
         if initial.powered || initial.clocks[1] || initial.clocks[2] {
             return Err(Error::Fabric(fabric::Fault::InUse));
         }
-        fabric::run(hw, route, &mut report)?;
+        fabric::run(hw, route, job, &mut report)?;
         Ok(boot)
     });
     let after = votes.release(hw, fw)?;

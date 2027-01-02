@@ -7,8 +7,9 @@ const ENABLE_PB: usize = BASE + 0x204;
 const RING_COMMAND: usize = BASE + 0x12004c;
 const DECODE: usize = BASE + 0x122204;
 const CE2: u32 = 1 << 21;
-const FABRIC: u32 = (1 << 29) | (1 << 20) | (1 << 3) | (1 << 2); // Hub, FB, L2, XBAR
-const OWNED: u32 = FABRIC | top::PFIFO | CE2;
+// The Xavier hub and L2 are already available on power-up. Their
+// desktop MC enable bits do not latch on this kit.
+const OWNED: u32 = top::PFIFO | CE2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -60,7 +61,12 @@ fn enable(hw: &mut impl Io, value: u32, report: &mut impl FnMut(Event)) -> u32 {
     enabled
 }
 
-pub fn run(hw: &mut impl Io, route: top::Route, report: &mut impl FnMut(Event)) -> Result<()> {
+pub fn run(
+    hw: &mut impl Io,
+    route: top::Route,
+    job: &mut super::submit::Job<'_>,
+    report: &mut impl FnMut(Event),
+) -> Result<()> {
     if !supported(route) {
         return Err(Error::Fabric(Fault::Route));
     }
@@ -77,7 +83,7 @@ pub fn run(hw: &mut impl Io, route: top::Route, report: &mut impl FnMut(Event)) 
     hw.barrier();
     observe(hw, 0x122204, report);
     let result = (|| {
-        let active = enable(hw, saved | FABRIC | top::PFIFO, report);
+        let active = enable(hw, saved | top::PFIFO, report);
         if active & top::PFIFO == 0 {
             return Err(Error::Fabric(Fault::Fifo));
         }
@@ -90,6 +96,9 @@ pub fn run(hw: &mut impl Io, route: top::Route, report: &mut impl FnMut(Event)) 
         report(Event::Pbdma(map));
         let pbdma = serving(map).ok_or(Error::Fabric(Fault::Route))?;
         report(Event::Dma(pbdma));
+        if pbdma != 2 || saved_pb & (1 << pbdma) == 0 {
+            return Err(Error::Fabric(Fault::Route));
+        }
         let ltc = observe(hw, 0x100800, report);
         let mmu_ltc = observe(hw, 0x100ec0, report);
         let mmu = observe(hw, 0x100c80, report);
@@ -117,9 +126,10 @@ pub fn run(hw: &mut impl Io, route: top::Route, report: &mut impl FnMut(Event)) 
         if (bus & 14) | sys | gpc != 0 {
             return Err(Error::Fabric(Fault::Bus));
         }
-        Ok(())
+        super::submit::run(hw, pbdma, job, report)
     })();
-    // No runlist or channel exists during this stage.
+    // Withdraw engine enables even on an unsuccessful bind or stop.
+    // The kernel never reuses this boot's dedicated DMA storage.
     let after = enable(hw, saved, report);
     hw.delay_us(500);
     hw.write(DECODE, decode);
