@@ -218,15 +218,14 @@ images](compat/results/xavier-20270101/gpu/cuda-tide/README.md#native-wayland-bu
 cut each Wayland buffer from 8.29 MB to 2.07 MB. That run averaged
 9.7 frames per second. These two programs use NVIDIA’s Driver API.
 
-**CUDA C++ programs can run on the default stream.** On the same board,
-a CUDA Runtime test built with `nvcc` multiplied two integer matrices
-and added a column bias. All 1,591 products and 1,591 final results
-matched the CPU reference. The [Vulkan version](compat/results/xavier-20270101/gpu/cuda-runtime/vulkan-140.txt)
-also passed. The [two-stream CUDA test](compat/results/xavier-20270101/gpu/cuda-runtime/README.md)
-currently stops on the second GPU channel. These checks use the board’s
-Jetson Linux R32.6.1 CUDA 10.2 libraries.
-
-[Watch the Xavier’s HDMI recording](compat/results/xavier-20270101/gpu/cuda-tide/cuda-tide.mp4)
+**CUDA C++ programs can coordinate two streams.** A program built with
+`nvcc` multiplies two matrices using shared memory and thread barriers.
+A second stream waits for the product and adds a column bias. All
+1,591 products and 1,591 final results matched the CPU reference with
+both pinned and pageable host memory. The [hardware record](compat/results/xavier-20270101/gpu/cuda-runtime/README.md)
+includes the first failures, the [fix](https://github.com/daeken/Keruba/commit/cc4a8f30)
+and the matching Vulkan run. These tests use Jetson Linux R32.6.1 CUDA
+10.2 libraries. Keruba still submits one batch at a time.
 
 ![Six samples of Tide captured from the board’s HDMI output](compat/results/xavier-20270101/gpu/cuda-tide/cuda-tide.png)
 

@@ -1,0 +1,23 @@
+Keruba GR GR SKED ESR/enable/activity/SM0 cache=[1000, 3dfffefc, 0, 100]
+Keruba render EXEC failed Execute(Fault) channel=2 slot=0 lane=1 runlist=Graphics pushes=1 prior=363
+rt-rt-exit=1
+Keruba GR GR SKED ESR/enable/activity/SM0 cache=[1000, 3dfffefc, 0, 100]
+Keruba render EXEC failed Execute(Fault) channel=2 slot=0 lane=1 runlist=Graphics pushes=1 prior=363
+rt-page-exit=1
+diagnostic-1=0
+diagnostic-3=0
+Keruba GR GR SKED ESR/enable/activity/SM0 cache=[1000, 3dfffefc, 0, 100]
+Keruba render EXEC failed Execute(Fault) channel=2 slot=0 lane=1 runlist=Graphics pushes=1 prior=364
+diagnostic-2=1
+Keruba GR GR SKED ESR/enable/activity/SM0 cache=[1000, 3dfffefc, 0, 100]
+Keruba render EXEC failed Execute(Fault) channel=2 slot=0 lane=1 runlist=Graphics pushes=1 prior=364
+diagnostic-0=1
+Keruba GR GR SKED ESR/enable/activity/SM0 cache=[1000, 3dfffefc, 0, 100]
+Keruba render EXEC failed Execute(Fault) channel=2 slot=0 lane=1 runlist=Graphics pushes=1 prior=364
+diagnostic-4=1
+diagnostic-5=0
+Keruba GR GR SKED ESR/enable/activity/SM0 cache=[1000, 3dfffefc, 0, 100]
+Keruba render EXEC failed Execute(Fault) channel=2 slot=0 lane=1 runlist=Graphics pushes=1 prior=363
+blocking-exit=1
+nvk-plain=0
+nvk-tiled=0

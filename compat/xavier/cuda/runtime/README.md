@@ -18,3 +18,5 @@ PASS tiled product=37x43 inner=29 tile=16x16 streams=2 device_reset=pass
 ```
 
 The final PASS requires successful cleanup and device reset. The stream dependency tests ordering. The program does not measure execution time or overlap.
+
+On January 2, 2027 both modes passed twice on the Xavier running Keruba. The [boot records](../../../results/xavier-20270101/gpu/cuda-runtime/README.md) include the original failures, six diagnostic comparisons and the exact Linux and Keruba outputs.

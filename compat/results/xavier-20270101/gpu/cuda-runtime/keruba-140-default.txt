@@ -1,0 +1,5 @@
+device=0 name=Xavier sm=7.2 runtime=10020 driver=10020 copies=pageable-sync
+scalar=0 default=1 prefer=0 static_shared=2048 registers=32 block=256
+first_done
+outputs=1591 weighted_sum=154287 first=127 last=-85 inputs_padding_guards=pass
+PASS tiled product=37x43 inner=29 diagnostic device_reset=pass

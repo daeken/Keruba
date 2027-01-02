@@ -1,0 +1,14 @@
+rt-rt-exit=0
+rt-page-exit=0
+diagnostic-1=0
+diagnostic-3=0
+diagnostic-2=0
+diagnostic-0=0
+diagnostic-4=0
+diagnostic-5=0
+nvk-plain=0
+nvk-tiled=0
+blocking-exit=0
+rt-rt2-exit=0
+rt-page2-exit=0
+PASS preempt=c3c0 tsgs=2 lanes=3 requests=10 guarded_releases=20

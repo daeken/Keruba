@@ -1,0 +1,104 @@
+--- a/dispatch140.cu
++++ b/dispatch140.cu
+@@ -5,12 +5,27 @@
+ #include <cstring>
+
+ namespace {
++bool flat = false;
++bool basic = false;
++bool sharedprefer = false;
+ enum { Tile = 16, M = 37, K = 29, N = 43, Lda = 32, Ldb = 48, Ldc = 47, Guard = 7 };
+ enum { A = Guard, B = A + M * Lda + Guard, Bias = B + K * Ldb + Guard,
+        Product = Bias + N + Guard, Result = Product + M * Ldc + Guard,
+        Words = Result + M * Ldc + Guard };
+ constexpr size_t Bytes = Words * sizeof(int);
+ static_assert(sizeof(int) == 4, "32-bit CUDA integers");
++
++__global__ void scalar(const int *a, const int *b, int *product)
++{
++    int col = blockIdx.x * blockDim.x + threadIdx.x;
++    int row = blockIdx.y * blockDim.y + threadIdx.y;
++    if (row < M && col < N) {
++        int sum = 0;
++        for (int i = 0; i < K; ++i)
++            sum += a[row * Lda + i] * b[i * Ldb + col];
++        product[row * Ldc + col] = sum;
++    }
++}
+
+ __global__ void multiply(const int *a, const int *b, int *product)
+ {
+@@ -130,10 +145,11 @@
+         return false;
+     }
+     if (!CUDA_OK(cudaMalloc(reinterpret_cast<void **>(&r.device), Bytes)) ||
++        (!basic && (
+         !CUDA_OK(cudaStreamCreateWithFlags(&r.compute, cudaStreamNonBlocking)) ||
+         !CUDA_OK(cudaStreamCreateWithFlags(&r.finish, cudaStreamNonBlocking)) ||
+         !CUDA_OK(cudaEventCreateWithFlags(&r.multiplied, cudaEventDisableTiming)) ||
+-        !CUDA_OK(cudaEventCreateWithFlags(&r.completed, cudaEventDisableTiming)))
++        !CUDA_OK(cudaEventCreateWithFlags(&r.completed, cudaEventDisableTiming)))))
+         return false;
+
+     int *download = r.host + Words;
+@@ -148,13 +164,29 @@
+         return false;
+     }
+     dim3 threads(Tile, Tile), grid((N + Tile - 1) / Tile, (M + Tile - 1) / Tile);
+-    multiply<<<grid, threads, 0, r.compute>>>(r.device + A, r.device + B, r.device + Product);
+-    if (!CUDA_OK(cudaGetLastError()) || !CUDA_OK(cudaEventRecord(r.multiplied, r.compute)) ||
+-        !CUDA_OK(cudaStreamWaitEvent(r.finish, r.multiplied, 0)))
+-        return false;
++    cudaFuncAttributes properties{};
++    const void *func = flat ? (const void *)scalar : (const void *)multiply;
++    if (!CUDA_OK(cudaFuncGetAttributes(&properties, func))) return false;
++    std::printf("scalar=%d default=%d prefer=%d static_shared=%zu registers=%d block=%d\n",flat,basic,sharedprefer,
++        properties.sharedSizeBytes, properties.numRegs, Tile*Tile);
++    if (sharedprefer && !CUDA_OK(cudaFuncSetCacheConfig(func, cudaFuncCachePreferShared))) return false;
++    if (flat)
++        scalar<<<grid, threads, 0, r.compute>>>(r.device + A, r.device + B, r.device + Product);
++    else
++        multiply<<<grid, threads, 0, r.compute>>>(r.device + A, r.device + B, r.device + Product);
++    if (!CUDA_OK(cudaGetLastError())) return false;
++    if (basic) {
++        if (!CUDA_OK(cudaDeviceSynchronize())) return false;
++    } else if (!CUDA_OK(cudaEventRecord(r.multiplied, r.compute)) ||
++              !CUDA_OK(cudaStreamWaitEvent(r.finish, r.multiplied, 0))) return false;
++    std::puts("first_done");
+     add_bias<<<grid, threads, 0, r.finish>>>(r.device + Product, r.device + Bias, r.device + Result);
+-    if (!CUDA_OK(cudaGetLastError()))
+-        return false;
++    if (!CUDA_OK(cudaGetLastError())) return false;
++    if (basic) {
++        if (!CUDA_OK(cudaDeviceSynchronize()) ||
++            !CUDA_OK(cudaMemcpy(download, r.device, Bytes, cudaMemcpyDeviceToHost))) return false;
++        return validate(download);
++    }
+     if (!pageable && !CUDA_OK(cudaMemcpyAsync(download, r.device, Bytes, cudaMemcpyDeviceToHost, r.finish)))
+         return false;
+     if (!CUDA_OK(cudaEventRecord(r.completed, r.finish)) || !CUDA_OK(cudaEventSynchronize(r.completed)))
+@@ -182,15 +214,18 @@
+
+ int main(int argc, char **argv)
+ {
+-    bool pageable = argc == 2 && std::strcmp(argv[1], "--pageable") == 0;
+-    if (argc != 1 && !pageable) {
+-        std::fputs("Usage tiled [--pageable]\n", stderr);
+-        return 2;
+-    }
++    if (argc != 2) return 2;
++    int param = std::atoi(argv[1]);
++    if (param < 0 || param > 7) return 2;
++    basic = param & 1;
++    flat = param & 2;
++    sharedprefer = param & 4;
++    bool pageable = true;
++    setbuf(stdout, nullptr);
+     Resources resources;
+     bool passed = execute(resources, pageable);
+     if (!cleanup(resources, pageable) || !passed)
+         return 1;
+-    std::puts("PASS tiled product=37x43 inner=29 tile=16x16 streams=2 device_reset=pass");
++    std::puts("PASS tiled product=37x43 inner=29 diagnostic device_reset=pass");
+     return 0;
+ }
