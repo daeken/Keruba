@@ -163,7 +163,7 @@ impl Driver {
                 .iter()
                 .find(|(ofd, _)| *ofd == space)
                 .ok_or(9)
-                .and_then(|(_, vm)| ring.drain(io, hardware_owner(space), vm.ranges()));
+                .and_then(|(_, vm)| ring.drain(io, hardware_owner(space), vm.ranges(), c.watchdog));
             if let Err(err) = result {
                 if let Some(user) = &mut ring.user {
                     user.failed = true;
@@ -175,7 +175,13 @@ impl Driver {
 }
 
 impl Ring {
-    fn drain(&mut self, io: &mut impl UserIo, owner: usize, ranges: &Ranges) -> Result<()> {
+    fn drain(
+        &mut self,
+        io: &mut impl UserIo,
+        owner: usize,
+        ranges: &Ranges,
+        watchdog: super::Watchdog,
+    ) -> Result<()> {
         let user = self.user.as_mut().ok_or(22)?;
         let userd = *user.userd.pages;
         let offset = user.spec.userd.offset;
@@ -212,6 +218,7 @@ impl Ring {
         io.execute(Job {
             owner,
             lane: self.lane,
+            watchdog,
             ranges,
             pushes: &self.pushes,
         })?;

@@ -4,6 +4,7 @@
 //! Related R32.6.1 nvgpu paths: gk20a/gr_gk20a.c:gk20a_init_gr_prepare,
 //! common/mc/mc_gm20b.c:gm20b_mc_reset, gp106/pmu_gp106.c:gp106_pmu_engine_reset.
 use super::super::storage_map::gpu;
+pub use super::gr_exec::Watchdog;
 use super::{BASE, Event, Io, acr, firmware, gr_topology, netlist, reservation, top};
 use super::{gr_boot, gr_device, gr_image, gr_methods, gr_platform, gr_tables, hub};
 use super::{gr_exec, render_vm::RenderVm};
@@ -667,6 +668,7 @@ impl Renderer {
         slot: usize,
         idx: usize,
         entries: &[[u32; 2]],
+        watchdog: Watchdog,
         report: &mut impl FnMut(Event),
     ) -> Result<u32, Error> {
         if idx >= 2 || self.clients.get(slot).is_none_or(Option::is_none) {
@@ -683,7 +685,7 @@ impl Renderer {
         }
         let pair = self.clients[slot].as_mut().ok_or(Error::Owned)?;
         unsafe {
-            pair.streams[idx].issue(hw, storage(slot, idx), entries, |k, v| {
+            pair.streams[idx].issue(hw, storage(slot, idx), entries, watchdog, |k, v| {
                 report(Event::Graphics(k, v))
             })
         }
@@ -732,7 +734,8 @@ mod tests {
         };
         let mut issue = |r: &mut Renderer, h: &mut gr_exec::tests::Mock, slot, idx| {
             h.storage = storage(slot, idx);
-            let token = unsafe { r.execute(h, slot, idx, &[], &mut log) }.unwrap();
+            let token =
+                unsafe { r.execute(h, slot, idx, &[], Watchdog::default(), &mut log) }.unwrap();
             assert_eq!(h.regs[&0x100cb8], (roots[slot][idx] >> 8) | 2);
             token
         };
@@ -745,7 +748,7 @@ mod tests {
         renderer.pause(&mut hw, &mut |_| ()).unwrap();
         renderer.detach(&mut hw, 0).unwrap();
         assert_eq!(
-            unsafe { renderer.execute(&mut hw, 0, 0, &[], &mut |_| ()) },
+            unsafe { renderer.execute(&mut hw, 0, 0, &[], Watchdog::default(), &mut |_| ()) },
             Err(Error::Owned)
         );
         assert_eq!(issue(&mut renderer, &mut hw, 1, 0), 34);

@@ -23,6 +23,25 @@ pub(super) struct Channel {
     queue: Option<Ring>,
     control: Option<Rc<usize>>,
     record: Option<(Buffer, u64)>,
+    watchdog: Watchdog,
+}
+
+// The R32 per-channel inactivity watchdog belongs to the channel OFD,
+// even across ring setup and TSG changes. It is distinct from the
+// dispatcher's hard upper bound on any synchronous GPU transaction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Watchdog {
+    pub enabled: bool,
+    pub limit_ms: u32,
+    pub disable_dump: bool,
+}
+
+impl Watchdog {
+    const INITIAL: Self = Self {
+        enabled: true,
+        limit_ms: 5000,
+        disable_dump: false,
+    };
 }
 
 struct Ring {
@@ -36,6 +55,7 @@ struct Ring {
 pub struct Job<'a> {
     pub owner: usize,
     pub lane: u32,
+    pub watchdog: Watchdog,
     pub ranges: &'a Ranges,
     pub pushes: &'a [Push],
 }
@@ -60,7 +80,26 @@ impl Driver {
             queue: None,
             control: None,
             record: None,
+            watchdog: Watchdog::INITIAL,
         });
+        Ok(())
+    }
+
+    /// R32 os/linux/ioctl_channel.c:gk20a_channel_set_wdt_status.
+    /// Omitting SET_TIMEOUT preserves the last limit, including while off.
+    pub fn set_watchdog(
+        &mut self,
+        ch: usize,
+        enabled: bool,
+        timeout_ms: Option<u32>,
+        disable_dump: bool,
+    ) -> Result<()> {
+        let w = &mut self.channel(ch)?.watchdog;
+        w.enabled = enabled;
+        w.disable_dump = disable_dump;
+        if let Some(ms) = timeout_ms {
+            w.limit_ms = ms;
+        }
         Ok(())
     }
 
@@ -244,6 +283,7 @@ impl Driver {
         Ok(Job {
             owner: hardware_owner(space),
             lane: queue.lane,
+            watchdog: c.watchdog,
             ranges,
             pushes: &queue.pushes,
         })
@@ -281,6 +321,34 @@ mod tests {
             inflight_jobs: 0,
             deterministic: false,
         }
+    }
+
+    #[test]
+    fn watch_is_per_channel_and_remembers_explicit_timeout_across_disable() {
+        let mut d = driver();
+        assert_eq!(d.set_watchdog(7, true, None, true), Err(9));
+        d.open_channel(7, None).unwrap();
+        d.open_channel(8, None).unwrap();
+        d.set_watchdog(7, true, Some(500), true).unwrap();
+        d.set_watchdog(7, false, None, false).unwrap();
+        assert_eq!(
+            d.channel(7).unwrap().watchdog,
+            Watchdog {
+                enabled: false,
+                limit_ms: 500,
+                disable_dump: false
+            }
+        );
+        d.set_watchdog(7, true, None, true).unwrap();
+        assert_eq!(
+            d.channel(7).unwrap().watchdog,
+            Watchdog {
+                enabled: true,
+                limit_ms: 500,
+                disable_dump: true
+            }
+        );
+        assert_eq!(d.channel(8).unwrap().watchdog, Watchdog::INITIAL);
     }
 
     #[test]

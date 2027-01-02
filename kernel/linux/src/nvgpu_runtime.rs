@@ -21,9 +21,7 @@ impl nvgpu::queues::UserIo for Kernel<'_> {
         self.memory.write_gpu_record(id, off, &value.to_le_bytes())
     }
     fn execute(&mut self, job: nvgpu::queues::Job<'_>) -> Result<()> {
-        let result =
-            self.graphics
-                .execute(&self.memory, job.owner, job.lane, job.ranges, job.pushes);
+        let result = self.graphics.execute_tegra(&self.memory, &job);
         self.uart.write_args(format_args!(
             "Keruba nvgpu user lane={} entries={} result={result:?}\n",
             job.lane,
@@ -385,6 +383,13 @@ impl Kernel<'_> {
                     channel::encode_setup_bind(data)?;
                 }
             }
+            Operation::Watchdog {
+                enabled,
+                timeout_ms,
+                disable_dump,
+            } => {
+                driver.set_watchdog(ch, enabled, timeout_ms, disable_dump)?;
+            }
             Operation::SetupBindUser(spec) => {
                 let buffer = |fd: u32| {
                     let fd = i32::try_from(fd).map_err(|_| 9)?;
@@ -465,7 +470,7 @@ impl Kernel<'_> {
                 };
                 let result = self
                     .graphics
-                    .execute(&self.memory, job.owner, job.lane, job.ranges, job.pushes)
+                    .execute_tegra(&self.memory, &job)
                     .and_then(|()| match signal {
                         Some(fd) => {
                             channel::encode_submit_fence(data, Fence::SyncFile { fd: fd as u32 })

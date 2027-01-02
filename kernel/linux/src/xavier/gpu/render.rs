@@ -105,7 +105,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use gv11b::{
     Event, gr_push,
-    graphics::{CLIENTS, Renderer},
+    graphics::{CLIENTS, Renderer, Watchdog},
 };
 use keruba_linux::nouveau::{PUSHES, submit::Push};
 
@@ -416,6 +416,7 @@ impl Engines {
         channel: u32,
         ranges: &Ranges,
         pushes: &[Push],
+        watchdog: Watchdog,
     ) -> Result<()> {
         if pushes.is_empty() {
             return Ok(());
@@ -452,6 +453,7 @@ impl Engines {
                 slot,
                 (channel - 1) as usize,
                 &entries[..pushes.len()],
+                watchdog,
                 &mut trace,
             )
         } {
@@ -466,7 +468,9 @@ impl Engines {
                 Ok(())
             }
             Err(e) => {
-                driver_log(format_args!("Keruba render EXEC failed {e:?}\n"));
+                if !watchdog.disable_dump {
+                    driver_log(format_args!("Keruba render EXEC failed {e:?}\n"));
+                }
                 self.fail()
             }
         }
@@ -577,7 +581,22 @@ impl Hardware {
     ) -> Result<()> {
         self.0
             .borrow_mut()
-            .execute(mem, ofd, channel, ranges, pushes)
+            .execute(mem, ofd, channel, ranges, pushes, Watchdog::default())
+    }
+
+    pub(crate) fn execute_tegra(
+        &self,
+        mem: &Memory,
+        job: &keruba_linux::nvgpu::queues::Job<'_>,
+    ) -> Result<()> {
+        let wd = job.watchdog;
+        let watch = Watchdog {
+            stalled_ms: wd.enabled.then_some(wd.limit_ms),
+            disable_dump: wd.disable_dump,
+        };
+        self.0
+            .borrow_mut()
+            .execute(mem, job.owner, job.lane, job.ranges, job.pushes, watch)
     }
 }
 
