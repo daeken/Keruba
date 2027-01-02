@@ -13,6 +13,7 @@ use address_space::AddressSpace;
 use discovery::Endpoint;
 
 pub mod address_space;
+pub mod channel;
 pub mod discovery;
 pub mod mapping;
 pub mod nvmap;
