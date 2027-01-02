@@ -119,7 +119,18 @@ def main():
 
     # Package the same launcher with either ABI. Only the explicitly
     # selected reference run may use a software backend.
-    for name in ("config", "run", "start-desktop"):
+    scripts = ["config", "run", "start-desktop"]
+    if not a.reference:
+        scripts.append("showcase")
+        # The optional R32 driver is loaded with dlopen. Include its
+        # glibc compatibility DSOs from the very same build as the loader.
+        libc = package("libc6") / "usr/lib" / triplet
+        for name in (loader, "libc.so.6"):
+            if name not in bases or digest(libc / name) != bases[name][2]:
+                raise ValueError(f"graphics runtime and libc6 disagree on {name}")
+        pending.extend(("libdl.so.2", "libpthread.so.0", "librt.so.1",
+                        "libwayland-client.so.0", "libffi.so.8"))
+    for name in scripts:
         dest = top / name
         shutil.copyfile(Path(__file__).with_name(name), dest)
         dest.chmod(0o644 if name == "config" else 0o755)

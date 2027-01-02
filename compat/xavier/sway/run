@@ -2,7 +2,7 @@
 # Preserve the caller's identity. Use only the three staged graphics bundles.
 set -eu
 umask 077
-s=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+s=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 z=${WESTON_ZINK_ROOT:-/opt/zink}
 w=${SWAY_WESTON_ROOT:-/opt/weston}
 mode=hardware

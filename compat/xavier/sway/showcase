@@ -1,0 +1,133 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Run against a fresh Xavier session from the serial console.
+set -eu
+umask 077
+cuda=0 capture=0
+for arg do
+    case $arg in
+        --cuda) cuda=1 ;;
+        --capture) capture=1 ;;
+        *) echo 'usage: showcase [--cuda] [--capture]' >&2; exit 2 ;;
+    esac
+done
+fail() { echo "showcase: $*" >&2; exit 1; }
+s=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+d=/opt/wayland-demos/run
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/opt/xdg}"
+export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
+export SWAYSOCK="$XDG_RUNTIME_DIR/keruba-sway.sock"
+[ -S "$SWAYSOCK" ] && [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] ||
+    fail 'start the Sway desktop first'
+[ -x "$d" ] || fail "install $d"
+if [ "$cuda" = 1 ]; then
+    z=/opt/zink/lib
+    lib=/opt/cuda/lib
+    tide=/opt/tide/tide-dmabuf
+    ptx=/opt/tide/tide.ptx
+    loader=$z/ld-linux-aarch64.so.1
+    for file in "$tide" "$ptx" "$loader" "$lib/libcuda.so.1"; do
+        [ -r "$file" ] || fail "missing $file"
+    done
+    # Keep the Debian loader, libc and compatibility DSOs ahead of
+    # the libraries from the board. The driver itself is caller-supplied.
+    libs=$z:$s/lib:/opt/weston/lib:$lib
+    export CUDA_CACHE_DISABLE=1
+fi
+if [ "$capture" = 1 ]; then
+    [ -x /opt/hdmi-clip ] && [ -r /dev/video0 ] || fail 'HDMI capture unavailable'
+fi
+log=$(mktemp -d "$XDG_RUNTIME_DIR/showcase.XXXXXX")
+echo "Showcase logs in $log"
+gl='' vk='' cu=''
+cleanup() {
+    rc=$?
+    trap - EXIT
+    trap '' INT TERM HUP
+    for pid in $gl $vk $cu; do kill -TERM "$pid" 2>/dev/null || :; done
+    for pid in $gl $vk $cu; do wait "$pid" 2>/dev/null || :; done
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+msg() { timeout -k 2 10 "$s/run" msg "$@" 2>>"$log/ipc.err"; }
+tree() { msg -r -t get_tree >"$log/$1.json" || fail 'Sway tree query failed'; }
+layout() { msg "$1" >>"$log/layout.log" || fail 'layout change failed'; }
+alive() {
+    for pid in $gl $vk $cu; do
+        kill -0 "$pid" 2>/dev/null || fail "client $pid stopped early, see $log"
+    done
+}
+window() {
+    tries=0
+    while :; do
+        alive
+        tree "$1"
+        grep -Fq "$2" "$log/$1.json" && break
+        tries=$((tries+1))
+        [ "$tries" -lt 15 ] || fail "timed out waiting for $1"
+        sleep 1
+    done
+    sleep 2
+}
+
+term='"app_id": "org.freedesktop.weston.wayland-terminal"'
+jelly='"app_id": "com.github.glmark2.glmark2"'
+cube='"name": "vkcube"'
+knot='"app_id": "org.keruba.Tide"'
+tree before
+grep -Fq "$term" "$log/before.json" && [ "$(grep -c '"pid": [0-9]' "$log/before.json")" = 1 ] ||
+    fail 'use a fresh session with just the Keruba terminal'
+layout '[app_id=".*wayland-terminal"] focus, border pixel 2, layout splith'
+if [ "$cuda" = 1 ]; then
+    timeout -k 4 180 "$loader" --inhibit-cache --library-path "$libs" "$tide" \
+        --library "$lib/libcuda.so.1" --ptx "$ptx" --wayland --dmabuf \
+        --frames 240 --verify-loop >"$log/tide.log" 2>&1 & cu=$!
+    window cuda "$knot"
+    layout '[app_id="org.keruba.Tide"] focus, split v'
+fi
+timeout -k 4 120 "$d" glmark --size 928x504 -b jellyfish:duration=60 >"$log/gl.log" 2>&1 & gl=$!
+window jellyfish "$jelly"
+layout '[app_id=".*wayland-terminal"] focus, split v'
+WAYLAND_DEBUG=client timeout -k 4 152 "$d" vkcube --width 736 --height 430 --c 420 \
+    >"$log/vk.log" 2>&1 & vk=$!
+window cube "$cube"
+tree together
+alive
+for match in "$term" "$cube" "$jelly"; do
+    grep -Fq "$match" "$log/together.json" || fail "missing $match"
+done
+if [ "$cuda" = 1 ]; then
+    grep -Fq "$knot" "$log/together.json" || fail 'missing Tide'
+fi
+echo 'GPU clients running together'
+if [ "$capture" = 1 ]; then
+    /opt/hdmi-clip "$log/hdmi.y4m" >"$log/times.log"
+    grep -Fxq 'clip frames=64 bytes=199066049' "$log/times.log" || fail 'incomplete capture'
+    sha256sum "$log/hdmi.y4m"
+fi
+rc=0
+wait "$vk" || rc=$?
+vk=
+[ "$rc" = 0 ] && grep -Fxq 'GV11B_NVK_WAYLAND_PASS vkcube' "$log/vk.log" &&
+    [ "$(grep -c 'wl_surface[#@][0-9]*\.attach(wl_buffer[#@]' "$log/vk.log")" = 420 ] ||
+    fail "Vulkan client failed, see $log/vk.log"
+wait "$gl" || rc=$?
+gl=
+[ "$rc" = 0 ] && grep -Fxq 'GV11B_NVK_WAYLAND_PASS glmark' "$log/gl.log" &&
+    grep -E '^\[jellyfish\] duration=60: FPS: [1-9]' "$log/gl.log" ||
+    fail "OpenGL ES client failed, see $log/gl.log"
+if [ "$cuda" = 1 ]; then
+    wait "$cu" || rc=$?
+    cu=
+    [ "$rc" = 0 ] &&
+        grep -q '^wayland_commits=240 frame_callbacks=240 buffer_releases=240 ' "$log/tide.log" &&
+        grep -Fxq 'loop=pass unique_phases=120 repeated_frames=120 comparison=bytes' "$log/tide.log" &&
+        grep -E '^PASS tide frames=240 rgba=960x540 .*stream_fnv1a64=4cdf3a10ab90e3d9 guards=pass alpha=pass$' "$log/tide.log" ||
+        fail "CUDA client failed, see $log/tide.log"
+fi
+tree after
+grep -Fq "$term" "$log/after.json" || fail 'terminal disappeared'
+echo "PASS Sway Vulkan and OpenGL ES, CUDA=$cuda HDMI_capture=$capture"

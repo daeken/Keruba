@@ -3,7 +3,7 @@
 # One local Sway session in a dedicated runtime directory.
 set -u
 umask 077
-reference= check=0 input=0
+reference='' check=0 input=0
 for opt do
     case $opt in
         --check) check=1 ;;
@@ -13,7 +13,7 @@ for opt do
     esac
 done
 fail() { echo "start-desktop: $*" >&2; exit 1; }
-s=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+s=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
 w=${SWAY_WESTON_ROOT:-/opt/weston}
 export SWAY_WESTON_ROOT=$w
 [ -x "$w/run" ] && [ -x "$w/session" ] && [ -x "$s/run" ] && [ -f "$s/config" ] ||
@@ -39,7 +39,7 @@ export WAYLAND_DISPLAY=wayland-1 SWAYSOCK=$XDG_RUNTIME_DIR/keruba-sway.sock
 export SEATD_SOCK=${SEATD_SOCK:-/run/seatd.sock}
 socket=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY
 lock=$XDG_RUNTIME_DIR/.start-desktop.lock
-seat= sway= terminal= interrupted=0 passed=0
+seat='' sway='' terminal='' interrupted=0 passed=0
 alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
 signal_check() { [ "$interrupted" -eq 0 ] || exit "$interrupted"; }
 

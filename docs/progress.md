@@ -109,8 +109,16 @@ against the first 120. These runs still serialize GPU work.
 Boot 158 at `eb5d38bc` stopped on the first eMMC filesystem write. The
 guest refused the mount. Ubuntu checked the guards and ext4, and the
 test disk matched boot 157 byte for byte. The framebuffer-close change
-passed 1,142 host checks and the two-boot QEMU rehearsal. It still
-needs an on-board run.
+passed 1,142 host checks and the two-boot QEMU rehearsal. Boot 159
+tried an idle command and data reset. The same write timed out again.
+
+On boot 160, `25cbeec8` [calibrated the eMMC pads](../kernel/xavier/README.md#alpine-on-a-guarded-emmc-extent)
+before the first write. That write completed in 42.7 ms and Alpine
+started. Sway closed its framebuffers without the previous warnings.
+The [packaged demo](../compat/xavier/sway/README.md#run-the-gpu-demo)
+ran twice with HDMI capture. Both runs verified 420 Vulkan buffer
+attachments, a minute of OpenGL ES and the same 240 CUDA frames.
+Sway still logged timeouts while resizing windows.
 
 ## Building inside Keruba
 

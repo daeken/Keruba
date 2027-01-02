@@ -301,6 +301,12 @@ GEM handle slots. The display owner has eight framebuffer slots. `dup`,
 `fork` and descriptor passing share the originating file, including
 any pending flip. Closing a separate allocator file leaves the display
 alone. Mappings keep their own references and can outlive the card.
+`CLOSEFB` removes the caller's framebuffer ID from its list. If the
+display is using that buffer, it keeps the backing storage until a
+successful replacement, a disable or the owner's final close. The
+application can still read a pending flip event. Framebuffer IDs are
+file-local and owner teardown restores the boot picture. Passing active
+scanout to a different display owner remains open.
 
 The legacy Linux [DRM interface](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/drm_ioctl.c)
 lets a display owner confirm a second open with `GET_MAGIC` and
@@ -1354,3 +1360,15 @@ eight-bit bus with PIO selected (`HOST_CONTROL=0x20`), transfer mode
 `0x02`, a 512-byte block and count one. The entire guarded image
 matched boot 157 after Ubuntu checked the filesystem. Enabling the
 count was insufficient. Keruba never retries a write of uncertain status.
+
+Boot 159 reset both command and data paths on an idle controller before
+the first write. The inherited host mode `0x3005` and enhanced strobe
+survived, but the write timed out again. The guarded disk was identical.
+On boot 160, `25cbeec8` instead refreshed pad drive calibration before
+the first transmission. This follows the [Tegra driver’s calibration
+sequence](https://github.com/torvalds/linux/blob/v6.12/drivers/mmc/host/sdhci-tegra.c#L480-L541)
+with the bootloader's existing offsets. Keruba gates the card clock
+while calibrating, restores it even on timeout, rechecks the mode
+and requires a fresh ready CMD13. It leaves the tap, trim and bus
+frequency unchanged. The first write completed in 42.7 ms. That boot
+alone cannot establish the cause or frequency of the earlier timeouts.

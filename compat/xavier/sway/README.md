@@ -68,6 +68,59 @@ The board uses a fixed 1920 × 1080 mode, legacy KMS, software cursors and
 a copy to the firmware framebuffer. The renderer is experimental. The
 launcher checks for the GV11B renderer and refuses a software fallback.
 
+## Run the GPU demo
+
+Install the [Wayland demos](../wayland-demos/README.md) at
+`/opt/wayland-demos` before starting. From the serial shell, with the
+desktop open and only its first terminal present, run the following
+command. The default exercise opens glmark2's OpenGL ES jellyfish
+and a Vulkan cube.
+
+```sh
+/opt/sway/showcase
+```
+
+On a single serial console you can instead start the desktop in the
+background. Wait for “Sway desktop ready” before running the demo.
+
+```sh
+/opt/sway/start-desktop &
+desktop=$!
+# Once ready
+/opt/sway/showcase
+/opt/sway/run msg exit
+wait "$desktop"
+```
+
+To add CUDA, supply the matching R32.6.1 Jetson driver and its NVIDIA
+libraries under `/opt/cuda/lib`. Follow the [Tide build instructions](../cuda/tide/README.md)
+and install `tide-wayland-dmabuf` as `/opt/tide/tide-dmabuf` with
+the compiled shader at `/opt/tide/tide.ptx`. The Sway archive does
+not include NVIDIA libraries, the shader or these demos.
+
+```sh
+/opt/sway/showcase --cuda
+```
+
+Add `--capture` to either invocation to sample the HDMI loopback at 8 Hz
+for eight seconds. Build [hdmi-clip.c](../hdmi-clip.c) for arm64 and
+install it as `/opt/hdmi-clip`. The captured file needs about 190 MiB
+free on the runtime filesystem. The recorder reads `/dev/video0` and
+writes `hdmi.y4m` and `times.log` in the printed log directory.
+It also uses about 190 MiB of process memory.
+
+Each run checks for simultaneous windows, 420 Vulkan buffer attachments,
+a positive jellyfish frame rate and the expected hardware renderer
+identities. With CUDA it also requires 240 callbacks, 240 releases, a
+matching stream digest and a byte-for-byte repeat of all 120 views.
+The clients close and the desktop stays open. Inspect the captured frames
+separately to check motion. The [first recording](../../results/xavier-20270101/gpu/sway-trio/README.md)
+used the same three applications with manual window placement.
+
+Run `python3 -B test_showcase.py` to test the script with host fixtures.
+The fixtures cover failed layout, incomplete rendering, mismatched logs
+and client exits. Hardware tests use the packaged applications.
+
 ## amd64 reference
 
 Use a regular Linux build account with a working PTY and the three

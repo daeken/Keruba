@@ -28,7 +28,12 @@ matched every byte. Keruba submits one GPU batch at a time.
 
 On a prepared Xavier test image, start [Sway](compat/xavier/sway/README.md)
 or [Weston](compat/xavier/weston/DESKTOP.md). Both use Mesa Zink and
-NVK on the integrated GPU. [Weston also ran the three applications](compat/results/xavier-20270101/gpu/desktop-threads/README.md).
+NVK on the integrated GPU. From another guest shell, run
+[`/opt/sway/showcase`](compat/xavier/sway/README.md#run-the-gpu-demo)
+to tile the Vulkan and OpenGL ES demos. Add `--cuda` with Tide and
+the matching NVIDIA libraries installed. Add `--capture` with the HDMI
+loopback attached and the recorder installed.
+[Weston also ran the three applications](compat/results/xavier-20270101/gpu/desktop-threads/README.md).
 Input tests use a virtual keyboard and mouse. The board still depends on
 firmware for its HDMI mode, and [occasional eMMC timeouts](kernel/xavier/README.md#alpine-on-a-guarded-emmc-extent)
 can stop the boot before Alpine starts.
