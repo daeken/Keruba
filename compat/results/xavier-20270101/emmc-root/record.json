@@ -1,0 +1,638 @@
+{
+  "date_utc": "2027-01-02",
+  "data": {
+    "payload": {
+      "bytes": 2097289,
+      "sha256": "fe83e4c3752d1e229f8b91aac63922ffb9cbdae6a6d8082c941cc95264f5c12b"
+    },
+    "sparse": {
+      "bytes": 8388613,
+      "sectors": 16,
+      "sha256": "f13dcb192502783fa56a03a942ce067558463c412f992a78d6401464ccd811f7"
+    },
+    "fixture": {
+      "bytes": 67108864,
+      "sha256": "345c9bff016380ad8cae6282facb702a53509e405247508ec46bb08ee6477f74"
+    }
+  },
+  "runs": {
+    "68": {
+      "commit": "57aae0ed3a0474c4052e159e0310284ed0e15bfe",
+      "image": "KerubaSelfEM.Image",
+      "facts": {
+        "menu_in": {
+          "option": 7,
+          "selected_ns": 1798860048805019000,
+          "confirmed_ns": 1798860048913280000
+        },
+        "menu_out": {
+          "option": 1,
+          "selected_ns": 1798860100905628000,
+          "confirmed_ns": 1798860101015755000
+        },
+        "prompt": {
+          "sdmmc_cmd": 1,
+          "sdmmc_interrupt": 98305,
+          "root_errno": 5
+        },
+        "primary": {
+          "Image": "cad912c5d0c785882ac98da99001b2751dc267fb593fe6788fa7c69a64c48fb9",
+          "initrd": "5f50df100f5bc522a705de754a80c93e25dac297207118eedb769862a7c8aacf"
+        },
+        "before_disk": {
+          "inner_sha256": "345c9bff016380ad8cae6282facb702a53509e405247508ec46bb08ee6477f74",
+          "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+          "whole_sha256": "211d829d7d41ab78a8a165e69cfb0bdeb4f87e06b7d3493bb9ce57e876bb8439",
+          "pages": 16386
+        },
+        "disk": {
+          "inner_sha256": "345c9bff016380ad8cae6282facb702a53509e405247508ec46bb08ee6477f74",
+          "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+          "whole_sha256": "211d829d7d41ab78a8a165e69cfb0bdeb4f87e06b7d3493bb9ce57e876bb8439",
+          "pages": 16386
+        }
+      },
+      "archive": {
+        "KerubaSelfEM.Image": {
+          "bytes": 12435568,
+          "sha256": "42b3f7e95e4da096e6cc7d97adc1a9404646b37774d7e3ef2802d47ddc8f1143"
+        },
+        "KerubaSelfEM.elf": {
+          "bytes": 12712416,
+          "sha256": "a78f221d6c54eb20d8b36c45915095e07c9e79d7566bd3255415f3b4eb64612d"
+        },
+        "menu68-in.txt": {
+          "bytes": 154,
+          "sha256": "d4d507ce99e8ce2e34f1793f4b30671d4ef8b7583d0bb111174450d9333ad920"
+        },
+        "menu68-out.txt": {
+          "bytes": 154,
+          "sha256": "a460ad4afa11031262a0689f6a8af287485396191daeacfb6a2104db7363d367"
+        },
+        "install68.log": {
+          "bytes": 965,
+          "sha256": "059298b7dd7d69cc23c2f0eb261b25076fdf7c607e44150d720a23e942cadc61"
+        },
+        "first-attempt.bin": {
+          "bytes": 471,
+          "sha256": "cc910d180d5e851dc36fc808bb0c737204d86d164044e040c4bd838e9e0dbfae"
+        },
+        "first-attempt.rx": {
+          "bytes": 44110,
+          "sha256": "b80b7919e3af3a302df3631de3cf82ba1a9f57e5a1983491bc3ac4c6b3acaabf"
+        },
+        "alpine.ext4.gz": {
+          "bytes": 4458319,
+          "sha256": "7902e4d4d02cc19979c00ea3bad64a72396344af58ccfe5613361247d29a96ae"
+        },
+        "source-revisions.txt": {
+          "bytes": 164,
+          "sha256": "0d575bc72077cde069621790f10175c75f8c09daaab905c507bc997527a2be90"
+        },
+        "post68.txt": {
+          "bytes": 348,
+          "sha256": "05a8816e213ef7234a5e404b8f4be27df1fbc93cfbeed6e6255e929093695e6f"
+        }
+      }
+    },
+    "70": {
+      "commit": null,
+      "image": "KerubaEMWarm.Image",
+      "facts": {
+        "menu_in": {
+          "option": 7,
+          "selected_ns": 1798860251639067000,
+          "confirmed_ns": 1798860251741038000
+        },
+        "menu_out": {
+          "option": 1,
+          "selected_ns": 1798860272976644000,
+          "confirmed_ns": 1798860273086776000
+        },
+        "prompt": {
+          "sdmmc_cmd": 13,
+          "sdmmc_interrupt": 98305,
+          "root_errno": 5
+        },
+        "primary": {
+          "Image": "cad912c5d0c785882ac98da99001b2751dc267fb593fe6788fa7c69a64c48fb9",
+          "initrd": "5f50df100f5bc522a705de754a80c93e25dac297207118eedb769862a7c8aacf"
+        },
+        "before_disk": {
+          "inner_sha256": "345c9bff016380ad8cae6282facb702a53509e405247508ec46bb08ee6477f74",
+          "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+          "whole_sha256": "211d829d7d41ab78a8a165e69cfb0bdeb4f87e06b7d3493bb9ce57e876bb8439",
+          "pages": 16386
+        },
+        "disk": {
+          "inner_sha256": "345c9bff016380ad8cae6282facb702a53509e405247508ec46bb08ee6477f74",
+          "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+          "whole_sha256": "211d829d7d41ab78a8a165e69cfb0bdeb4f87e06b7d3493bb9ce57e876bb8439",
+          "pages": 16386
+        }
+      },
+      "archive": {
+        "KerubaEMWarm.Image": {
+          "bytes": 12447856,
+          "sha256": "8b59f720556d6dd061461cdf9f340d351dd224687a456b8c53fed884d4ea2506"
+        },
+        "KerubaEMWarm.elf": {
+          "bytes": 12725552,
+          "sha256": "0cf105fc5e1e34a0dfdde50c0493bb476c77ce60d3bb5c0c261de7e26c763e7d"
+        },
+        "menu70-in.txt": {
+          "bytes": 154,
+          "sha256": "4b78f6bb7ff0cd4b8ce06674b43a28f871a4a019d3771c068eaac277e461bbb8"
+        },
+        "menu70-out.txt": {
+          "bytes": 154,
+          "sha256": "87c3d4ab93be07baa471db1c5d3e97cc1e8b7d78bbf829317139eb036a961b11"
+        },
+        "install70.log": {
+          "bytes": 965,
+          "sha256": "6050154018ea21aa573a4d0f04637d8ba5598a1d673fb9a19bc20a5445245c6c"
+        },
+        "first-attempt.bin": {
+          "bytes": 472,
+          "sha256": "751dff01b675dd6545e702d300b9ec3e19e09f4c1f91d3dae06bbef53f5cf494"
+        },
+        "first-attempt.rx": {
+          "bytes": 44115,
+          "sha256": "c86bb6b92e1f826332b124cab08d6251c56d3e9cdc624bea0d361650a74d956d"
+        },
+        "post70.txt": {
+          "bytes": 348,
+          "sha256": "05a8816e213ef7234a5e404b8f4be27df1fbc93cfbeed6e6255e929093695e6f"
+        }
+      }
+    },
+    "71": {
+      "commit": "46652f81860147f23c48114f3ab3c7ff1d4d9bfb",
+      "image": "KerubaEMCBoot.Image",
+      "facts": {
+        "menu_in": {
+          "option": 7,
+          "selected_ns": 1798860372821676000,
+          "confirmed_ns": 1798860372928768000
+        },
+        "menu_out": {
+          "option": 1,
+          "selected_ns": 1798860454997191000,
+          "confirmed_ns": 1798860455102997000
+        },
+        "prompt": {
+          "cpus": 4,
+          "affinities": [0, 1, 256, 257],
+          "timer_ppi": 30,
+          "rtc_seconds": 1798860377,
+          "marker": "written and synced"
+        },
+        "primary": {
+          "Image": "cad912c5d0c785882ac98da99001b2751dc267fb593fe6788fa7c69a64c48fb9",
+          "initrd": "5f50df100f5bc522a705de754a80c93e25dac297207118eedb769862a7c8aacf"
+        },
+        "before_disk": {
+          "inner_sha256": "345c9bff016380ad8cae6282facb702a53509e405247508ec46bb08ee6477f74",
+          "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+          "whole_sha256": "211d829d7d41ab78a8a165e69cfb0bdeb4f87e06b7d3493bb9ce57e876bb8439",
+          "pages": 16386
+        },
+        "shutdown": {
+          "outstanding_returns": 0,
+          "workers_parked": 3,
+          "migrations": 649,
+          "parallel_overlap_ns": 171904,
+          "work_runs": [12724, 1061, 96, 0],
+          "timer_preemptions": [0, 0, 0, 0],
+          "drained_tids": [null, null, null, null],
+          "emmc_reads_writes_flushes": [2640, 1148, 37]
+        },
+        "guest": {
+          "first_utc": "2027-01-02T03:26:24Z",
+          "release": "6.12.121-keruba",
+          "payload_mtime": 1798860408,
+          "sparse_inode": 544
+        },
+        "ext4": {
+          "bytes": 67108864,
+          "sha256": "9241a8501690bfc1e88a32824601b92404b148cfc2e87b1e6878e1a14d1581bf"
+        },
+        "disk": {
+          "inner_sha256": "9241a8501690bfc1e88a32824601b92404b148cfc2e87b1e6878e1a14d1581bf",
+          "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+          "whole_sha256": "a5e6d36c90fc88acded77cdf7d7b229ffc1c975439caadbc1a9dd661274031e3",
+          "pages": 16386,
+          "e2fsck_files": 544,
+          "e2fsck_blocks": 4099,
+          "payload_inode": [
+            541,
+            "0644",
+            2097289,
+            1,
+            4104
+          ],
+          "sparse_inode": [
+            544,
+            "0640",
+            8388613,
+            2,
+            16
+          ],
+          "menu_sha256": "f36a71fdc472929d14db4f7aea678d7937f9802f034788cc12500f676aeaeed9"
+        },
+        "rehearsal": {
+          "cpus": 4,
+          "boots": [
+            {
+              "boot": 1,
+              "serial": "5d13ebfcfff29ac298bb66cc9002e66308c8ebbb1c844fbe7395c80b83badc39",
+              "disk_after": "1df469b307f12ab9b7ffcd28e84e1d31acf94a0a2358dbf096763dbff88b7398"
+            },
+            {
+              "boot": 2,
+              "serial": "063404314015ca502f6cce8b4b95b85c2c419bcc7ef6dc95a1526bddd9ff280d",
+              "disk_after": "008db204732fc28828b5604d81beb2a13efb4de4139ed2f90686b1c095f0ece0"
+            }
+          ]
+        },
+        "wall": {
+          "before": {
+            "samples": [
+              [1798860390414343000, 1798860390477820000, 1798860390],
+              [1798860390714319000, 1798860390783150000, 1798860390],
+              [1798860391020377000, 1798860391229379000, 1798860391],
+              [1798860391458782000, 1798860391518206000, 1798860391],
+              [1798860391745783000, 1798860391806343000, 1798860391],
+              [1798860392038971000, 1798860392111447000, 1798860392],
+              [1798860392336808000, 1798860392399401000, 1798860392],
+              [1798860392627479000, 1798860392686219000, 1798860392],
+              [1798860392912053000, 1798860392972990000, 1798860392]
+            ],
+            "bounds_ns": [-111447000, 87947000],
+            "serial_sha256": "fcbe786d94b2243b620e46b93253ccc1a4ba26bc8f389d215e107cb7ae9216fe"
+          },
+          "after": {
+            "samples": [
+              [1798860430902135000, 1798860430989775000, 1798860430],
+              [1798860431226245000, 1798860431531777000, 1798860431],
+              [1798860431765157000, 1798860431851425000, 1798860431],
+              [1798860432079602000, 1798860432172677000, 1798860432],
+              [1798860432404844000, 1798860432492987000, 1798860432],
+              [1798860432716949000, 1798860432812886000, 1798860432],
+              [1798860433036628000, 1798860433132420000, 1798860433],
+              [1798860433358938000, 1798860433436005000, 1798860433],
+              [1798860433666437000, 1798860433804246000, 1798860433]
+            ],
+            "bounds_ns": [-132420000, 97865000],
+            "serial_sha256": "236ab6ce9f6f36f3c7d28c4eaba557958f23cb9735483ee515b8aba9cad1da64"
+          }
+        }
+      },
+      "archive": {
+        "KerubaEMCBoot.Image": {
+          "bytes": 12447856,
+          "sha256": "844cf367deaf6801419c5813f0908031c2efa42bc68455579441b9fccaeca8f4"
+        },
+        "KerubaEMCBoot.elf": {
+          "bytes": 12725552,
+          "sha256": "d1c340b4d510cff691ddcc2bec27042c84aed8ff5ccd5c353ed208918cbe3d5d"
+        },
+        "menu71-in.txt": {
+          "bytes": 154,
+          "sha256": "2b7560fc409a2fe933d447ebec4b9cce441953672acd3303cf2c7f76825c69c0"
+        },
+        "menu71-out.txt": {
+          "bytes": 154,
+          "sha256": "9bf58e7f6a86c679404cea13e03bf645a17eff470c26fb34435fdb2f334d3df5"
+        },
+        "install71.log": {
+          "bytes": 969,
+          "sha256": "7aa3cc72ea569c93f9ab9b537f42f88cb9803c1a8eb56b328ac717dad63d74aa"
+        },
+        "first-prompt.bin": {
+          "bytes": 1276,
+          "sha256": "06ed1b84159b2380e9e8afcbcdc0cf3a64d4ec0773cb581ca12f47305bb4db67"
+        },
+        "first-prompt.rx": {
+          "bytes": 44920,
+          "sha256": "68395c807871da55e166b944c9ef5b201f60ecbac331a7f5a60cc0bfb5ed0460"
+        },
+        "first-write.bin": {
+          "bytes": 3402,
+          "sha256": "0f6e496160e83cbce394b881ab718f132c53c1eaa379b17c215564e4291dfd49"
+        },
+        "first-write.rx": {
+          "bytes": 47046,
+          "sha256": "b7e50992f7e022ed63d3df540de565a464ac3a11c2fe525a4c9b0977ff2f7fb2"
+        },
+        "first-serial.bin": {
+          "bytes": 4756,
+          "sha256": "66596f04f7fa62d54e7c4cad935a48d22074252df09a13707ac961b5d208bda5"
+        },
+        "first-serial.rx": {
+          "bytes": 48400,
+          "sha256": "8ff160187479c7689fc331e57d6cf65c160f71b880ccf81c636d86d0ba4e5005"
+        },
+        "after.ext4.gz": {
+          "bytes": 4522528,
+          "sha256": "6043904caef6088fe24a8a1959791f76d99ea98d85187963b4c67ad640d6e9fc"
+        },
+        "postboot-ubuntu.txt": {
+          "bytes": 2505,
+          "sha256": "88c0b2ec01da4ab1441fbb58a622ff85d39383b5ac8a6b348f8e3034acd757c4"
+        },
+        "rootwire71.txt": {
+          "bytes": 122,
+          "sha256": "b34e26181c59c42ab4079ddf73b8a2cebf614ba789e56fa37dbc6746ff853a93"
+        },
+        "wall71.json": {
+          "bytes": 966,
+          "sha256": "b910b1299399a46c93c82df55c476e62fef02fd3aa171914d5a4126a70d5e55a"
+        },
+        "wall71b.json": {
+          "bytes": 966,
+          "sha256": "0331e8539b9b8c619a17defa7e60c507c260b7d5034bedc4edc1bb47f5a3356e"
+        },
+        "rehearsal/record.json": {
+          "bytes": 753,
+          "sha256": "8777e4c757dd5eb8d611acddec85256fdb7de3af4a686161ef4823ad66def813"
+        },
+        "rehearsal/boot-1.bin": {
+          "bytes": 4619,
+          "sha256": "5d13ebfcfff29ac298bb66cc9002e66308c8ebbb1c844fbe7395c80b83badc39"
+        },
+        "rehearsal/boot-2.bin": {
+          "bytes": 4609,
+          "sha256": "063404314015ca502f6cce8b4b95b85c2c419bcc7ef6dc95a1526bddd9ff280d"
+        },
+        "source-revisions.txt": {
+          "bytes": 82,
+          "sha256": "51c5e84c77b282db697967f4ef00bba19ed2a2be0ce783487e519b34356270a1"
+        }
+      },
+      "tree": "5ef41eebb45a178997a50e1ff4d41bb3a2ef603f"
+    },
+    "72": {
+      "commit": "46652f81860147f23c48114f3ab3c7ff1d4d9bfb",
+      "image": "KerubaEMCBoot.Image",
+      "facts": {
+        "menu_in": {
+          "option": 7,
+          "selected_ns": 1798860539088903000,
+          "confirmed_ns": 1798860539196494000
+        },
+        "menu_out": {
+          "option": 1,
+          "selected_ns": 1798860637019567000,
+          "confirmed_ns": 1798860637126234000
+        },
+        "prompt": {
+          "cpus": 8,
+          "affinities": [0, 1, 256, 257, 512, 513, 768, 769],
+          "timer_ppi": 30,
+          "rtc_seconds": 1798860543,
+          "marker": "persisted"
+        },
+        "primary": {
+          "Image": "cad912c5d0c785882ac98da99001b2751dc267fb593fe6788fa7c69a64c48fb9",
+          "initrd": "5f50df100f5bc522a705de754a80c93e25dac297207118eedb769862a7c8aacf"
+        },
+        "before_disk": {
+          "inner_sha256": "9241a8501690bfc1e88a32824601b92404b148cfc2e87b1e6878e1a14d1581bf",
+          "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+          "whole_sha256": "a5e6d36c90fc88acded77cdf7d7b229ffc1c975439caadbc1a9dd661274031e3",
+          "pages": 16386
+        },
+        "shutdown": {
+          "outstanding_returns": 7,
+          "workers_parked": 7,
+          "migrations": 3728,
+          "parallel_overlap_ns": 2012576,
+          "work_runs": [39633, 3789, 1767, 1551, 1502, 1501, 1451, 1439],
+          "timer_preemptions": [414, 310, 231, 251, 225, 252, 213, 206],
+          "drained_tids": [null, 739, 740, 741, 742, 743, 744, 745],
+          "emmc_reads_writes_flushes": [2620, 36, 16]
+        },
+        "guest": {
+          "first_utc": "2027-01-02T03:29:13Z",
+          "release": "6.12.121-keruba",
+          "payload_mtime": 1798860408,
+          "sparse_inode": 544
+        },
+        "ext4": {
+          "bytes": 67108864,
+          "sha256": "dd34942569f71362be1d415781bd6c457f5553cc483d3b08174536f6a33729e6"
+        },
+        "disk": {
+          "inner_sha256": "dd34942569f71362be1d415781bd6c457f5553cc483d3b08174536f6a33729e6",
+          "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+          "whole_sha256": "859837c3690e09127d4dc83afc37ed5977f72990ec7a1338eab157182bc3543b",
+          "pages": 16386,
+          "e2fsck_files": 545,
+          "e2fsck_blocks": 4100,
+          "payload_inode": [
+            541,
+            "0644",
+            2097289,
+            1,
+            4104
+          ],
+          "sparse_inode": [
+            544,
+            "0640",
+            8388613,
+            2,
+            16
+          ],
+          "menu_sha256": "09cd74872458ec858e48e1a842e258ce34c5ebdce376fd987efd151a744dcbf9",
+          "timestamp_seconds": 1798860608
+        },
+        "rehearsal": {
+          "cpus": 8,
+          "boots": [
+            {
+              "boot": 1,
+              "serial": "2f2a5cdfdf0729fc642b2bb6a380367a8538d178b2b67614a133e21a45368137",
+              "disk_after": "70e1051f9fe0a47c1123f5d090a27e8c872cece2f462a040c5c43b5f5bf2f173"
+            },
+            {
+              "boot": 2,
+              "serial": "465fe520cd9315011e41120ae08597e730485966b58fe60de5a931fc23d03bd6",
+              "disk_after": "7535d7af6e88d54c01a4a861551cc6cf85e16c7a9552fe3a9710bd4a880f8f5f"
+            }
+          ]
+        },
+        "wall": {
+          "before": {
+            "samples": [
+              [1798860559314191000, 1798860559401810000, 1798860559],
+              [1798860559638384000, 1798860559866772000, 1798860559],
+              [1798860560096424000, 1798860560187739000, 1798860559],
+              [1798860560410689000, 1798860560489731000, 1798860560],
+              [1798860560725477000, 1798860560808486000, 1798860560],
+              [1798860561040403000, 1798860561127971000, 1798860560],
+              [1798860561358228000, 1798860561434100000, 1798860561],
+              [1798860561664621000, 1798860561752868000, 1798860561],
+              [1798860561988882000, 1798860562137330000, 1798860561]
+            ],
+            "bounds_ns": [-401810000, -96424000],
+            "serial_sha256": "3ad5621f620d2fb1c487d8c07e9cec404d24404089a8f32ca4d96bbde766c086"
+          },
+          "after": {
+            "samples": [
+              [1798860611649037000, 1798860611767048000, 1798860611],
+              [1798860612000635000, 1798860612120235000, 1798860611],
+              [1798860612357479000, 1798860612903542000, 1798860612],
+              [1798860613124350000, 1798860613240799000, 1798860612],
+              [1798860613469095000, 1798860613574584000, 1798860613],
+              [1798860613801078000, 1798860613912554000, 1798860613],
+              [1798860614143990000, 1798860614249340000, 1798860613],
+              [1798860614482412000, 1798860614600530000, 1798860614],
+              [1798860614825489000, 1798860615143899000, 1798860614]
+            ],
+            "bounds_ns": [-574584000, -143990000],
+            "serial_sha256": "70bfed7f5109956e721c604f61b5f99ab08dd7842f66a172c18a538efafc2cd7"
+          }
+        },
+        "stress": {
+          "probe_successes": {
+            "smp": 11,
+            "smp-context": 11,
+            "smp-lifetime": 11,
+            "smp-job-control": 11,
+            "smp-times": 11,
+            "smp-stop": 1
+          },
+          "proc_stat": [
+            [
+              [142, 0, 3062, 27815, 0, 0, 0, 0, 0, 0],
+              [54, 0, 3060, 2690, 0, 0, 0, 0, 0, 0],
+              [15, 0, 1, 3585, 0, 0, 0, 0, 0, 0],
+              [13, 0, 0, 3588, 0, 0, 0, 0, 0, 0],
+              [11, 0, 0, 3590, 0, 0, 0, 0, 0, 0],
+              [11, 0, 0, 3590, 0, 0, 0, 0, 0, 0],
+              [11, 0, 0, 3590, 0, 0, 0, 0, 0, 0],
+              [13, 0, 0, 3588, 0, 0, 0, 0, 0, 0],
+              [11, 0, 0, 3590, 0, 0, 0, 0, 0, 0]
+            ],
+            [
+              [705, 0, 4272, 43473, 0, 0, 0, 0, 0, 0],
+              [171, 0, 4256, 3555, 0, 0, 0, 0, 0, 0],
+              [91, 0, 6, 5682, 0, 0, 0, 0, 0, 0],
+              [76, 0, 2, 5702, 0, 0, 0, 0, 0, 0],
+              [78, 0, 1, 5701, 0, 0, 0, 0, 0, 0],
+              [71, 0, 1, 5708, 0, 0, 0, 0, 0, 0],
+              [77, 0, 1, 5702, 0, 0, 0, 0, 0, 0],
+              [70, 0, 1, 5709, 0, 0, 0, 0, 0, 0],
+              [68, 0, 1, 5710, 0, 0, 0, 0, 0, 0]
+            ]
+          ],
+          "timestamp_seconds": 1798860608
+        }
+      },
+      "archive": {
+        "KerubaEMCBoot.Image": {
+          "bytes": 12447856,
+          "sha256": "844cf367deaf6801419c5813f0908031c2efa42bc68455579441b9fccaeca8f4"
+        },
+        "KerubaEMCBoot.elf": {
+          "bytes": 12725552,
+          "sha256": "d1c340b4d510cff691ddcc2bec27042c84aed8ff5ccd5c353ed208918cbe3d5d"
+        },
+        "menu72-in.txt": {
+          "bytes": 154,
+          "sha256": "b813458ccc3ec82132a78b18cf9f11b8bf50ef39a75ff5c72822c50d97b756f5"
+        },
+        "menu72-out.txt": {
+          "bytes": 154,
+          "sha256": "c6a816c81ef427cef0a23e4a62efd98a28a9b5083d82fd92b0b603a27202463c"
+        },
+        "install72.log": {
+          "bytes": 969,
+          "sha256": "17f67d82ff94000816915046b98ee79ace6f6984595f18b490e51710981a9793"
+        },
+        "first-prompt.bin": {
+          "bytes": 1419,
+          "sha256": "044895b42e1881ecbcb8c284226f4ae9089111234704e6a662cf04fe305e7502"
+        },
+        "first-prompt.rx": {
+          "bytes": 45059,
+          "sha256": "3d58c9bbefe638b3adb081191bb5f16e44a2a3176ab0a291ebc6c4c01259bbe5"
+        },
+        "first-persistence.bin": {
+          "bytes": 3268,
+          "sha256": "250a2a5104ab7b17ee35f79a3e0ca8979429c0a78880bdb02cd29c4e79a2fb34"
+        },
+        "first-persistence.rx": {
+          "bytes": 46908,
+          "sha256": "2713b2a25d177848f00afc6245a1d0d74cdcf3b08b6c3ff2fe550ccd5e2485e0"
+        },
+        "first-five.bin": {
+          "bytes": 3917,
+          "sha256": "ebb12bb171707c14198d7f50c64bdecca4bf20cb8fd3a583f55c51f870e31fc7"
+        },
+        "first-five.rx": {
+          "bytes": 47557,
+          "sha256": "18756a73c5de3c713e997fe2236676c8beb84e301257971f1066548536d39160"
+        },
+        "first-stress.bin": {
+          "bytes": 5920,
+          "sha256": "7422bf7eb5c0cd7770e47e2b0fa148cea76ee4ad2811990b7d7e6975149fd128"
+        },
+        "first-stress.rx": {
+          "bytes": 49560,
+          "sha256": "d4299e1feaedf5f3c9a84113984cbd6b0d67ac17bb9b6a14c626106b51bb9bff"
+        },
+        "first-serial.bin": {
+          "bytes": 6684,
+          "sha256": "902cdfbe022be2873ca7a0d39283417f3c9eedf086ec1fbae0f64811593482c0"
+        },
+        "first-serial.rx": {
+          "bytes": 50324,
+          "sha256": "4beb842bd8d2ce4a03fe3760595420ad8a9e25a82881451540c66f995bfa2271"
+        },
+        "after.ext4.gz": {
+          "bytes": 4522556,
+          "sha256": "77b5e5aee734898bda66e34b5fba5a8531027ab85fa54635c788eccafcd4fd23"
+        },
+        "postboot-ubuntu.txt": {
+          "bytes": 2505,
+          "sha256": "aa677bde789d5a0f51b1ed32b303da94f529c35058f6c0aca57b2f785ee15f8f"
+        },
+        "rootwire72.txt": {
+          "bytes": 198,
+          "sha256": "e5343d1677b64dcc893280a76a635c00061736c582429c28461e2968da0d0487"
+        },
+        "wall72.json": {
+          "bytes": 967,
+          "sha256": "6a7dd8eabf1fe3b8f12382b1e2e142a68fd27e1ebf67b5eda1e47235d5385891"
+        },
+        "wall72b.json": {
+          "bytes": 968,
+          "sha256": "a9befa317d19b2022f88371e3103042b21e57050e8a5f7025f032ab2d4c67ad7"
+        },
+        "rehearsal/record.json": {
+          "bytes": 753,
+          "sha256": "293d33d08861c19f9b5fbc31d4de78fea92a363911d22b4d775d0c088b428f56"
+        },
+        "rehearsal/boot-1.bin": {
+          "bytes": 4899,
+          "sha256": "2f2a5cdfdf0729fc642b2bb6a380367a8538d178b2b67614a133e21a45368137"
+        },
+        "rehearsal/boot-2.bin": {
+          "bytes": 4887,
+          "sha256": "465fe520cd9315011e41120ae08597e730485966b58fe60de5a931fc23d03bd6"
+        },
+        "after-clock72.log": {
+          "bytes": 201,
+          "sha256": "3abd910d6e90c5f33e68ba107ed0dcdbcbfe81815665140c2e3d7074e2639fad"
+        },
+        "smp.tar": {
+          "bytes": 71680,
+          "sha256": "a421e445bcda30f13ba69bece9e9738125545232ec8636d72bc01802744fccc6"
+        }
+      },
+      "tree": "5ef41eebb45a178997a50e1ff4d41bb3a2ef603f"
+    }
+  }
+}

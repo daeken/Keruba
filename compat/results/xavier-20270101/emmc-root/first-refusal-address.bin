@@ -1,0 +1,10 @@
+
+Keruba / Jetson AGX Xavier / Tegra194
+Keruba EL2 -> EL1  MIDR 0x4e0f0040  counter 31250000 Hz
+Keruba MMU on / 40-bit PA / boot CPU
+Keruba GICv2 / physical timer PPI 30 acknowledged
+Keruba arm64 / FDT 0x91000000
+Keruba RAM total=34099691520 reserved=763129856 metadata=836763648 managed=32499798016 ranges=9 first=0x131e00000
+Keruba root /dev/vda ext4 read_only=false, 7934521 frames
+Keruba SDMMC4 Some(13) Interrupt(98305)
+Keruba boot refused eMMC root errno 5

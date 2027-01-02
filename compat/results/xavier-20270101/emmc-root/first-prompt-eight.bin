@@ -1,0 +1,36 @@
+
+Keruba / Jetson AGX Xavier / Tegra194
+Keruba EL2 -> EL1  MIDR 0x4e0f0040  counter 31250000 Hz
+Keruba MMU on / 40-bit PA / boot CPU
+Keruba GICv2 / physical timer PPI 30 acknowledged
+Keruba arm64 / FDT 0x91000000
+Keruba RAM total=34099691520 reserved=763129856 metadata=836763648 managed=32499798016 ranges=9 first=0x131e00000
+Keruba root /dev/vda ext4 read_only=false, 7934521 frames
+Keruba eMMC USER clock=102000000 Hz
+Keruba vda eMMC guarded blocks=16384 read_only=false
+Keruba EQOS Marvell 88E151x rev 4 RGMII-ID 1000 Mb/s full duplex
+Keruba RNG1 hardware random bytes ready clock=115200000 Hz
+Keruba MAX20024 RTC 1798860543 UTC seconds
+Keruba MMU A=5249 B=5250 reissued=5249 stale=denied zero=4096
+Keruba eth0 DHCPv4 started
+Keruba EL0 /sbin/init entry=0xc069ddc sp=0x3feffe70
+Keruba CPU 0 affinity=0x0 timer=30
+Keruba CPU 1 affinity=0x1 timer=30
+Keruba CPU 2 affinity=0x100 timer=30
+Keruba CPU 3 affinity=0x101 timer=30
+Keruba CPU 4 affinity=0x200 timer=30
+Keruba CPU 5 affinity=0x201 timer=30
+Keruba CPU 6 affinity=0x300 timer=30
+Keruba CPU 7 affinity=0x301 timer=30
+Keruba SMP online=8
+xavier-ext4: sysfs mounted
+xavier-ext4: root type=ef53 (ext2/ext3)
+/dev/root / ext4 rw,relatime 0 0
+proc /proc proc rw 0 0
+sysfs /sys sysfs ro,relatime 0 0
+xavier-ext4: marker persisted
+xavier-ext4: ready
+
+Alpine Linux 3.25.1 / aarch64 (ext4 root)
+Type exit to shut down.
+keruba-alpine$ [6n

@@ -44,7 +44,8 @@ the guards and ran `e2fsck` after each success. We also
 in the same Rust code that translates disk addresses.
 
 **Alpine can also boot from [writable eMMC](kernel/xavier/README.md#alpine-on-a-guarded-emmc-extent).**
-The first run wrote a marker, a 2,097,289-byte download and a sparse
+The [first run](compat/results/xavier-20270101/emmc-root/README.md)
+wrote a marker, a 2,097,289-byte download and a sparse
 file with two hard links. After a reboot through Ubuntu, Alpine on
 eight cores sent every byte of the download back to the Mac Studio.
 After each run Ubuntu checked both guards, matched all 16,386 pages

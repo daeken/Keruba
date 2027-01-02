@@ -118,7 +118,8 @@ drivers are outside the current formal proofs.
 ## Multicore test
 
 The [first four-core run](../../compat/results/xavier-20270101/smp/README.md)
-used a RAM filesystem. On the same kit with writable eMMC, Alpine saw
+used a RAM filesystem. On the [same kit with writable eMMC](../../compat/results/xavier-20270101/emmc-root/README.md),
+Alpine saw
 all eight CPUs. Five tests below passed eleven times each. The last
 test started seven busy workers with distinct thread IDs. All eight
 CPUs took timer interrupts, all seven workers parked and Keruba
