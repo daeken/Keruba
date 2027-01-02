@@ -15,6 +15,7 @@ use discovery::Endpoint;
 pub mod address_space;
 pub mod channel;
 pub mod discovery;
+pub mod events;
 pub mod host;
 pub mod mapping;
 pub mod notify;
@@ -66,6 +67,7 @@ pub enum Service {
     Tsg(usize),
     Channel(usize),
     HostPoll,
+    TsgEvent,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -74,6 +76,7 @@ pub enum Anonymous {
     Tsg,
     Channel,
     HostPoll,
+    TsgEvent,
 }
 
 impl Anonymous {
@@ -83,6 +86,7 @@ impl Anonymous {
             Self::Tsg => b"anon_inode:[nvgpu-gv11b-tsg]",
             Self::Channel => b"anon_inode:[nvhost-17000000.gv11b]",
             Self::HostPoll => b"anon_inode:[nvhost-ctrl-poll]",
+            Self::TsgEvent => b"anon_inode:[nvgpu-event]",
         }
     }
 
@@ -92,6 +96,7 @@ impl Anonymous {
             Self::Tsg => Service::Tsg(ofd),
             Self::Channel => Service::Channel(ofd),
             Self::HostPoll => Service::HostPoll,
+            Self::TsgEvent => Service::TsgEvent,
         }
     }
 }
@@ -106,6 +111,7 @@ pub struct Nodes {
 pub struct Driver {
     nodes: Nodes,
     pub notifications: notify::Notifications,
+    pub events: events::Events,
     spaces: Vec<(usize, vm::Vm)>,
     channels: Vec<queues::Channel>,
     controls: Vec<(usize, alloc::rc::Rc<usize>)>,
@@ -120,6 +126,7 @@ impl Driver {
         Self {
             nodes,
             notifications: notify::Notifications::default(),
+            events: events::Events::default(),
             spaces: Vec::new(),
             channels: Vec::new(),
             controls: Vec::new(),
@@ -171,6 +178,7 @@ impl Driver {
     /// refer back to a channel. Return the two pins to the file table.
     pub fn release(&mut self, ofd: usize) -> [Option<usize>; 2] {
         self.notifications.release(ofd);
+        self.events.release(ofd);
         if let Some(i) = self.controls.iter().position(|(key, _)| *key == ofd) {
             self.controls.swap_remove(i);
             self.reap = true;
@@ -205,7 +213,7 @@ impl Driver {
     }
 
     pub fn idle(&self) -> bool {
-        self.spaces.is_empty() && self.channels.is_empty()
+        self.spaces.is_empty() && self.channels.is_empty() && self.events.is_empty()
     }
 }
 
@@ -223,7 +231,7 @@ impl Service {
         match self {
             Service::Cache if request == L3_GET => Ok((0, 24)),
             Service::Control(Endpoint::Gpu) if request == FLUSH_L2 => Ok((5, 5)),
-            Service::Cache | Service::HostPoll => Err(25),
+            Service::Cache | Service::HostPoll | Service::TsgEvent => Err(25),
             Service::Control(Endpoint::Gpu) if request == address_space::GPU_ALLOC_AS => {
                 Ok((16, 16))
             }

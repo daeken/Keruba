@@ -103,6 +103,10 @@ impl Kernel<'_> {
                 Target::Event(EventTarget::NvGpu(keruba_linux::nvgpu::Anonymous::HostPoll)) => {
                     Ok(self.files.host_poll_watch(slot).into())
                 }
+                #[cfg(keruba_gv11b_gr)]
+                Target::Event(EventTarget::NvGpu(keruba_linux::nvgpu::Anonymous::TsgEvent)) => {
+                    Ok(self.files.nvgpu_tsg_event_watch(slot).into())
+                }
                 Target::Event(event) => self.event_readiness(event, registration),
                 _ => self.ready_target(target).map(Readiness::from),
             };

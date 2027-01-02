@@ -1070,10 +1070,77 @@ impl Files {
             limit,
             Target::Event(EventTarget::NvGpu(kind)),
             2,
-            kind != crate::nvgpu::Anonymous::HostPoll,
+            !matches!(
+                kind,
+                crate::nvgpu::Anonymous::HostPoll | crate::nvgpu::Anonymous::TsgEvent
+            ),
             None,
         )?;
         Ok((fd, Self::index(fds, fd)?))
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn nvgpu_tsg_event(
+        &mut self,
+        driver: &mut crate::nvgpu::Driver,
+        fds: &mut Fds,
+        limit: FileLimit,
+        group: usize,
+        id: u32,
+    ) -> Result<(i32, usize)> {
+        use crate::nvgpu::Anonymous;
+        if !self
+            .ofds
+            .get(group)
+            .and_then(Option::as_ref)
+            .is_some_and(|d| d.target == Target::Event(EventTarget::NvGpu(Anonymous::Tsg)))
+            || !(2..6).contains(&id)
+        {
+            return Err(EINVAL);
+        }
+        driver.events.reserve(group, id)?;
+        let (fd, ofd) = self.nvgpu_anonymous(fds, limit, Anonymous::TsgEvent)?;
+        driver.events.subscribe(ofd, group, id);
+        Ok((fd, ofd))
+    }
+
+    /// Undo an anonymous GPU open when its fd could not be written back.
+    /// The dispatcher is holding `driver` outside this file table.
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn nvgpu_rollback_open(
+        &mut self,
+        driver: &mut crate::nvgpu::Driver,
+        fds: &mut Fds,
+        (fd, ofd): (i32, usize),
+        fs: &mut Vfs<'_>,
+    ) -> Result<()> {
+        debug_assert!(self.nvgpu.is_none());
+        let parents = driver.release(ofd);
+        debug_assert_eq!(parents, [None; 2]);
+        self.close(fds, fd, fs, |_| unreachable!())
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn nvgpu_tsg_event_watch(&self, slot: usize) -> u16 {
+        let ofd = self.events.watch_ofd(slot);
+        self.nvgpu.as_ref().map_or(0, |gpu| gpu.events.ready(ofd))
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn nvgpu_take_tsg_event(&mut self, fds: &Fds, fd: i32) -> Result<u16> {
+        let ofd = Self::index(fds, fd)?;
+        Ok(self.consume_tsg_event(ofd))
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
+    fn consume_tsg_event(&mut self, ofd: usize) -> u16 {
+        let ready = self.nvgpu.as_mut().map_or(0, |gpu| gpu.events.take(ofd));
+        if ready != 0 {
+            // Clear cached readiness for every watch of this OFD, including
+            // aliases in other pollers. An immediate new post is a new edge.
+            self.events.notify(ofd, 0, 0);
+        }
+        ready
     }
 
     #[cfg(any(test, keruba_gv11b_gr))]
@@ -1315,12 +1382,37 @@ impl Files {
     ) -> Result<()> {
         let owner = self.epoll_id(fds, epfd)?;
         let ofd = Self::index(fds, fd)?;
-        let nested = match self.target(fds, fd)? {
+        let target = self.target(fds, fd)?;
+        let nested = match target {
             Target::Event(EventTarget::Poller(id)) => Some(id),
             _ => None,
         };
-        self.events
-            .control(owner, Key { ofd, fd }, nested, signal_pid, op, ready)
+        #[cfg(any(test, keruba_gv11b_gr))]
+        let tsg_event =
+            target == Target::Event(EventTarget::NvGpu(crate::nvgpu::Anonymous::TsgEvent));
+        #[cfg(not(any(test, keruba_gv11b_gr)))]
+        let tsg_event = false;
+        #[cfg(any(test, keruba_gv11b_gr))]
+        let ready = if tsg_event {
+            self.nvgpu
+                .as_ref()
+                .map_or(0, |gpu| gpu.events.ready(ofd))
+                .into()
+        } else {
+            ready
+        };
+        self.events.control(
+            owner,
+            Key {
+                ofd,
+                fd,
+                single_delivery: tsg_event,
+            },
+            nested,
+            signal_pid,
+            op,
+            ready,
+        )
     }
 
     pub fn epoll_ready(&self, poller: usize, pid: Option<i32>, out: &mut [Delivery]) -> usize {
@@ -1329,14 +1421,19 @@ impl Files {
 
     pub fn epoll_delivered(&mut self, poller: usize, events: &[Delivery]) {
         #[cfg(any(test, keruba_gv11b_gr))]
-        if let Some(gpu) = &mut self.nvgpu {
-            for event in events {
-                let ofd = self.events.delivered_ofd(event);
-                if self.ofds[ofd].as_ref().is_some_and(|d| {
-                    d.target == Target::Event(EventTarget::NvGpu(crate::nvgpu::Anonymous::HostPoll))
-                }) {
-                    gpu.notifications.take(ofd);
+        for event in events {
+            use crate::nvgpu::Anonymous;
+            let ofd = self.events.delivered_ofd(event);
+            match self.ofds[ofd].as_ref().map(|d| d.target) {
+                Some(Target::Event(EventTarget::NvGpu(Anonymous::HostPoll))) => {
+                    if let Some(gpu) = &mut self.nvgpu {
+                        gpu.notifications.take(ofd);
+                    }
                 }
+                Some(Target::Event(EventTarget::NvGpu(Anonymous::TsgEvent))) => {
+                    self.consume_tsg_event(ofd);
+                }
+                _ => {}
             }
         }
         self.events.delivered(poller, events);

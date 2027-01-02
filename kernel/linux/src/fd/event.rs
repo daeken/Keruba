@@ -105,6 +105,7 @@ impl Counter {
 pub(super) struct Key {
     pub(super) ofd: usize,
     pub(super) fd: i32,
+    pub(super) single_delivery: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -611,6 +612,7 @@ impl Events {
         let start = self.cursor[owner].expect("open epoll descriptor");
         let readable = self.readable_for(pid);
         let mut count = 0;
+        let mut delivered = [0u64; super::MAX_OFD.div_ceil(64)];
         for slot in (start..MAX_WATCHES).chain(0..start) {
             if count == out.len() {
                 break;
@@ -619,6 +621,14 @@ impl Events {
                 && w.owner == owner
                 && Self::visible(&w, pid, readable)
             {
+                if w.key.single_delivery {
+                    let word = &mut delivered[w.key.ofd / 64];
+                    let bit = 1 << (w.key.ofd % 64);
+                    if *word & bit != 0 {
+                        continue;
+                    }
+                    *word |= bit;
+                }
                 out[count] = Delivery {
                     event: Event {
                         mask: u32::from(w.ready),

@@ -229,6 +229,10 @@ impl Kernel<'_> {
                 result => result,
             },
             Target::PipeRead(_) => self.files.pipe_read(fds, fd, out),
+            #[cfg(keruba_gv11b_gr)]
+            Target::Event(fd::EventTarget::NvGpu(keruba_linux::nvgpu::Anonymous::TsgEvent)) => {
+                Err(EINVAL)
+            }
             _ => Err(EBADF),
         }
     }
@@ -349,6 +353,10 @@ impl Kernel<'_> {
                 flags & O_NONBLOCK != 0,
             ),
             Target::PipeWrite(_) => self.files.pipe_write(fds, fd, data),
+            #[cfg(keruba_gv11b_gr)]
+            Target::Event(fd::EventTarget::NvGpu(keruba_linux::nvgpu::Anonymous::TsgEvent)) => {
+                Err(EINVAL)
+            }
             _ => Err(EBADF),
         }
     }
@@ -595,6 +603,16 @@ impl Kernel<'_> {
         {
             let ofd = self.files.nvgpu_poll_ofd(self.fds(), fd)?;
             return Ok(self.files.nvgpu.as_mut().ok_or(19)?.notifications.take(ofd));
+        }
+        #[cfg(keruba_gv11b_gr)]
+        if target
+            == Target::Event(fd::EventTarget::NvGpu(
+                keruba_linux::nvgpu::Anonymous::TsgEvent,
+            ))
+        {
+            return self
+                .files
+                .nvgpu_take_tsg_event(&self.tables[self.tasks[self.current].fd_table], fd);
         }
         let ready = self.ready_target(target)?;
         #[cfg(feature = "disk")]

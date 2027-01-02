@@ -336,8 +336,8 @@ impl Kernel<'_> {
         driver: &mut Driver,
         group: usize,
         request: u32,
-        data: &[u8],
-    ) -> Result<()> {
+        data: &mut [u8],
+    ) -> Result<Option<(i32, usize)>> {
         use channel::Operation;
         match channel::decode(channel::Endpoint::Tsg, request, data)? {
             Operation::TsgBind {
@@ -346,11 +346,26 @@ impl Kernel<'_> {
                 active_tpcs: None,
             } => {
                 let ch = self.files.nvgpu_channel(self.fds(), fd as i32)?;
-                driver.bind_group(&mut self.files, ch, group)
+                driver.bind_group(&mut self.files, ch, group)?;
+                Ok(None)
             }
             Operation::TsgUnbind { fd } => {
                 let ch = self.files.nvgpu_channel(self.fds(), fd as i32)?;
-                driver.unbind_group(&mut self.files, ch, group)
+                driver.unbind_group(&mut self.files, ch, group)?;
+                Ok(None)
+            }
+            Operation::TsgEvent { event_id } => {
+                let limit = self.process().nofile;
+                let fds = &mut self.tables[self.tasks[self.current].fd_table];
+                let new_fd = self
+                    .files
+                    .nvgpu_tsg_event(driver, fds, limit, group, event_id)?;
+                if let Err(err) = channel::encode_fd(request, data, new_fd.0 as u32) {
+                    self.files
+                        .nvgpu_rollback_open(driver, fds, new_fd, &mut self.fs)?;
+                    return Err(err);
+                }
+                Ok(Some(new_fd))
             }
             _ => Err(95),
         }
@@ -635,7 +650,7 @@ impl Kernel<'_> {
                 data.copy_from_slice(&nvgpu::cache_geometry());
                 None
             }
-            Service::HostPoll => return Err(25),
+            Service::HostPoll | Service::TsgEvent => return Err(25),
             Service::Control(Endpoint::Gpu) if request == nvgpu::FLUSH_L2 => {
                 self.graphics.cache_control(nvgpu::Flush::decode(data)?)?;
                 None
@@ -684,10 +699,7 @@ impl Kernel<'_> {
                 }
                 None
             }
-            Service::Tsg(group) => {
-                self.dispatch_group(driver, group, request, data)?;
-                None
-            }
+            Service::Tsg(group) => self.dispatch_group(driver, group, request, data)?,
             Service::Channel(ch) => {
                 if let Some(fd) = self.dispatch_channel(driver, ch, request, data)? {
                     if let Err(e) = self.copyout(arg, &data[..output]) {
@@ -808,12 +820,10 @@ impl Kernel<'_> {
         if output != 0
             && let Err(error) = self.copyout(arg, &data[..output])
         {
-            if let Some((fd, ofd)) = new_fd {
-                let parents = driver.release(ofd);
-                debug_assert_eq!(parents, [None; 2]);
+            if let Some(pair) = new_fd {
                 let fds = &mut self.tables[self.tasks[self.current].fd_table];
                 self.files
-                    .close(fds, fd, &mut self.fs, |_| unreachable!())?;
+                    .nvgpu_rollback_open(driver, fds, pair, &mut self.fs)?;
             }
             return Err(error);
         }
