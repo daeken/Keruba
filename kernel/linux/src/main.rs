@@ -42,6 +42,8 @@ mod system;
 mod test_support;
 #[cfg(keruba_network)]
 mod unix;
+#[cfg(feature = "xavier-capture")]
+mod video;
 #[cfg(any(keruba_network, feature = "disk"))]
 mod virtio;
 mod vm;
@@ -163,6 +165,8 @@ struct Kernel<'a> {
     stats: scheduler::Stats,
     audit: bool,
     net: net::Network<'a>,
+    #[cfg(feature = "xavier-capture")]
+    video: Option<video::Device>,
     #[cfg(keruba_xavier_raw)]
     blocks: block::Blocks<'a>,
     #[cfg(feature = "disk")]
@@ -279,15 +283,6 @@ fn start(boot: memory::Boot) -> ! {
             memory::poweroff()
         }
     };
-    #[cfg(feature = "xavier-capture")]
-    if let Some(frame) = boot.hdmi {
-        match fs.install_boot_frame(&frame) {
-            Ok(()) => boot.uart.write_line("Keruba HDMI saved /dev/hdmi-boot.y4m"),
-            Err(e) => boot
-                .uart
-                .write_args(format_args!("Keruba HDMI RAM file errno {e}\n")),
-        }
-    }
     let mut mem = boot.memory;
     if boot.audit {
         let (a, b, next) = mem.exercise();
@@ -388,6 +383,26 @@ fn start(boot: memory::Boot) -> ! {
         img.regs.pc,
         img.regs.sp
     ));
+    // Only arm capture once the root and init have both loaded. Dropping
+    // the device on an installation error stops the worker and C5 DMA.
+    #[cfg(feature = "xavier-capture")]
+    let video = boot.hdmi.and_then(|mut device| {
+        fs.set_now(system::split_time(
+            memory::nanos().saturating_add(boot.realtime_offset),
+        ));
+        match device.install(&mut fs) {
+            Ok(()) => {
+                boot.uart
+                    .write_line("Keruba HDMI saved /dev/hdmi-boot.y4m live /dev/video0");
+                Some(device)
+            }
+            Err(e) => {
+                boot.uart
+                    .write_args(format_args!("Keruba HDMI install errno {e}\n"));
+                None
+            }
+        }
+    });
     mem.start_workers(boot.cpus);
     #[cfg(all(keruba_xavier, not(test)))]
     boot.uart.report_online(boot.cpus);
@@ -424,6 +439,8 @@ fn start(boot: memory::Boot) -> ! {
         #[cfg(feature = "disk")]
         disk,
         net,
+        #[cfg(feature = "xavier-capture")]
+        video,
         uart: boot.uart,
         tick: boot.tick,
         tty: Tty::serial(),

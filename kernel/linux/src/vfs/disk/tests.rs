@@ -163,6 +163,12 @@ fn network_root_devices_and_pty_slaves_stay_off_disk() {
             assert_eq!(stat.mtime, NOW);
             assert_eq!(stat.mode, S_IFREG | 0o400);
             assert_eq!(fs.regular(node).unwrap(), &frame);
+            let video = fs.install_video().unwrap();
+            assert_eq!(fs.install_video(), Err(EEXIST));
+            assert_eq!(fs.lookup(dev, b"video0", true), Ok(video));
+            assert!(!fs.on_ext4(video));
+            let st = fs.stat(video).unwrap();
+            assert_eq!((st.mode, st.major, st.minor), (S_IFCHR | 0o600, 81, 0));
             assert_eq!(fs.install_boot_frame(b"second"), Err(EEXIST));
             assert_eq!(fs.regular(node).unwrap(), &frame);
         }

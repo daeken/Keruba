@@ -139,28 +139,50 @@ impl<B: Bus> Card<'_, B> {
         }
         Err(Error::NoFrame(self.events))
     }
+}
 
+impl<B: super::Dma> Card<'_, B> {
     /// SET_VIC can start a card-side worker even if START never returns.
-    /// Issue STOP on every launch path. Teardown of both PCI command
-    /// registers belongs to the caller, including after an error here.
-    pub fn grab(&mut self, mode: Mode) -> Result<usize>
-    where
-        B: super::Dma,
-    {
+    /// A successful start is paired with one stop at driver teardown.
+    pub fn start(&mut self, mode: Mode) -> Result<()> {
         if !self.bus.master(true) {
+            let _ = self.bus.master(false);
             return Err(Error::Master);
         }
-        let result = self.launch(mode);
+        if let Err(error) = self.launch(mode) {
+            self.stop()?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Deliberately discard any completion that predates a new request.
+    /// Do not clear the throttle for an in-progress copy.
+    pub fn request(&mut self) -> Result<()> {
+        self.poll()?;
+        self.preview = None;
+        self.bus.request_preview();
+        self.bus.barrier();
+        Ok(())
+    }
+
+    pub fn completed(&mut self) -> Result<Option<usize>> {
+        self.poll()?;
+        match self.preview.take() {
+            Some(i) if usize::from(i) >= SLOTS => Err(Error::Slot(i)),
+            index => Ok(index.map(usize::from)),
+        }
+    }
+
+    pub fn stop(&mut self) -> Result<()> {
         let stop = self.transact(Command::Stop, &[u32::MAX], 3000);
         self.bus.delay_us(80_000);
         if !self.bus.master(false) {
             return Err(Error::Master);
         }
         self.bus.barrier();
-        if let Ok(reply) = stop {
-            self.bus.trace("stopped", self.events, reply, 0);
-        }
-        result.and_then(|index| stop.map(|_| index))
+        self.bus.trace("stopped", self.events, stop?, 0);
+        Ok(())
     }
 }
 

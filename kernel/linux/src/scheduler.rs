@@ -324,6 +324,10 @@ impl Kernel<'_> {
             self.advance_event_timers();
             #[cfg(keruba_network)]
             self.net.poll(now);
+            #[cfg(feature = "xavier-capture")]
+            if let Some(video) = self.video.as_mut() {
+                video.poll(now);
+            }
             for cpu in 1..self.cpus {
                 if let Some((i, slice)) = self.collect(cpu) {
                     self.current = i;

@@ -36,6 +36,8 @@ pub trait Bus {
 /// addresses have been checked and all buffer commands completed.
 pub trait Dma: Bus {
     fn master(&mut self, enabled: bool) -> bool;
+    /// Release channel zero only. Adjacent bytes belong to other channels.
+    fn request_preview(&mut self);
 }
 
 // Only runtime commands used by this driver. In particular, there is
@@ -82,6 +84,17 @@ pub struct Card<'a, B> {
 }
 
 impl<'a, B: Bus> Card<'a, B> {
+    /// Each operation drains its events. Only the platform that retains
+    /// the initialized bus can resume this command interface.
+    pub fn resume(bus: &'a mut B) -> Self {
+        Self {
+            bus,
+            bank: None,
+            preview: None,
+            events: 0,
+        }
+    }
+
     /// The notification addresses refer to the PCI bus, not the address
     /// of the CPU's outbound translation aperture.
     pub fn connect(bus: &'a mut B, bar: usize) -> Result<Self> {
@@ -89,12 +102,7 @@ impl<'a, B: Bus> Card<'a, B> {
             return Err(Error::Address);
         }
         let bar = bar as u32;
-        let mut card = Self {
-            bus,
-            bank: None,
-            preview: None,
-            events: 0,
-        };
+        let mut card = Self::resume(bus);
         card.bus.delay_us(256_000);
         card.acknowledge();
         for attempt in 1..=32 {

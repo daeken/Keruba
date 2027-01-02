@@ -514,6 +514,8 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn shutdown(&mut self) -> ! {
+        #[cfg(feature = "xavier-capture")]
+        drop(self.video.take());
         #[cfg(feature = "diagnostics")]
         crate::diagnostics::stopping();
         self.flush_serial();

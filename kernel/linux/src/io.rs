@@ -353,6 +353,10 @@ impl Kernel<'_> {
         }
     }
     fn check_positioned_target(&self, target: Target) -> Result<()> {
+        #[cfg(feature = "xavier-capture")]
+        if self.video_for(target).is_some() {
+            return Err(ESPIPE);
+        }
         if !matches!(target, Target::File(_)) {
             return Err(ESPIPE);
         }
@@ -503,6 +507,14 @@ impl Kernel<'_> {
         if let Target::Event(event) = target {
             return self.transfer_event(event, pos, flags, op, &iov[..count]);
         }
+        #[cfg(feature = "xavier-capture")]
+        if self.video_for(target).is_some() {
+            if writing {
+                return Err(EINVAL);
+            }
+            let result = self.video_read(&iov[..count]);
+            return self.transfer_result(result, flags);
+        }
         let mut stage = [0u8; STAGE];
         let mut n = 0;
         for &(addr, len) in &iov[..count] {
@@ -568,6 +580,10 @@ impl Kernel<'_> {
         Ok(ready)
     }
     fn ready_target(&self, target: Target) -> Result<u16> {
+        #[cfg(feature = "xavier-capture")]
+        if let Some(ready) = self.video_ready(target) {
+            return Ok(ready);
+        }
         if let Target::Pty { id, master, .. } = target {
             return self.files.ptys.ready(id, master);
         }
@@ -748,6 +764,10 @@ impl Kernel<'_> {
         #[cfg(keruba_network)]
         if let Target::Socket(id) = target {
             return self.socket_ioctl(id, request, arg);
+        }
+        #[cfg(feature = "xavier-capture")]
+        if self.video_for(target).is_some() {
+            return self.video_ioctl(request, arg);
         }
         if !self.is_tty(target)? {
             return Err(ENOTTY);

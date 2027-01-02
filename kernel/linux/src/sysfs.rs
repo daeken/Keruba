@@ -348,6 +348,8 @@ impl Kernel<'_> {
             match (stat.major, stat.minor) {
                 #[cfg(keruba_network)]
                 (1, 8 | 9) => {}
+                #[cfg(feature = "xavier-capture")]
+                (81, 0) if self.video_for(target).is_some() => {}
                 (1, 3 | 5 | 7) | (5, 1) | keruba_linux::tty::SERIAL => {}
                 #[cfg(feature = "server-root")]
                 (1, 11) => {}
@@ -821,6 +823,10 @@ impl Kernel<'_> {
             return Err(EINVAL);
         }
         let node = self.fs_fd_node(fd, ESPIPE)?;
+        #[cfg(feature = "xavier-capture")]
+        if self.video_for(fd::Target::File(node)).is_some() {
+            return Err(ESPIPE);
+        }
         let stat = self.fs.stat(node)?;
         #[cfg(feature = "server-root")]
         if stat.mode & vfs::S_IFMT == vfs::S_IFCHR && (stat.major, stat.minor) == (1, 11) {

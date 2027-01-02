@@ -70,12 +70,9 @@ impl RootBlock {
     }
 }
 
-#[cfg(feature = "xavier-capture")]
-extern crate alloc;
-
 pub struct Boot {
     #[cfg(feature = "xavier-capture")]
-    pub hdmi: Option<alloc::vec::Vec<u8>>,
+    pub hdmi: Option<crate::video::Device>,
     #[cfg(feature = "xavier-storage")]
     pub realtime_offset: u64,
     #[cfg(keruba_xavier_raw)]

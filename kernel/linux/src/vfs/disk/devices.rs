@@ -133,6 +133,15 @@ impl Vfs<'_> {
             frame,
         )
     }
+    /// Bind the device to this inode generation, so replacement nodes
+    /// with a matching major and minor do not inherit the hardware.
+    #[cfg(feature = "xavier-capture")]
+    pub fn install_video(&mut self) -> Result<Node> {
+        let dev = self.chdir(ROOT, b"/dev")?;
+        self.volatile_endpoint(dev, b"video0", S_IFCHR | 0o600, 81, 0)?;
+        self.lookup(dev, b"video0", false)
+    }
+
     fn volatile_entry(
         &mut self,
         parent: Node,
