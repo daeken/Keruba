@@ -46,6 +46,9 @@ mod hub;
 pub mod netlist;
 #[path = "gv11b/paint.rs"]
 pub mod paint;
+#[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gv11b/pmu.rs"]
+mod pmu;
 #[path = "gv11b/reservation.rs"]
 mod reservation;
 #[path = "gv11b/submit.rs"]

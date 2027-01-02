@@ -15,7 +15,7 @@ use core::ops::Range;
 
 pub const PAGE_SIZE: usize = 4096;
 pub const TABLES_SIZE: usize = 5 * PAGE_SIZE;
-pub const MAX_MAPPINGS: usize = 6;
+pub const MAX_MAPPINGS: usize = 9; // Five ACR pages plus four PMU trace pages.
 pub const SURFACE_TABLES_SIZE: usize = 5 * PAGE_SIZE;
 #[cfg(any(test, feature = "xavier-kms"))]
 pub const SOURCE_TABLES_SIZE: usize = 4 * PAGE_SIZE;
@@ -461,7 +461,11 @@ mod tests {
         };
         assert!(tables.program(root, &[first]));
         assert!(!tables.program(root, &[]));
-        assert!(!tables.program(root, &[first; 7]));
+        let excess: [_; MAX_MAPPINGS + 1] = core::array::from_fn(|i| Mapping {
+            va: first.va + (i * PAGE_SIZE) as u64,
+            pa: first.pa + (i * PAGE_SIZE) as u64,
+        });
+        assert!(!tables.program(root, &excess));
         for base in [root + 1, 0xffff_c000, u64::MAX] {
             assert!(!tables.program(base, &[first]));
         }

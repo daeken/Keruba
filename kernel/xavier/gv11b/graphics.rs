@@ -26,6 +26,7 @@ pub enum Error {
     Netlist,
     Reservation,
     Stage(acr::Error),
+    Management(super::pmu::Error),
     Restore,
 }
 
@@ -133,6 +134,10 @@ fn inspect(hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error
             input.layout.argv,
         ],
     ));
+    let _queues = super::pmu::initialize(hw, &input, |name, values| {
+        report(Event::Graphics(name, values))
+    })
+    .map_err(Error::Management)?;
     Ok(())
 }
 

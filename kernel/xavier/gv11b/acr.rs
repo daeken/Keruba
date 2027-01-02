@@ -15,6 +15,8 @@ use super::{
 
 pub const ACR_VA: u32 = 0x0010_0000;
 const ACR_BYTES: usize = 20480;
+pub const TRACE_VA: u32 = ACR_VA + ACR_BYTES as u32;
+pub const TRACE_BYTES: usize = 0x4000;
 const BL_BYTES: usize = 512;
 const DATA: usize = 7936;
 const DMEM_ARGUMENTS: usize = DATA + 512 + 16; // flcn_acr_desc_v1.wpr_region_id
@@ -24,6 +26,7 @@ pub struct Workspace {
     tables: vm::Tables,
     ramin: [u32; 1024],
     acr: [u8; ACR_BYTES],
+    trace: [u8; TRACE_BYTES],
     staging: [u8; firmware::STAGING_BYTES],
 }
 
@@ -55,11 +58,12 @@ impl Workspace {
         tables: vm::Tables::ZERO,
         ramin: [0; 1024],
         acr: [0; ACR_BYTES],
+        trace: [0; TRACE_BYTES],
         staging: [0; firmware::STAGING_BYTES],
     };
 
     /// Before the GPU sees this instance, assemble an isolated mapping of
-    /// just the ACR image. The source blob is addressed by DMA, the signed
+    /// the ACR image and trace. The source blob is addressed by DMA, the signed
     /// bootloader is transferred via the PMU's instruction port.
     pub fn prepare<'a>(
         &mut self,
@@ -104,7 +108,13 @@ impl Workspace {
         words(&mut self.acr, DMEM_ARGUMENTS + 12, &[1]); // regions.no_regions
         words(&mut self.acr, DMEM_ARGUMENTS + 72, &[layout.bytes]);
         words(&mut self.acr, DMEM_ARGUMENTS + 80, &[blob as u32, 0]); // 8-byte alignment
-        let pages: [_; ACR_BYTES / 4096] = core::array::from_fn(|i| vm::Mapping {
+        const {
+            assert!(
+                core::mem::offset_of!(Self, trace) == core::mem::offset_of!(Self, acr) + ACR_BYTES
+            );
+        }
+        self.trace.fill(0);
+        let pages: [_; (ACR_BYTES + TRACE_BYTES) / 4096] = core::array::from_fn(|i| vm::Mapping {
             va: ACR_VA as u64 + i as u64 * 4096,
             pa: image + i as u64 * 4096,
         });
@@ -182,7 +192,7 @@ mod tests {
         assert_eq!(ready.args[16], 0x101f00);
         assert_eq!(&work.acr[12064..12080], &acr[304..320]);
         assert!(header(&work.acr, DATA + 600, [0x23a00]));
-        assert!(header(&work.acr, DATA + 608, [0x9000b000, 0]));
+        assert!(header(&work.acr, DATA + 608, [0x9000f000, 0]));
         assert_eq!(&work.acr[..DATA], &acr[512..512 + DATA]);
     }
 }
