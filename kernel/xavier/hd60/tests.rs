@@ -378,3 +378,19 @@ fn tenth_argument_cannot_complete_the_mailbox_before_its_event() {
     assert_eq!(card.bus.mailbox[0x30 / 4], 0);
     assert_eq!(card.bus.commands.last().unwrap().1, words);
 }
+
+#[test]
+fn raw_payload_and_header_cover_one_frame_and_exclude_dma_padding() {
+    use super::{DMA_BYTES, Format, SLOT_BYTES, SLOTS};
+    assert_eq!(SLOTS, 4);
+    assert_eq!(SLOT_BYTES, 0x466000);
+    assert_eq!(DMA_BYTES, 4 * 0x466000 + 8 * 4 * 8192);
+    for (frame, width, height) in [(Format::Hd, 1280, 720), (Format::FullHd, 1920, 1080)] {
+        assert_eq!(frame.bytes(), width * height * 3 / 2);
+        assert!(frame.bytes() < SLOT_BYTES);
+        let expected = format!(
+            "YUV4MPEG2 W{width} H{height} F60:1 Ip A1:1 C420mpeg2 XCOLORRANGE=LIMITED\nFRAME\n"
+        );
+        assert_eq!(frame.header(), expected.as_bytes());
+    }
+}

@@ -577,7 +577,7 @@ impl Kernel<'_> {
     }
 }
 
-fn split_time(nanos: u64) -> Timespec {
+pub(crate) fn split_time(nanos: u64) -> Timespec {
     Timespec {
         sec: (nanos / NS_PER_SEC) as i64,
         nsec: (nanos % NS_PER_SEC) as u32,

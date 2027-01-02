@@ -201,6 +201,12 @@ fn start(boot: memory::Boot) -> ! {
         #[cfg(keruba_separate_tables)]
         boot.vfs_tables,
     );
+    // Give RAM devices the same UTC basis as later syscalls. They are
+    // installed before the scheduler's first filesystem clock update.
+    #[cfg(feature = "xavier-storage")]
+    fs.set_now(system::split_time(
+        memory::nanos().saturating_add(boot.realtime_offset),
+    ));
     #[cfg(feature = "disk")]
     let mut block = boot.block;
     #[cfg(keruba_shared)]

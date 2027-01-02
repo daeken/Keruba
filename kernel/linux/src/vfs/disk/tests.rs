@@ -151,7 +151,21 @@ fn network_root_devices_and_pty_slaves_stay_off_disk() {
         let dev = fs.chdir(ROOT, b"dev").unwrap();
         assert_eq!(fs.next_dirent(dev, 2).unwrap().map(|e| e.node), None);
         let before = fs.stat(dev).unwrap();
+        fs.set_now(NOW);
         fs.install_root_devices().unwrap();
+        #[cfg(feature = "xavier-capture")]
+        {
+            let frame = [0x77; 4097];
+            fs.install_boot_frame(&frame).unwrap();
+            let node = fs.lookup(ROOT, b"/dev/hdmi-boot.y4m", true).unwrap();
+            assert!(!fs.on_ext4(node));
+            let stat = fs.stat(node).unwrap();
+            assert_eq!(stat.mtime, NOW);
+            assert_eq!(stat.mode, S_IFREG | 0o400);
+            assert_eq!(fs.regular(node).unwrap(), &frame);
+            assert_eq!(fs.install_boot_frame(b"second"), Err(EEXIST));
+            assert_eq!(fs.regular(node).unwrap(), &frame);
+        }
         assert_eq!(fs.stat(dev).unwrap(), before);
         for (path, id) in [
             (&b"/dev/random"[..], (1, 8)),

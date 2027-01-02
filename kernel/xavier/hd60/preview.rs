@@ -163,3 +163,38 @@ impl<B: Bus> Card<'_, B> {
         result.and_then(|index| stop.map(|_| index))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dma_descriptors_fill_the_low_arena_without_aliases() {
+        let top = 1usize << 32;
+        let end = top - DMA_BYTES;
+        for addr in [0, 4095, 4097, end + 1, end + 4096, top, usize::MAX] {
+            assert!(matches!(Ring::new(addr), Err(Error::Address)));
+        }
+        for addr in [4096, 0x8222_4000, end] {
+            let ring = Ring::new(addr).unwrap();
+            assert_eq!(ring.descriptors(Some(CHANNELS)), Err(Error::Address));
+            let mut cursor = addr;
+            for stream in [None].into_iter().chain((0..CHANNELS).map(Some)) {
+                let words = ring.descriptors(stream).unwrap();
+                let size = if stream.is_none() {
+                    SLOT_BYTES
+                } else {
+                    AUDIO_CHUNK
+                };
+                assert_eq!(words[0], stream.unwrap_or(0) as u32);
+                assert_eq!(words[1], size as u32);
+                for pair in words[2..].chunks_exact(2) {
+                    assert_eq!(pair, [0, cursor as u32]);
+                    cursor += size;
+                }
+            }
+            assert_eq!(cursor, addr + DMA_BYTES);
+            assert!(cursor <= top);
+        }
+    }
+}

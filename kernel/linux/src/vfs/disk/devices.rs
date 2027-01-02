@@ -122,8 +122,7 @@ impl Vfs<'_> {
     /// of the root image or the disk writeback set.
     #[cfg(feature = "xavier-capture")]
     pub fn install_boot_frame(&mut self, frame: &[u8]) -> Result<()> {
-        let dev = self.child(ROOT, b"dev").ok_or(ENOENT)?;
-        self.dir(dev)?;
+        let dev = self.chdir(ROOT, b"/dev")?;
         self.volatile_entry(
             dev,
             b"hdmi-boot.y4m",
