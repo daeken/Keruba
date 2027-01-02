@@ -1,0 +1,104 @@
+boot 111
+kernel 1044dd4
+userspace c0641c8
+tree fadeba2f5197ded9d7c90c4938fc701361277df0
+first-serial.rx sha256 fe448af243e87ef0942f8d807debed60e472ad1a617d83ccf029b0ef2af0727e
+wh2-111.log sha256 49ca9f6e2bf471d6db718f370bf3109d0eeda29081d17f04e93740f62373ecc0
+info-111.log sha256 ea0e9532458de8c8ec2ac15417fb7afe72fbe8724afd38eead3deae2ceac5d53
+wh2shm-111.log sha256 c3284c089d8e5a3aeaec7f2a346cab89d6e7a47e88bbdb5e0bf2b1f8cf6d70bd
+wh2egl-111.log sha256 e91a4bdcfd8fefe22defe05800b1e5087b2f2e60dd69feee84a2e5925d77baa6
+pix-111.log sha256 2899d7674389a311a0dc0f7779c8b735262265240522a157af8923a6eeca2518
+wl25pix-111.log sha256 c47265cb4e5b459c39bdb5f089245479649fd3571d02b569b8ab26700d955e46
+
+[serial GL]
+d755b163a0fc98375a64521c636160a3c1235261eb91322de149d0efb4159d4f  weston-addon.tgz
+info-exit=0
+rc=0
+simple-shm exiting
+128
+alive=0
+rc=134
+wl_shm_pool#8: error 2: failed mremap
+Aborted
+0
+alive=0
+69c070916a768a342d07cdd9b1d2de2da62b77ae677283ae4e8be34fec118236  wl-client-arm64.tgz
+Keruba render ofd=27 ioctl=0xc0586442 result=Err(16)
+wl-exit=2
+wayland_xdg_shell=configured width=640 height=480
+wayland_shm width=640 height=480 stride=2560 bytes=1228800 seals=0x7
+wayland_shm width=640 height=480 stride=2560 bytes=1228800 seals=0x7
+mode=NVIDIA_NVK_HARDWARE scene=orbital-dawn width=960 height=540 period=120
+vkEnumeratePhysicalDevices(g->instance, &count, NULL) failed with VkResult -3
+wayland_commits=0 frame_callbacks=0 buffer_releases=0 peak_busy=0 elapsed_ms=179
+weston-exit=0
+
+[serial Pixman]
+eae5cecbf55e6408f53489a37772614c1a45e5a2a3811c18e886eb81a2a3ce63  weston-gbm.tgz
+wl-exit=0
+NVIDIA_NVK_HARDWARE PASS
+wayland_commits=12 frame_callbacks=12 buffer_releases=11 peak_busy=2 elapsed_ms=2617
+weston-exit=0
+
+[SHM protocol counts]
+commits=128 attaches=127 frame_requests=127 frame_done=126 releases=126
+
+[wh2-111.log]
+Build: 14.0.2
+[08:14:52.041] Command line: /opt/weston/bin/weston --no-config --backend=headless --renderer=gl --shell=kiosk-shell.so --width=640 --height=480 --idle-time=0 --socket=wayland-0
+[08:14:52.041] OS: Linux, 6.12.121-keruba, Keruba Linux personality, aarch64
+[08:14:54.196] failed to initialize allocator
+[08:14:54.197] EGL version: 1.5
+[08:14:54.406] GL version: OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1
+[08:14:54.413] GL renderer: zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+[08:14:54.600] Using GL renderer
+[08:14:54.625] Output 'headless' enabled with head(s) headless
+
+[info-111.log]
+interface: 'wl_compositor',                              version:  5, name:  1
+interface: 'wl_shm',                                     version:  2, name: 13
+interface: 'zwp_linux_dmabuf_v1',                        version:  5, name: 14
+interface: 'wl_output',                                  version:  4, name: 16
+width: 640 px, height: 480 px, refresh: 60.000 Hz,
+interface: 'xdg_wm_base',                                version:  5, name: 17
+
+[wh2shm-111.log]
+simple-shm exiting
+
+[wh2egl-111.log]
+[3672522.635] {Default Queue}  -> wl_shm#7.create_pool(new id wl_shm_pool#8, fd 5, 4096)
+[3672527.061] {Default Queue}  -> wl_shm_pool#8.resize(8832)
+[3672528.861] {Default Queue}  -> wl_shm_pool#8.resize(18624)
+[3672532.365] {Default Queue}  -> wl_shm_pool#8.resize(38272)
+wl_shm_pool#8: error 2: failed mremap
+libEGL debug: EGL user error 0x3001 (EGL_NOT_INITIALIZED) in eglInitialize
+weston-simple-egl: ../clients/simple-egl.c:232: init_egl: Assertion `ret == EGL_TRUE' failed.
+Aborted
+
+[pix-111.log]
+Build: 14.0.2
+[08:17:27.254] Command line: /opt/weston/bin/weston --no-config --backend=headless --renderer=pixman --shell=kiosk-shell.so --width=640 --height=480 --idle-time=0 --socket=wayland-0
+[08:17:27.439] Using Pixman renderer
+[08:17:27.442] Output 'headless' enabled with head(s) headless
+
+[wl25pix-111.log]
+wayland_xdg_shell=configured width=640 height=480
+wayland_shm width=640 height=480 stride=2560 bytes=1228800 seals=0x7
+wayland_shm width=640 height=480 stride=2560 bytes=1228800 seals=0x7
+mode=NVIDIA_NVK_HARDWARE scene=orbital-dawn width=960 height=540 period=120
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1"
+selected=0 graphics_queue_family=0 depth_format=126 api=1.3.305
+frame=0 rgba_fnv1a64=c0b44c3dceee92ea luma_min=8 luma_max=234 bright=8483 dark=402723 nonopaque=0 guard_errors=0 submit_ms=54.405
+frame=1 rgba_fnv1a64=feaaee973e30b4d3 luma_min=8 luma_max=234 bright=8620 dark=401895 nonopaque=0 guard_errors=0 submit_ms=15.258
+frame=2 rgba_fnv1a64=1d98260fe85ad70c luma_min=8 luma_max=234 bright=8442 dark=401378 nonopaque=0 guard_errors=0 submit_ms=13.226
+frame=3 rgba_fnv1a64=4ca17ab41deec73f luma_min=8 luma_max=234 bright=7677 dark=400851 nonopaque=0 guard_errors=0 submit_ms=14.430
+frame=4 rgba_fnv1a64=d6120618beb92b5b luma_min=8 luma_max=234 bright=7814 dark=400434 nonopaque=0 guard_errors=0 submit_ms=13.282
+frame=5 rgba_fnv1a64=a3298da26515dbbb luma_min=8 luma_max=234 bright=6984 dark=400044 nonopaque=0 guard_errors=0 submit_ms=13.292
+frame=6 rgba_fnv1a64=d3b06402bfc03f2c luma_min=8 luma_max=234 bright=7193 dark=399698 nonopaque=0 guard_errors=0 submit_ms=13.217
+frame=7 rgba_fnv1a64=0296058376ed5aaf luma_min=8 luma_max=234 bright=7368 dark=399573 nonopaque=0 guard_errors=0 submit_ms=13.882
+frame=8 rgba_fnv1a64=b51816f3a399331a luma_min=8 luma_max=234 bright=6661 dark=399556 nonopaque=0 guard_errors=0 submit_ms=13.195
+frame=9 rgba_fnv1a64=410d7a31fb270e06 luma_min=8 luma_max=234 bright=5806 dark=401316 nonopaque=0 guard_errors=0 submit_ms=14.393
+frame=10 rgba_fnv1a64=7bb29e8b8eb59d90 luma_min=8 luma_max=234 bright=5907 dark=401746 nonopaque=0 guard_errors=0 submit_ms=14.240
+frame=11 rgba_fnv1a64=b846a8e09573ac97 luma_min=8 luma_max=234 bright=5999 dark=402430 nonopaque=0 guard_errors=0 submit_ms=15.058
+NVIDIA_NVK_HARDWARE PASS
+wayland_commits=12 frame_callbacks=12 buffer_releases=11 peak_busy=2 elapsed_ms=2617

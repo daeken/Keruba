@@ -1,0 +1,7 @@
+cuda_library=/opt/cuda/lib/libcuda.so.1
+NvRmPrivGetChipIdLimited: Could not read Tegra chip id/rev
+Expected on kernels without fuse support, using Tegra K1
+NvRmPrivGetChipPlatform: Could not read platform information
+Expected on kernels without fuse support, using silicon
+libnvrm_gpu.so: NvRmGpuLibOpen failed
+cuInit(0) failed (999 CUDA_ERROR_UNKNOWN): unknown error

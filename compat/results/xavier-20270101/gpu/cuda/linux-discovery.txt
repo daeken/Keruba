@@ -1,0 +1,64 @@
+reference=jetson-linux-r32.6.1-uapi
+device path=/dev/nvhost-ctrl-gpu status=open
+ioctl name=NVGPU_GPU_IOCTL_GET_CHARACTERISTICS status=ok rc=0
+gpu chip="gv11b" arch=0x150 impl=0xb rev=0xa2 bus=0x20 flags=0x17fdd03df bytes=256
+gpu_topology num_gpc=1 gpc_mask=0x1 tpc_per_gpc_max=4 fbp_mask=0x1 num_ltc=2 lts_per_ltc=2 sm=0x702 spa=0x702 warps_per_sm=128
+gpu_memory l2_bytes=524288 onboard_bytes=0 max_freq_hz=1377000000 big_page=0 big_page_mask=0x0 compression_page=65536 va_bits=40
+gpu_classes twod=0x902d threed=0xc397 compute=0xc3c0 gpfifo=0xc36f inline=0xa140 dma_copy=0xc3b5
+gpu_ioctl_last ctrl=40 tsg=12 debug=26 channel=128 as=12
+ioctl name=NVGPU_GPU_IOCTL_GET_TPC_MASKS status=ok rc=0
+tpc_mask gpc=0 value=0xf
+ioctl name=NVGPU_GPU_IOCTL_GET_FBP_L2_MASKS status=ok rc=0
+fbp_l2_mask fbp=0 value=0x3
+ioctl name=NVGPU_GPU_IOCTL_NUM_VSMS status=ok rc=0
+vsms count=8
+ioctl name=NVGPU_GPU_IOCTL_VSMS_MAPPING status=ok rc=0
+vsm index=0 gpc=0 tpc=3
+vsm index=1 gpc=0 tpc=3
+vsm index=2 gpc=0 tpc=1
+vsm index=3 gpc=0 tpc=1
+vsm index=4 gpc=0 tpc=2
+vsm index=5 gpc=0 tpc=2
+vsm index=6 gpc=0 tpc=0
+vsm index=7 gpc=0 tpc=0
+ioctl name=NVGPU_GPU_IOCTL_ZCULL_GET_CTX_SIZE status=ok rc=0
+zcull_context bytes=164352
+ioctl name=NVGPU_GPU_IOCTL_ZCULL_GET_INFO status=ok rc=0
+zcull width_align=64 height_align=32 pixel_squares=1024 aliquots=5120 region_mult=32 region_header=32 subregion_header=192 subregion_width_align=64 subregion_height_align=64 subregion_count=16
+ioctl name=NVGPU_GPU_IOCTL_GET_ENGINE_INFO status=ok rc=0
+engine index=0 id=0 instance=0 runlist=0
+engine index=1 id=1 instance=0 runlist=0
+engine index=2 id=1 instance=1 runlist=0
+engine index=3 id=2 instance=2 runlist=1
+ioctl name=NVGPU_GPU_IOCTL_CLK_GET_RANGE status=ok rc=0
+ioctl name=NVGPU_GPU_IOCTL_CLK_GET_RANGE status=ok rc=0
+clock domain=1 min_hz=114000000 max_hz=1377000000
+ioctl name=NVGPU_GPU_IOCTL_CLK_GET_VF_POINTS status=ok rc=0
+ioctl name=NVGPU_GPU_IOCTL_CLK_GET_VF_POINTS status=ok rc=0
+vf domain=1 index=0 hz=114000000
+vf domain=1 index=1 hz=216000000
+vf domain=1 index=2 hz=318000000
+vf domain=1 index=3 hz=420000000
+vf domain=1 index=4 hz=522000000
+vf domain=1 index=5 hz=624000000
+vf domain=1 index=6 hz=675000000
+vf domain=1 index=7 hz=828000000
+vf domain=1 index=8 hz=905000000
+vf domain=1 index=9 hz=1032000000
+vf domain=1 index=10 hz=1198000000
+vf domain=1 index=11 hz=1236000000
+vf domain=1 index=12 hz=1338000000
+vf domain=1 index=13 hz=1377000000
+device path=/dev/nvhost-ctrl status=open
+ioctl name=NVHOST_IOCTL_CTRL_GET_VERSION status=ok rc=0
+nvhost_version value=2
+ioctl name=NVHOST_IOCTL_CTRL_GET_CHARACTERISTICS status=ok rc=0
+nvhost flags=0x7 mutexes=32 syncpts=704 syncpts_base=0 syncpts_limit=704 hw_syncpts=704 bytes=32
+device path=/dev/nvmap status=open
+ioctl name=NVMAP_IOC_GET_AVAILABLE_HEAPS status=ok rc=0
+nvmap_heaps mask=0x12000000
+ioctl name=NVMAP_IOC_QUERY_HEAP_PARAMS status=ok rc=0
+nvmap_heap bit=25 mask=0x2000000 flags=0x0 contiguous=0 total_bytes=4194304 free_bytes=0 largest_free_bytes=4096
+ioctl name=NVMAP_IOC_QUERY_HEAP_PARAMS status=ok rc=0
+nvmap_heap bit=28 mask=0x10000000 flags=0x0 contiguous=0 total_bytes=704643072 free_bytes=0 largest_free_bytes=4096
+discovery=complete
