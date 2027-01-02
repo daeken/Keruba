@@ -85,7 +85,7 @@ def entries(source, program, packages, *, arch='aarch64'):
     return items
 
 
-def board_probes(out, headers, clang, ethernet=False):
+def board_probes(out, headers, clang, ethernet=False, *, ssh_once=False):
     """Link the same static musl programs for the Linux control and the kit."""
     out.mkdir(parents=True, exist_ok=True)
     include = out / 'include'
@@ -113,6 +113,8 @@ def board_probes(out, headers, clang, ethernet=False):
     programs = ['storage-read']
     if ethernet:
         programs.append('ethernet')
+    if ssh_once:
+        programs.append('ssh-once')
     for name in programs:
         source = ROOT / 'compat/xavier' / (name + '.c')
         obj = out / (name + '.o')
@@ -523,6 +525,8 @@ def main():
     cli.add_argument('--qemu', default='qemu-system-aarch64')
     cli.add_argument('--smoke', action='store_true')
     cli.add_argument('--linux', type=Path)
+    cli.add_argument('--ssh-launcher', type=Path, metavar='OUTPUT',
+                     help='build only the one-session SSH launcher for the test peer')
     cli.add_argument('--ethernet', action='store_true',
                      help='also drive Xavier EQOS and request an IPv4 lease (includes --storage)')
     cli.add_argument('--storage', action='store_true',
@@ -533,6 +537,16 @@ def main():
     cli.add_argument('--shared', type=int, metavar='MIB',
                      help='also check anonymous MAP_SHARED, fork and futex wake (at least 3 MiB)')
     args = cli.parse_args()
+    if args.ssh_launcher:
+        if any([args.smoke, args.linux, args.ethernet, args.storage, args.ram_mib,
+                args.capacity, args.shared, args.packages]):
+            cli.error('--ssh-launcher is a separate build')
+        with tempfile.TemporaryDirectory(prefix='keruba-ssh-launcher-') as temp:
+            entries = board_probes(Path(temp), args.headers, args.clang, ssh_once=True)
+            payload = next(item.data for item in entries if item.name == 'usr/local/bin/ssh-once')
+        with args.ssh_launcher.open('xb') as out:
+            out.write(payload)
+        return
     if args.ethernet:
         args.storage = True
     if args.storage and args.ram_mib is None:

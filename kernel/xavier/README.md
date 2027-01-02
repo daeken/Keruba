@@ -333,6 +333,69 @@ The clock can vary the network stack's initial state only. QEMU retains
 its VirtIO random device. The [simulated hardware tests](rng1_tests.rs)
 check driver behavior. They cannot establish the quality of the noise source.
 
+### One SSH session on the Xavier
+
+We logged into Alpine from a Mac Studio over the board's gigabit port.
+Dropbear ran on Keruba and returned the kernel release, account, Alpine
+version, four CPUs, writable ext4 root and persistence marker. The test
+uses an isolated lab LAN, a trusted serial console and disposable keys.
+It never installs a service. The [test launcher](../../compat/xavier/ssh-once.c)
+checks the tmpfs files, `AT_RANDOM` and two `getrandom` calls, waits up
+to a minute for one connection from the specified peer, closes the
+listener and runs the pinned public-key-only server in inetd mode.
+
+Use the [NVMe image](#alpine-on-a-writable-nvme-extent) built with
+`--dropbear-dir` and a kernel reporting `Keruba RNG1 hardware random bytes ready`.
+On the build machine, prepare the launcher. The first run used
+Homebrew Clang 21.1.6 (`--clang /opt/homebrew/opt/llvm/bin/clang`).
+Copy it and the
+[peer program](../../compat/xavier/ssh_peer.py) to the test computer.
+
+```sh
+python3 -B scripts/xavier_alpine.py --ssh-launcher ssh-once
+```
+
+On the serial console, check the DHCP lease and the hashes of both
+programs against [the pins](../../compat/dropbear/artifacts.sha256).
+The following commands assume the test image starts with no mount on
+`/run`. Stop on any failure. Keep the board's private host key on tmpfs.
+
+```sh
+ifconfig eth0
+sha256sum /usr/local/bin/dropbear*
+umask 077
+ulimit -c 0
+mount -t tmpfs -o mode=0700,size=8m tmpfs /run
+test "$(stat -f -c %t /run)" = 1021994 && mkdir -m 700 /run/board && cd /run/board
+/usr/local/bin/dropbearkey -t ed25519 -f host >/dev/null
+/usr/local/bin/dropbearkey -y -f host | awk '$1=="ssh-ed25519"{print $1,$2}' >host.pub
+sha256sum host.pub
+```
+
+Set `PEER` and `BOARD` to the computers' numeric IPv4 addresses on both
+machines. On the peer set `PIN` to the public file digest read over serial.
+The peer creates a temporary OpenSSH identity, serves its public key
+and the launcher, and deletes the temporary directory on exit.
+
+```sh
+python3 -Bu ssh_peer.py "$PEER" "$BOARD" "$PIN" ./ssh-once
+```
+
+On the serial console, set `BUNDLE` to the SHA-256 digest printed by
+the peer. Verify it before extracting or executing anything. The final
+command sends the **public** host key. The peer checks its pin and uses
+strict host key checking for the SSH session.
+
+```sh
+wget -q -O once.tar "http://$PEER:18458/once"
+echo "$BUNDLE  once.tar" | sha256sum -c - && tar xf once.tar
+nc -n -w 5 "$PEER" 18458 <host.pub && ./ssh-once "$BOARD" "$PEER"
+```
+
+Check the client transcript and exit status on both machines. Return
+to `/` and unmount `/run` before shutting down. No SSH key belongs on
+the persistent root disk.
+
 ### Alpine on a writable NVMe extent
 
 This opt-in [root profile](../linux/src/xavier/root.rs) runs Alpine's

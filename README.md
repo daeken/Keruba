@@ -49,6 +49,14 @@ After a TCP timer fix, [five consecutive transfers passed](compat/results/xavier
 including two with a deliberately slow reader and one while Alpine
 checked both drives.
 
+**The Mac Studio logged into the Xavier over SSH.** Alpine generated a
+temporary host key in RAM using the [board’s RNG1 hardware](kernel/xavier/README.md#hardware-random-bytes).
+The Studio verified the key through the serial console, then connected
+to [Dropbear on Keruba](kernel/xavier/README.md#one-ssh-session-on-the-xavier).
+It read back `6.12.121-keruba`, four online CPUs and the marker on
+the writable NVMe root. The test accepted one connection and exited.
+The image starts with SSH off.
+
 We saved the [first serial output](compat/results/xavier-20270101/README.md),
 the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md),
 [three multicore boots](compat/results/xavier-20270101/smp/README.md)
