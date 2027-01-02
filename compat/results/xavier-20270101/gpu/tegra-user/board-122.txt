@@ -1,0 +1,84 @@
+boot 122
+kernel 604c7ba4
+user-submit probe 787103d3
+tree 53eeca5e1da5a6ac38b6d5bd97a00d39ac2864cf
+first-serial.rx scoped sha256 d21d1b7ecdc46ba59edb0755d6b8644888476bff6447594cb068461fa8123c89
+user-122.log sha256 f1626e81e08cd4f2d22486fa5fdbbcaa473407d18a6d887d3ea35a20db57d9f8
+user-repeat-122.log sha256 347e65713cd092c4eb825a5d82a8772e030178d31cf0d033c81661bbf5b64310
+info-122.log sha256 1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634
+vector-122.log sha256 1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634
+
+[serial]
+Keruba nvgpu Control(Gpu) ioctl=0xc018471d result=Ok(0)
+Keruba nvgpu mapped control notification page
+Keruba nvgpu client syscall=98 detail=128 result=Err(-1)
+cuda-exit=143
+Terminated
+1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634  info.log
+Keruba nvgpu Control(Gpu) ioctl=0xc018471d result=Ok(0)
+Keruba nvgpu mapped control notification page
+Keruba nvgpu client syscall=98 detail=128 result=Err(-1)
+cuda-exit=143
+Terminated
+1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634  vector.log
+b0ec077936987a92ee2f7c8d0933ad1e9e3c34bdbfd01ffe0a4b3a46173599b2  user-submit122b
+Keruba nvgpu mapped control notification page
+Keruba render EXEC done=1 channel=1 token=0xa165de37 slot=0 ofd=266
+Keruba nvgpu user lane=1 entries=1 result=Ok(())
+Keruba render closed slot=0 completions=1
+release=0x93d4087b gp_get=1 guards=unchanged
+f1626e81e08cd4f2d22486fa5fdbbcaa473407d18a6d887d3ea35a20db57d9f8  user.log
+Keruba nvgpu user lane=1 entries=1 result=Ok(())
+run=8
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
+8
+347e65713cd092c4eb825a5d82a8772e030178d31cf0d033c81661bbf5b64310  user-repeat.log
+
+[user-122.log]
+running=./user-submit122b
+setup=pass entries=64 deterministic=no
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
+
+[user-repeat-122.log]
+run=1
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
+run=2
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
+run=3
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
+run=4
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
+run=5
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
+run=6
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
+run=7
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
+run=8
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
+
+[info-122.log]
+Terminated
+
+[vector-122.log]
+Terminated

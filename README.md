@@ -212,9 +212,15 @@ next boot the [first Tegra command submission](compat/results/xavier-20270101/gp
 made the GPU write a known value and signal completion. All four
 runs passed. The setup, notification and initial submission logs
 matched NVIDIA Linux byte for byte. Keruba can also read the GPU
-clock and map the synchronization counters read-only. The CUDA
-library reaches the clock queries and waits on a futex until our
-test times out during initialization.
+clock and map the synchronization counters read-only.
+
+On the [next two boots](compat/results/xavier-20270101/gpu/tegra-user/README.md),
+Keruba matched Linux’s counter reads, waits and poll events. A program
+then submitted work through its own command queue. Keruba checked
+each entry before handing it to the GPU. All nine runs returned the
+expected value and left the surrounding memory intact. NVIDIA’s CUDA
+library maps the queue notification page, then waits on a futex until
+the initialization test times out.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP

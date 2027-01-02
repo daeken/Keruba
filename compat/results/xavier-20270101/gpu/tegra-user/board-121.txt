@@ -1,0 +1,43 @@
+boot 121
+kernel 059664ac
+host probe fc03923f
+tree 2be2f8d017e02a57cc4df9afa09f7928affc8844
+first-serial.rx scoped sha256 c6a8804d4057ad8b9c999be119cd323b716d35901156fe49be85dfe569c3260b
+native121/host121.txt sha256 151caab562e2aa444375141544fb341a84da1c4191cb63d94c117647666936e9
+host-121.log sha256 293205e841f2114388d13857baa0ed14ed08de4c4f09b9ad0ff50ff7a438ad06
+query-121.log sha256 bf2ffdb879b5ac6f8f6304fad92c80c9ad2c34b4bd988065edfe8544bc386766
+
+[serial]
+5f82f256776f8cd5690b298bca038f7e77094d848e751a7204460be1d2a8eed3  host-sync121
+Keruba nvgpu Control(Host) ioctl=0xc0084801 result=Ok(0)
+Keruba nvgpu Control(Host) ioctl=0xc0104806 result=Ok(0)
+Keruba nvgpu Control(Host) ioctl=0xc0204809 result=Ok(0)
+Keruba nvgpu Control(Host) ioctl=0x80084810 result=Ok(0)
+Keruba nvgpu Control(Host) ioctl=0x40104811 result=Ok(0)
+293205e841f2114388d13857baa0ed14ed08de4c4f09b9ad0ff50ff7a438ad06  host.log
+
+[native121/host121.txt]
+running=./host-sync121
+READ id=1 value=0
+WAITEX threshold=0 value=0
+WAITMEX threshold=0 value=0 sec=120 nsec=720957248 clock_id=1
+POLL_FD_CREATE fd=4
+POLL id=1 threshold=0 count=1 revents=0x3
+PASS host-sync
+exit=0
+
+[host-121.log]
+running=./host-sync121
+READ id=1 value=0
+WAITEX threshold=0 value=0
+WAITMEX threshold=0 value=0 sec=128 nsec=806876448 clock_id=1
+POLL_FD_CREATE fd=4
+POLL id=1 threshold=0 count=1 revents=0x3
+PASS host-sync
+exit=0
+
+[query-121.log]
+device path=/dev/nvhost-ctrl status=open
+nvhost_version value=2
+nvhost flags=0x0 mutexes=0 syncpts=704 syncpts_base=0 syncpts_limit=704 hw_syncpts=704 bytes=32
+discovery=complete

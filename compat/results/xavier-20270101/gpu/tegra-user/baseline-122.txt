@@ -1,0 +1,8 @@
+user-submit probe 787103d3
+native122/user122b.txt sha256 10ed0b76a35e9c531d34e99065f58ca12486927ede9a68de7dbc665a54a8e071
+
+running=./user-submit122b
+setup=pass entries=64 deterministic=yes
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
