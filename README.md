@@ -64,7 +64,10 @@ CBoot drew the NVIDIA logo. Keruba brought up the [HD60 Pro in
 the PCIe slot](kernel/xavier/README.md#hdmi-input), locked to
 1920×1080 RGB at 60 Hz and saved [the first frame](compat/results/xavier-20270101/hdmi/README.md)
 in RAM. Alpine sent it over Ethernet. All 3,110,472 bytes matched on
-the board and both Macs. Keruba’s own console still uses serial.
+the board and both Macs. A [Linux V4L2 client](compat/xavier/hdmi-read.c)
+then read **3,600 live frames in 71.929 seconds** from `/dev/video0`.
+That’s about 50 frames per second on this test. The scene stayed
+still and Keruba’s console still uses serial.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP

@@ -14,7 +14,7 @@ different images. The table describes what we have run on the kit.
 | eMMC | SDMMC4 reads the 31.3 GB user area, both GPT copies and [42 partition entries](../../compat/results/xavier-20270101/alpine-drives/README.md). Alpine mounted a 64 MiB ext4 root read-write | Writes are confined to a [guarded file](#alpine-on-a-guarded-emmc-extent) on APP. No boot partition or power-loss testing. |
 | Ethernet | [Gigabit EQOS](../../compat/results/xavier-20270101/ethernet/README.md), Marvell PHY, DHCPv4, DNS, ping, TCP, UDP, HTTPS and [SSH](../../compat/results/xavier-20270101/ethernet/ssh/README.md) | One polled queue per direction. No Wi-Fi or Bluetooth driver. |
 | Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1, Tegra RTC and [MAX20024 wall time](#wall-time) | Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
-| HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) captured a 1920×1080 boot frame from the board’s own HDMI output | One frame saved at boot. Continuous recording remains open. |
+| HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) captured the boot screen and delivered live 1080p frames to Alpine through `/dev/video0` | One fixed RGB input. No V4L2 streaming queue, hot-plug support or HDMI audio. |
 | Video and peripherals | Serial is the working user interface | Native display output, GPU, cameras, audio, accelerator and general expansion bus drivers remain open. |
 
 ## HDMI input
@@ -61,9 +61,44 @@ on the host with the same limited-range BT.709 conversion used here.
 ffmpeg -i hdmi-boot.y4m -vf scale=in_color_matrix=bt709:in_range=tv:out_range=pc -frames:v 1 boot.png
 ```
 
-The input refresh rate describes the signal. The first run delivered
-one picture of the CBoot splash. The output controller still belongs to
-firmware. No audio or compressed stream is exposed.
+### Reading live frames
+
+The [live driver](../linux/src/xavier/capture.rs) starts one capture
+session for the boot. It keeps a separate copy of the first picture,
+then lets Alpine request fresh ones from `/dev/video0`. At 1920×1080
+you can use BusyBox alone.
+
+```sh
+dd if=/dev/video0 of=/opt/frame.i420 bs=3110400 count=1
+```
+
+This produces raw I420 without a header. To get a Y4M file, compile
+the [test client](../../compat/xavier/hdmi-read.c) on AArch64 Linux,
+copy it to a writable RAM filesystem in Alpine and run it there.
+
+```sh
+cc -O2 -std=c11 -static -o hdmi-read compat/xavier/hdmi-read.c
+# In Alpine, run the client from RAM and save the last complete frame.
+./hdmi-read 12 live.y4m
+```
+
+The [V4L2 read interface](../linux/src/video.rs) reports one fixed
+YU12 format. A read returns at most one picture. A short buffer gets
+the prefix and the next read starts a new picture. Readers share a
+one-frame queue. Blocking and nonblocking reads, `poll`, `select` and
+scatter reads all worked. The driver drains earlier events and waits
+for a fresh completion. CPU 0 invalidates only the completed slot.
+It discards candidates if the time since the previous poll reaches
+40 ms, ahead of the expected slot reuse at 60 Hz. Shutdown stops the
+card and checks both PCI bus-master enables.
+
+The first longer run delivered 3,600 complete pictures in 71.929 s
+(50.05 per second). In the entire boot, the driver accepted 3,616
+pictures across all four slots and discarded 142 late candidates.
+The first and last saved images showed the same CBoot splash. The kit
+has only been tested with 1080p60 RGB. The driver has a 720p60 mode
+that still needs a physical test. No audio or compressed stream is
+exposed.
 
 The [NVIDIA CBoot source](https://developer.nvidia.com/downloads/embedded/l4t/r32_release_v7.4/sources/t186/cboot_src_t19x.tbz2)
 and the [Tegra194 host driver](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/controller/dwc/pcie-tegra194.c)
