@@ -16,6 +16,7 @@ use keruba_linux::{
 /// root to a worker temporarily removes it from CPU 0's addressable set.
 pub(crate) struct Vm {
     pub space: Option<crate::memory::Space>,
+    search: placement::Search,
     floor: usize,
     brk: usize,
 }
@@ -23,6 +24,7 @@ impl Vm {
     pub fn new(space: crate::memory::Space, brk: usize) -> Self {
         Self {
             space: Some(space),
+            search: placement::Search::EMPTY,
             floor: brk,
             brk,
         }
@@ -30,6 +32,7 @@ impl Vm {
     pub fn fork(&self, space: crate::memory::Space) -> Self {
         Self {
             space: Some(space),
+            search: placement::Search::EMPTY,
             floor: self.floor,
             brk: self.brk,
         }
@@ -71,6 +74,7 @@ pub(crate) const LOW_MMAP_BYTES: usize = if cfg!(all(keruba_x86, keruba_runtime)
 };
 
 mod heap;
+mod placement;
 use heap::{HEAP_END, rounded_end};
 const _: () = {
     assert!(PAGE == heap::PAGE && HEAP_END <= INTERP_BASE);
@@ -235,32 +239,35 @@ impl Kernel<'_> {
                 .map_private(s, start..start + bytes, perm, bytes, replace, |_| &[])?;
             return Ok(start);
         }
-        let s = self.spaces[self.tasks[self.current].mm].space();
+        let s = self.spaces[mm].space();
         let clear = |at: usize| {
             bounds(at, bytes).is_ok_and(|end| {
                 (fixed || (at >= arena.start && end <= arena.end))
                     && (at..end).step_by(PAGE).all(|v| !self.memory.mapped(s, v))
             })
         };
+        // Query the existing user leaves before the cache uses its mutable
+        // supervisor scratch mapping to flush an overlapping file page.
+        #[cfg(feature = "disk")]
+        let overlap = replace && file.is_some() && !shared && !clear(start);
         if fixed {
             bounds(start, bytes)?;
             if !replace && !clear(start) {
                 return Err(17);
             }
+            // A failed replacement can leave a hole after moving old pages.
+            // Forget the covered prefix before the first possible change.
+            if replace {
+                self.spaces[mm].search.reopen(start);
+            }
         } else if !clear(start) {
-            start = arena.start;
-            while start <= arena.end - bytes {
-                let conflict = (start..start + bytes)
-                    .step_by(PAGE)
-                    .find(|va| self.memory.mapped(s, *va));
-                match conflict {
-                    None => break,
-                    Some(va) => start = va + PAGE,
-                }
-            }
-            if start > arena.end - bytes {
-                return Err(12);
-            }
+            let mut search = self.spaces[mm].search;
+            start = search
+                .find(arena, bytes, |va| self.memory.mapped(s, va))
+                .ok_or(12)?;
+            // Save only the observed occupied prefix. If population fails
+            // the candidate is still eligible on the next call.
+            self.spaces[mm].search = search;
         }
         if shared && file.is_none() {
             let space = self.spaces[self.tasks[self.current].mm].space_mut();
@@ -268,10 +275,6 @@ impl Kernel<'_> {
                 .map_shared_anonymous(space, start..start + bytes, perm, replace)?;
             return Ok(start);
         }
-        // Query the existing user leaves before the cache uses its mutable
-        // supervisor scratch mapping to flush an overlapping file page.
-        #[cfg(feature = "disk")]
-        let overlap = replace && file.is_some() && !shared && !clear(start);
         #[cfg(keruba_file_alias)]
         if let Some(node) = file {
             let range = start..start + bytes;
@@ -471,6 +474,7 @@ impl Kernel<'_> {
                 if !mmap_span(a[0], end) && !vm.heap_span(a[0], end - a[0]) {
                     return Err(12);
                 }
+                vm.search.reopen(a[0]);
                 self.memory.unmap(vm.space_mut(), a[0], end)?;
                 Ok(0)
             }

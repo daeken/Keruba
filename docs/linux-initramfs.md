@@ -302,6 +302,13 @@ that mapping.
 Fork copies untouched reservations without allocating frames for them.
 The [paired reservation checks](../compat/reservations/README.md)
 include a 96 MiB span, 33 scattered pages, partial replacement and fork.
+For a non-fixed request Keruba honors a usable hint, then falls back to
+first fit. Each address space remembers how far the search has observed
+a contiguous run of mapped pages at the start of each arena. Small
+holes remain eligible even when they cannot satisfy the current request.
+The search always checks the proposed span. Unmapping or replacing pages
+moves the search back first. Fork and exec start fresh searches.
+
 `MAP_FIXED` can replace a complete or partial range within this arena.
 `MAP_FIXED_NOREPLACE` also detects [reserved pages](../verification/file-tail/README.md)
 wholly beyond the file, where a permitted access raises `SIGBUS`.
