@@ -15,7 +15,7 @@ different images. The table describes what we have run on the kit.
 | Ethernet | [Gigabit EQOS](../../compat/results/xavier-20270101/ethernet/README.md), Marvell PHY, DHCPv4, DNS, ping, TCP, UDP, HTTPS and [SSH](../../compat/results/xavier-20270101/ethernet/ssh/README.md) | One polled queue per direction. No Wi-Fi or Bluetooth driver. |
 | Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1, Tegra RTC and [MAX20024 wall time](#wall-time) | Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
 | HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) captured the boot screen and Keruba’s moving test card at 1080p through `/dev/video0` | One fixed RGB input. No V4L2 streaming queue, hot-plug support or HDMI audio. |
-| Integrated GPU | [GV11B](#integrated-gpu) power and queues, CE2 blits, [Vulkan shaders](#linux-render-interface) on Volta | [DRM/KMS](#linux-display-interface) presents mapped buffers. Experimental NVK runs Weston and a separate Wayland application on the GPU. |
+| Integrated GPU | [GV11B](#integrated-gpu) power and queues, CE2 blits, [Vulkan shaders](#linux-render-interface) on Volta | [DRM/KMS](#linux-display-interface) presents mapped buffers. Weston, Mesa EGL and CUDA share the GPU. The NVK driver is experimental. |
 | Video and peripherals | Serial is the working user interface | Native display output, cameras, audio, accelerator and general expansion bus drivers remain open. |
 
 ## Integrated GPU
@@ -186,13 +186,22 @@ client in a second window. A separate EGL client could run after Tide
 closed. Starting it while Tide was drawing exhausted the two available
 GPU address spaces on this kernel.
 
+[Boot 146](../../compat/results/xavier-20270101/gpu/desktop-mixed/README.md)
+ran the same programs in both launch orders. Each Nouveau client now
+reserves one pair of channels. A Tegra client reserves three pairs for
+its six channels. Weston, two separate EGL clients and Tide used all
+six pairs in one run. That run needed the terminal to close and
+`mesa_glthread=false` to fit the CPU task table. The [queue
+checks](../../verification/gv11b-pairs/README.md) cover allocation in a
+finite model and the translation from channel number to queue.
+
 ## Tegra CUDA interface
 
 [Boot 137](../../compat/results/xavier-20270101/gpu/cuda/README.md)
 ran our PTX vector kernel through the board’s unmodified R32.6.1 CUDA
 driver. The `--gpu-gr` build exposes Tegra control, NvMap, channel,
 scheduling group and host1x interfaces alongside Nouveau. The driver
-can keep six queues per address space and two address spaces active.
+can keep six queues per Tegra address space and two such spaces active.
 It executes one bounded GPU batch at a time. The preemption control
 changes the FECS save image on each affected lane while the runlist
 is withdrawn. Testing covers setting the modes and subsequent progress.

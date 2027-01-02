@@ -1,0 +1,19 @@
+[mix]
+mapped_slot=0 bytes=2080768 guard_offset=4096
+mapped_slot=1 bytes=2080768 guard_offset=4096
+wayland_commits=240 frame_callbacks=240 buffer_releases=240 peak_busy=2 elapsed_ms=28237
+loop=pass unique_phases=120 repeated_frames=120 comparison=bytes
+PASS tide frames=240 rgba=960x540 elapsed_s=27.844 stream_fnv1a64=4cdf3a10ab90e3d9 guards=pass alpha=pass
+
+[back]
+mapped_slot=0 bytes=2080768 guard_offset=4096
+mapped_slot=1 bytes=2080768 guard_offset=4096
+wayland_commits=240 frame_callbacks=240 buffer_releases=240 peak_busy=2 elapsed_ms=29141
+loop=pass unique_phases=120 repeated_frames=120 comparison=bytes
+PASS tide frames=240 rgba=960x540 elapsed_s=28.502 stream_fnv1a64=4cdf3a10ab90e3d9 guards=pass alpha=pass
+
+[max]
+mapped_slot=0 bytes=2080768 guard_offset=4096
+mapped_slot=1 bytes=2080768 guard_offset=4096
+wayland_commits=120 frame_callbacks=120 buffer_releases=120 peak_busy=2 elapsed_ms=13122
+PASS tide frames=120 rgba=960x540 elapsed_s=12.764 stream_fnv1a64=54d911c05c55bbea guards=pass alpha=pass

@@ -1,0 +1,13 @@
+boot=146 kernel=fdec8626 client=77d80384 weston=desktop-shell
+order=egl-first tide_frames=240 render_s=27.844 wayland_ms=28237 egl_exit=0 tide_exit=0
+order=tide-first tide_frames=240 render_s=28.502 wayland_ms=29141 egl_exit=0 tide_exit=0
+egl-first egl_five_second_counts=17,27,35,38,33,34,36
+tide-first egl_five_second_counts=34,34,34,32,29
+capture=mix i420_frames=64 distinct=62
+capture=back i420_frames=64 distinct=62
+back_patch=egl x=80 y=100 w=241 h=238 unique=41 transitions=45
+back_patch=tide x=135 y=520 w=916 h=479 unique=54 transitions=53
+first_full_attempt tide_exit=1 a_exit=0 b_exit=130 vfork=EAGAIN
+full_retry terminal_closed=1 mesa_glthread=false tide_frames=120 tide_exit=0 a_exit=0 b_exit=0
+full_retry egl_a_five_second_counts=49,21,30,32,32 egl_b_five_second_counts=20,30,32,32
+full_retry graphics_slots=0,1,2,3,5 copy_slot=4 logical_pairs=6
