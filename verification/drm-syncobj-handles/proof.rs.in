@@ -1,0 +1,136 @@
+// The runner supplies the production types, constants, signatures and bodies.
+#![no_std]
+#![allow(dead_code)]
+extern crate alloc;
+use alloc::vec::Vec;
+use vstd::prelude::*;
+
+verus! {
+@types@
+
+spec fn sorted(s: Seq<Object>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < s.len() ==> s[i].handle < s[j].handle
+}
+
+spec fn valid(t: &Table) -> bool {
+    &&& sorted(t.objects@)
+    &&& t.next_handle > 0
+    &&& t.objects.len() <= t.high_water
+    &&& forall|i: int| 0 <= i < t.objects.len() ==>
+        0 < #[trigger] t.objects@[i].handle < t.next_handle
+}
+
+spec fn absent(s: Seq<Object>, h: u32) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i].handle != h
+}
+
+// Inductive across arbitrarily many inserts and removals. A handle below the
+// issue frontier that is absent before a transition stays absent afterward.
+spec fn keeps_retired(a: &Table, b: &Table) -> bool {
+    forall|h: u32| h < a.next_handle && #[trigger] absent(a.objects@, h) ==> absent(b.objects@, h)
+}
+
+spec fn lookup(s: Seq<Object>, h: u32, r: Result<usize, i32>) -> bool {
+    match r {
+        Ok(i) => i < s.len() && s[i as int].handle == h,
+        Err(e) => e == ENOENT && absent(s, h),
+    }
+}
+
+spec fn cleared(old: Option<TimelinePoint>, handle: u32) -> Option<TimelinePoint> {
+    match old {
+        Some(point) if point.handle == handle => None,
+        _ => old,
+    }
+}
+
+spec fn same_jobs(a: &Table, b: &Table) -> bool {
+    a.generations@ == b.generations@ && a.next_generation == b.next_generation
+}
+
+@sig:find_handle@
+    requires sorted(objects@),
+    ensures lookup(objects@, handle, result),
+@body:find_handle@
+
+impl Table {
+@sig:new@
+    ensures valid(&result), result.next_handle == 1, result.high_water == 0,
+            result.objects.len() == 0,
+@body:new@
+
+@sig:find@
+    requires sorted(self.objects@),
+    ensures lookup(self.objects@, handle, result),
+@body:find@
+
+@sig:insert_object@
+    requires valid(old(self)),
+    ensures
+        valid(final(self)), keeps_retired(old(self), final(self)), same_jobs(old(self), final(self)),
+        final(self).points@ == old(self).points@,
+        match result {
+            Ok(h) => {
+                &&& h == old(self).next_handle
+                &&& final(self).next_handle == h as int + 1
+                &&& final(self).objects@ == old(self).objects@.push(Object { handle: h, head })
+                &&& final(self).high_water == if old(self).high_water < final(self).objects.len() {
+                    final(self).objects.len()
+                } else { old(self).high_water }
+            },
+            Err(e) => {
+                &&& e == if old(self).next_handle == u32::MAX { EOVERFLOW } else { ENOMEM }
+                &&& final(self).objects@ == old(self).objects@
+                &&& final(self).high_water == old(self).high_water
+                &&& final(self).next_handle == old(self).next_handle
+            }
+        },
+@body:insert_object@
+
+@sig:set_head@
+    requires valid(old(self)), index < old(self).objects.len(),
+    ensures
+        valid(final(self)), keeps_retired(old(self), final(self)), same_jobs(old(self), final(self)),
+        final(self).next_handle == old(self).next_handle,
+        final(self).high_water == old(self).high_water,
+        final(self).points@ == old(self).points@,
+        final(self).objects@ == old(self).objects@.update(index as int, Object {
+            handle: old(self).objects@[index as int].handle, head,
+        }),
+@body:set_head@
+
+@sig:clear_timeline@
+    requires index < old(self).objects.len(),
+    ensures
+        final(self).objects@ == old(self).objects@,
+        final(self).next_handle == old(self).next_handle,
+        final(self).high_water == old(self).high_water,
+        same_jobs(old(self), final(self)),
+        forall|i: int| 0 <= i < TIMELINE_POINTS ==>
+            #[trigger] final(self).points@[i] == cleared(old(self).points@[i], old(self).objects@[index as int].handle),
+@body:clear_timeline@
+
+@sig:destroy_handle@
+    requires valid(old(self)),
+    ensures
+        valid(final(self)), keeps_retired(old(self), final(self)), same_jobs(old(self), final(self)),
+        final(self).next_handle == old(self).next_handle,
+        final(self).high_water == old(self).high_water,
+        absent(final(self).objects@, handle),
+        match result {
+            Ok(()) => {
+                &&& exists|i: int| 0 <= i < old(self).objects.len()
+                    && #[trigger] old(self).objects@[i].handle == handle
+                    && final(self).objects@ == old(self).objects@.remove(i)
+                &&& forall|i: int| 0 <= i < TIMELINE_POINTS ==>
+                    #[trigger] final(self).points@[i] == cleared(old(self).points@[i], handle)
+            },
+            Err(e) => {
+                &&& e == ENOENT && absent(old(self).objects@, handle)
+                &&& final(self).objects@ == old(self).objects@
+                &&& final(self).points@ == old(self).points@
+            }
+        },
+@body:destroy_handle@
+}
+}

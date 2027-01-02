@@ -52,8 +52,11 @@ and GPU writes have separate hardware tests. The [GV11B lane
 proof](../verification/gv11b-pairs/README.md) checks a channel number
 against the size of a reservation and selects its queue. The runner
 also explores allocation and retirement in a six-pair table.
-Each board suite has
-its own runner. The generic Arm view omits the board-specific
+The [DRM synchronization object proof](../verification/drm-syncobj-handles/README.md)
+checks the Rust operations that maintain one render file's handle table.
+It covers growth, lookup, head updates, deletion and the absence of
+retired handles. It leaves completion of the GPU work to separate tests.
+Each board suite has its own runner. The generic Arm view omits the board-specific
 claims.
 
 ```sh

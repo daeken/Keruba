@@ -241,9 +241,7 @@ impl Table {
             if let Some(entry) = point {
                 entry.jobs &= mask;
                 if entry.jobs == 0 {
-                    if let Ok(index) = self
-                        .objects
-                        .binary_search_by_key(&entry.handle, |o| o.handle)
+                    if let Ok(index) = find_handle(&self.objects, entry.handle)
                         && let Head::Timeline { signaled, .. } = &mut self.objects[index].head
                     {
                         *signaled = (*signaled).max(entry.value);
@@ -304,9 +302,7 @@ impl Table {
     }
 
     fn find(&self, handle: u32) -> Result<usize, i32> {
-        self.objects
-            .binary_search_by_key(&handle, |o| o.handle)
-            .map_err(|_| ENOENT)
+        find_handle(&self.objects, handle)
     }
 
     fn head(&self, index: usize) -> Head {
@@ -379,10 +375,14 @@ impl Table {
     }
 
     fn clear_timeline(&mut self, index: usize) {
-        for point in &mut self.points {
-            if point.is_some_and(|entry| entry.handle == self.objects[index].handle) {
-                *point = None;
+        let handle = self.objects[index].handle;
+        let mut i = 0;
+        while i < self.points.len() {
+            let entry = self.points[i];
+            if matches!(entry, Some(point) if point.handle == handle) {
+                self.points[i] = None;
             }
+            i += 1;
         }
     }
 
@@ -428,26 +428,37 @@ impl Table {
         if flags & !CREATE_SIGNALED != 0 {
             return Err(EINVAL);
         }
-        let handle = self.next_handle;
-        let next = handle.checked_add(1).ok_or(EOVERFLOW)?;
-        self.objects.try_reserve(1).map_err(|_| ENOMEM)?;
         let head = if flags == CREATE_SIGNALED {
             Head::Binary(0)
         } else {
             Head::Empty
         };
+        let handle = self.insert_object(head)?;
+        put_word(data, 0, handle);
+        Ok(())
+    }
+
+    fn insert_object(&mut self, head: Head) -> Result<u32, i32> {
+        let handle = self.next_handle;
+        let next = handle.checked_add(1).ok_or(EOVERFLOW)?;
+        if self.objects.try_reserve(1).is_err() {
+            return Err(ENOMEM);
+        }
         self.objects.push(Object { handle, head });
         self.high_water = self.high_water.max(self.objects.len());
         self.next_handle = next;
-        put_word(data, 0, handle);
-        Ok(())
+        Ok(handle)
     }
 
     fn destroy(&mut self, data: &[u8]) -> Result<(), i32> {
         if word(data, 4) != 0 {
             return Err(EINVAL);
         }
-        let index = self.find(word(data, 0))?;
+        self.destroy_handle(word(data, 0))
+    }
+
+    fn destroy_handle(&mut self, handle: u32) -> Result<(), i32> {
+        let index = self.find(handle)?;
         self.clear_timeline(index);
         self.objects.remove(index);
         Ok(())
@@ -593,6 +604,24 @@ impl Table {
         self.attach(dst, value, jobs);
         Ok(Outcome::Complete)
     }
+}
+
+/// Search the sorted live handles. The upper bound is exclusive.
+fn find_handle(objects: &[Object], handle: u32) -> Result<usize, i32> {
+    let mut low = 0usize;
+    let mut high = objects.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let key = objects[mid].handle;
+        if key < handle {
+            low = mid + 1;
+        } else if key > handle {
+            high = mid;
+        } else {
+            return Ok(mid);
+        }
+    }
+    Err(ENOENT)
 }
 
 fn validate_timeline(value: u64, last: u64, pending: bool) -> Result<(), i32> {

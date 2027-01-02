@@ -1470,7 +1470,7 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **67 verified claims,
+The [inventory](../verification/inventory.json) has **68 verified claims,
 six conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
@@ -1498,7 +1498,10 @@ and page-table observations.
   to the kernel. The [GV11B lane proof](../verification/gv11b-pairs/README.md)
   checks how a channel number selects a reserved pair and a position in
   that pair. A separate model checked every reachable table in the
-  six-pair allocator. Display calibration, device behavior and clock
+  six-pair allocator. The [DRM handle proof](../verification/drm-syncobj-handles/README.md)
+  checks that growing the table or removing one sync object preserves
+  the handles and fence state of other objects. Ten changes to the
+  implementation each failed a contract. Display calibration, device behavior and clock
   accuracy remain hardware tests.
 - [Memory placement](../verification/mmap-placement/README.md) checks
   how a first-fit search skips occupied pages without losing small holes.

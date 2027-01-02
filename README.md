@@ -922,11 +922,17 @@ We check Keruba in two different ways.
   overlap an earlier segment. Whether the kernel reads the file correctly
   and installs those pages is a separate question.
 
-The [proof inventory](docs/progress.md#proof-status) records **67 verified
+The [proof inventory](docs/progress.md#proof-status) records **68 verified
 claims, 6 conditional claims and 18 specified without proof**. There are
 36 open proof obligations. The kernel as a whole remains unverified.
 Run `python3 -B verification/verify.py --status` to read the inventory
 or follow the [verification guide](docs/verification.md) to rerun the proofs.
+One [new proof](verification/drm-syncobj-handles/README.md) checks the
+table Sway uses for GPU synchronization. Deleting a handle preserves the
+other objects, and a new allocation cannot reuse the deleted handle on
+that file. The proof assumes serialized access. The HDMI tests check
+what the GPU and display actually did.
+
 When a caught signal interrupts a blocked call, the
 [register check](verification/futex-wake/README.md#restoring-registers-on-interruption)
 covers exactly which saved words change on each architecture. Building

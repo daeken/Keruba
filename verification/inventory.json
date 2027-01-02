@@ -1544,6 +1544,23 @@
       ]
     },
     {
+      "id": "XAVIER-DRM-SYNCOBJ-HANDLES",
+      "profiles": ["xavier-gpu", "xavier-gpu-capture"],
+      "call_sites": [
+        {"path": "kernel/linux/src/nouveau.rs", "anchor": "None => c.sync.ioctl(req, data, user, call.now_ns),"},
+        {"path": "kernel/linux/src/nouveau/syncobj.rs", "anchor": "let handle = self.insert_object(head)?;"},
+        {"path": "kernel/linux/src/nouveau/syncobj.rs", "anchor": "self.destroy_handle(word(data, 0))"}
+      ],
+      "use": "Each Nouveau render file tracks its own synchronization objects by stable handle. Removing one must preserve the others.",
+      "scope": "kernel/linux/src/nouveau/syncobj.rs and verification/drm-syncobj-handles/proof.rs.in, synchronous transitions on one serialized table",
+      "status": "verified",
+      "claim": "Lookup returns the exact position or ENOENT. Insertion appends a fresh positive handle, preserves ordering and updates the peak. Allocation failure and exhaustion leave the logical state unchanged. Head updates at valid indices and deletion preserve other objects and never reissue retired handles. Deletion clears just that handle's timeline records. The proof assumes vector contracts and excludes cross-file ownership, asynchronous completion, allocator internals and GPU behavior.",
+      "check": "python3 -B verification/drm-syncobj-handles/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-VIRTQUEUE-CURSOR",
       "profiles": ["disk", "network"],
       "call_sites": [
