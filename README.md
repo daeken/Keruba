@@ -196,6 +196,11 @@ to HDMI and restored the original screen.
 
 [Watch the Wayland scene on the Xavier’s HDMI output](compat/results/xavier-20270101/gpu/wayland-dual/wayland-live.mp4)
 
+**Hardware compute works through Vulkan.** On the Xavier, Mesa’s NVK
+driver dispatched [a vector addition on the GPU](compat/results/xavier-20270101/gpu/compute/README.md)
+and got all 257 sums right. Both inputs and the guards around the result
+stayed intact. Three more runs passed with the shader cache disabled.
+
 **CUDA is an open target.** On this board, NVIDIA’s Linux driver ran
 [our CUDA vector test](compat/results/xavier-20270101/gpu/cuda/README.md)
 and got all 257 answers right. The same libraries loaded under Keruba,
@@ -206,8 +211,10 @@ CPU mappings and mapped those pages into GPU address space. On the
 next boot the [first Tegra command submission](compat/results/xavier-20270101/gpu/tegra-queues/README.md)
 made the GPU write a known value and signal completion. All four
 runs passed. The setup, notification and initial submission logs
-matched NVIDIA Linux byte for byte. The CUDA library now reads the
-engine list, then times out during initialization.
+matched NVIDIA Linux byte for byte. Keruba can also read the GPU
+clock and map the synchronization counters read-only. The CUDA
+library reaches the clock queries and waits on a futex until our
+test times out during initialization.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP

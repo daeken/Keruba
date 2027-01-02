@@ -1,0 +1,134 @@
+boot 120
+kernel a2790ec5
+compute probe 078ccad
+clock-sync probe d37d56c5
+tree 340fec6a9df20146de461487e18001ffd4f684e7
+first-serial.rx scoped sha256 2d6337374f986e893d2bc896d0fd376f30da801c32008905012afad4b6ff7d17
+native120/clock120.txt sha256 7da42f234032b5d886816ff47f72d56ad29cf62fca071cf0bd6b273aab12ef40
+nvk-stage/compute120 sha256 b2439f6079962e2358242e78d57043d1e99b3a9e566dfd188b48037a020b9898
+compute-120.log sha256 43e982d4f09f5db334eead15e7432b990e5d87adba9072da0b8021b3dcbfd94f
+cold-120.log sha256 74c9a03ec5570e37a4bbb7212fd83f8fb52a43593cbb8865ab8c23c5818db7a5
+dma-120.log sha256 493948da268fa5387ba93d5c73797792369384bb69136cae5663b76e5f05ee50
+clock-120.log sha256 76aff365521dd630129bb7e5285bd8506ee4837186000b44c29f5883b6f94a8c
+memory-120.log sha256 7c44fba3b35c6a222e5169e2a2435b06a77641c1bb59880829b38d148e5efd3d
+query-120.log sha256 955088f821d60bc2cc832eda0e5e07708bedd50463852bb96a1678a570848107
+submit-120.log sha256 fe10c62c8da518953240783716982dcf05c8fc1c7dfea8477cf6b56d7060d7e3
+info-120.log sha256 1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634
+vector-120.log sha256 1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634
+
+[serial]
+dma=0
+493948da268fa5387ba93d5c73797792369384bb69136cae5663b76e5f05ee50  dma.log
+query=0
+955088f821d60bc2cc832eda0e5e07708bedd50463852bb96a1678a570848107  query.log
+7c44fba3b35c6a222e5169e2a2435b06a77641c1bb59880829b38d148e5efd3d  memory.log
+Keruba nvgpu Control(Gpu) ioctl=0xc018471d result=Ok(0)
+Keruba nvgpu client syscall=98 detail=128 result=Err(-1)
+cuda-exit=143
+Terminated
+1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634  info.log
+Keruba nvgpu Control(Gpu) ioctl=0xc018471d result=Ok(0)
+Keruba nvgpu client syscall=98 detail=128 result=Err(-1)
+cuda-exit=143
+Terminated
+1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634  vector.log
+dc7b095e82f2cf5495fbbf3bf6f26c196a0da9c9c067105cd4ce67f65fd58d7e  clock-sync120
+clock=gpc type=actual hz=114750000
+PASS sync_ro_map=0x1f00000000 stride=4096 duplicate=stable
+76aff365521dd630129bb7e5285bd8506ee4837186000b44c29f5883b6f94a8c  clock.log
+submit=pass class=0xc3c0 release=0x93d4087b completion=sync_file-poll guards=unchanged
+fe10c62c8da518953240783716982dcf05c8fc1c7dfea8477cf6b56d7060d7e3  submit.log
+Keruba nvgpu Control(Gpu) ioctl=0xc018471d result=Ok(0)
+Keruba nvgpu client syscall=98 detail=128 result=Err(-1)
+Terminated
+tty-cuda=143
+b2439f6079962e2358242e78d57043d1e99b3a9e566dfd188b48037a020b9898  compute120
+Keruba render EXEC done=2 channel=2 token=0x2096b2d2 slot=0 ofd=10
+Keruba render closed slot=0 completions=4
+compute-exit=0
+dispatch groups=3 local_size=128 elements=257
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+43e982d4f09f5db334eead15e7432b990e5d87adba9072da0b8021b3dcbfd94f  compute.log
+Keruba render EXEC done=2 channel=2 token=0x496e4ec6 slot=0 ofd=10
+Keruba render closed slot=0 completions=4
+Keruba render EXEC done=2 channel=2 token=0x7760b06a slot=0 ofd=11
+Keruba render closed slot=0 completions=4
+Keruba render EXEC done=2 channel=2 token=0x72964afe slot=0 ofd=11
+Keruba render closed slot=0 completions=4
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+exit=0
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+exit=0
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+exit=0
+74c9a03ec5570e37a4bbb7212fd83f8fb52a43593cbb8865ab8c23c5818db7a5  cold.log
+
+[native120/clock120.txt]
+running=./clock-sync120
+clock=gpc type=actual hz=1377000000
+PASS sync_ro_map=0x1f00000000 stride=4096 duplicate=stable
+exit=0
+
+[compute-120.log]
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+device="GV11B Tegra (NVK GV11B)" vendor=0x10de device=000000 driver="NVK" info="Mesa 25.0.7-2+deb13u1" driver_id=24 compute_queue_family=0
+storage_memory_type=0 flags=0xe
+dispatch groups=3 local_size=128 elements=257
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+
+[cold-120.log]
+dispatch groups=3 local_size=128 elements=257
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+exit=0
+dispatch groups=3 local_size=128 elements=257
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+exit=0
+dispatch groups=3 local_size=128 elements=257
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+exit=0
+
+[dma-120.log]
+completed_sync_file_roundtrip=pass
+PASS dma-buf kms-to-render SCM_RIGHTS and shared data
+completed_sync_file_roundtrip=pass
+imported_kms_map_dumb=pass
+PASS dma-buf render-to-kms SCM_RIGHTS and shared data
+
+[clock-120.log]
+running=./clock-sync120
+clock=gpc type=actual hz=114750000
+PASS sync_ro_map=0x1f00000000 stride=4096 duplicate=stable
+exit=0
+
+[memory-120.log]
+sync_ro_map=reported gpu_va=0x1f00000000 sync_size=4096
+PASS address-space reserved_and_released=0x4000000 pages=2
+exit=0
+PASS nvmap cpu_alias_bytes=65536 phases=2 gpu_map=unrequested
+exit=0
+gpu_map_unmap=pass va=0x4000000 pages=16
+PASS nvmap cpu_alias_bytes=65536 phases=2 gpu_map=tested
+exit=0
+
+[query-120.log]
+gpu_ioctl_last ctrl=38 tsg=11 debug=-1 channel=128 as=12
+ioctl name=NVGPU_GPU_IOCTL_GET_ENGINE_INFO status=ok rc=0
+ioctl name=NVGPU_GPU_IOCTL_CLK_GET_VF_POINTS status=ok rc=0
+ioctl name=NVGPU_GPU_IOCTL_CLK_GET_VF_POINTS status=ok rc=0
+discovery=complete
+
+[submit-120.log]
+running=./channel-submit119 --submit
+open=pass as=kernel-managed runlist=primary-graphics
+bind=pass veid=0 tsg=bound as=bound
+queue=pass mode=kernel entries=64
+submit=pass class=0xc3c0 release=0x93d4087b completion=sync_file-poll guards=unchanged
+unbind=pass
+PASS channel setup=kernel-mediated submit=tested
+exit=0
+
+[info-120.log]
+Terminated
+
+[vector-120.log]
+Terminated
