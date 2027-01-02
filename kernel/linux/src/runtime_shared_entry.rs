@@ -3,13 +3,14 @@
 //! and immutable text entries.
 use super::Perm;
 
-// GPU mappings can also be read-only for the entire VMA lifetime. On
-// GV11B the DMA aperture has at most 26 bits of 4 KiB page indices.
-#[cfg(keruba_gv11b_gr)]
-const GPU_READONLY: u32 = 1 << 27;
-#[cfg(keruba_gv11b_gr)]
-const FRAME_MASK: u32 = GPU_READONLY - 1;
-#[cfg(not(keruba_gv11b_gr))]
+// GV11B uses at most 26 bits of 4 KiB frame IDs. On an anonymous
+// entry GPU_TAG prohibits write upgrades. On a file entry it denotes a
+// bounded dma-buf view. MAY_WRITE conveys that view's access rights.
+#[cfg(any(keruba_gv11b_gr, test))]
+const GPU_TAG: u32 = 1 << 27;
+#[cfg(any(keruba_gv11b_gr, test))]
+const FRAME_MASK: u32 = GPU_TAG - 1;
+#[cfg(not(any(keruba_gv11b_gr, test)))]
 const FRAME_MASK: u32 = (1 << 28) - 1;
 const READ: u32 = 1 << 28;
 const WRITE: u32 = 1 << 29;
@@ -33,10 +34,21 @@ impl Entry {
         Self::encode(frame, perm, 0)
     }
 
-    #[cfg(keruba_gv11b_gr)]
+    #[cfg(any(keruba_gv11b_gr, test))]
     pub(super) fn gpu(frame: usize, perm: Perm, may_write: bool) -> Self {
         assert!(perm != Perm::Execute && (may_write || perm != Perm::Write));
-        Self::encode(frame, perm, if may_write { 0 } else { GPU_READONLY })
+        Self::encode(frame, perm, if may_write { 0 } else { GPU_TAG })
+    }
+
+    #[cfg(any(keruba_gv11b_gr, test))]
+    pub(super) fn gpu_file(frame: usize, perm: Perm, may_write: bool) -> Self {
+        assert!(perm != Perm::Execute && (may_write || perm != Perm::Write));
+        Self(Self::file(frame, perm, may_write).0 | GPU_TAG)
+    }
+
+    #[cfg(any(keruba_gv11b_gr, test))]
+    pub(super) fn is_gpu_file(self) -> bool {
+        self.is_file() && self.0 & GPU_TAG != 0
     }
 
     fn encode(frame: usize, perm: Perm, kind: u32) -> Self {
@@ -97,8 +109,8 @@ impl Entry {
     }
 
     pub(super) fn allows(self, perm: Perm) -> bool {
-        #[cfg(keruba_gv11b_gr)]
-        if self.0 & GPU_READONLY != 0 {
+        #[cfg(any(keruba_gv11b_gr, test))]
+        if self.0 & GPU_TAG != 0 && !self.is_file() {
             return matches!(perm, Perm::Read | Perm::None);
         }
         #[cfg(feature = "server-root")]
@@ -116,6 +128,25 @@ impl Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imported_dma_views_keep_file_identity_and_their_own_bounds() {
+        let frame = FRAME_MASK as usize - 1;
+        let writer = Entry::gpu_file(frame, Perm::Write, true);
+        let reader = Entry::gpu_file(frame, Perm::Read, false);
+        let ordinary = Entry::file(frame, Perm::Write, true);
+        let device = Entry::gpu(frame, Perm::Read, false);
+        assert!(!ordinary.is_gpu_file() && !device.is_gpu_file());
+        assert!(!device.allows(Perm::Write));
+        for view in [writer, reader] {
+            let hidden = view.with_perm(Perm::None);
+            assert!(hidden.is_gpu_file() && hidden.is_file());
+            assert_eq!(hidden.index(), frame);
+            assert!(!hidden.allows(Perm::Execute));
+            assert_eq!(hidden.allows(Perm::Write), view.writable());
+            assert_eq!(hidden.with_perm(view.perm()), view);
+        }
+    }
 
     #[test]
     fn anonymous_and_file_entries_cannot_gain_execute_permission() {

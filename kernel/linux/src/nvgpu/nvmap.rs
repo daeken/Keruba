@@ -51,6 +51,7 @@ pub const CACHE_64: u32 = code(1, 12, 32);
 pub const GET_FD: u32 = code(3, 15, 8);
 pub const FROM_FD: u32 = code(3, 16, 8);
 pub const CACHE_LIST: u32 = code(1, 17, 32);
+pub const FROM_VA: u32 = code(3, 22, 24);
 pub const PARAMETERS: u32 = code(2, 27, 56);
 
 /// Exact inline input and output lengths. PARAMETERS is encoded _IOR but
@@ -60,6 +61,7 @@ pub fn sizes(request: u32) -> Result<(usize, usize), i32> {
         CREATE | CREATE_64 | GET_FD | FROM_FD => Ok((8, 8)),
         ALLOC => Ok((16, 0)),
         FREE => Ok((0, 0)),
+        FROM_VA => Ok((24, 24)),
         CACHE => Ok((24, 0)),
         CACHE_64 | CACHE_LIST => Ok((32, 0)),
         PARAMETERS => Ok((56, 56)),
@@ -185,6 +187,13 @@ pub enum Operation {
         size: u64,
         rounded: u64,
     },
+    /// Pin an existing mapping. R32 uses the 64-bit input union member
+    /// only when the separate 32-bit length is zero.
+    FromVa {
+        address: u64,
+        rounded: u64,
+        flags: u32,
+    },
     Allocate(Allocation),
     GetFd {
         handle: u32,
@@ -231,6 +240,29 @@ pub fn decode(request: u32, data: &[u8], argument: u64) -> Result<Operation, i32
             }
             let rounded = size.checked_next_multiple_of(PAGE).ok_or(EOVERFLOW)?;
             Ok(Operation::Create { size, rounded })
+        }
+        FROM_VA => {
+            let address = wide(data, 0);
+            let size = match word(data, 8) {
+                0 => wide(data, 16),
+                n => u64::from(n),
+            };
+            let flags = word(data, 12);
+            if address == 0 || !address.is_multiple_of(PAGE) {
+                return Err(EINVAL);
+            }
+            // An implicit length to the end of the VMA, read-only GPU
+            // mappings and special heaps have no representation here.
+            if size == 0 || flags & !(TAG_MASK | CACHE_MASK | CACHE_SYNC) != 0 {
+                return Err(EOPNOTSUPP);
+            }
+            let rounded = size.checked_next_multiple_of(PAGE).ok_or(EOVERFLOW)?;
+            address.checked_add(rounded).ok_or(EOVERFLOW)?;
+            Ok(Operation::FromVa {
+                address,
+                rounded,
+                flags,
+            })
         }
         ALLOC => allocation(data).map(Operation::Allocate),
         GET_FD => Ok(Operation::GetFd {
@@ -328,9 +360,10 @@ pub fn fd_reply(request: u32, data: &mut [u8], descriptor: u32) -> Result<(), i3
     let offset = match request {
         CREATE | FROM_FD => 4,
         CREATE_64 | GET_FD => 0,
+        FROM_VA => 16,
         _ => return Err(ENOTTY),
     };
-    let data = data.get_mut(..8).ok_or(EFAULT)?;
+    let data = data.get_mut(..sizes(request)?.1).ok_or(EFAULT)?;
     put(data, offset, &fd(descriptor)?.to_le_bytes());
     Ok(())
 }
@@ -387,6 +420,7 @@ mod tests {
             (GET_FD, 0xc008_4e0f, (8, 8)),
             (FROM_FD, 0xc008_4e10, (8, 8)),
             (CACHE_LIST, 0x4020_4e11, (32, 0)),
+            (FROM_VA, 0xc018_4e16, (24, 24)),
             (PARAMETERS, 0x8038_4e1b, (56, 56)),
         ] {
             assert_eq!(request, raw);
@@ -395,6 +429,50 @@ mod tests {
         assert_eq!(sizes(0xc010_4e08), Err(ENOTTY));
         assert_eq!(sizes(ALLOC ^ (1 << 16)), Err(ENOTTY));
         assert_eq!(decode(ALLOC, &[0; 15], 0), Err(EINVAL));
+    }
+
+    #[test]
+    fn from_va_prefers_the_short_size_and_only_overwrites_the_descriptor() {
+        let mut data = [0; 24];
+        put(&mut data, 0, &0x1_0000_1000u64.to_le_bytes());
+        put(&mut data, 12, &0x1234_0003u32.to_le_bytes());
+        put(&mut data, 16, &0x1_0000_0001u64.to_le_bytes());
+        let op = |rounded| {
+            Ok(Operation::FromVa {
+                address: 0x1_0000_1000,
+                rounded,
+                flags: 0x1234_0003,
+            })
+        };
+        assert_eq!(decode(FROM_VA, &data, 0), op(0x1_0000_1000));
+        put(&mut data, 8, &4097u32.to_le_bytes());
+        assert_eq!(decode(FROM_VA, &data, 0), op(8192));
+        let before = data;
+        assert_eq!(fd_reply(FROM_VA, &mut data[..23], 27), Err(EFAULT));
+        assert_eq!(data, before);
+        fd_reply(FROM_VA, &mut data, 27).unwrap();
+        assert_eq!(data[..16], before[..16]);
+        assert_eq!(wide(&data, 16), 0x1_0000_001b);
+    }
+
+    #[test]
+    fn from_va_rejects_alignment_overflow_and_unimplemented_modes() {
+        let mut data = [0; 24];
+        assert_eq!(decode(FROM_VA, &data, 0), Err(EINVAL));
+        put(&mut data, 0, &4096u64.to_le_bytes());
+        assert_eq!(decode(FROM_VA, &data, 0), Err(EOPNOTSUPP));
+        put(&mut data, 16, &u64::MAX.to_le_bytes());
+        assert_eq!(decode(FROM_VA, &data, 0), Err(EOVERFLOW));
+        put(&mut data, 16, &(u64::MAX - 4095).to_le_bytes());
+        assert_eq!(decode(FROM_VA, &data, 0), Err(EOVERFLOW));
+        put(&mut data, 8, &4096u32.to_le_bytes());
+        data[0] = 1;
+        assert_eq!(decode(FROM_VA, &data, 0), Err(EINVAL));
+        data[0] = 0;
+        for flag in [READ_ONLY, PHYS_CONTIG, ZEROED_PAGES, 1 << 15] {
+            put(&mut data, 12, &(flag | 3).to_le_bytes());
+            assert_eq!(decode(FROM_VA, &data, 0), Err(EOPNOTSUPP));
+        }
     }
 
     #[test]

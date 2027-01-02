@@ -66,7 +66,7 @@ impl Files {
         &mut self,
         fds: &Fds,
         request: nvmap::Allocation,
-        mut allocate: impl FnMut(u64) -> Result<Rc<usize>>,
+        allocate: impl FnOnce(u64) -> Result<Rc<usize>>,
     ) -> Result<()> {
         let index = self
             .nvmap_handle(fds, request.handle as i32)
@@ -98,6 +98,31 @@ impl Files {
         Ok(())
     }
 
+    /// A registration has its own dma-buf inode. Sharing the source
+    /// inode would redirect ordinary mmap of that file into this subrange.
+    pub fn nvmap_from_va(
+        &mut self,
+        fds: &mut Fds,
+        limit: FileLimit,
+        fs: &mut Vfs<'_>,
+        rounded: u64,
+        flags: u32,
+        pin: impl FnOnce(&Vfs<'_>) -> Result<Rc<usize>>,
+    ) -> Result<i32> {
+        let fd = self.new_nvmap(fds, limit, fs, rounded)?;
+        let req = nvmap::Allocation {
+            handle: fd as u32,
+            heap_mask: nvmap::HEAP_IOVMM,
+            flags,
+            align: 4096,
+        };
+        if let Err(error) = self.nvmap_allocate(fds, req, |_| pin(fs)) {
+            self.close(fds, fd, fs, |_| unreachable!())?;
+            return Err(error);
+        }
+        Ok(fd)
+    }
+
     pub fn duplicate_nvmap(&mut self, fds: &mut Fds, limit: FileLimit, fd: i32) -> Result<i32> {
         self.nvmap_handle(fds, fd)?;
         self.dup_min(fds, limit, fd, 0, true)
@@ -108,6 +133,50 @@ impl Files {
 mod tests {
     use super::*;
     use crate::fd::FD_CLOEXEC;
+
+    #[test]
+    fn registration_rolls_back_on_pin_failure_and_shares_the_supplied_pages() {
+        let mut ram = [0; 16384];
+        let mut fs = Vfs::new(&mut ram);
+        let mut files = Files::new();
+        let mut fds = Fds::new();
+        let limit = FileLimit::INITIAL;
+        for _ in 0..8 {
+            assert_eq!(
+                files.nvmap_from_va(&mut fds, limit, &mut fs, 8192, 3, |_| Err(14)),
+                Err(14)
+            );
+            assert!(files.prime.nvmap.is_empty());
+        }
+        assert_eq!(
+            files.nvmap_from_va(&mut fds, limit, &mut fs, 8192, 0, |_| unreachable!()),
+            Err(95)
+        );
+        let pages = Rc::new(42);
+        let fd = files
+            .nvmap_from_va(&mut fds, limit, &mut fs, 8192, 3, |_| Ok(pages.clone()))
+            .unwrap();
+        assert_eq!(files.getfd(&fds, fd), Ok(FD_CLOEXEC));
+        assert_eq!(
+            files.nvmap_parameters(&fds, fd).unwrap(),
+            Parameters {
+                heap: nvmap::HEAP_IOVMM,
+                align: 4096,
+                coherency: CacheMode::Cacheable,
+                size: 8192,
+                contiguous: false,
+            }
+        );
+        let pin = files.dma_buf(&fds, fd).unwrap().unwrap().1.pages.clone();
+        assert!(Rc::ptr_eq(&pin, &pages));
+        files
+            .close(&mut fds, fd, &mut fs, |_| unreachable!())
+            .unwrap();
+        assert_eq!(Rc::strong_count(&pages), 2);
+        assert!(files.prime.nvmap.is_empty());
+        files.assert_drained();
+        fs.assert_drained();
+    }
 
     #[test]
     fn allocation_is_shared_after_retry_and_lives_to_the_final_close() {

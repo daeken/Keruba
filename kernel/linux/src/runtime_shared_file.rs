@@ -38,6 +38,13 @@ impl Memory {
     ) -> Option<(Node, usize, Perm, bool)> {
         self.authorize(s);
         let entry = self.alias(s, va).filter(|entry| entry.is_file())?;
+        // A dma-buf may export only the middle of a memfd. It retains file
+        // cache accounting, but cannot grow into the rest of the source
+        // via remap_shared or expose it as a whole-file mapping.
+        #[cfg(keruba_gv11b_gr)]
+        if entry.is_gpu_file() {
+            return None;
+        }
         let page = self.shared.file.page(self.file_page(entry));
         let node = page.file;
         Some((node, page.offset, entry.perm(), entry.writable()))

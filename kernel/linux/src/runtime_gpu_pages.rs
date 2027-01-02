@@ -28,6 +28,7 @@ pub(crate) struct GpuPages {
     owner: Weak<usize>,
     frames: Vec<u32>,
     dma: Vec<u64>,
+    file_backed: bool,
 }
 
 impl GpuPages {
@@ -130,6 +131,73 @@ impl Memory {
                 owner: Rc::downgrade(&lease),
                 frames,
                 dma,
+                file_backed: false,
+            },
+        );
+        Ok(lease)
+    }
+
+    /// Pin an existing writable MAP_SHARED memfd range for coherent DMA.
+    /// Never save a user pointer. All admission and allocation finishes
+    /// before the first extra reference is taken, while aliases are stable.
+    pub(crate) fn pin_gpu_mapping(
+        &mut self,
+        space: &Space,
+        fs: &keruba_linux::vfs::Vfs<'_>,
+        address: u64,
+        bytes: u64,
+    ) -> Result<Rc<usize>> {
+        self.authorize(space);
+        assert!(!self.runs.must_wait());
+        let count = page_range(address, bytes)?.len();
+        let start = usize::try_from(address).map_err(|_| EINVAL)?;
+        let end = usize::try_from(address + bytes).map_err(|_| EINVAL)?;
+        if !Self::valid(start, end) || count > space.shared {
+            return Err(EINVAL);
+        }
+        let (node, first, Perm::Write, true) = self.shared_file_page(space, start).ok_or(95)?
+        else {
+            return Err(EACCES);
+        };
+        // The cache's inode pin prevents shrink, including after the
+        // original mapping and file descriptor have both disappeared.
+        fs.memfd_seals(node).map_err(|_| 95)?;
+        let len = fs.stat(node)?.size;
+        if (first as u64)
+            .checked_add(bytes)
+            .is_none_or(|stop| stop > len)
+        {
+            return Err(EINVAL);
+        }
+        let mut frames = Vec::new();
+        let mut dma = Vec::new();
+        frames.try_reserve_exact(count).map_err(|_| NO_MEMORY)?;
+        dma.try_reserve_exact(count).map_err(|_| NO_MEMORY)?;
+        let index = self.gpu_store.reserve()?;
+        for va in (start..end).step_by(PAGE) {
+            let offset = first + (va - start);
+            if self.shared_file_page(space, va) != Some((node, offset, Perm::Write, true)) {
+                return Err(EINVAL);
+            }
+            let frame = self.alias(space, va).ok_or(EINVAL)?.index();
+            let physical = dynamic::gpu_frame_address(frame)
+                .filter(|&p| valid_dma(p))
+                .ok_or(EINVAL)?;
+            frames.push(u32::try_from(frame).map_err(|_| EINVAL)?);
+            dma.push(physical);
+        }
+        let lease = Rc::new(index);
+        for &frame in &frames {
+            self.shared.pin_gpu_file(frame as usize);
+        }
+        super::render_barrier();
+        self.gpu_store.insert(
+            index,
+            GpuPages {
+                owner: Rc::downgrade(&lease),
+                frames,
+                dma,
+                file_backed: true,
             },
         );
         Ok(lease)
@@ -212,7 +280,7 @@ impl Memory {
 
     /// NvMap cache ioctls supply a CPU address, possibly inside a page.
     /// Require the complete alias range to reference the requested backing
-    /// in order. File-cache entries live in a separate frame namespace.
+    /// in order, including aliases created before a FROM_VA registration.
     pub(crate) fn check_gpu_alias(
         &self,
         space: &Space,
@@ -233,7 +301,7 @@ impl Memory {
         let mut offset = None;
         for (i, va) in (first..end).step_by(PAGE).enumerate() {
             let entry = self.alias(space, va).ok_or(99)?;
-            if entry.is_file() {
+            if entry.is_file() != pages.file_backed {
                 return Err(14);
             }
             #[cfg(feature = "server-root")]
@@ -287,11 +355,14 @@ impl Memory {
                 .expect("checked GPU alias range");
         }
         for (va, page) in (start..end).step_by(PAGE).zip(source) {
-            let frame = self.gpu_store.slots[id]
-                .as_ref()
-                .expect("live GPU backing")
-                .frames[page];
-            self.attach_alias(space, va, Entry::gpu(frame as usize, perm, may_write));
+            let pages = self.gpu_store.slots[id].as_ref().expect("live GPU backing");
+            let frame = pages.frames[page] as usize;
+            let entry = if pages.file_backed {
+                Entry::gpu_file(frame, perm, may_write)
+            } else {
+                Entry::gpu(frame, perm, may_write)
+            };
+            self.attach_alias(space, va, entry);
         }
         Ok(())
     }
@@ -302,7 +373,13 @@ impl Memory {
     pub(crate) fn reap_gpu_pages(&mut self) {
         for slot in 0..self.gpu_store.slots.len() {
             if let Some(pages) = self.gpu_store.take_unused(slot) {
-                self.release_gpu_frames(&pages.frames);
+                if pages.file_backed {
+                    for &frame in &pages.frames {
+                        self.shared.unpin_gpu_file(frame as usize);
+                    }
+                } else {
+                    self.release_gpu_frames(&pages.frames);
+                }
             }
         }
         while self.gpu_store.slots.last().is_some_and(Option::is_none) {

@@ -76,6 +76,26 @@ impl Tables {
         self.frames_mut()
     }
 
+    /// The cache already owns the inode and one reference to each frame.
+    /// Count each GPU lease as a writable alias even after the original
+    /// mmap disappears. Final writeback belongs to the normal file reaper.
+    #[cfg(keruba_gv11b_gr)]
+    pub(super) fn pin_gpu_file(&mut self, frame: usize) {
+        let index = self.file.by_frame(frame).expect("live imported page");
+        self.frames_mut().retain(frame);
+        let page = self.file.page_mut(index);
+        page.writers += 1;
+        page.may_be_dirty = true;
+    }
+
+    #[cfg(keruba_gv11b_gr)]
+    pub(super) fn unpin_gpu_file(&mut self, frame: usize) {
+        let index = self.file.by_frame(frame).expect("pinned imported page");
+        self.file.page_mut(index).writers -= 1;
+        assert!(!self.frames_mut().release(frame));
+        self.pending |= self.frames().users(frame) == 1;
+    }
+
     pub(super) fn claim_region(&mut self, slot: usize, region: usize) {
         self.entries[slot].claim(region, [Entry::EMPTY; PAGES]);
     }

@@ -160,6 +160,14 @@ impl Kernel<'_> {
                 u32::from_le_bytes(raw[12..16].try_into().unwrap())
             ));
         }
+        if TRACE_ABI && request == nvmap::FROM_VA {
+            self.uart.write_args(format_args!(
+                "Keruba nvmap register bytes={} flags={:#x} wide={}\n",
+                u32::from_le_bytes(raw[8..12].try_into().unwrap()),
+                u32::from_le_bytes(raw[12..16].try_into().unwrap()),
+                u64::from_le_bytes(raw[16..24].try_into().unwrap()),
+            ));
+        }
         let op = nvmap::decode(request, &raw[..input], arg as u64)?;
         let limit = self.process().nofile;
         let table = self.tasks[self.current].fd_table;
@@ -169,6 +177,21 @@ impl Kernel<'_> {
                     self.files
                         .new_nvmap(&mut self.tables[table], limit, &mut self.fs, rounded)?,
                 )
+            }
+            Operation::FromVa {
+                address,
+                rounded,
+                flags,
+            } => {
+                let space = self.spaces[self.tasks[self.current].mm].space();
+                Some(self.files.nvmap_from_va(
+                    &mut self.tables[table],
+                    limit,
+                    &mut self.fs,
+                    rounded,
+                    flags,
+                    |fs| self.memory.pin_gpu_mapping(space, fs, address, rounded),
+                )?)
             }
             Operation::Allocate(req) => {
                 self.files
@@ -245,6 +268,7 @@ impl Kernel<'_> {
                     &mut self.fs,
                     |_| unreachable!(),
                 )?;
+                self.memory.reap_gpu_pages();
                 return Err(error);
             }
         } else if output != 0 {
