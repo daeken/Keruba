@@ -28,9 +28,37 @@ struct Dma([u8; host::DMA_BYTES]);
 // These bytes remain pinned until PSCI reset even if a device fails.
 static mut DMA: Dma = Dma([0; host::DMA_BYTES]);
 
+// Measure the complete successful sector call, including command setup
+// and card status checks. This is distinct from the CMD24 poll budget.
+// Report once as the root shuts down, never between individual PIO words.
+#[cfg(feature = "xavier-root")]
+#[derive(Default)]
+struct WriteTimes {
+    sectors: u64,
+    over_500_ms: u64,
+    longest_us: u64,
+    longest_after_first_us: u64,
+}
+
+#[cfg(feature = "xavier-root")]
+impl WriteTimes {
+    fn record(&mut self, elapsed_us: u64) {
+        self.sectors = self.sectors.saturating_add(1);
+        if elapsed_us > 500_000 {
+            self.over_500_ms = self.over_500_ms.saturating_add(1);
+        }
+        self.longest_us = self.longest_us.max(elapsed_us);
+        if self.sectors > 1 {
+            self.longest_after_first_us = self.longest_after_first_us.max(elapsed_us);
+        }
+    }
+}
+
 pub struct Ports {
     bus: Bus,
     card: Option<emmc::Card>,
+    #[cfg(feature = "xavier-root")]
+    emmc_write_times: WriteTimes,
     ssd: Option<(pcie::Endpoint, nvme::Controller<Drive>, nvme::Namespace)>,
     attempted: bool,
 }
@@ -48,6 +76,8 @@ impl Ports {
             // SAFETY: part of the same one-time platform claim.
             bus: unsafe { Bus::new(counter_hz(), translate) },
             card: None,
+            #[cfg(feature = "xavier-root")]
+            emmc_write_times: WriteTimes::default(),
             ssd: None,
             attempted: false,
         }
@@ -278,6 +308,7 @@ impl crate::xavier_root::Controller for Ports {
                         ));
                         EIO
                     })?;
+                    self.emmc_write_times.record(elapsed);
                 }
                 Ok(())
             }
@@ -305,6 +336,13 @@ impl crate::xavier_root::Controller for Ports {
     }
 
     fn report(&self, disk: Disk, reads: u64, writes: u64, flushes: u64, result: Result<()>) {
+        if disk == Disk::Mmc {
+            let times = &self.emmc_write_times;
+            super::runtime::driver_log(format_args!(
+                "Keruba SDMMC4 completed sectors={} over_500ms={} longest_us={} longest_after_first_us={}\n",
+                times.sectors, times.over_500_ms, times.longest_us, times.longest_after_first_us,
+            ));
+        }
         let label = disk.label();
         super::runtime::driver_log(format_args!(
             "Keruba {label} root reads={reads} writes={writes} flushes={flushes} stop={result:?}\n"
