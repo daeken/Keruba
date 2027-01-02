@@ -260,6 +260,16 @@ impl crate::xavier_root::Controller for Ports {
                             setup.clock,
                             result.is_ok()
                         ));
+                        for sample in host.write_samples.iter().flatten() {
+                            super::runtime::driver_log(format_args!(
+                                "Keruba SDMMC4 PIO {:?} wait_us={} present={:#x} irq={:#x} blocks={}\n",
+                                sample.point,
+                                sample.waited_us,
+                                sample.present,
+                                sample.status,
+                                sample.blocks,
+                            ));
+                        }
                     }
                     result.map_err(|error| {
                         super::runtime::driver_log(format_args!(

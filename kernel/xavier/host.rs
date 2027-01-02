@@ -79,6 +79,8 @@ mod access {
         pub last_command: Option<u8>,
         #[cfg(feature = "xavier-storage-write")]
         pub write_setup: Option<(emmc::WriteSetup, u32)>,
+        #[cfg(feature = "xavier-storage-write")]
+        pub write_samples: [Option<emmc::WriteSample>; 4],
     }
 
     impl<'a> Mmc<'a> {
@@ -88,6 +90,8 @@ mod access {
                 last_command: None,
                 #[cfg(feature = "xavier-storage-write")]
                 write_setup: None,
+                #[cfg(feature = "xavier-storage-write")]
+                write_samples: [None; 4],
             }
         }
     }
@@ -129,6 +133,10 @@ mod access {
             #[cfg(feature = "xavier-storage-write")]
             if let emmc::Event::WritePrepared(setup, status) = event {
                 self.write_setup = Some((setup, status));
+            }
+            #[cfg(feature = "xavier-storage-write")]
+            if let emmc::Event::WriteSample(sample) = event {
+                self.write_samples[sample.point as usize] = Some(sample);
             }
         }
     }

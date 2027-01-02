@@ -46,6 +46,10 @@ const INHIBIT_CMD: u32 = 1 << 0;
 const INHIBIT_DAT: u32 = 1 << 1;
 #[cfg(any(test, feature = "xavier-storage-write"))]
 const BUFFER_WRITE: u32 = 1 << 10;
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const DOING_WRITE: u32 = 1 << 8;
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const DOING_READ: u32 = 1 << 9;
 const BUFFER_READ: u32 = 1 << 11;
 const DAT0_HIGH: u32 = 1 << 20;
 const POWER_ON: u8 = 1;
@@ -74,8 +78,8 @@ const TRANSFER_BLOCK_COUNT_ENABLE: u32 = 1 << 1;
 const POLL_US: u32 = 20;
 const HOST_TIMEOUT_US: u32 = 100_000;
 const DATA_TIMEOUT_US: u32 = 500_000;
-// The controller may defer CMD24 Transfer Complete while the card holds
-// DAT0 low to program. Extend only that observed busy interval.
+// CMD24 may still have data in flight before the card signals busy on
+// DAT0. Bound both waits by one deadline measured from the last PIO word.
 #[cfg(any(test, feature = "xavier-storage-write"))]
 const WRITE_TRANSFER_MAX_US: u32 = 2_000_000;
 #[cfg(any(test, feature = "xavier-storage-write"))]
@@ -201,6 +205,27 @@ pub enum WriteError {
     Io(Error),
 }
 
+#[cfg(any(test, feature = "xavier-storage-write"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WritePoint {
+    Ready,
+    Filled,
+    Delayed,
+    Complete,
+}
+
+/// First firmware-root PIO write only. Save the readings in RAM so slow
+/// serial output cannot run between the data words or during the wait.
+#[cfg(any(test, feature = "xavier-storage-write"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WriteSample {
+    pub point: WritePoint,
+    pub waited_us: u32,
+    pub present: u32,
+    pub status: u32,
+    pub blocks: u16,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Event {
     Clock(u32),
@@ -208,6 +233,8 @@ pub enum Event {
     Ready(u32),
     #[cfg(any(test, feature = "xavier-storage-write"))]
     WritePrepared(WriteSetup, u32),
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    WriteSample(WriteSample),
     Failure(Error),
 }
 
@@ -436,6 +463,7 @@ impl Card {
         // the drive calibration on the idle host when switching from
         // reads to the first transmit. A setup failure revokes writes
         // without issuing CMD24 or resetting a possibly busy controller.
+        let mut first = false;
         if let Some(card) = &mut self.writable
             && card.calibrate_before_write
         {
@@ -448,15 +476,22 @@ impl Card {
                 }
             }
             card.calibrate_before_write = false;
+            first = true;
         }
         self.modify(io, |io, card| {
             wait_card_ready(io, card.rca)?;
             command(io, 24, lba as u32, Response::Status, Data::Write)?;
             wait_interrupt(io, WRITE_READY, Wait::WriteBuffer, DATA_TIMEOUT_US)?;
+            if first {
+                sample_write(io, WritePoint::Ready, 0)?;
+            }
             for word in src.as_chunks::<4>().0 {
                 io.write32(DATA_PORT, u32::from_le_bytes(*word));
             }
-            wait_write_transfer(io)?;
+            if first {
+                sample_write(io, WritePoint::Filled, 0)?;
+            }
+            wait_write_transfer(io, first)?;
             wait_data_idle(io, DATA_TIMEOUT_US)?;
             wait_card_ready(io, card.rca)
         })
@@ -948,7 +983,25 @@ fn checked_interrupt_status(io: &mut impl Io) -> Result<u32, Error> {
 }
 
 #[cfg(any(test, feature = "xavier-storage-write"))]
-fn wait_write_transfer(io: &mut impl Io) -> Result<(), Error> {
+fn sample_write(io: &mut impl Io, point: WritePoint, waited_us: u32) -> Result<(), Error> {
+    let present = io.read32(PRESENT);
+    if present == u32::MAX {
+        return Err(Error::HostUnavailable);
+    }
+    let status = checked_interrupt_status(io)?;
+    let blocks = (io.read32(BLOCK_SIZE_COUNT) >> 16) as u16;
+    io.trace(Event::WriteSample(WriteSample {
+        point,
+        waited_us,
+        present,
+        status,
+        blocks,
+    }));
+    Ok(())
+}
+
+#[cfg(any(test, feature = "xavier-storage-write"))]
+fn wait_write_transfer(io: &mut impl Io, first: bool) -> Result<(), Error> {
     const _: () = assert!(
         DATA_TIMEOUT_US.is_multiple_of(POLL_US)
             && (WRITE_TRANSFER_MAX_US - DATA_TIMEOUT_US).is_multiple_of(STATUS_INTERVAL_US)
@@ -963,9 +1016,14 @@ fn wait_write_transfer(io: &mut impl Io) -> Result<(), Error> {
             if present == u32::MAX {
                 return Err(Error::HostUnavailable);
             }
-            if waited_us >= WRITE_TRANSFER_MAX_US
-                || present & (DAT0_HIGH | INHIBIT_DAT) != INHIBIT_DAT
-            {
+            let card_busy = present & (DAT0_HIGH | INHIBIT_DAT) == INHIBIT_DAT;
+            // On Xavier a filled FIFO can still be sending CMD24 when
+            // DAT0 samples high. This permits waiting only. Never feed the
+            // FIFO again and never infer completion from PRESENT alone.
+            let mask =
+                INHIBIT_CMD | INHIBIT_DAT | DOING_READ | DOING_WRITE | BUFFER_READ | BUFFER_WRITE;
+            let transmitting = present & mask == INHIBIT_DAT | DOING_WRITE;
+            if waited_us >= WRITE_TRANSFER_MAX_US || !(card_busy || transmitting) {
                 terminal = Some(present);
             }
             STATUS_INTERVAL_US
@@ -974,8 +1032,14 @@ fn wait_write_transfer(io: &mut impl Io) -> Result<(), Error> {
         // as DAT0 rose can still win. An interrupt error takes precedence.
         let status = checked_interrupt_status(io)?;
         if status & TRANSFER_DONE != 0 {
+            if first {
+                sample_write(io, WritePoint::Complete, waited_us)?;
+            }
             io.write32(INT_STATUS, TRANSFER_DONE);
             return Ok(());
+        }
+        if first && waited_us == DATA_TIMEOUT_US {
+            sample_write(io, WritePoint::Delayed, waited_us)?;
         }
         if let Some(present) = terminal {
             let host_control = io.read8(HOST_CONTROL);

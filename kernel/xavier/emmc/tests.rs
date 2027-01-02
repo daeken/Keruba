@@ -884,6 +884,20 @@ fn firmware_root_calibrates_once_between_reads_and_the_first_transmit() {
             ),
             Event::Command(13),
             Event::Command(24),
+            Event::WriteSample(WriteSample {
+                point: WritePoint::Ready,
+                blocks: 1,
+                ..
+            }),
+            Event::WriteSample(WriteSample {
+                point: WritePoint::Filled,
+                ..
+            }),
+            Event::WriteSample(WriteSample {
+                point: WritePoint::Complete,
+                status: TRANSFER_DONE,
+                ..
+            }),
             Event::Command(13)
         ]
     ));
@@ -893,6 +907,13 @@ fn firmware_root_calibrates_once_between_reads_and_the_first_transmit() {
     card.write_sector(&mut io, 52, &data).unwrap();
     assert_eq!(io.written, [(51, data), (52, data)]);
     assert_eq!(io.calibrations, 1);
+    assert_eq!(
+        io.events
+            .iter()
+            .filter(|e| matches!(e, Event::WriteSample(_)))
+            .count(),
+        3
+    );
 }
 
 #[test]
@@ -1152,7 +1173,7 @@ fn failed_write_reports_phase_and_requires_reinitialization() {
 }
 
 #[test]
-fn write_wait_extends_only_observed_busy_and_requires_transfer_complete() {
+fn write_wait_extends_observed_busy_and_requires_transfer_complete() {
     let mut io = Host::firmware();
     let mut card = Card::initialize(&mut io, INPUT_HZ).unwrap();
     let data = sector(23);
@@ -1171,6 +1192,66 @@ fn write_wait_extends_only_observed_busy_and_requires_transfer_complete() {
             .collect::<Vec<_>>(),
         [(13, RCA_ARG), (24, 17), (13, RCA_ARG)]
     );
+}
+
+#[test]
+fn active_write_with_high_dat0_waits_for_irq_without_refilling_or_retrying() {
+    // Live PRESENT_STATE on Xavier boots 158, 159 and 162.
+    const IN_FLIGHT: u32 = 0x01fb_01f6;
+    for (at, irq, result) in [
+        (DATA_TIMEOUT_US + 75_000, TRANSFER_DONE, Ok(())),
+        (WRITE_TRANSFER_MAX_US, TRANSFER_DONE, Ok(())),
+        (
+            DATA_TIMEOUT_US + 50_000,
+            TRANSFER_DONE | (1 << 21),
+            Err(Error::Interrupt(TRANSFER_DONE | (1 << 21))),
+        ),
+    ] {
+        let mut io = Host::firmware();
+        io.enabled = INT_EVENTS | INT_CMD_DAT_ERRORS;
+        io.intr = 0;
+        io.present = IN_FLIGHT;
+        io.write_irq = Some((u64::from(at), irq));
+        assert_eq!(wait_write_transfer(&mut io, true), result);
+        assert_eq!(io.delay, u64::from(at));
+        assert_eq!(io.words_written, 0);
+        assert!(io.commands.is_empty());
+        assert!(matches!(
+            io.events.first(),
+            Some(Event::WriteSample(WriteSample {
+                point: WritePoint::Delayed,
+                present: IN_FLIGHT,
+                waited_us: DATA_TIMEOUT_US,
+                ..
+            }))
+        ));
+    }
+}
+
+#[test]
+fn active_transfer_extension_requires_exclusive_write_and_stays_bounded() {
+    let sending = INHIBIT_DAT | DAT0_HIGH | DOING_WRITE;
+    for (state, limit) in [
+        (sending, WRITE_TRANSFER_MAX_US),
+        (sending | INHIBIT_CMD, DATA_TIMEOUT_US),
+        (sending | DOING_READ, DATA_TIMEOUT_US),
+        (sending | BUFFER_WRITE, DATA_TIMEOUT_US),
+        (sending | BUFFER_READ, DATA_TIMEOUT_US),
+        (sending & !INHIBIT_DAT, DATA_TIMEOUT_US),
+        (sending & !DOING_WRITE, DATA_TIMEOUT_US),
+    ] {
+        let mut io = Host::firmware();
+        io.enabled = INT_EVENTS | INT_CMD_DAT_ERRORS;
+        io.intr = 0;
+        io.present = state;
+        io.commands.push((24, 17, 0));
+        assert!(matches!(wait_write_transfer(&mut io, false),
+            Err(Error::WriteTransferTimeout(WriteTimeout { waited_us, present, .. }))
+                if waited_us == limit && present == state));
+        assert_eq!(io.delay, u64::from(limit));
+        assert_eq!(io.words_written, 0);
+        assert_eq!(io.commands.len(), 1);
+    }
 }
 
 #[test]
