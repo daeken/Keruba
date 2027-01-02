@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#define _POSIX_C_SOURCE 200809L
+
+#include <fcntl.h>
+#include <inttypes.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+#include <linux/nvgpu.h>
+#include <linux/nvmap.h>
+
+#if !defined(__aarch64__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error This probe targets little-endian AArch64 Linux
+#endif
+
+_Static_assert(sizeof(void *) == 8 && sizeof(long) == 8, "Linux LP64");
+_Static_assert(sizeof(struct nvgpu_channel_setup_bind_args) == 80, "R32 SETUP_BIND");
+_Static_assert(sizeof(struct nvgpu_gpfifo) == 8, "Volta GPFIFO");
+
+enum {
+    PAGE_BYTES = 4096,
+    JOB_PAGES = 2,
+    JOB_BYTES = JOB_PAGES * PAGE_BYTES,
+    QUEUE_ENTRIES = 64,
+    GP_GET = 0x88 / 4,
+    GP_PUT = 0x8c / 4,
+    NOTIFY_CHANNEL_PENDING = 0x90 / 4,
+    REPORT_WORD = 32,
+    TIMEOUT_MS = 5000,
+    IOVMM = 1u << 30,
+    CPU_CACHEABLE = 3,
+    VOLTA_COMPUTE_A = 0xc3c0,
+};
+static const uint32_t release_value = UINT32_C(0x93d4087b);
+static const uint32_t guard = UINT32_C(0xa5a5a5a5);
+
+struct buffer {
+    int fd;
+    uint32_t bytes;
+    void *cpu;
+};
+
+struct probe {
+    int ctrl, as, tsg, channel, nvmap;
+    bool bound, mapped;
+    uint64_t job_va;
+    void *doorbell;
+    struct buffer userd, ring, job;
+};
+
+static bool call(int fd, unsigned long request, void *arg, const char *name)
+{
+    int rc = ioctl(fd, request, arg);
+    if (rc == 0)
+        return true;
+    if (rc < 0)
+        perror(name);
+    else
+        fprintf(stderr, "FAIL %s returned %d\n", name, rc);
+    return false;
+}
+
+#define CALL(fd, request, arg) call(fd, request, arg, #request)
+
+static bool new_fd(const struct probe *p, uint32_t raw, int *target)
+{
+    const int used[] = {p->ctrl, p->as, p->tsg, p->channel, p->nvmap,
+                        p->userd.fd, p->ring.fd, p->job.fd};
+    if (raw > INT_MAX)
+        return false;
+    int fd = (int)raw;
+    for (size_t i = 0; i < sizeof(used) / sizeof(used[0]); ++i)
+        if (fd == used[i])
+            return false;
+    if (fcntl(fd, F_GETFD) < 0)
+        return false;
+    *target = fd;
+    return true;
+}
+
+static bool open_channel(struct probe *p, uint64_t *flags)
+{
+    p->ctrl = open("/dev/nvhost-ctrl-gpu", O_RDWR | O_CLOEXEC);
+    if (p->ctrl < 0) {
+        perror("open /dev/nvhost-ctrl-gpu");
+        return false;
+    }
+    struct nvgpu_gpu_characteristics gpu = {0};
+    struct nvgpu_gpu_get_characteristics query = {
+        .gpu_characteristics_buf_addr = (uintptr_t)&gpu,
+        .gpu_characteristics_buf_size = sizeof(gpu),
+    };
+    if (!CALL(p->ctrl, NVGPU_GPU_IOCTL_GET_CHARACTERISTICS, &query))
+        return false;
+    if (gpu.arch != NVGPU_GPU_ARCH_GV110 || gpu.impl != NVGPU_GPU_IMPL_GV11B ||
+        gpu.compute_class != VOLTA_COMPUTE_A || !(gpu.flags & NVGPU_GPU_FLAGS_SUPPORT_USERMODE_SUBMIT)) {
+        fprintf(stderr, "FAIL driver does not advertise GV11B Volta userspace submission\n");
+        return false;
+    }
+    *flags = gpu.flags;
+
+    struct nvgpu_alloc_as_args as = {.as_fd = -1};
+    struct nvgpu_gpu_open_tsg_args tsg = {.tsg_fd = UINT32_MAX};
+    struct nvgpu_gpu_open_channel_args channel = {.in.runlist_id = -1};
+    if (!CALL(p->ctrl, NVGPU_GPU_IOCTL_ALLOC_AS, &as) ||
+        !new_fd(p, (uint32_t)as.as_fd, &p->as) ||
+        !CALL(p->ctrl, NVGPU_GPU_IOCTL_OPEN_TSG, &tsg) ||
+        !new_fd(p, tsg.tsg_fd, &p->tsg) ||
+        !CALL(p->ctrl, NVGPU_GPU_IOCTL_OPEN_CHANNEL, &channel) ||
+        !new_fd(p, (uint32_t)channel.out.channel_fd, &p->channel))
+        return false;
+    struct nvgpu_tsg_bind_channel_ex_args group = {.channel_fd = p->channel};
+    if (!CALL(p->tsg, NVGPU_TSG_IOCTL_BIND_CHANNEL_EX, &group))
+        return false;
+    p->bound = true;
+    struct nvgpu_as_bind_channel_args bind = {.channel_fd = (uint32_t)p->channel};
+    return CALL(p->as, NVGPU_AS_IOCTL_BIND_CHANNEL, &bind);
+}
+
+static bool alloc_buffer(struct probe *p, struct buffer *b, uint32_t bytes)
+{
+    struct nvmap_create_handle create = {.size = bytes, .handle = UINT32_MAX};
+    if (!CALL(p->nvmap, NVMAP_IOC_CREATE, &create) || !new_fd(p, create.handle, &b->fd))
+        return false;
+    struct nvmap_alloc_handle alloc = {
+        .handle = create.handle, .heap_mask = IOVMM, .flags = CPU_CACHEABLE, .align = PAGE_BYTES,
+    };
+    if (!CALL(p->nvmap, NVMAP_IOC_ALLOC, &alloc))
+        return false;
+    b->bytes = bytes;
+    b->cpu = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, b->fd, 0);
+    if (b->cpu == MAP_FAILED) {
+        perror("mmap dma-buf");
+        return false;
+    }
+    return true;
+}
+
+static bool cache_region(const struct probe *p, const struct buffer *b,
+                         uint32_t offset, uint32_t bytes, int op)
+{
+    struct nvmap_cache_op cache = {
+        .addr = (uintptr_t)b->cpu + offset, .handle = (uint32_t)b->fd, .len = bytes, .op = op,
+    };
+    return CALL(p->nvmap, NVMAP_IOC_CACHE, &cache);
+}
+
+static bool map_job(struct probe *p, uint64_t flags)
+{
+    struct nvgpu_as_alloc_space_args space = {.pages = JOB_PAGES, .page_size = PAGE_BYTES};
+    if (!CALL(p->as, NVGPU_AS_IOCTL_ALLOC_SPACE, &space))
+        return false;
+    p->job_va = space.o_a.offset;
+    if (!p->job_va || p->job_va % PAGE_BYTES || p->job_va > (UINT64_C(1) << 40) - JOB_BYTES) {
+        fprintf(stderr, "FAIL invalid job GPU VA\n");
+        return false;
+    }
+    struct nvgpu_as_map_buffer_ex_args map = {
+        .flags = NVGPU_AS_MAP_BUFFER_FLAGS_DIRECT_KIND_CTRL |
+                 NVGPU_AS_MAP_BUFFER_FLAGS_FIXED_OFFSET |
+                 ((flags & NVGPU_GPU_FLAGS_SUPPORT_IO_COHERENCE) ?
+                    NVGPU_AS_MAP_BUFFER_FLAGS_IO_COHERENT : 0),
+        .compr_kind = NV_KIND_INVALID, .incompr_kind = 0,
+        .dmabuf_fd = (uint32_t)p->job.fd, .page_size = PAGE_BYTES,
+        .mapping_size = JOB_BYTES, .offset = p->job_va,
+    };
+    if (!CALL(p->as, NVGPU_AS_IOCTL_MAP_BUFFER_EX, &map))
+        return false;
+    p->mapped = true;
+    if (map.offset != p->job_va) {
+        fputs("FAIL fixed mapping was moved\n", stderr);
+        return false;
+    }
+    return true;
+}
+
+// C36F HOST method header in NVIDIA's public Volta GPFIFO definitions.
+static uint32_t increment(uint32_t method, uint32_t words)
+{
+    return (UINT32_C(1) << 29) | (words << 16) | (method / 4);
+}
+
+static bool activate_queue(struct probe *p, uint64_t flags, uint32_t *token)
+{
+    p->nvmap = open("/dev/nvmap", O_RDWR | O_CLOEXEC);
+    if (p->nvmap < 0) {
+        perror("open /dev/nvmap");
+        return false;
+    }
+    if (!alloc_buffer(p, &p->userd, PAGE_BYTES) ||
+        !alloc_buffer(p, &p->ring, PAGE_BYTES) ||
+        !alloc_buffer(p, &p->job, JOB_BYTES) ||
+        !map_job(p, flags))
+        return false;
+
+    memset(p->userd.cpu, 0, PAGE_BYTES);
+    memset(p->ring.cpu, 0, PAGE_BYTES);
+    if (!cache_region(p, &p->userd, 0, PAGE_BYTES, NVMAP_CACHE_OP_WB_INV) ||
+        !cache_region(p, &p->ring, 0, PAGE_BYTES, NVMAP_CACHE_OP_WB_INV))
+        return false;
+
+    bool deterministic = (flags & NVGPU_GPU_FLAGS_SUPPORT_DETERMINISTIC_SUBMIT_NO_JOBTRACKING) != 0;
+    if ((flags & NVGPU_GPU_FLAGS_CAN_RAILGATE) && !deterministic) {
+        fputs("FAIL railgated device needs deterministic setup for a userspace notification\n", stderr);
+        return false;
+    }
+    struct nvgpu_channel_setup_bind_args setup = {
+        .num_gpfifo_entries = QUEUE_ENTRIES,
+        .flags = NVGPU_CHANNEL_SETUP_BIND_FLAGS_USERMODE_SUPPORT |
+                 (deterministic ? NVGPU_CHANNEL_SETUP_BIND_FLAGS_DETERMINISTIC : 0),
+        .userd_dmabuf_fd = p->userd.fd, .gpfifo_dmabuf_fd = p->ring.fd,
+        .work_submit_token = UINT32_MAX,
+    };
+    if (!CALL(p->channel, NVGPU_IOCTL_CHANNEL_SETUP_BIND, &setup))
+        return false;
+    if (setup.work_submit_token == UINT32_MAX) {
+        fputs("FAIL SETUP_BIND did not return a submission token\n", stderr);
+        return false;
+    }
+    struct nvgpu_alloc_obj_ctx_args object = {.class_num = VOLTA_COMPUTE_A};
+    if (!CALL(p->channel, NVGPU_IOCTL_CHANNEL_ALLOC_OBJ_CTX, &object))
+        return false;
+    p->doorbell = mmap(NULL, PAGE_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, p->ctrl, 0);
+    if (p->doorbell == MAP_FAILED) {
+        perror("mmap nvgpu control notification page");
+        return false;
+    }
+    *token = setup.work_submit_token;
+    printf("setup=pass entries=%d deterministic=%s\n", QUEUE_ENTRIES, deterministic ? "yes" : "no");
+    return true;
+}
+
+static int64_t monotonic_ms(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) {
+        perror("clock_gettime");
+        return -1;
+    }
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static bool wait_for_release(const struct probe *p)
+{
+    const volatile uint32_t *userd = p->userd.cpu;
+    const volatile uint32_t *report = (const uint32_t *)p->job.cpu + PAGE_BYTES / sizeof(*report);
+    int64_t start = monotonic_ms();
+    if (start < 0)
+        return false;
+    const int64_t deadline = start + TIMEOUT_MS;
+    for (;;) {
+        if (!cache_region(p, &p->job, PAGE_BYTES, PAGE_BYTES, NVMAP_CACHE_OP_INV) ||
+            !cache_region(p, &p->userd, 0, PAGE_BYTES, NVMAP_CACHE_OP_INV))
+            return false;
+        if (report[REPORT_WORD] == release_value && userd[GP_GET] == 1)
+            break;
+        int64_t now = monotonic_ms();
+        if (now < 0)
+            return false;
+        if (now >= deadline) {
+            fprintf(stderr, "FAIL userspace queue timed out, gp_get=%" PRIu32 " report=%#" PRIx32 "\n",
+                    userd[GP_GET], report[REPORT_WORD]);
+            return false;
+        }
+        const struct timespec nap = {.tv_nsec = 1000000};
+        (void)nanosleep(&nap, NULL);
+    }
+    for (size_t i = 0; i < PAGE_BYTES / sizeof(*report); ++i) {
+        if (report[i] != (i == REPORT_WORD ? release_value : guard)) {
+            fprintf(stderr, "FAIL report guard word %zu\n", i);
+            return false;
+        }
+    }
+    printf("release=%#" PRIx32 " gp_get=%" PRIu32 " guards=unchanged\n",
+           report[REPORT_WORD], userd[GP_GET]);
+    return true;
+}
+
+static bool submit_one(struct probe *p, uint32_t token)
+{
+    volatile uint32_t *userd = p->userd.cpu;
+    if (!cache_region(p, &p->userd, 0, PAGE_BYTES, NVMAP_CACHE_OP_INV))
+        return false;
+    if (userd[GP_GET] != 0 || userd[GP_PUT] != 0) {
+        fputs("FAIL newly allocated queue is not empty\n", stderr);
+        return false;
+    }
+    uint64_t report_va = p->job_va + PAGE_BYTES + REPORT_WORD * 4;
+    const uint32_t packet[] = {
+        increment(0x5c, 3), (uint32_t)report_va, (uint32_t)(report_va >> 32), release_value,
+        increment(0x6c, 1), 1 | (1u << 20),
+    };
+    const struct nvgpu_gpfifo entry = {
+        .entry0 = (uint32_t)p->job_va,
+        .entry1 = (uint32_t)(p->job_va >> 32) | ((sizeof(packet) / sizeof(packet[0])) << 10),
+    };
+    memset(p->job.cpu, 0xa5, JOB_BYTES);
+    memcpy(p->job.cpu, packet, sizeof(packet));
+    memcpy(p->ring.cpu, &entry, sizeof(entry));
+    if (!cache_region(p, &p->job, 0, JOB_BYTES, NVMAP_CACHE_OP_WB_INV) ||
+        !cache_region(p, &p->ring, 0, PAGE_BYTES, NVMAP_CACHE_OP_WB))
+        return false;
+    userd[GP_PUT] = 1;
+    if (!cache_region(p, &p->userd, 0, PAGE_BYTES, NVMAP_CACHE_OP_WB))
+        return false;
+
+    // Publish USERD and the push before the one documented C361 store.
+    __asm__ __volatile__("dsb sy" ::: "memory");
+    ((volatile uint32_t *)p->doorbell)[NOTIFY_CHANNEL_PENDING] = token;
+    return wait_for_release(p);
+}
+
+static bool finish(bool ok, int rc, const char *name)
+{
+    if (rc == 0)
+        return ok;
+    perror(name);
+    return false;
+}
+
+static bool cleanup(struct probe *p, bool ok)
+{
+    if (p->doorbell != MAP_FAILED)
+        ok = finish(ok, munmap(p->doorbell, PAGE_BYTES), "munmap control page");
+    if (p->bound && !CALL(p->tsg, NVGPU_TSG_IOCTL_UNBIND_CHANNEL, &p->channel))
+        ok = false;
+    if (p->channel >= 0)
+        ok = finish(ok, close(p->channel), "close channel");
+    if (p->mapped) {
+        struct nvgpu_as_unmap_buffer_args unmap = {.offset = p->job_va};
+        if (!CALL(p->as, NVGPU_AS_IOCTL_UNMAP_BUFFER, &unmap))
+            ok = false;
+    }
+    if (p->job_va) {
+        struct nvgpu_as_free_space_args space = {
+            .offset = p->job_va, .pages = JOB_PAGES, .page_size = PAGE_BYTES,
+        };
+        if (!CALL(p->as, NVGPU_AS_IOCTL_FREE_SPACE, &space))
+            ok = false;
+    }
+    const struct buffer buffers[] = {p->job, p->ring, p->userd};
+    for (size_t i = 0; i < sizeof(buffers) / sizeof(buffers[0]); ++i) {
+        if (buffers[i].cpu != MAP_FAILED)
+            ok = finish(ok, munmap(buffers[i].cpu, buffers[i].bytes), "munmap dma-buf");
+        if (buffers[i].fd >= 0)
+            ok = finish(ok, close(buffers[i].fd), "close dma-buf");
+    }
+    const int fds[] = {p->nvmap, p->tsg, p->as, p->ctrl};
+    for (size_t i = 0; i < sizeof(fds) / sizeof(fds[0]); ++i)
+        if (fds[i] >= 0)
+            ok = finish(ok, close(fds[i]), "close GPU descriptor");
+    return ok;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 1) {
+        if (argc == 2 && strcmp(argv[1], "--help") == 0) {
+            puts("usage: user-submit");
+            return EXIT_SUCCESS;
+        }
+        fputs("usage: user-submit\n", stderr);
+        return 2;
+    }
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    struct probe p = {
+        .ctrl = -1, .as = -1, .tsg = -1, .channel = -1, .nvmap = -1,
+        .doorbell = MAP_FAILED,
+        .userd = {.fd = -1, .cpu = MAP_FAILED}, .ring = {.fd = -1, .cpu = MAP_FAILED},
+        .job = {.fd = -1, .cpu = MAP_FAILED},
+    };
+    uint64_t flags;
+    uint32_t token;
+    bool ok = open_channel(&p, &flags) && activate_queue(&p, flags, &token) && submit_one(&p, token);
+    ok = cleanup(&p, ok);
+    if (ok)
+        puts("PASS channel setup=usermode submit=host-release entries=1");
+    return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
