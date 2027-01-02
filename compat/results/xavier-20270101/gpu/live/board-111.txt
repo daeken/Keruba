@@ -1,0 +1,47 @@
+tree fadeba2f5197ded9d7c90c4938fc701361277df0
+live-through-restore sha256 273c98c622c9f3f4d672a2cf1218d6c7afa2cccfe5666faeae2c1a85482bff3b
+first-live-hdmi.bin sha256 96a4bf58b11485377ea8ea0dbdcc2eac6a0d94f1765cbcc7efc4ca84fbffd003
+orbital-live.png sha256 25d983d192e4c9c9f3221c32867e1f3176e180ac5f6e1eb020cec00b30ad1b6b
+orbital-live.mp4 sha256 d1f3b7190aca49d5dc9f264f1f80162b21bf6d6ee0895aa5a36bb242e22e6165
+Keruba DRM /dev/dri/card0 HDMI-A-1 1920x1080 XR24 GV11B CE2
+Keruba DRM /dev/dri/renderD128 nouveau GV11B
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+b69061f6d2f4df53881d0d4cd44145ba388ec8d83e36a0b4ced7ed6168da95ac  orbit111
+Keruba DRM first blit checked_bytes=8294400 wrong_u64=0
+Keruba render closed completions=9 gr=Ok(())
+Keruba HDMI frame=3 slot=3 I420 bytes=3110400 bound_us=7453
+first-kms-exit=0
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1"
+frame=0 rgba_fnv1a64=c0b44c3dceee92ea luma_min=8 luma_max=234 bright=8483 dark=402723 nonopaque=0 guard_errors=0 submit_ms=72.527
+hdmi_first_frame=0 operation=modeset
+frame=5 rgba_fnv1a64=a3298da26515dbbb luma_min=8 luma_max=234 bright=6984 dark=400044 nonopaque=0 guard_errors=0 submit_ms=12.906
+NVIDIA_NVK_HARDWARE PASS
+hdmi_frames=6 priming_frames=0 elapsed_ms=8614.752 restore=ok
+8cd31a27bd431c4904e9706224d5603f9c6399dc68069f09e0f29ecdd46f4ae9  first.log
+30132086eea087f39965552a87b772b797f7a0c48dae3df7a0fe2c9f411dd327  first.y4m
+Keruba render closed completions=11 gr=Ok(())
+Keruba HDMI frame=4 slot=2 I420 bytes=3110400 bound_us=4565
+flip-kms-exit=0
+frame=41 rgba_fnv1a64=2c4b429048dd17db luma_min=8 luma_max=234 bright=4239 dark=429426 nonopaque=0 guard_errors=0 submit_ms=90.051
+hdmi_first_frame=41 operation=page-flip
+frame=48 rgba_fnv1a64=f4ff315ef8582fa7 luma_min=8 luma_max=234 bright=4069 dark=432201 nonopaque=0 guard_errors=0 submit_ms=17.540
+NVIDIA_NVK_HARDWARE PASS
+hdmi_frames=8 priming_frames=1 elapsed_ms=7510.113 restore=ok
+258f2143d26741a5efc09f5c45da6c57711e5a2001bfc6015bad7c130c028a78  flip.log
+febb7695ca582d53e65b2c41a73466d78d133ff77a94ef1f0d7685f736b3c90a  flip.y4m
+Keruba render closed completions=138 gr=Ok(())
+clip=0
+frame=133 rgba_fnv1a64=abce8d38f7692123 luma_min=8 luma_max=234 bright=5835 dark=402789 nonopaque=0 guard_errors=0 submit_ms=13.080
+frame=134 rgba_fnv1a64=a668a7f50eca777b luma_min=8 luma_max=234 bright=5797 dark=403865 nonopaque=0 guard_errors=0 submit_ms=14.529
+NVIDIA_NVK_HARDWARE PASS
+hdmi_frames=135 priming_frames=0 elapsed_ms=12619.514 restore=ok
+b33ebfe3c8bd037695f0a93f990447c02e6bf9360cc84b143da2e40a7b2e3419  live.log
+4deab3695b9c7e8b5af2c12095cace071ac475d2d2cb67d964e56bc34be9566c  live.times
+4ca35966b191bcd923ee78fe3532108af25f4431f0bb6b5db7d14cbab2079d14  live.y4m
+clip frames=64 bytes=199066049
+b33ebfe3c8bd037695f0a93f990447c02e6bf9360cc84b143da2e40a7b2e3419  live.log
+4deab3695b9c7e8b5af2c12095cace071ac475d2d2cb67d964e56bc34be9566c  live.times
+4ca35966b191bcd923ee78fe3532108af25f4431f0bb6b5db7d14cbab2079d14  live.y4m
+d7027c870d0e8f4113de380b314e59344fd0ece5b07663e9d163c9208dfc8977  motion.gz
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  post-live.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m

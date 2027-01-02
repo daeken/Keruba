@@ -143,11 +143,15 @@ this Tegra path experimental. These tests cover a small part of Vulkan.
 **The GPU drew a moving 3D scene.** [Orbital Dawn](compat/results/xavier-20270101/gpu/orbit/README.md)
 shows a rotating satellite over five mountain ridges. The GPU drew
 241 offscreen frames. Each of the 120 poses repeated exactly on the
-second turn. After the Vulkan program exited, a [display client](compat/xavier/present/README.md)
-showed its first frame at 1080p. The Xavier captured that picture
-through its own HDMI cable.
+second turn. In the [first live run](compat/results/xavier-20270101/gpu/live/README.md),
+one program kept Vulkan and HDMI open together. It rendered 135 frames
+at 960 × 540, copied them through CPU-visible memory and presented them at
+1080p. The Xavier recorded its own HDMI output with the PCIe capture card.
+Afterward the screen matched its boot image byte for byte.
 
-![First 3D spacecraft image captured over HDMI](compat/results/xavier-20270101/gpu/orbit/dawn-hdmi.png)
+[Watch eight seconds of live HDMI output](compat/results/xavier-20270101/gpu/live/orbital-live.mp4)
+
+![Six moments from the Xavier’s own HDMI capture](compat/results/xavier-20270101/gpu/live/orbital-live.png)
 
 **OpenGL ES runs on the GPU too.** Mesa 26.1.6 reported EGL 1.5 and
 OpenGL ES 3.2. Its Zink driver translated the draw into Vulkan commands
