@@ -96,6 +96,8 @@ impl Vfs<'_> {
             self.mkdir(root, b"devices", 0o555, 0)?;
             self.mkdir(root, b"devices/system", 0o555, 0)?;
         }
+        #[cfg(feature = "xavier-kms")]
+        self.populate_input_sysfs_dirs(root)?;
         let cpu = self.mkdir(root, b"devices/system/cpu", 0o555, 0)?;
         let range = [b'0', b'-', b'0' + (cpus as u8 - 1), b'\n'];
         let list = if cpus == 1 { &b"0\n"[..] } else { &range[..] };
@@ -119,13 +121,16 @@ impl Vfs<'_> {
     #[cfg(any(test, feature = "xavier-kms", keruba_gv11b_gr))]
     fn populate_drm_dirs(&mut self, root: Node) -> Result<()> {
         #[cfg(not(feature = "large-root"))]
-        for path in [b"bus".as_slice(), b"class", b"dev"] {
+        self.mkdir(root, b"bus", 0o555, 0)?;
+        #[cfg(not(any(feature = "large-root", feature = "xavier-kms")))]
+        for path in [b"class".as_slice(), b"dev"] {
             self.mkdir(root, path, 0o555, 0)?;
         }
         for path in [
             b"bus/platform".as_slice(),
             b"bus/platform/devices",
             b"class/drm",
+            #[cfg(not(feature = "xavier-kms"))]
             b"dev/char",
             b"devices/platform",
         ] {
@@ -467,7 +472,7 @@ mod tests {
 
     #[cfg(feature = "xavier-root")]
     #[test]
-    fn xavier_sysfs_covers_ext4_and_reports_only_online_cpu_topology() {
+    fn xavier_sysfs_covers_ext4_and_reports_online_cpu_topology() {
         let mut disk = crate::ext4::tests::image(256);
         let mut fs = Vfs::new_disk_heap(|| (64 << 20, 64 << 20));
         fs.mount_ext4(ROOT, &mut disk, false).unwrap();
@@ -483,7 +488,16 @@ mod tests {
         assert_eq!(stats.flags & flags as u64, flags as u64);
         let devices = fs.next_dirent(root, 2).unwrap().unwrap();
         assert_eq!(devices.name, b"devices");
+        #[cfg(not(feature = "xavier-kms"))]
         assert!(fs.next_dirent(root, devices.next).unwrap().is_none());
+        #[cfg(feature = "xavier-kms")]
+        {
+            let class = fs.next_dirent(root, devices.next).unwrap().unwrap();
+            let dev = fs.next_dirent(root, class.next).unwrap().unwrap();
+            assert_eq!(class.name, b"class");
+            assert_eq!(dev.name, b"dev");
+            assert!(fs.next_dirent(root, dev.next).unwrap().is_none());
+        }
 
         let cpu = fs.chdir(root, b"devices/system/cpu").unwrap();
         for name in [b"online".as_slice(), b"present", b"possible"] {

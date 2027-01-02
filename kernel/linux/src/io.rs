@@ -387,6 +387,10 @@ impl Kernel<'_> {
         // Linux checks positioned support before access mode or buffer
         // import, even when the requested transfer length is zero.
         if let Some(target) = positioned {
+            #[cfg(feature = "xavier-kms")]
+            if self.files.input_ofd(self.fds(), fd)?.is_some() {
+                return Err(ESPIPE);
+            }
             self.check_positioned_target(target)?;
         }
         if matches!((writing, flags & 3), (true, 0) | (false, 1) | (_, 3)) {
@@ -561,7 +565,28 @@ impl Kernel<'_> {
         if n == 0 {
             return Ok(0);
         }
-        let result = if writing {
+        #[cfg(feature = "xavier-kms")]
+        let input = self.files.input_ofd(self.fds(), fd)?;
+        #[cfg(feature = "xavier-kms")]
+        let input_result = input.map(|ofd| {
+            let hub = &mut self.files.input.hub;
+            if writing {
+                let now = crate::memory::nanos();
+                hub.write(
+                    ofd,
+                    &stage[..n],
+                    now,
+                    now.saturating_add(self.realtime_offset),
+                )
+            } else {
+                hub.peek(ofd, &mut stage[..n])
+            }
+        });
+        #[cfg(not(feature = "xavier-kms"))]
+        let input_result = None;
+        let result = if let Some(result) = input_result {
+            result
+        } else if writing {
             self.write_backend(fd, target, &stage[..n], pos, flags)
         } else {
             self.read_backend(fd, target, &mut stage[..n], pos, flags)
@@ -577,10 +602,18 @@ impl Kernel<'_> {
                 self.copyout(addr, &stage[copied..copied + take])?;
                 copied += take;
             }
+            #[cfg(feature = "xavier-kms")]
+            if let Some(ofd) = input {
+                self.files.input.hub.consume(ofd, done)?;
+            }
         }
         Ok(done)
     }
     fn ready(&mut self, fd: i32) -> Result<u16> {
+        #[cfg(feature = "xavier-kms")]
+        if let Some(ready) = self.files.input_poll_fd(self.fds(), fd)? {
+            return Ok(ready);
+        }
         #[cfg(feature = "disk")]
         let epochs = self.proc_poll_epochs();
         #[cfg(feature = "disk")]
@@ -761,6 +794,26 @@ impl Kernel<'_> {
         }
         result
     }
+    #[cfg(feature = "xavier-kms")]
+    fn input_ioctl(&mut self, ofd: usize, request: u32, arg: usize) -> Result<usize> {
+        // The largest EVIOCGBIT is the 768-bit key bitmap. Scalar ioctls
+        // take the argument itself and must never access it as an address.
+        let mut data = [0u8; 96];
+        let layout = self.files.input.hub.ioctl_layout(ofd, request)?;
+        if layout.input != 0 {
+            self.copyin(arg, data.get_mut(..layout.input).ok_or(EINVAL)?)?;
+        }
+        let result = self
+            .files
+            .input
+            .ioctl(&mut self.fs, ofd, request, arg, &mut data)?;
+        let count = layout.copyout(result);
+        if count != 0 {
+            self.copyout(arg, &data[..count])?;
+        }
+        Ok(result)
+    }
+
     fn ioctl(&mut self, fd: i32, request: u32, arg: usize) -> Result<usize> {
         let target = self.fd_target(fd)?;
         if self.files.getfl(self.fds(), fd)? & O_PATH != 0 {
@@ -817,6 +870,10 @@ impl Kernel<'_> {
         #[cfg(keruba_network)]
         if let Target::Socket(id) = target {
             return self.socket_ioctl(id, request, arg);
+        }
+        #[cfg(feature = "xavier-kms")]
+        if let Some(ofd) = self.files.input_ofd(self.fds(), fd)? {
+            return self.input_ioctl(ofd, request, arg);
         }
         #[cfg(keruba_gv11b_gr)]
         if let Some(service) = self.files.nvgpu_service(self.fds(), fd)? {

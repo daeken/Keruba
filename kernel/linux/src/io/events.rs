@@ -88,6 +88,11 @@ impl Kernel<'_> {
         #[cfg(feature = "disk")]
         let epochs = self.proc_poll_epochs();
         for (slot, target, registration) in self.files.event_watch_targets() {
+            #[cfg(feature = "xavier-kms")]
+            if let Some(ready) = self.files.input_poll_watch(slot) {
+                observed[slot] = Some(ready.into());
+                continue;
+            }
             #[cfg(feature = "disk")]
             if let Some(ready) = self.files.proc_poll_watch(slot, epochs) {
                 observed[slot] = Some(ready.into());
@@ -152,6 +157,8 @@ impl Kernel<'_> {
         } else {
             proc_ready
         };
+        #[cfg(feature = "xavier-kms")]
+        let proc_ready = self.files.input_poll_fd(self.fds(), fd)?.or(proc_ready);
         // The same poll_event() used by poll(2) drives refresh_events().
         // Weston registers the card with epoll before its first page flip.
         #[cfg(feature = "xavier-kms")]

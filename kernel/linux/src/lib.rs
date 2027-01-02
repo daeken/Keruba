@@ -12,6 +12,8 @@ pub mod elf;
 pub mod ext4;
 pub mod fd;
 pub mod fdt;
+#[cfg(feature = "xavier-kms")]
+pub mod input;
 pub mod layout;
 pub mod newc;
 #[cfg(any(test, keruba_gv11b_gr))]

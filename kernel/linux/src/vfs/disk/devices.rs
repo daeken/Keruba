@@ -189,10 +189,21 @@ impl Vfs<'_> {
         metadata: Stat,
         data: &[u8],
     ) -> Result<()> {
+        self.add_volatile_entry(parent, name, metadata, data)
+            .map(|_| ())
+    }
+
+    pub(in crate::vfs) fn add_volatile_entry(
+        &mut self,
+        parent: Node,
+        name: &[u8],
+        metadata: Stat,
+        data: &[u8],
+    ) -> Result<Node> {
         let name = Name::new(name)?;
         #[cfg(feature = "large-root")]
         if self.on_tmpfs(parent) {
-            return self.add(parent, name, metadata, data).map(|_| ());
+            return self.add(parent, name, metadata, data);
         }
         let index = self.inode_index(parent)?;
         // Use the RAM allocation path even on a read-only root. Restore
@@ -202,6 +213,6 @@ impl Vfs<'_> {
         self.inodes[index].backing = None;
         let result = self.add(parent, name, metadata, data);
         self.inodes[index] = covered;
-        result.map(|_| ())
+        result
     }
 }

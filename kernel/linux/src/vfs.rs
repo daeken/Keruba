@@ -19,6 +19,8 @@ mod dynamic;
 pub mod info;
 #[cfg(feature = "disk")]
 pub mod inotify;
+#[cfg(feature = "xavier-kms")]
+mod input;
 pub mod memfd;
 #[cfg(not(keruba_dynamic_ram))]
 #[path = "vfs/pages.rs"]
@@ -448,6 +450,8 @@ pub struct Vfs<'a> {
     tmpfs: tmpfs::Mounts,
     #[cfg(feature = "disk")]
     next_tmpfs_id: tmpfs::MountId,
+    #[cfg(feature = "xavier-kms")]
+    input: input::State,
     #[cfg(feature = "disk")]
     disk: Option<disk::Mount>,
     // One slot per live inode, shared by all hard links. Proc entries
@@ -567,6 +571,8 @@ impl<'a> Vfs<'a> {
             tmpfs: tmpfs::EMPTY_MOUNTS,
             #[cfg(feature = "disk")]
             next_tmpfs_id: tmpfs::FIRST_ID,
+            #[cfg(feature = "xavier-kms")]
+            input: input::State::new(),
             #[cfg(feature = "disk")]
             disk: None,
             #[cfg(all(feature = "disk", not(keruba_dynamic_disk)))]
@@ -1331,6 +1337,11 @@ impl<'a> Vfs<'a> {
 
     fn entry_slot(&mut self, parent: Node, name: &Name) -> Result<usize> {
         self.writable(parent)?;
+        self.reserve_entry_slot(parent, name)
+    }
+
+    // The ordinary caller checks write permission before reserving a slot.
+    fn reserve_entry_slot(&mut self, parent: Node, name: &Name) -> Result<usize> {
         if self.dir(parent)?.metadata.nlink == 0 {
             return Err(ENOENT);
         }
@@ -1607,6 +1618,10 @@ impl<'a> Vfs<'a> {
 
     pub fn link(&mut self, old_node: Node, new_base: Node, new_path: &[u8]) -> Result<()> {
         self.writable(old_node)?;
+        #[cfg(feature = "xavier-kms")]
+        if self.input.protects(old_node) {
+            return Err(EPERM);
+        }
         let old_index = self.inode_index(old_node)?;
         let inode = &self.inodes[old_index];
         if inode.kind() == S_IFDIR {

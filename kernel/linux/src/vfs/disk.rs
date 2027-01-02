@@ -174,6 +174,10 @@ impl Vfs<'_> {
     }
 
     pub(super) fn check_removal(&self, e: DirectoryEntry) -> Result<()> {
+        #[cfg(feature = "xavier-kms")]
+        if self.input.protects(e.node) {
+            return Err(EBUSY);
+        }
         #[cfg(feature = "large-root")]
         if self.cgroup_file(e.node).is_some() {
             return Err(EPERM);

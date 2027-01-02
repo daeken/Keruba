@@ -5,6 +5,8 @@ use event::{ClockSample, Control, Delivery, Events, Key, MAX_WATCHES, Readiness,
 #[macro_use]
 mod copy;
 pub mod event;
+#[cfg(feature = "xavier-kms")]
+mod input;
 #[cfg(feature = "server-root")]
 mod kmsg;
 #[cfg(any(test, keruba_gv11b_gr))]
@@ -329,6 +331,8 @@ pub struct Files {
     pub render: Option<crate::nouveau::Render>,
     #[cfg(feature = "xavier-kms")]
     pub drm: Option<crate::drm::Device>,
+    #[cfg(feature = "xavier-kms")]
+    pub input: input::Devices,
     pub ptys: crate::pty::Ptys,
     ofds: [Option<Ofd>; MAX_OFD],
     pipes: [Pipe; MAX_PIPES],
@@ -359,6 +363,8 @@ impl Files {
         if let Some(driver) = &self.nvgpu {
             assert!(driver.idle());
         }
+        #[cfg(feature = "xavier-kms")]
+        self.input.assert_drained();
         self.ptys.assert_drained();
         self.events.assert_drained();
         self.records.assert_drained();
@@ -384,6 +390,8 @@ impl Files {
             nvgpu: None,
             #[cfg(feature = "xavier-kms")]
             drm: None,
+            #[cfg(feature = "xavier-kms")]
+            input: input::Devices::new(),
             ofds: [None; MAX_OFD],
             ptys: crate::pty::Ptys::new(),
             pipes: [Pipe::EMPTY; MAX_PIPES],
@@ -524,6 +532,10 @@ impl Files {
             && let Some(card) = self.drm.as_mut().filter(|d| d.matches(target))
         {
             card.open(ofd, flags & O_ACCMODE)?;
+        }
+        #[cfg(feature = "xavier-kms")]
+        if flags & O_PATH == 0 {
+            self.input.open(ofd, target)?;
         }
         self.ofds[ofd] = Some(Ofd {
             target,
@@ -789,6 +801,8 @@ impl Files {
         }
         #[cfg(any(test, keruba_gv11b_gr))]
         self.prime.release(index);
+        #[cfg(feature = "xavier-kms")]
+        self.input.release(index, fs)?;
         #[cfg(any(test, keruba_gv11b_gr))]
         if let Some(driver) = self.nvgpu.as_mut() {
             let parents = driver.release(index);

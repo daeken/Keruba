@@ -313,6 +313,10 @@ impl Vfs<'_> {
     }
 
     fn tmpfs_mount_parent(&self, covered: Node) -> Result<Node> {
+        #[cfg(feature = "xavier-kms")]
+        if self.input.dynamic_sysfs(covered) {
+            return Err(EBUSY);
+        }
         let dir = self.dir(covered)?;
         #[cfg(all(feature = "large-root", keruba_dynamic_disk))]
         if self.proc_covering(covered).is_some() {

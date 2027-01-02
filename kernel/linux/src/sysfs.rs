@@ -352,6 +352,8 @@ impl Kernel<'_> {
                 (81, 0) if self.video_for(target).is_some() => {}
                 #[cfg(feature = "xavier-kms")]
                 (226, 0) if self.drm_for(target).is_some() => {}
+                #[cfg(feature = "xavier-kms")]
+                (10, 223) | (13, _) if self.files.input.matches(target) => {}
                 #[cfg(keruba_gv11b_gr)]
                 (226, 128)
                     if self
@@ -853,8 +855,10 @@ impl Kernel<'_> {
             return Err(ESPIPE);
         }
         #[cfg(feature = "xavier-kms")]
-        if self.drm_for(fd::Target::File(node)).is_some() {
-            return Err(29);
+        if self.drm_for(fd::Target::File(node)).is_some()
+            || self.files.input_ofd(self.fds(), fd)?.is_some()
+        {
+            return Err(ESPIPE);
         }
         #[cfg(feature = "xavier-capture")]
         if self.video_for(fd::Target::File(node)).is_some() {

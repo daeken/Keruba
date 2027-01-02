@@ -427,6 +427,13 @@ fn start(boot: memory::Boot) -> ! {
     #[cfg(keruba_gv11b_gr)]
     let graphics = memory::Hardware::new();
     #[cfg(all(feature = "xavier-kms", not(test)))]
+    match files.input.install(&mut fs) {
+        Ok(()) => boot.uart.write_line("Keruba input /dev/uinput evdev"),
+        Err(e) => boot
+            .uart
+            .write_args(format_args!("Keruba input install errno {e}\n")),
+    }
+    #[cfg(all(feature = "xavier-kms", not(test)))]
     match memory::install_drm(
         &mut fs,
         live_hdmi,
