@@ -52,6 +52,8 @@ const FIELDS: &[&[u8]] = &[
     b"cgroup",
     #[cfg(feature = "large-root")]
     b"mountinfo",
+    #[cfg(feature = "xavier-root")]
+    b"maps",
 ];
 const WIDTH: usize = 1 + FIELDS.len();
 const CPUINFO: usize = START + WIDTH * TASKS;
@@ -143,6 +145,8 @@ pub enum Info {
     Stat(usize),
     ThreadStat(usize),
     Status(usize),
+    #[cfg(feature = "xavier-root")]
+    Maps(usize),
     Cmdline(usize),
     Comm(usize),
     Auxv(usize),
@@ -279,6 +283,8 @@ impl Vfs<'_> {
                     9 => Info::Cgroup(task),
                     #[cfg(feature = "large-root")]
                     10 => Info::MountInfo,
+                    #[cfg(feature = "xavier-root")]
+                    field if field == FIELDS.len() => Info::Maps(task),
                     _ => unreachable!(),
                 }))
             }

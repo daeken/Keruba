@@ -153,6 +153,9 @@ impl Usage {
     }
 }
 
+#[cfg(feature = "xavier-root")]
+mod maps;
+
 struct Text {
     bytes: [u8; 2048],
     len: usize,
@@ -414,6 +417,8 @@ impl Kernel<'_> {
         let mut text = Text::new();
         match info {
             Info::Process(_) | Info::Descriptors(_) | Info::Tasks => return Err(21),
+            #[cfg(feature = "xavier-root")]
+            Info::Maps(task) => return maps::read(self, task, offset, out),
             #[cfg(keruba_network)]
             Info::NetDirectory => return Err(21),
             #[cfg(keruba_network)]

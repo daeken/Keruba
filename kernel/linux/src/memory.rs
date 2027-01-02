@@ -220,6 +220,15 @@ impl PageStats {
     };
 }
 
+/// Attributes retained by the CPU address space. File offsets are bytes.
+#[cfg(feature = "xavier-root")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MapAttrs {
+    pub perm: Perm,
+    pub shared: bool,
+    pub file: Option<(keruba_linux::vfs::Node, usize)>,
+}
+
 pub struct Space {
     key: SpaceKey,
     reserved_principal: u64,
@@ -720,6 +729,73 @@ impl Memory {
     fn allowed(&self, space: SpaceKey, e: Effect, write: bool) -> bool {
         access::selected(&self.live, self.ledger.records(), space, e, write)
     }
+    /// Walk actual CPU mappings in address order. Empty translation regions
+    /// can still contain untouched PROT_NONE reservations.
+    #[cfg(feature = "xavier-root")]
+    pub(crate) fn map_pieces<'a>(
+        &'a self,
+        s: &'a Space,
+    ) -> impl Iterator<Item = (Range<usize>, MapAttrs)> + 'a {
+        self.authorize(s);
+        let mut addr = 0;
+        core::iter::from_fn(move || {
+            while addr < USER_LIMIT {
+                let start = addr;
+                let region_end = (start | (REGION - 1)) + 1;
+                let private = |perm| MapAttrs {
+                    perm,
+                    shared: false,
+                    file: None,
+                };
+                if let Some(region) = s.region(start) {
+                    addr += PAGE;
+                    if let Some(entry) = self.alias(s, start) {
+                        #[cfg(keruba_file_alias)]
+                        let file = self
+                            .shared_file_page(s, start)
+                            .map(|(node, off, _, _)| (node, off));
+                        #[cfg(not(keruba_file_alias))]
+                        let file = None;
+                        #[cfg(all(keruba_runtime, feature = "server-root"))]
+                        let shared = !entry.is_text();
+                        #[cfg(not(all(keruba_runtime, feature = "server-root")))]
+                        let shared = true;
+                        return Some((
+                            start..addr,
+                            MapAttrs {
+                                perm: entry.perm(),
+                                shared,
+                                file,
+                            },
+                        ));
+                    }
+                    if let Some(perm) = self
+                        .reservation(s, start)
+                        .or_else(|| self.private_effect(s, region, start).map(|e| e.perm))
+                    {
+                        return Some((start..addr, private(perm)));
+                    }
+                    if self.sparse(s, start) {
+                        return Some((start..addr, private(Perm::None)));
+                    }
+                } else if s.sparse == 0 || region_end <= crate::vm::START || start >= crate::vm::END
+                {
+                    addr = region_end;
+                } else {
+                    #[cfg(keruba_runtime)]
+                    let (present, end) = self.guards[s.key.slot].span(start, region_end);
+                    #[cfg(not(keruba_runtime))]
+                    let (present, end) = (self.sparse(s, start), start + PAGE);
+                    addr = end;
+                    if present {
+                        return Some((start..addr, private(Perm::None)));
+                    }
+                }
+            }
+            None
+        })
+    }
+
     pub fn mapped(&self, s: &Space, addr: usize) -> bool {
         if s.has_aliases() {
             self.authorize(s);

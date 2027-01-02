@@ -99,6 +99,34 @@ impl RuntimeReservations {
         })
     }
 
+    /// Occupancy starting at a page-aligned VA, up to the exclusive limit.
+    /// A completely reserved chunk, an absent chunk or a uniform word needs
+    /// only one lookup. Callers can merge adjacent pieces with the same state.
+    #[cfg(all(feature = "xavier-root", any(keruba_runtime, test)))]
+    pub(in crate::memory) fn span(&self, va: usize, end: usize) -> (bool, usize) {
+        debug_assert!(va < end && va.is_multiple_of(PAGE) && end.is_multiple_of(PAGE));
+        let Some(addr) = bitmap_address(va) else {
+            return (false, if va < START { end.min(START) } else { end });
+        };
+        let offset = addr - START;
+        let within = offset % CHUNK_BYTES;
+        let chunk_end = end.min(va + CHUNK_BYTES - within);
+        let Some(slot) = self.locate(offset) else {
+            return (false, chunk_end);
+        };
+        let chunk = &self.chunks[slot];
+        if chunk.occupied == CHUNK_BYTES / PAGE {
+            return (true, chunk_end);
+        }
+        let page = within / PAGE;
+        let bit = page % 64;
+        let word = chunk.bits[page / 64] >> bit;
+        let present = word & 1 != 0;
+        let changed = if present { !word } else { word };
+        let pages = (changed.trailing_zeros() as usize).min(64 - bit);
+        (present, end.min(va + pages * PAGE))
+    }
+
     pub(in crate::memory) fn remove(&mut self, va: usize) -> bool {
         let Some(address) = bitmap_address(va) else {
             return false;
@@ -196,6 +224,23 @@ mod tests {
                 true
             }
         })
+    }
+
+    #[cfg(feature = "xavier-root")]
+    #[test]
+    fn proc_maps_span_preserves_holes_and_skips_full_chunks() {
+        let mut guards = RuntimeReservations::EMPTY;
+        let end = START + 2 * CHUNK_BYTES;
+        let range = START + CHUNK_BYTES..end;
+        guards.prepare(range.clone()).unwrap();
+        guards.insert_range(range.clone());
+        assert_eq!(guards.span(START, end), (false, range.start));
+        assert_eq!(guards.span(range.start, end), (true, end));
+        let hole = range.start + 62 * PAGE;
+        assert!(guards.remove(hole));
+        assert_eq!(guards.span(range.start, end), (true, hole));
+        assert_eq!(guards.span(hole, end), (false, hole + PAGE));
+        assert_eq!(guards.span(hole + PAGE, end), (true, hole + 2 * PAGE));
     }
 
     #[test]
