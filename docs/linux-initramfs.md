@@ -347,9 +347,9 @@ They have no writeback step.
 
 ### Threads and scheduling
 
-There are 16 task slots by default and 32 in the Server build. Each
-thread has its own TID, register context, user stack, TLS, affinity and
-signal mask. `gettid` returns the caller's TID and `getpid` returns the
+The Server and Xavier disk-root builds have 32 task slots. Other builds
+have 16. Each thread has its own TID, register context, user stack, TLS,
+affinity and signal mask. `gettid` returns the caller's TID. `getpid` returns the
 common process PID. Threads share the address space, working directory,
 umask, signal dispositions and interval timer. They can share a
 descriptor table or start with a copy. The supported thread forms of

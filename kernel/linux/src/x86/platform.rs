@@ -76,11 +76,7 @@ const RW: u64 = 2 | 0x40;
 const USER: u64 = 4;
 const HUGE: u64 = 0x80;
 const KERNEL: u64 = NX | PRESENT | RW;
-pub const SPACES: usize = if cfg!(feature = "server-root") {
-    40
-} else {
-    24
-};
+pub const SPACES: usize = crate::TASKS + 8;
 pub const REGIONS: usize = if cfg!(keruba_runtime) {
     super::USER_LIMIT / BLOCK
 } else if cfg!(feature = "bootstrap") {

@@ -153,9 +153,9 @@ and the work that followed the December review.
 | [Ubuntu Server service test](compat/ubuntu/server.md) | systemd runs a test service and powers off | systemd runs a test service and powers off |
 
 **Use a private VM with trusted programs and disposable disks.** Everything
-runs as root. The standard machines have 512 MiB of RAM. Keruba has room for
-16 task slots by default and 32 in the Server build. Processes and
-threads draw from this same pool. CPU 0 handles system calls and devices.
+runs as root. The standard machines have 512 MiB of RAM. Processes and
+threads share a pool of 16 task slots by default. The Server and Xavier
+disk-root builds have 32 slots. CPU 0 handles system calls and devices.
 Processes with separate address spaces can run in parallel.
 On Server, CPU 0 and a second CPU can now [run two threads from
 one process together](docs/smp.md#paired-user-entry) by default.

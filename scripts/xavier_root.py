@@ -18,6 +18,10 @@ ARGS = ('console=ttyAMA0 root=/dev/vda rootfstype=ext4 rw init=/sbin/init '
         'keruba.audit=memory keruba.cpus=4')
 SCRIPT = (b'uname -a\ncat /sys/devices/system/cpu/online\n'
           b'cat /var/lib/xavier-ext4-marker\n'
+          # Keep 20 children live together. With only 16 task slots the
+          # Xavier could not start a Git clone during a Rust build.
+          b"sh -c 'p=; for i in $(seq 20); do sleep 60 & p=\"$p $!\"; done; "
+          b"set -- $p; if [ $# = 20 ] && kill -0 $p; then echo children-live=$#; fi; kill $p; wait'\n"
           b'ifconfig eth0\n'
           b'cat /proc/net/route\n'
           b'ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up\n'
@@ -45,7 +49,7 @@ def verify(data, second):
     for value in (b'Keruba / QEMU virt / Xavier layout', b'Keruba root /dev/vda ext4 read_only=false',
                   b'Keruba EL0 /sbin/init ', b'Keruba SMP online=4', b'/dev/root / ext4 rw,',
                   b'xavier-ext4: sysfs mounted', b'xavier-ext4: ' + marker,
-                  b'xavier-ext4: ready', b'Alpine Linux 3.25.1 / aarch64 (ext4 root)',
+                  b'\nchildren-live=20\n', b'xavier-ext4: ready', b'Alpine Linux 3.25.1 / aarch64 (ext4 root)',
                   b'\n0-3\n', b'\nkeruba-xavier-ext4-persistence-v1\n',
                   b'inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0',
                   b'10.0.2.0/24 dev eth0 scope link  src 10.0.2.15',
