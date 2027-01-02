@@ -50,10 +50,13 @@ const EMFILE: i32 = 24;
 const EPERM: i32 = 1;
 const EPIPE: i32 = 32;
 // PID 1 holds service sockets, watchers and a directory hierarchy open
-// together when loading all units from a distribution root.
+// together when loading all units from a distribution root. Xavier's
+// R32 GPU clients open a descriptor per nvmap allocation and can hold
+// over 130 simultaneously. Reuse the server pair of table sizes so
+// descriptor copies stay within the two verified geometries.
 macro_rules! fd_limit {
     ($name:ident, $normal:literal, $server:literal) => {
-        pub const $name: usize = if cfg!(feature = "server-root") {
+        pub const $name: usize = if cfg!(any(feature = "server-root", feature = "xavier-gpu")) {
             $server
         } else {
             $normal

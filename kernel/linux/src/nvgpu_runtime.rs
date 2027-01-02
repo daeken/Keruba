@@ -582,6 +582,34 @@ impl Kernel<'_> {
                 u64::from_le_bytes(data[16..24].try_into().unwrap()),
             ));
         }
+        // Fixed-size channel configuration words only. Do not log pointers
+        // or userspace command contents while bringing up the R32 ABI.
+        match (service, request) {
+            (Service::Control(Endpoint::Gpu), channel::OPEN_CHANNEL) => {
+                self.uart.write_args(format_args!(
+                    "Keruba nvgpu runlist={}\n",
+                    i32::from_le_bytes(data[..4].try_into().unwrap())
+                ));
+            }
+            (Service::Tsg(_), channel::TSG_BIND_CHANNEL_EX) => {
+                self.uart.write_args(format_args!(
+                    "Keruba nvgpu VEID={} TPC policy={}\n",
+                    u32::from_le_bytes(data[4..8].try_into().unwrap()),
+                    data[12]
+                ));
+            }
+            (
+                Service::Channel(_),
+                channel::CHANNEL_WDT | channel::ALLOC_OBJ_CTX | channel::SET_PREEMPTION_MODE,
+            ) => {
+                self.uart.write_args(format_args!(
+                    "Keruba nvgpu configuration {request:#010x}={:#x}/{:#x}\n",
+                    u32::from_le_bytes(data[..4].try_into().unwrap()),
+                    u32::from_le_bytes(data[4..8].try_into().unwrap())
+                ));
+            }
+            _ => {}
+        }
         let new_fd = match service {
             Service::Cache => {
                 data.copy_from_slice(&nvgpu::cache_geometry());

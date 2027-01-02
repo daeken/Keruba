@@ -7,6 +7,22 @@ fn install(files: &mut Files, fds: &mut Fds) -> usize {
     fds.entries[fd as usize].unwrap().ofd
 }
 
+#[cfg(feature = "xavier-gpu")]
+#[test]
+fn gpu_clients_can_keep_distinct_allocations_open_across_fork() {
+    let mut files = Files::new();
+    let mut fds = Fds::new();
+    assert_eq!((MAX_FDS, MAX_OFD), (256, 1024));
+    for id in 0..160 {
+        assert_eq!(install(&mut files, &mut fds), id);
+    }
+    let copy = files.fork(&fds).unwrap();
+    for id in 0..160 {
+        assert_eq!(copy.entries[id].unwrap().ofd, id);
+        assert_eq!(files.ofds[id].unwrap().refs, 2);
+    }
+}
+
 #[test]
 fn every_alias_contributes_once_and_no_lock_identity_transfers() {
     let mut files = Files::new();
