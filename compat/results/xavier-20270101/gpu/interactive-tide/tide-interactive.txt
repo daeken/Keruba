@@ -1,0 +1,50 @@
+CUDA driver_api=10020 device=0 name="Xavier" target=sm_72 integrated=1
+wayland_direct_configure=0x0 destination=960x540
+wayland_xdg_shell=configured width=960 height=540
+nvmap_export slot=0 plane_bytes=2076672 offset=0
+wayland_dmabuf format=AB24 modifier=0 width=960 height=540 stride=3840 mapping_bytes=2080768 pixel_offset=4096
+nvmap_export slot=1 plane_bytes=2076672 offset=0
+wayland_dmabuf format=AB24 modifier=0 width=960 height=540 stride=3840 mapping_bytes=2080768 pixel_offset=4096
+mapped_slot=0 bytes=2080768 guard_offset=4096
+view frame=1 phase=0 yaw=0 pitch=0 zoom=100 state=playing fnv1a64=35e2de744d652600
+wayland_first_frame=0
+frame=1 phase=0 fnv1a64=35e2de744d652600 guards=pass alpha=pass
+wayland_direct_configure=1920x1080 destination=1920x1080
+mapped_slot=1 bytes=2080768 guard_offset=4096
+view frame=2 phase=1 yaw=0 pitch=0 zoom=100 state=playing fnv1a64=356aabcf98cfe3b7
+frame=30 phase=29 fnv1a64=e0352f7f33c903eb guards=pass alpha=pass
+frame=60 phase=59 fnv1a64=a91e4fed74f1545e guards=pass alpha=pass
+view frame=82 phase=80 yaw=0 pitch=0 zoom=100 state=paused fnv1a64=5cd9bf1863e891cc
+view frame=83 phase=80 yaw=0 pitch=0 zoom=100 state=drag fnv1a64=26a4daa6e31a7388
+view frame=84 phase=80 yaw=317 pitch=73 zoom=100 state=drag fnv1a64=122f52bb68b7c8fa
+view frame=85 phase=80 yaw=720 pitch=210 zoom=100 state=drag fnv1a64=ef191a97f486862c
+view frame=86 phase=80 yaw=1004 pitch=350 zoom=100 state=drag fnv1a64=90c4ee2a7b1da5e0
+view frame=87 phase=80 yaw=1168 pitch=582 zoom=100 state=drag fnv1a64=627c23fe9fe64234
+view frame=88 phase=80 yaw=1381 pitch=757 zoom=100 state=drag fnv1a64=9122144ec08a476a
+view frame=89 phase=80 yaw=1783 pitch=888 zoom=100 state=drag fnv1a64=491b74e02b91c2b4
+view frame=90 phase=80 yaw=1783 pitch=888 zoom=100 state=paused fnv1a64=2c01e68b6c09d080
+frame=90 phase=80 fnv1a64=2c01e68b6c09d080 guards=pass alpha=pass
+view frame=91 phase=80 yaw=1783 pitch=888 zoom=110 state=paused fnv1a64=517d90c556036995
+view frame=92 phase=80 yaw=1783 pitch=888 zoom=120 state=paused fnv1a64=637039d038bb5a34
+view_reset phase=80 bytes=2073600 match=yes
+view frame=93 phase=80 yaw=0 pitch=0 zoom=100 state=paused fnv1a64=5cd9bf1863e891cc
+view frame=94 phase=80 yaw=-262 pitch=0 zoom=100 state=paused fnv1a64=cdfa4c7ebea1416c
+view frame=95 phase=80 yaw=-524 pitch=0 zoom=100 state=paused fnv1a64=fa65f50f65b9ab73
+view frame=96 phase=80 yaw=-524 pitch=0 zoom=90 state=paused fnv1a64=370396228c915302
+view frame=97 phase=80 yaw=-524 pitch=0 zoom=80 state=paused fnv1a64=d3eeb971d30caeee
+view_reset phase=80 bytes=2073600 match=yes
+view frame=98 phase=80 yaw=0 pitch=0 zoom=100 state=paused fnv1a64=5cd9bf1863e891cc
+view frame=99 phase=81 yaw=0 pitch=0 zoom=100 state=playing fnv1a64=4176285ae5837558
+view frame=106 phase=87 yaw=0 pitch=0 zoom=100 state=drag fnv1a64=ddbd151a0822e8d1
+view frame=107 phase=87 yaw=-76 pitch=-73 zoom=100 state=drag fnv1a64=19d028324727fd4f
+view frame=108 phase=87 yaw=-383 pitch=-227 zoom=100 state=drag fnv1a64=5655805ef8a594a6
+view frame=109 phase=87 yaw=-544 pitch=-291 zoom=100 state=drag fnv1a64=cc12787c2cb9bedc
+view frame=110 phase=87 yaw=-697 pitch=-427 zoom=100 state=drag fnv1a64=0d5b2e69b2ee5d6c
+view frame=111 phase=87 yaw=-805 pitch=-564 zoom=100 state=drag fnv1a64=355e4c2e620b8b68
+view frame=112 phase=88 yaw=-812 pitch=-573 zoom=100 state=playing fnv1a64=0a3015e36122f5dd
+frame=120 phase=96 fnv1a64=fcd191a2f4abb500 guards=pass alpha=pass
+frame=150 phase=6 fnv1a64=c01ba052900ea629 guards=pass alpha=pass
+frame=180 phase=36 fnv1a64=4aae384dd4be4863 guards=pass alpha=pass
+controls drags=2 scrolls=2 toggles=2 resets=2 nudges=4 restored=2 exit=escape
+wayland_commits=183 frame_callbacks=183 buffer_releases=183 peak_busy=2 elapsed_ms=50213
+PASS tide frames=183 rgba=960x540 elapsed_s=49.966 stream_fnv1a64=9f07c1980efef268 guards=pass alpha=pass

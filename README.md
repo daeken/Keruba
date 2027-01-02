@@ -60,8 +60,8 @@ display at 1080p in either case.
 **[Explore Tide](compat/xavier/cuda/tide/README.md#explore-tide-on-the-xavier)**
 opens a fullscreen CUDA scene in a fresh Mac session. Drag to rotate
 the trefoil, scroll to zoom and press Space to pause. R resets the
-view and Escape returns to the terminal. On the Xavier, two resets
-restored every byte of a paused image. The original 240-frame test
+view and Escape returns to the terminal. In our [recorded test](compat/results/xavier-20270101/gpu/interactive-tide/README.md),
+two resets restored every byte of a paused image. The original 240-frame test
 still passed. The viewer can slow to about two frames per second
 when most of the picture changes.
 
