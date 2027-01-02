@@ -130,6 +130,12 @@ pub(super) unsafe fn preflight(dtb: usize) -> Handoff {
         uart.sync();
         reset()
     };
+    #[cfg(feature = "xavier-hdmi-test")]
+    if board == Board::Xavier && !xavier::loopback::admitted(tree, boot.bootargs, &map) {
+        uart.write_line("Keruba loopback test refused unexpected CBoot framebuffer");
+        uart.sync();
+        reset()
+    }
     uart.sync();
     Handoff {
         board,

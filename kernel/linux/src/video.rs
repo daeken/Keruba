@@ -26,6 +26,9 @@ pub(crate) trait Source {
     fn start(&mut self, first: &mut [u8]) -> Result<()>;
     /// None drains stale completions. Some requests a fresh whole frame.
     fn next(&mut self, frame: Option<&mut [u8]>) -> Result<bool>;
+
+    #[cfg(feature = "xavier-hdmi-test")]
+    fn tick(&mut self, _now: u64) {}
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -98,6 +101,8 @@ impl Device {
     }
 
     pub fn poll(&mut self, now: u64) {
+        #[cfg(feature = "xavier-hdmi-test")]
+        self.source.tick(now);
         let next = match self.state.get() {
             State::Requested => match self.source.next(None) {
                 Ok(_) => State::Waiting(now),

@@ -156,6 +156,8 @@ const UXN: u64 = 1 << 54;
 const KERNEL: u64 = ACCESS | PXN | UXN;
 const DEVICE: u64 = 0x405 | PXN | UXN;
 const SCRATCH: usize = layout::RAM.end;
+#[cfg(feature = "xavier-hdmi-test")]
+const SCANOUT: usize = SCRATCH + BLOCK;
 pub const SPACES: usize = crate::TASKS + 8;
 pub const REGIONS: usize = if cfg!(keruba_runtime) {
     super::USER_LIMIT / BLOCK
@@ -221,6 +223,8 @@ struct Tables {
     #[cfg(keruba_runtime)]
     metadata: [Table; super::runtime_plan::MAX_METADATA_DIRS],
     scratch: Table,
+    #[cfg(feature = "xavier-hdmi-test")]
+    loopback: [Table; 4],
     #[cfg(any(keruba_network, feature = "disk"))]
     transports: Table,
     users: [UserTables; SPACES],
@@ -241,6 +245,8 @@ static mut TABLES: Tables = Tables {
     #[cfg(keruba_runtime)]
     metadata: [ZERO; super::runtime_plan::MAX_METADATA_DIRS],
     scratch: ZERO,
+    #[cfg(feature = "xavier-hdmi-test")]
+    loopback: [ZERO; 4],
     #[cfg(any(keruba_network, feature = "disk"))]
     transports: ZERO,
     users: [const {
@@ -436,6 +442,26 @@ impl Tables {
                     assert_eq!(self.scratch.get(SLOT + slot), 0);
                     assert_eq!(self.worker_gic.get(SLOT + slot), 0);
                     self.scratch.set(SLOT + slot, pa as u64 | DEVICE | 3);
+                }
+            }
+            #[cfg(feature = "xavier-hdmi-test")]
+            if board == Board::Xavier {
+                use keruba_linux::xavier::loopback::{BASE, PAGES};
+                const _: () = assert!(
+                    PAGES.div_ceil(512) == 4
+                        && (SCANOUT + 4 * BLOCK - 1) >> 30 == layout::RAM.start >> 30
+                );
+                // Preflight matched the exact reserved scanout and rejected
+                // any overlap with the allocator. Map this diagnostic view
+                // as privileged, XN, non-speculative, and only for CPU 0.
+                for i in 0..PAGES {
+                    self.loopback[i / 512].set(i % 512, (BASE + i * PAGE) as u64 | DEVICE | 3);
+                }
+                for (i, table) in self.loopback.iter().enumerate() {
+                    let slot = (SCANOUT / BLOCK) % 512 + i;
+                    assert_eq!(self.ram.get(slot), 0);
+                    assert_eq!(self.worker_ram.get(slot), 0);
+                    self.ram.set(slot, table.descriptor());
                 }
             }
             // No temporary alias, serial, storage or loader inputs on a worker.

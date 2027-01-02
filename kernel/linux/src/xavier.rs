@@ -17,6 +17,9 @@ mod frames;
 pub mod gpt;
 #[path = "xavier/layout.rs"]
 pub mod layout;
+#[cfg(feature = "xavier-hdmi-test")]
+#[path = "xavier/loopback.rs"]
+pub mod loopback;
 #[cfg(feature = "xavier-storage")]
 #[path = "xavier/pmic_map.rs"]
 mod pmic_map;

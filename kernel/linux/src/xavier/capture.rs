@@ -14,6 +14,10 @@ use keruba_linux::xavier::{storage_map::c5, storage_window};
 #[path = "../../../xavier/hd60.rs"]
 mod hd60;
 
+#[cfg(feature = "xavier-hdmi-test")]
+#[path = "calibration.rs"]
+mod calibration;
+
 struct Hardware {
     bus: Bus,
     endpoint: pcie::c5::Endpoint,
@@ -104,6 +108,10 @@ struct Driver {
     frames: u64,
     late: u64,
     slots: u8,
+    max_poll_us: u64,
+    max_copy_us: u64,
+    #[cfg(feature = "xavier-hdmi-test")]
+    test: Option<calibration::Test>,
 }
 
 impl Driver {
@@ -160,10 +168,23 @@ impl Source for Driver {
         for _ in 0..2000 {
             self.hw.bus.delay_us(1000);
             if self.next(Some(first))? {
+                #[cfg(feature = "xavier-hdmi-test")]
+                if self.format == hd60::Format::FullHd {
+                    // SAFETY: in this diagnostic image the physical boot
+                    // preflight and page tables cover exactly one surface.
+                    self.test = unsafe { calibration::Test::begin(first) };
+                }
                 return Ok(());
             }
         }
         Err(EIO)
+    }
+
+    #[cfg(feature = "xavier-hdmi-test")]
+    fn tick(&mut self, now: u64) {
+        if self.test.as_mut().is_some_and(|t| t.finished(now)) {
+            self.test = None;
+        }
     }
 
     fn next(&mut self, frame: Option<&mut [u8]>) -> IoResult<bool> {
@@ -181,9 +202,15 @@ impl Source for Driver {
         // take 50 ms before hardware can reuse this one. Time from the
         // preceding poll, including possible delay before notification.
         // Discard the result if the copy might overlap ring wrap.
-        if now.saturating_sub(previous) < COPY_WINDOW {
+        let delay = now.saturating_sub(previous);
+        self.max_poll_us = self.max_poll_us.max(delay / 1000);
+        let mut copying = 0;
+        if delay < COPY_WINDOW {
             self.copy(index, frame)?;
-            let elapsed = nanos().saturating_sub(previous);
+            let end = nanos();
+            copying = end.saturating_sub(now);
+            self.max_copy_us = self.max_copy_us.max(copying / 1000);
+            let elapsed = end.saturating_sub(previous);
             if elapsed < COPY_WINDOW {
                 self.frames += 1;
                 self.slots |= 1 << index;
@@ -199,6 +226,14 @@ impl Source for Driver {
             }
         }
         self.late += 1;
+        if self.late.is_power_of_two() {
+            driver_log(format_args!(
+                "Keruba HDMI late={} poll_us={} copy_us={}\n",
+                self.late,
+                delay / 1000,
+                copying / 1000
+            ));
+        }
         hd60::Card::resume(&mut self.hw)
             .request()
             .map_err(Self::error)?;
@@ -209,7 +244,13 @@ impl Source for Driver {
 
 impl Drop for Driver {
     fn drop(&mut self) {
+        #[cfg(feature = "xavier-hdmi-test")]
+        drop(self.test.take());
         if self.active {
+            driver_log(format_args!(
+                "Keruba HDMI max_poll_us={} max_copy_us={}\n",
+                self.max_poll_us, self.max_copy_us
+            ));
             let stopped = hd60::Card::resume(&mut self.hw).stop();
             driver_log(format_args!(
                 "Keruba HDMI frames={} slots={:#x} late={} stop={stopped:?}\n",
@@ -291,6 +332,10 @@ pub(super) unsafe fn inspect(uart: &Uart, hz: u64) -> Option<Device> {
         frames: 0,
         late: 0,
         slots: 0,
+        max_poll_us: 0,
+        max_copy_us: 0,
+        #[cfg(feature = "xavier-hdmi-test")]
+        test: None,
     };
     Device::new(driver, mode.width, mode.height, format.header())
         .map_err(|err| {

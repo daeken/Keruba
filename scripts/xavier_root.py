@@ -148,6 +148,8 @@ def main():
                         help='online CPU count for both QEMU boots')
     parser.add_argument('--storage-only', action='store_true',
                         help='use the root workspace without Ethernet or external Cargo packages')
+    parser.add_argument('--hdmi-loopback', action='store_true',
+                        help='test only, temporarily draw a moving target on this kit’s CBoot surface')
     parser.add_argument('--capture', action='store_true',
                         help='include the AGX Xavier C5 and HD60 Pro capture driver')
     parser.add_argument('--kernel', type=Path, metavar='IMAGE',
@@ -155,6 +157,8 @@ def main():
     parser.add_argument('--out', type=Path, metavar='DIR',
                         help='new directory for the prebuilt kernel and both boot records')
     args = parser.parse_args()
+    if args.hdmi_loopback and not args.capture:
+        parser.error('--hdmi-loopback requires --capture')
     if args.capture and (args.kernel or args.storage_only):
         parser.error('--capture requires a fresh network build')
     if args.kernel is not None:
@@ -176,6 +180,9 @@ def main():
     if args.capture:
         folder = OUT / 'root-capture'
         features += ',xavier-capture'
+        if args.hdmi_loopback:
+            folder = OUT / 'root-loopback'
+            features += ',xavier-hdmi-test'
     build_images(folder, features, {})
     if args.smoke:
         smoke(args.qemu, args.smoke, folder, cpus=args.cpus, ethernet=not args.storage_only)
