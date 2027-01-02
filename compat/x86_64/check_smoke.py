@@ -257,6 +257,7 @@ def probe_cases(probes, cpus):
             extra.append(ref.Entry("helper", executable, probes[helper]))
         if name == "pty-guest":
             extra.extend((ref.Entry("dev", stat.S_IFDIR | 0o755),
+                          ref.Entry("dev/tty", stat.S_IFCHR | 0o666, major=5, minor=0),
                           ref.Entry("dev/ptmx", stat.S_IFCHR | 0o666, major=5, minor=2)))
         output = {"clock": b"CLOCK-PROBE OK\r\n", "tty-input": TTY_OUTPUT}.get(
             name, (name + "-ok\r\n").encode()

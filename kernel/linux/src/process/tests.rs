@@ -10,6 +10,7 @@ mod limits;
 mod shared_files;
 mod shared_vm;
 mod siblings;
+mod terminal;
 
 #[test]
 fn vfork_shares_memory_until_exit_but_uses_a_separate_fd_table_and_registers() {

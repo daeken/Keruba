@@ -123,10 +123,30 @@ long guest_main(long argc, char **argv) {
         closefd(10);
         closefd(s);
         closefd(syncpipe[0]);
-        CHECK(call(157, 0, 0, 0, 0, 0, 0) > 0, 20); /* setsid */
+        long leader = call(157, 0, 0, 0, 0, 0, 0); /* setsid */
+        CHECK(leader > 0, 20);
         s = openpath(slave_path, 2);
         CHECK(s >= 0, 21);
         CHECK(ioctl(s, 0x540e, 0) == 0, 22); /* TIOCSCTTY */
+
+        /* A nonleader can detach without clearing the session's foreground PTY. */
+        long detached = call(220, 17, 0, 0, 0, 0, 0);
+        CHECK(detached >= 0, 61);
+        int foreground = 0;
+        if (detached == 0) {
+            closefd(syncpipe[1]);
+            long tty = openpath("/dev/tty", 0x102);
+            CHECK(tty >= 0 && closefd(tty) == 0, 62);
+            CHECK(ioctl(s, 0x540f, &foreground) == 0 && foreground == leader, 63); /* TIOCGPGRP */
+            CHECK(ioctl(s, 0x5422, 0) == 0, 64); /* TIOCNOTTY */
+            CHECK(openpath("/dev/tty", 0x102) == -6, 65); /* ENXIO */
+            CHECK(ioctl(s, 0x540f, &foreground) == -25, 66); /* ENOTTY */
+            CHECK(ioctl(s, 0x5422, 0) == -25, 67);
+            return 0;
+        }
+        CHECK(call(260, detached, (long)&status, 0, 0, 0, 0) == detached && status == 0, 68);
+        CHECK(ioctl(s, 0x540f, &foreground) == 0 && foreground == leader, 69);
+
         CHECK(call(134, 2, (long)&action, 0, 8, 0, 0) == 0, 23);
         CHECK(call(64, syncpipe[1], (long)"R", 1, 0, 0, 0) == 1, 24);
         long n = call(63, s, (long)buffer, 1, 0, 0, 0);

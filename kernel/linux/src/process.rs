@@ -187,6 +187,7 @@ impl Kernel<'_> {
             parent_tid: parent.tid,
             pgid: process.pgid,
             sid: process.sid,
+            has_ctty: process.has_ctty,
             cwd,
             #[cfg(feature = "large-root")]
             cgroup: process.cgroup,
@@ -603,6 +604,9 @@ impl Kernel<'_> {
             self.current = group.slot;
         }
         self.tasks[group.slot].state = State::Zombie(status);
+        if self.process().sid == pid {
+            self.processes.set_session_tty(pid, false);
+        }
         if self.tty.session == pid {
             self.tty.session = 0;
             self.tty.fg = 0
@@ -714,6 +718,7 @@ impl Kernel<'_> {
                 }
                 self.process_mut().pgid = pid;
                 self.process_mut().sid = pid;
+                self.process_mut().has_ctty = false;
                 Ok(pid as usize)
             }
             165 => self.getrusage(a[0] as i32, a[1]),

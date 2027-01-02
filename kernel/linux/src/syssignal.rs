@@ -60,6 +60,12 @@ fn default_stopped(sig: u8) -> bool {
     matches!(sig, 19..=22)
 }
 
+enum Recipient {
+    Process(i32),
+    Group(i32),
+    Broadcast(i32),
+}
+
 impl Kernel<'_> {
     pub(crate) fn signal_call(&mut self, n: usize, a: [usize; 6]) -> Result<usize, i32> {
         match n {
@@ -406,13 +412,25 @@ impl Kernel<'_> {
         sig(info.signal as usize, true)?;
         // A positive argument can name any TID. Delivery via kill still
         // targets the process, unlike tkill and tgkill.
-        let pid = if pid > 0 {
-            self.tasks[self.find_tid(pid).ok_or(ESRCH)?].group.pid
-        } else {
-            pid
+        let recipient = match pid {
+            i if i > 0 => Recipient::Process(self.tasks[self.find_tid(i).ok_or(ESRCH)?].group.pid),
+            0 => Recipient::Group(self.process().pgid),
+            -1 => Recipient::Broadcast(self.process().pid),
+            n => Recipient::Group(n.checked_neg().ok_or(ESRCH)?),
         };
-        let caller = self.process().pid;
-        let pgid = self.process().pgid;
+        self.send_signal_to(recipient, info)
+    }
+
+    /// Foreground group 1 is a group, even though kill(-1) means broadcast.
+    pub(crate) fn tty_signal(&mut self, pgid: i32, signal: u8) -> Result<(), i32> {
+        if pgid <= 0 {
+            return Err(ESRCH);
+        }
+        sig(signal as usize, false)?;
+        self.send_signal_to(Recipient::Group(pgid), SignalInfo::new(signal, 128))
+    }
+
+    fn send_signal_to(&mut self, recipient: Recipient, info: SignalInfo) -> Result<(), i32> {
         let mut found = false;
         let mut accepted = false;
         let mut failure = None;
@@ -421,15 +439,10 @@ impl Kernel<'_> {
             if matches!(t.state, State::Free) || !t.leader() {
                 continue;
             }
-            let selected = if pid > 0 {
-                t.tid == pid
-            } else if pid == 0 {
-                self.processes[t.group].pgid == pgid
-            } else if pid == -1 {
-                t.tid != 1 && t.tid != caller
-            } else {
-                pid.checked_neg()
-                    .is_some_and(|p| self.processes[t.group].pgid == p)
+            let selected = match recipient {
+                Recipient::Process(pid) => t.tid == pid,
+                Recipient::Group(pgid) => self.processes[t.group].pgid == pgid,
+                Recipient::Broadcast(caller) => t.tid != 1 && t.tid != caller,
             };
             if !selected {
                 continue;

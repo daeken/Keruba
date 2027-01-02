@@ -31,6 +31,9 @@ pub(crate) struct Process {
     pub children: procfs::Usage,
     pub pgid: i32,
     pub sid: i32,
+    // Threads share the process's controlling terminal. One process can
+    // detach without leaving its session or changing another process.
+    pub has_ctty: bool,
     pub cwd: Node,
     #[cfg(feature = "large-root")]
     pub cgroup: Option<Node>,
@@ -51,6 +54,10 @@ pub(crate) struct Process {
 }
 
 impl Process {
+    pub fn controls(&self, session: i32) -> bool {
+        self.has_ctty && session > 0 && self.sid == session
+    }
+
     pub const fn new(pid: i32, ppid: i32) -> Self {
         Self {
             pid,
@@ -61,6 +68,7 @@ impl Process {
             children: procfs::Usage::EMPTY,
             pgid: pid,
             sid: pid,
+            has_ctty: false,
             cwd: ROOT,
             #[cfg(feature = "large-root")]
             cgroup: None,
@@ -123,6 +131,14 @@ impl Processes {
                 process.members.is_empty(),
                 matches!(leader.state, crate::State::Zombie(_))
             );
+        }
+    }
+
+    // Only the leader acquires a newly assigned terminal. A child
+    // inherits the association by fork, never just by matching a SID.
+    pub fn set_session_tty(&mut self, sid: i32, attached: bool) {
+        for process in self.iter_mut().filter(|p| p.sid == sid) {
+            process.has_ctty = attached && process.pid == sid;
         }
     }
 

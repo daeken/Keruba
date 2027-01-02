@@ -394,7 +394,11 @@ fn net_dev(text: &mut Text, stats: Option<crate::net::LinkStats>) -> fmt::Result
 }
 
 impl Kernel<'_> {
-    fn terminal(&self, sid: i32) -> (usize, i32) {
+    fn terminal(&self, process: &crate::Process) -> (usize, i32) {
+        if !process.has_ctty {
+            return (0, -1);
+        }
+        let sid = process.sid;
         if sid > 0 && self.tty.session == sid {
             let (major, minor) = keruba_linux::tty::SERIAL;
             ((major * 256 + minor) as usize, self.tty.fg)
@@ -482,7 +486,7 @@ impl Kernel<'_> {
             Info::Stat(i) | Info::ThreadStat(i) => {
                 let task = &self.tasks[i];
                 let process = &self.processes[task.group];
-                let (tty, fg) = self.terminal(process.sid);
+                let (tty, fg) = self.terminal(process);
                 let usage = if matches!(info, Info::ThreadStat(_)) { task.usage } else { self.process_usage(task.group) };
                 task.stat(&mut text, process, tty, fg, task.pages(&self.spaces), usage)
             }

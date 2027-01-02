@@ -97,18 +97,7 @@ impl Kernel<'_> {
             if let Some(sig) = sig
                 && self.tty.fg > 0
             {
-                // A terminal's foreground group is independent of whichever
-                // process happened to be scheduled when the byte arrived.
-                let fg = self.tty.fg;
-                for i in 0..self.tasks.len() {
-                    let t = &self.tasks[i];
-                    if t.leader()
-                        && matches!(t.state, State::Live | State::Stopped | State::Vfork)
-                        && self.processes[t.group].pgid == fg
-                    {
-                        let _ = self.queue_group(t.group, SignalInfo::new(sig, 128));
-                    }
-                }
+                let _ = self.tty_signal(self.tty.fg, sig);
             }
         }
         if received && let Some(b) = self.tty.throttle_serial() {
@@ -141,13 +130,13 @@ impl Kernel<'_> {
     }
     fn foreground_read(&mut self, target: Target) -> Result<()> {
         let tty = self.tty_for(target)?;
-        if self.process().sid == tty.session && tty.fg > 0 && self.process().pgid != tty.fg {
+        if self.process().controls(tty.session) && tty.fg > 0 && self.process().pgid != tty.fg {
             if self.task().signals.mask() & (1 << 20) != 0
                 || self.process().dispositions.action(21)?.handler == 1
             {
                 return Err(5);
             }
-            self.send(-self.process().pgid, SignalInfo::new(21, 128))?;
+            self.tty_signal(self.process().pgid, 21)?;
             return Err(RETRY);
         }
         Ok(())
@@ -347,7 +336,7 @@ impl Kernel<'_> {
                 while raised != 0 && fg > 0 {
                     let sig = raised.trailing_zeros() as u8;
                     raised &= raised - 1;
-                    let _ = self.send(-fg, SignalInfo::new(sig, 128));
+                    let _ = self.tty_signal(fg, sig);
                 }
                 Ok(n)
             }
@@ -812,13 +801,21 @@ impl Kernel<'_> {
                 {
                     return Err(1);
                 }
+                // Repeating TIOCSCTTY on our terminal must preserve the
+                // foreground group and other processes' associations.
+                if self.process().controls(tty.session) {
+                    return Ok(0);
+                }
                 let fg = self.process().pgid;
                 let tty = self.tty_for_mut(target)?;
                 tty.session = sid;
                 tty.fg = fg;
+                self.processes.set_session_tty(sid, true);
             }
             0x540f | 0x5429 => {
-                if sid != tty.session && !matches!(target, Target::Pty { master: true, .. }) {
+                if !self.process().controls(tty.session)
+                    && !matches!(target, Target::Pty { master: true, .. })
+                {
                     return Err(ENOTTY);
                 }
                 let n = if request == 0x540f {
@@ -829,7 +826,7 @@ impl Kernel<'_> {
                 self.copyout(arg, &n.to_le_bytes())?
             }
             0x5410 => {
-                if sid != tty.session {
+                if !self.process().controls(tty.session) {
                     return Err(ENOTTY);
                 }
                 let mut b = [0; 4];
@@ -858,7 +855,7 @@ impl Kernel<'_> {
                     let fg = tty.fg;
                     self.tty_for_mut(target)?.winsize = b;
                     if fg > 0 {
-                        let _ = self.send(-fg, SignalInfo::new(28, 128));
+                        let _ = self.tty_signal(fg, 28);
                     }
                 }
             }
@@ -870,12 +867,28 @@ impl Kernel<'_> {
                 self.copyout(arg, &(count as i32).to_le_bytes())?
             }
             0x5422 => {
-                if sid != tty.session {
+                // TIOCNOTTY on a non-leader releases just its own
+                // association. The session and foreground group survive.
+                if !self.process().controls(tty.session)
+                    || matches!(target, Target::Pty { master: true, .. })
+                {
                     return Err(ENOTTY);
                 }
-                let tty = self.tty_for_mut(target)?;
-                tty.session = 0;
-                tty.fg = 0;
+                if self.process().pid == sid {
+                    let tty = self.tty_for_mut(target)?;
+                    let fg = tty.fg;
+                    tty.session = 0;
+                    tty.fg = 0;
+                    self.processes.set_session_tty(sid, false);
+                    if fg > 0 {
+                        for sig in [1, 18] {
+                            // SIGHUP, SIGCONT
+                            let _ = self.tty_signal(fg, sig);
+                        }
+                    }
+                } else {
+                    self.process_mut().has_ctty = false;
+                }
             }
             _ => return Err(ENOTTY),
         }

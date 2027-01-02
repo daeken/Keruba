@@ -291,6 +291,7 @@ def guest_cases(probes):
             return [reference.Entry("helper", stat.S_IFREG | 0o755, probes["execat-helper"])]
         if name == "pty-guest":
             return [reference.Entry("dev", stat.S_IFDIR | 0o755),
+                    reference.Entry("dev/tty", stat.S_IFCHR | 0o666, major=5, minor=0),
                     reference.Entry("dev/ptmx", stat.S_IFCHR | 0o666, major=5, minor=2)]
         return []
 

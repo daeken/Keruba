@@ -351,6 +351,7 @@ impl Kernel<'_> {
                 (1, 3 | 5 | 7) | (5, 1) | keruba_linux::tty::SERIAL => {}
                 #[cfg(feature = "server-root")]
                 (1, 11) => {}
+                (5, 0) if !self.process().has_ctty => return Err(ENXIO),
                 (5, 0) if sid != 0 && sid == self.tty.session => {}
                 (5, 0) => {
                     let id = self.files.ptys.controlling(sid).ok_or(ENXIO)?;
@@ -446,6 +447,7 @@ impl Kernel<'_> {
             if tty.session == 0 {
                 tty.session = sid;
                 tty.fg = pgid;
+                self.processes.set_session_tty(sid, true);
             }
         }
         installed
