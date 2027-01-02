@@ -6,9 +6,15 @@
 its CUDA host with `make tide` and point it at the PTX file and the
 board's driver library. Both programs submit 960 × 540 buffers to the
 compositor when it offers `wp_viewporter` and the configured window is
-16∶9. The compositor scales to the requested size. For other shapes or
-without that protocol the client fits the picture into a window-sized
-buffer and adds black bars where necessary.
+16∶9. For other shapes the default path fits the picture into a
+window-sized buffer and adds black bars where necessary. This also
+works without the viewport protocol.
+
+Tide's `--mapped` and `--dmabuf` options keep the original GPU
+registrations. When a tiling compositor suggests a different shape,
+the client requests a 16∶9 viewport that fits inside the tile. For
+example a 945 × 503 tile fits 880 × 495 with room for the compositor
+to center the image. Direct buffers need `wp_viewporter` to resize.
 
 The window acknowledges its initial xdg-shell configure before attaching a buffer. Each of the two buffers uses a size-sealed memfd and becomes available for writes again after its `wl_buffer.release` event. The window follows the compositor's configured dimensions while preserving the scene's aspect ratio. Frame callbacks pace commits and the test waits for the final callback before holding or exiting.
 

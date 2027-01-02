@@ -119,8 +119,12 @@ Each of the two 2,076,672-byte mappings has a 16-byte prefix before
 the first pixel and room for a suffix guard. The host registers each
 slot on first use. The CUDA kernel writes the pixel area, the client
 synchronizes and checks the results, then commits the same slot.
-It can only draw there again after `wl_buffer.release`. An output size
-other than 960 × 540 needs a same-aspect window and `wp_viewporter`.
+It can only draw there again after `wl_buffer.release`. With
+`wp_viewporter`, the mapped and DMA-BUF paths fit the largest
+whole-pixel 16∶9 rectangle inside each suggested tile. Only the
+destination changes. The two CUDA registrations stay at 960 × 540.
+A tile smaller than 16 × 9 or a non-native size without the protocol
+reports `ENOTSUP`. The optional desktop titlebar keeps its fixed size.
 
 The mapped path removes the client’s CUDA upload, readback and
 RGBA-to-XRGB copy. It still clears alpha, checks all pixels on the CPU

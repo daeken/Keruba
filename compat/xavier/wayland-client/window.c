@@ -357,8 +357,26 @@ static void surface_configure(void *data, struct xdg_surface *surface, uint32_t 
 {
     struct client *c = data;
     xdg_surface_ack_configure(surface, serial);
-    c->width = !c->desktop && c->pending_width > 0 ? c->pending_width : RGBA_WIDTH;
-    c->height = !c->desktop && c->pending_height > 0 ? c->pending_height : RGBA_HEIGHT;
+    int32_t width = !c->desktop && c->pending_width > 0 ? c->pending_width : RGBA_WIDTH;
+    int32_t height = !c->desktop && c->pending_height > 0 ? c->pending_height : RGBA_HEIGHT;
+    if (c->unmap && !c->desktop && c->viewporter) {
+        /* Tilers suggest the whole available rectangle. Keep the registered
+         * planes fixed and fit the largest exact-aspect destination inside it.
+         * A smaller window geometry lets the compositor center the content. */
+        _Static_assert(RGBA_WIDTH * 9 == RGBA_HEIGHT * 16, "direct image aspect");
+        int32_t units = width / 16 < height / 9 ? width / 16 : height / 9;
+        if (!units) {
+            c->direct_error = ENOTSUP;
+            return;
+        }
+        width = units * 16;
+        height = units * 9;
+        if (width != c->width || height != c->height)
+            printf("wayland_direct_configure=%dx%d destination=%dx%d\n",
+                   c->pending_width, c->pending_height, width, height);
+    }
+    c->width = width;
+    c->height = height;
     c->configured = true;
     c->layout_dirty = true;
     if (c->unmap && !c->direct_error && (c->width != RGBA_WIDTH || c->height != RGBA_HEIGHT) &&

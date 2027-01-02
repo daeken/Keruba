@@ -1,0 +1,12 @@
+boot=155 kernel=da744b3f sway=1.10.1 Mesa=26.1.6 renderer=Zink/NVK-GV11B
+probes drm_opens=3 gem_isolation=pass dpms=pass evdev_reports=4 terminal_keys=18
+duo glmark2_jellyfish_fps=14 glmark_exit=0 vkcube_attaches=190 cube_exit=0 render_files_closed=2
+duo prime_import=pass gem_close=pass swaymsg=version,outputs,inputs,tree hdmi_samples=64 distinct=63
+joint_attempt clients=CUDA,Vulkan,OpenGL syncobj_create_ENOSPC=5
+joint_attempt tide_commits=173 tide_callbacks=172 tide_releases=171 elapsed_ms=30982
+joint_attempt ipc_receive_failures=2 hdmi_samples=64 distinct=1
+stops cube=143 glmark=143 tide=1 sway_forced=137 seatd=0 input_fixture=0 emmc=ok
+boot_dpms_on_post sha256=eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32
+duo_y4m sha256=ac84aac3c7479bdd0dd186ee33c09aab70559d6d743c650cb622602bf7830726
+joint_y4m sha256=70e6b7e29986f1ffa3504de9207fa5465ef452f602ebccc178b414ddc9ddceba
+duo_preview_png sha256=6d1a3c6cc7fb42bbdcd28481d29672d1632105ba28ec9f1f5b7ccece327df68a
