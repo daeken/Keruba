@@ -107,6 +107,8 @@ struct Inputs {
     clocks: keruba_linux::xavier::Clocks,
     #[cfg(feature = "xavier-ethernet")]
     rng1_available: bool,
+    #[cfg(feature = "xavier-capture")]
+    capture_available: bool,
     #[cfg(feature = "xavier-ethernet")]
     ethernet_mac: Option<[u8; 6]>,
     cmdline: keruba_linux::vfs::info::CommandLine,
@@ -134,6 +136,8 @@ unsafe fn start_personality(
         clocks,
         #[cfg(feature = "xavier-ethernet")]
         rng1_available,
+        #[cfg(feature = "xavier-capture")]
+        capture_available,
         #[cfg(feature = "xavier-ethernet")]
         ethernet_mac,
         cmdline,
@@ -269,6 +273,16 @@ unsafe fn start_personality(
             }
         }
     };
+    #[cfg(feature = "xavier-capture")]
+    if runtime::board() == Board::Xavier {
+        if capture_available {
+            // SAFETY: the physical FDT admitted the slot, clocks, lanes and
+            // aliases. Other boot-time BPMP transactions are complete.
+            unsafe { capture::inspect(&uart, counter_hz()) };
+        } else {
+            uart.write_line("Keruba HDMI skipped unexpected C5 device tree");
+        }
+    }
     #[cfg(feature = "xavier-ethernet")]
     let devices = match runtime::board() {
         Board::Xavier => {

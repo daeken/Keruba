@@ -45,6 +45,10 @@ fn doorbell(dim: u32) -> Option<usize> {
 
 pub const C0_CLOCK: u16 = 220;
 pub const C0_POWER: u16 = 21;
+#[cfg(any(test, feature = "xavier-capture"))]
+pub const C5_CLOCK: u16 = 225;
+#[cfg(any(test, feature = "xavier-capture"))]
+pub const C5_POWER: u16 = 17;
 
 #[derive(Clone, Copy)]
 pub enum Reset {
@@ -52,6 +56,10 @@ pub enum Reset {
     Eqos = 17,
     Core = 116,
     Apb = 121,
+    #[cfg(any(test, feature = "xavier-capture"))]
+    C5Core = 129,
+    #[cfg(any(test, feature = "xavier-capture"))]
+    C5Apb = 130,
 }
 
 #[cfg(any(test, feature = "xavier-ethernet"))]
@@ -234,6 +242,24 @@ impl Channel {
 
     pub fn c0_clock(&mut self, hw: &mut impl Io) -> Result<(), Error> {
         self.request(hw, 22, [(7 << 24) | u32::from(C0_CLOCK), 0, 0])
+            .map(|_| ())
+    }
+
+    #[cfg(any(test, feature = "xavier-capture"))]
+    pub fn enable_c5_clock(&mut self, hw: &mut impl Io) -> Result<(), Error> {
+        self.request(hw, 22, [(7 << 24) | u32::from(C5_CLOCK), 0, 0])
+            .map(|_| ())
+    }
+
+    #[cfg(any(test, feature = "xavier-capture"))]
+    pub fn c5_clock_rate(&mut self, hw: &mut impl Io, hz: u32) -> Result<u64, Error> {
+        let [lo, hi] = self.request(hw, 22, [(2 << 24) | u32::from(C5_CLOCK), 0, hz])?;
+        Ok(u64::from(lo) | (u64::from(hi) << 32))
+    }
+
+    #[cfg(any(test, feature = "xavier-capture"))]
+    pub fn enable_c5_power(&mut self, hw: &mut impl Io) -> Result<(), Error> {
+        self.request(hw, 66, [1, u32::from(C5_POWER), 1])
             .map(|_| ())
     }
 

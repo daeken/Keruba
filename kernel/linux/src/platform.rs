@@ -28,6 +28,9 @@ const _: () = {
     assert!(text_leaf::START as usize == layout::TEXT.start);
     assert!(text_leaf::FRAMES * PAGE == layout::TEXT.end - layout::TEXT.start);
 };
+#[cfg(feature = "xavier-capture")]
+#[path = "xavier/capture.rs"]
+mod capture;
 #[cfg(feature = "xavier-ethernet")]
 #[path = "xavier/entropy.rs"]
 mod entropy;
@@ -557,6 +560,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         boot: info,
         #[cfg(feature = "xavier-ethernet")]
         rng1_available,
+        #[cfg(feature = "xavier-capture")]
+        capture_available,
         #[cfg(feature = "xavier-storage")]
         clocks,
         #[cfg(feature = "xavier-ethernet")]
@@ -686,6 +691,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
                 audit,
                 #[cfg(feature = "xavier-ethernet")]
                 rng1_available,
+                #[cfg(feature = "xavier-capture")]
+                capture_available,
                 #[cfg(feature = "xavier-storage")]
                 clocks,
                 #[cfg(feature = "xavier-ethernet")]

@@ -18,7 +18,7 @@ pub(super) mod host;
 #[path = "../../../xavier/nvme.rs"]
 mod nvme;
 #[path = "../../../xavier/pcie.rs"]
-mod pcie;
+pub(super) mod pcie;
 
 const EIO: i32 = 5;
 const ENXIO: i32 = 6;

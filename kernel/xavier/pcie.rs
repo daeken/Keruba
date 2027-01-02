@@ -5,6 +5,10 @@
 use super::bpmp::{self, C0_CLOCK, C0_POWER, Channel, Io, Reset};
 use super::storage_map::{APPL, ATU, BUS_MEM, DBI, MEM, P2U};
 
+#[cfg(any(test, feature = "xavier-capture"))]
+#[path = "pcie/c5.rs"]
+pub mod c5;
+
 const CONFIG: usize = DBI + 0x20000;
 const BDF: u32 = 1 << 24; // bus one, device zero, function zero
 const ROOT_ID: u32 = 0x1ad0_10de;
@@ -159,13 +163,13 @@ fn train(hw: &mut impl Host) -> Result<(), Error> {
 // encodes a direct type-zero transaction, not a memory address.
 fn window(
     hw: &mut impl Io,
-    index: usize,
+    region: usize,
     base: usize,
     size: usize,
     target: u32,
     kind: u32,
 ) -> Result<(), Error> {
-    let a = ATU + index * 512;
+    let a = region;
     let last = base + size - 1;
     hw.write(a + 4, 0);
     hw.barrier();
@@ -217,7 +221,7 @@ fn capability(hw: &mut impl Io, cfg: usize, id: u8) -> Option<usize> {
 }
 
 fn configure(hw: &mut impl Host, mut trace: impl FnMut(&[u8], u32)) -> Result<Endpoint, Error> {
-    window(hw, 0, CONFIG, 0x20000, BDF, 4)?;
+    window(hw, ATU, CONFIG, 0x20000, BDF, 4)?;
     let mut id = hw.read(CONFIG);
     for _ in 0..100 {
         if id != 0xffff0001 {
@@ -262,7 +266,7 @@ fn configure(hw: &mut impl Host, mut trace: impl FnMut(&[u8], u32)) -> Result<En
     if upper != u32::MAX || !bytes.is_power_of_two() || !(8192..=MIB).contains(&bytes) {
         return Err(Error::Bar);
     }
-    window(hw, 1, MEM, MIB, BUS_MEM as u32, 0)?;
+    window(hw, ATU + 512, MEM, MIB, BUS_MEM as u32, 0)?;
     hw.write(CONFIG + BAR1, 0);
     hw.write(CONFIG + BAR0, BUS_MEM as u32);
     hw.barrier();

@@ -10,11 +10,48 @@ different images. The table describes what we have run on the kit.
 | --- | --- | --- |
 | Boot and console | L4T R32 CBoot, firmware device tree, EL2 to EL1, two-way serial over the Tegra Combined UART and PSCI reset | The USB serial adapter belongs to the carrier. Keruba has no native USB host or device driver. |
 | CPUs and memory | [All eight Carmel cores](#multicore-test), GICv2, per-core timers, MMU and [30 GiB written and checked twice](../../compat/results/xavier-20270101/memory/README.md) | Long mixed workloads across all four clusters need more testing. |
-| PCIe and NVMe | PCIe C0, Gen 3 ×4, 512 GB SSD, [read-only partition devices](../../compat/results/xavier-20270101/alpine-drives/README.md) and [writable ext4 root](../../compat/results/xavier-20270101/nvme-root/README.md) in a guarded 64 MiB file | Other PCIe ports and the HDMI capture card need their own driver work. No routine whole-partition writes. |
+| PCIe and NVMe | PCIe C0, Gen 3 ×4, 512 GB SSD, [read-only partition devices](../../compat/results/xavier-20270101/alpine-drives/README.md) and [writable ext4 root](../../compat/results/xavier-20270101/nvme-root/README.md) in a guarded 64 MiB file | C0 owns the SSD. Other storage controllers and routine whole-partition writes remain open. |
 | eMMC | SDMMC4 reads the 31.3 GB user area, both GPT copies and [42 partition entries](../../compat/results/xavier-20270101/alpine-drives/README.md). Alpine mounted a 64 MiB ext4 root read-write | Writes are confined to a [guarded file](#alpine-on-a-guarded-emmc-extent) on APP. No boot partition or power-loss testing. |
 | Ethernet | [Gigabit EQOS](../../compat/results/xavier-20270101/ethernet/README.md), Marvell PHY, DHCPv4, DNS, ping, TCP, UDP, HTTPS and [SSH](../../compat/results/xavier-20270101/ethernet/ssh/README.md) | One polled queue per direction. No Wi-Fi or Bluetooth driver. |
 | Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1, Tegra RTC and [MAX20024 wall time](#wall-time) | Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
-| Video and peripherals | Serial is the working user interface | HDMI input and output, GPU, cameras, audio, accelerator and general expansion bus drivers remain open. |
+| HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) trained at Gen1 ×1 and locked to 1080p60 RGB | Frame delivery and continuous capture need testing. |
+| Video and peripherals | Serial is the working user interface | Native display output, GPU, cameras, audio, accelerator and general expansion bus drivers remain open. |
+
+## HDMI input
+
+On this kit the HDMI output loops back through the Elgato HD60 Pro in
+the C5 slot. CBoot drives the display. The optional capture build checks
+the [device tree](c5_map.rs), brings up the [slot](pcie/c5.rs) and talks
+to the [capture card](hd60.rs). The default disk build leaves C5 alone.
+
+```sh
+python3 -B scripts/xavier_root.py --capture --cpus 8 --smoke alpine.ext4
+```
+
+Use the resulting `target/xavier/root-capture/Image` with the same
+guarded-root procedure as below. The virtual rehearsal checks Alpine
+and root persistence. Only the physical board has the C5 slot.
+
+On the kit, the card identifies as `12ab:0380`, subsystem `1cfa:0006`,
+class `048000`. The two memory BARs are 1 MiB and 4 KiB. The bridge
+forwards a 2 MiB range and only CPU 0 can reach the first page of
+each BAR. The card sees its mailbox at PCI address `0x40000000`.
+The first attempt to end the outbound translation at the exact last
+byte of BAR5 failed register readback. Rounding the aperture to match
+the bridge fixed this. The firmware can take ten seconds to come up.
+The driver waits for a complete version reply before using the receiver.
+On the kit it read firmware 1.11, released the receiver from reset
+and measured 1,920 active pixels with 2,200 clocks per line and 1,125
+lines per frame twice. The independent horizontal and vertical timing
+counters agreed with a progressive 60 Hz signal. DMA stayed off during
+this first lock test.
+
+The [NVIDIA CBoot source](https://developer.nvidia.com/downloads/embedded/l4t/r32_release_v7.4/sources/t186/cboot_src_t19x.tbz2)
+and the [Tegra194 host driver](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/controller/dwc/pcie-tegra194.c)
+describe the slot and firmware interface. The [MZ0380 protocol notes](https://github.com/FlapjackRetro/elgato-hd60pro-linux/blob/d2dfdb395f7ccc5ab151256b57cbc1f186e7bac7/docs/PROTOCOL.md)
+and [MST3367 timing measurements](https://github.com/Wolffyx/hd60pro-linux-driver/blob/a7bd99c7070f00cfc602f911e268f4793d9211dc/src/mz0380-mst3367-signal.c)
+document the card commands and counters. Keruba uses the existing EDID
+and the card’s onboard firmware. It writes neither.
 
 ## First serial probe
 

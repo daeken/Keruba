@@ -16,7 +16,7 @@ const EQOS_DMA: usize = EQOS + PAGE;
 #[cfg(feature = "xavier-ethernet")]
 const EQOS_PADS: usize = EQOS + 8 * PAGE;
 
-pub const PAGES: [usize; 19 + 6 * cfg!(feature = "xavier-ethernet") as usize] = [
+const BASE: [usize; 19 + 6 * cfg!(feature = "xavier-ethernet") as usize] = [
     0x03c0_0000,
     0x03c9_0000, // HSP dimensions and BPMP doorbell
     0x4004_e000,
@@ -49,6 +49,24 @@ pub const PAGES: [usize; 19 + 6 * cfg!(feature = "xavier-ethernet") as usize] = 
     super::storage_map::rng1::BASE,
     super::rtc::BASE, // seconds latch and milliseconds only
 ];
+#[cfg(not(feature = "xavier-capture"))]
+pub const PAGES: [usize; BASE.len()] = BASE;
+#[cfg(feature = "xavier-capture")]
+use super::storage_map::c5;
+#[cfg(feature = "xavier-capture")]
+pub const PAGES: [usize; BASE.len() + c5::PAGES.len()] = {
+    let mut result = [0; BASE.len() + c5::PAGES.len()];
+    let mut i = 0;
+    while i < result.len() {
+        result[i] = if i < BASE.len() {
+            BASE[i]
+        } else {
+            c5::PAGES[i - BASE.len()]
+        };
+        i += 1;
+    }
+    result
+};
 const _: () = assert!(SLOT + PAGES.len() <= 512);
 
 pub fn alias(physical: usize) -> Option<usize> {
@@ -76,7 +94,11 @@ mod tests {
             0x4004_d000,
             0x03c1_0000,
             0x1410_0000,
+            #[cfg(not(feature = "xavier-capture"))]
             0x141a_0000,
+            0x141a_1000,
+            0x1f_4000_1000,
+            0x1f_4010_1000,
             DBI + PAGE,
             0x0249_2000,
             0x03ad_0000,

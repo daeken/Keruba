@@ -6,6 +6,7 @@ mod emmc;
 mod eqos;
 mod eqos_ring;
 mod gpt;
+mod hd60;
 mod nvme;
 mod pcie;
 mod rng1;

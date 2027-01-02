@@ -1,6 +1,9 @@
 //! Admit only the CBoot resource layout used by the AGX Xavier kit.
 //! Byte comparisons keep malformed, disabled and repeated nodes out.
 use super::board::{self, Board, Visitor};
+#[cfg(any(test, feature = "xavier-capture"))]
+#[path = "c5_map.rs"]
+pub mod c5;
 #[cfg(any(test, feature = "xavier-ethernet"))]
 #[path = "ethernet_map.rs"]
 pub mod ethernet;

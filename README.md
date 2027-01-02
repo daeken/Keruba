@@ -59,6 +59,11 @@ Alpine’s clock stayed within 0.6 seconds of the Studio’s clock.
 Ubuntu also read back the correct timestamp on an eMMC file.
 We have yet to measure long-term drift or retention without power.
 
+**Keruba can see the board’s own HDMI signal.** The [HD60 Pro in the
+PCIe slot](kernel/xavier/README.md#hdmi-input) locked to the firmware’s
+1920×1080 RGB output at 60 Hz. This first test checked timing with
+frame transfers disabled.
+
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP
 response](compat/results/xavier-20270101/ethernet/README.md).
