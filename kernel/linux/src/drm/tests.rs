@@ -19,11 +19,16 @@ enum Step {
 struct DisplayLog {
     steps: Vec<Step>,
     fail_next: bool,
+    vblank: Option<vblank::Sample>,
 }
 
 struct Display(Rc<RefCell<DisplayLog>>);
 
 impl Scanout for Display {
+    fn vblank(&self) -> Result<vblank::Sample> {
+        self.0.borrow().vblank.ok_or(95)
+    }
+
     fn present(&mut self, read: &mut ReadFrame<'_>, _gamma: &Gamma) -> Result<()> {
         let mut first = [FramePage([0; PAGE])];
         read(&mut first)?;
@@ -530,4 +535,82 @@ fn snapshot_checks_eof_before_copying_even_when_the_cache_has_the_tail() {
         Err(EIO)
     );
     assert_eq!(output[0].0, [0x62; PAGE]);
+}
+
+#[test]
+fn wait_targets_survive_retry_wrap_and_events_freeze_until_read() {
+    let mut ram = vec![0; 128 * 1024];
+    let (mut fs, _, mut card, log) = fixture(&mut ram);
+    let sample = |sequence, ns| log.borrow_mut().vblank = Some(vblank::Sample { sequence, ns });
+    let request = |flags: u32, seq: u32| {
+        let mut bytes = [0; 24];
+        bytes[..4].copy_from_slice(&flags.to_le_bytes());
+        bytes[4..8].copy_from_slice(&seq.to_le_bytes());
+        bytes[8..16].copy_from_slice(&0xffed_dcba_7654_3210u64.to_le_bytes());
+        bytes
+    };
+    card.open(1, 2).unwrap();
+    assert_eq!(card.wait_vblank(&mut request(1, 0), None, 0), Err(95));
+    sample(u32::MAX - 1, 1_000_000_000);
+    for invalid in [1 << 31, 1 << 29, 1 << 23, 1 << 1, 1 << 6] {
+        assert_eq!(
+            card.wait_vblank(&mut request(1 | invalid, 0), None, 0),
+            Err(22)
+        );
+    }
+    let wait = card
+        .wait_vblank(&mut request(1, 2), None, 0)
+        .unwrap()
+        .unwrap();
+    let mut reply = [0; 24];
+    sample(u32::MAX, 1_016_100_000);
+    assert_eq!(
+        card.wait_vblank(&mut reply, Some(wait), 2_999_999_999),
+        Ok(Some(wait))
+    );
+    assert_eq!(
+        card.wait_vblank(&mut reply, Some(wait), 3_000_000_000),
+        Err(16)
+    );
+    sample(0, 1_033_300_012);
+    assert_eq!(
+        card.wait_vblank(&mut reply, Some(wait), 2_999_999_999),
+        Ok(None)
+    );
+    assert_eq!(&reply[..8], &[0; 8]);
+    assert_eq!(&reply[8..16], &1u64.to_le_bytes());
+    assert_eq!(&reply[16..24], &33300u64.to_le_bytes());
+    let next = card
+        .wait_vblank(&mut request(1 << 28, u32::MAX), None, 0)
+        .unwrap()
+        .unwrap();
+    let mut event = request(1 | (1 << 26), 1);
+    assert_eq!(card.wait_vblank(&mut event, None, 0), Ok(None));
+    assert_eq!(&event[4..8], &1u32.to_le_bytes());
+    assert_eq!(
+        card.wait_vblank(&mut request(1 | 1 << 26, 2), None, 0),
+        Err(16)
+    );
+    assert_eq!(card.event(), None);
+    sample(1, 1_050_000_987);
+    assert_eq!(card.wait_vblank(&mut reply, Some(next), 20), Ok(None));
+    let ready = card.event().unwrap();
+    assert_eq!(&ready[..4], &1u32.to_le_bytes());
+    assert_eq!(&ready[8..16], &event[8..16]);
+    assert_eq!(&ready[24..28], &1u32.to_le_bytes());
+    sample(3, 1_083_345_654);
+    assert_eq!(card.event(), Some(ready));
+    card.consume();
+    assert_eq!(card.poll_event(), Ok(None));
+    let pending = card
+        .wait_vblank(&mut request(1, 3), None, 0)
+        .unwrap()
+        .unwrap();
+    card.wait_vblank(&mut request(1 | 1 << 26, 5), None, 0)
+        .unwrap();
+    card.release(1, &mut fs).unwrap();
+    card.open(1, 2).unwrap();
+    sample(45, 2_123_000_000);
+    assert_eq!(card.poll_event(), Ok(None));
+    assert_eq!(card.wait_vblank(&mut reply, Some(pending), 200), Err(9));
 }

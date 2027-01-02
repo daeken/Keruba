@@ -12,6 +12,9 @@ pub mod chart;
 #[cfg(feature = "xavier-kms")]
 #[path = "loopback/head.rs"]
 pub mod head;
+#[cfg(feature = "xavier-kms")]
+#[path = "loopback/refresh.rs"]
+pub mod refresh;
 #[cfg(feature = "xavier-gpu")]
 #[path = "loopback/sunset.rs"]
 pub mod sunset;

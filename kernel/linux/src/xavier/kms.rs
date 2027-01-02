@@ -20,6 +20,7 @@ struct Display {
     upload: Vec<FramePage>,
     frames: Vec<u64>,
     submitted: u64,
+    timing: Option<Timing>,
     stream: Option<gpu::Blitter>,
     retired: bool,
 }
@@ -30,14 +31,78 @@ fn reserve<T>(count: usize) -> Result<Vec<T>> {
     Ok(v)
 }
 
+use keruba_linux::xavier::loopback::{
+    head,
+    refresh::{Edge, Mode, Refresh},
+};
+
+struct Timing {
+    clock_khz: u32,
+    tracker: core::cell::RefCell<Refresh>,
+}
+
+fn read_offset(off: usize) -> u32 {
+    use keruba_linux::xavier::storage_window;
+    let va = storage_window::alias(head::BASE + off).expect("display head");
+    // SAFETY: only the admitted head and constant register offsets, on
+    // the dispatcher. The CBoot head stays powered even during blank.
+    unsafe { ptr::read_volatile(va as *const u32) }
+}
+
+fn stamp() -> Option<u64> {
+    (0..4).find_map(|_| head::timestamp(read_offset))
+}
+
+fn bracket() -> Option<Edge> {
+    // Anchor a sampled edge to CLOCK_MONOTONIC. Even the initial
+    // calibration and recovery waits have a hardware-independent bound.
+    let start = super::nanos();
+    let previous = stamp()?;
+    let mut before_ns = start;
+    while super::nanos().wrapping_sub(start) < 55_000_000 {
+        let before = super::nanos();
+        let Some(current) = stamp() else { continue };
+        if current != previous {
+            return Some(Edge {
+                stamp_ns: current,
+                before_ns,
+                after_ns: super::nanos(),
+            });
+        }
+        before_ns = before;
+        core::hint::spin_loop();
+    }
+    None
+}
+
+impl Timing {
+    fn sample(&self) -> Result<drm::vblank::Sample> {
+        let mut tracker = self.tracker.try_borrow_mut().map_err(|_| EIO)?;
+        let current = stamp().ok_or(EIO)?;
+        let seen = super::nanos();
+        let v = match tracker.observe(current, seen) {
+            Ok(Some(edge)) => edge,
+            Ok(None) => tracker.current(),
+            Err(_) => tracker.rebase(bracket().ok_or(EIO)?).map_err(|_| EIO)?,
+        };
+        if seen.saturating_sub(v.ns) > 50_000_000 {
+            return Err(EIO);
+        }
+        Ok(drm::vblank::Sample {
+            sequence: v.sequence,
+            ns: v.ns,
+        })
+    }
+}
+
 /// Only the validated CBoot handoff and an independent, live HDMI
 /// capture may enable this first read-only head observation.
-fn observe_head() {
+fn observe_head() -> Option<Timing> {
     use super::ports::{
         bpmp::{Channel, Io},
         host::Bus,
     };
-    use keruba_linux::xavier::{loopback::head, storage_window};
+    use keruba_linux::xavier::storage_window;
     // SAFETY: physical boot admission validated all resources. The
     // dispatcher owns BPMP and has not started userspace or workers.
     let mut bus = unsafe {
@@ -45,22 +110,44 @@ fn observe_head() {
             storage_window::alias(p).expect("display or BPMP")
         })
     };
-    let Ok(mut channel) = Channel::open(&mut bus) else {
-        return;
-    };
+    let mut channel = Channel::open(&mut bus).ok()?;
     let clocks = [84, 85, 86].map(|id| channel.clock_enabled(&mut bus, id));
     let rate = channel.rate(&mut bus, 86);
     runtime::driver_log(format_args!(
         "Keruba NVDisplay clocks={clocks:?} p0_hz={rate:?}\n"
     ));
-    if !clocks.iter().all(|clock| matches!(clock, Ok(true))) || !matches!(rate, Ok(1..)) {
-        return;
+    let rate = rate.ok()?;
+    if !clocks.iter().all(|clock| matches!(clock, Ok(true)))
+        || !(148_300_000..=148_550_000).contains(&rate)
+    {
+        return None;
     }
     let mut read = |off| bus.read(head::BASE + off);
     let snap = head::inspect(&mut read);
     runtime::driver_log(format_args!("Keruba NVDisplay head0={snap:x?}\n"));
     let stamps = head::observe(read, super::nanos, core::hint::spin_loop);
     runtime::driver_log(format_args!("Keruba NVDisplay VSYNC_ns={stamps:?}\n"));
+    let mode = Mode::from_raster(snap.raster, rate)?;
+    if snap.raster != [0x5002c, 0x240094, 0x4380780, 0x40058]
+        || mode.totals() != (2200, 1125)
+        || !stamps?
+            .windows(2)
+            .all(|s| (s[1] - s[0]).abs_diff(mode.period_ns()) <= 2_000)
+    {
+        return None;
+    }
+    let edge = bracket()?;
+    let tracker = Refresh::new(mode, edge, 1).ok()?;
+    let clock_khz = ((rate + 500) / 1000) as u32;
+    runtime::driver_log(format_args!(
+        "Keruba DRM vblank kHz={clock_khz} period_ns={} bracket_ns={}\n",
+        mode.period_ns(),
+        edge.after_ns - edge.before_ns
+    ));
+    Some(Timing {
+        clock_khz,
+        tracker: core::cell::RefCell::new(tracker),
+    })
 }
 
 pub(crate) fn install_drm(fs: &mut Vfs<'_>, live_hdmi: bool) -> Result<Option<Device>> {
@@ -69,9 +156,7 @@ pub(crate) fn install_drm(fs: &mut Vfs<'_>, live_hdmi: bool) -> Result<Option<De
     if !gpu::claim() {
         return Ok(None);
     }
-    if live_hdmi {
-        observe_head();
-    }
+    let timing = live_hdmi.then(observe_head).flatten();
     let mut upload = reserve(PAGES)?;
     let mut frames = reserve(PAGES)?;
     let mut original = reserve(BYTES / 8)?;
@@ -96,6 +181,7 @@ pub(crate) fn install_drm(fs: &mut Vfs<'_>, live_hdmi: bool) -> Result<Option<De
         upload,
         frames,
         submitted: 0,
+        timing,
         stream: None,
         retired: false,
     });
@@ -144,6 +230,16 @@ impl Display {
 }
 
 impl Scanout for Display {
+    fn clock_khz(&self) -> u32 {
+        self.timing
+            .as_ref()
+            .map_or(148_500, |clock| clock.clock_khz)
+    }
+
+    fn vblank(&self) -> Result<drm::vblank::Sample> {
+        self.timing.as_ref().ok_or(95)?.sample()
+    }
+
     fn present(&mut self, read: &mut ReadFrame<'_>, gamma: &drm::gamma::Gamma) -> Result<()> {
         if self.retired {
             return Err(EIO);

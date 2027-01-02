@@ -90,6 +90,8 @@ struct Blocked {
 pub(crate) struct Pending {
     blocked: Option<Blocked>,
     pub deadline: Option<u64>,
+    #[cfg(feature = "xavier-kms")]
+    pub vblank: Option<keruba_linux::drm::vblank::Wait>,
     pub saved_mask: Option<u64>,
     pub futex: Option<futex::Wait>,
     #[cfg(keruba_net_client)]
@@ -100,6 +102,8 @@ impl Pending {
     pub const EMPTY: Self = Self {
         blocked: None,
         deadline: None,
+        #[cfg(feature = "xavier-kms")]
+        vblank: None,
         saved_mask: None,
         futex: None,
         #[cfg(keruba_net_client)]
@@ -181,6 +185,10 @@ impl Kernel<'_> {
         crate::diagnostics::signal(self.current, errno);
         let task = self.task_mut();
         task.pending.deadline = None;
+        #[cfg(feature = "xavier-kms")]
+        {
+            task.pending.vblank = None;
+        }
         #[cfg(keruba_net_client)]
         {
             // The socket owns the attempt across the handler. A restarted

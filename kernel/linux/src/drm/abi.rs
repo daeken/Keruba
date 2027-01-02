@@ -111,6 +111,7 @@ pub trait UserMemory {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct State<'a> {
+    pub clock_khz: u32,
     pub active_fb: u32,
     pub enabled: bool,
     pub universal: bool,
@@ -120,6 +121,7 @@ pub struct State<'a> {
 
 impl State<'_> {
     pub const BOOT: Self = Self {
+        clock_khz: 148_500,
         active_fb: BOOT_FB_ID,
         enabled: true,
         universal: false,
@@ -221,7 +223,7 @@ pub fn ioctl(
             object(word(data, 0), ENCODER_ID)?;
             put_words(data, 4, &[2, if state.enabled { CRTC_ID } else { 0 }, 1, 0]);
         }
-        GET_CONNECTOR => connector(data, user, state.enabled)?,
+        GET_CONNECTOR => connector(data, user, state.enabled, state.clock_khz)?,
         SET_MASTER => return Ok(Action::SetMaster),
         DROP_MASTER => return Ok(Action::DropMaster),
         SET_CRTC => return set_crtc(data, user, state),
@@ -357,9 +359,9 @@ fn resources(data: &mut [u8], user: &mut impl UserMemory, fbs: &[u32]) -> Result
     Ok(())
 }
 
-fn mode() -> [u8; MODE_SIZE] {
+fn mode(clock_khz: u32) -> [u8; MODE_SIZE] {
     let mut data = [0; MODE_SIZE];
-    put_words(&mut data, 0, &[148_500]);
+    put_words(&mut data, 0, &[clock_khz]);
     for (slot, value) in data[4..24].chunks_exact_mut(2).zip([
         WIDTH as u16,
         2008,
@@ -386,18 +388,23 @@ fn get_crtc(data: &mut [u8], state: State<'_>) -> Result<(), i32> {
     put_words(data, 28, &[256]);
     if state.enabled {
         put_words(data, 16, &[state.active_fb, 0, 0, 256, 1]);
-        data[36..36 + MODE_SIZE].copy_from_slice(&mode());
+        data[36..36 + MODE_SIZE].copy_from_slice(&mode(state.clock_khz));
     }
     Ok(())
 }
 
-fn connector(data: &mut [u8], user: &mut impl UserMemory, enabled: bool) -> Result<(), i32> {
+fn connector(
+    data: &mut [u8],
+    user: &mut impl UserMemory,
+    enabled: bool,
+    clock_khz: u32,
+) -> Result<(), i32> {
     object(word(data, 48), CONNECTOR_ID)?;
     if word(data, 40) != 0 {
         write_user(user, wide(data, 0), &ENCODER_ID.to_le_bytes())?;
     }
     if word(data, 32) != 0 {
-        write_user(user, wide(data, 8), &mode())?;
+        write_user(user, wide(data, 8), &mode(clock_khz))?;
     }
     put_words(
         data,
@@ -431,7 +438,7 @@ fn set_crtc(data: &[u8], user: &mut impl UserMemory, state: State<'_>) -> Result
     }
 
     let requested_mode = &data[36..];
-    let fixed = mode();
+    let fixed = mode(state.clock_khz);
     if connectors != 1
         || word(data, 20) != 0
         || word(data, 24) != 0

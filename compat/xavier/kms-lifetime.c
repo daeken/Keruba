@@ -119,7 +119,8 @@ static drmModeModeInfo fixed_mode(int fd, uint32_t output)
         if (candidate->hdisplay == WIDTH && candidate->vdisplay == HEIGHT &&
             !(candidate->flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN)) &&
             candidate->vscan <= 1 && candidate->htotal && candidate->vtotal &&
-            (uint64_t)candidate->clock * 1000 == (uint64_t)60 * candidate->htotal * candidate->vtotal) {
+            (uint64_t)candidate->clock * 1000000 >= (uint64_t)59930 * candidate->htotal * candidate->vtotal &&
+            (uint64_t)candidate->clock * 1000000 <= (uint64_t)60010 * candidate->htotal * candidate->vtotal) {
             mode = *candidate;
             break;
         }

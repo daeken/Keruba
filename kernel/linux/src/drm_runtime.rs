@@ -23,6 +23,21 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn drm_ioctl(&mut self, request: u32, arg: usize) -> Result<usize> {
+        if request == keruba_linux::drm::vblank::WAIT_VBLANK {
+            let mut data = [0; 24];
+            let resume = self.task().pending.vblank;
+            if resume.is_none() {
+                self.copyin(arg, &mut data)?;
+            }
+            self.check_write(arg, data.len())?;
+            let card = self.files.drm.as_ref().ok_or(5)?;
+            if let Some(wait) = card.wait_vblank(&mut data, resume, memory::nanos())? {
+                self.task_mut().pending.vblank = Some(wait);
+                return Err(crate::RETRY);
+            }
+            self.copyout(arg, &data)?;
+            return Ok(0);
+        }
         let (input, output) = abi::sizes(request)?;
         let mut bytes = [0u8; abi::MAX];
         if input != 0 {
@@ -128,7 +143,7 @@ impl Kernel<'_> {
         if n != 32 {
             return Err(22);
         }
-        let event = self.files.drm.as_ref().ok_or(5)?.event().ok_or(11)?;
+        let event = self.files.drm.as_ref().ok_or(5)?.poll_event()?.ok_or(11)?;
         let mut done = 0;
         for &(addr, len) in iov {
             let take = len.min(n - done);

@@ -594,7 +594,11 @@ impl Kernel<'_> {
     fn ready_target(&self, target: Target) -> Result<u16> {
         #[cfg(feature = "xavier-kms")]
         if let Some(card) = self.drm_for(target) {
-            return Ok(if card.event().is_some() { POLLIN } else { 0 });
+            return Ok(match card.poll_event() {
+                Ok(Some(_)) => POLLIN,
+                Ok(None) => 0,
+                Err(_) => POLLERR,
+            });
         }
         #[cfg(feature = "xavier-capture")]
         if let Some(ready) = self.video_ready(target) {

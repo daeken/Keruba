@@ -13,6 +13,7 @@ pub mod abi;
 mod buffers;
 pub mod gamma;
 pub mod rgb;
+pub mod vblank;
 use gamma::Gamma;
 #[cfg(test)]
 mod tests;
@@ -67,6 +68,12 @@ pub trait Scanout {
     fn present(&mut self, read: &mut ReadFrame<'_>, gamma: &Gamma) -> Result<()>;
     fn restore(&mut self);
     fn blank(&mut self);
+    fn clock_khz(&self) -> u32 {
+        148_500
+    }
+    fn vblank(&self) -> Result<vblank::Sample> {
+        Err(95)
+    }
 }
 
 pub struct Device {
@@ -79,7 +86,8 @@ pub struct Device {
     gamma: Gamma,
     active: Option<u32>,
     sequence: u32,
-    event: Option<[u8; 32]>,
+    generation: u64,
+    event: core::cell::Cell<Option<vblank::Event>>,
 }
 
 impl Device {
@@ -94,7 +102,8 @@ impl Device {
             gamma: Gamma::IDENTITY,
             active: Some(BOOT_FB_ID),
             sequence: 0,
-            event: None,
+            generation: 0,
+            event: core::cell::Cell::new(None),
         }
     }
 
@@ -113,6 +122,7 @@ impl Device {
         if self.owner.is_some() {
             return Err(EBUSY);
         }
+        self.generation = self.generation.wrapping_add(1);
         self.owner = Some(ofd);
         self.master = true;
         Ok(())
@@ -128,7 +138,7 @@ impl Device {
     pub(crate) fn release(&mut self, ofd: usize, fs: &mut Vfs<'_>) -> Result<()> {
         if self.owner == Some(ofd) {
             self.restore();
-            self.event = None;
+            self.event.set(None);
             self.master = false;
             self.owner = None;
             self.universal = false;
@@ -146,18 +156,20 @@ impl Device {
         self.sequence
     }
 
-    pub fn event(&self) -> Option<[u8; 32]> {
-        self.event
+    #[cfg(test)]
+    fn event(&self) -> Option<[u8; 32]> {
+        self.poll_event().unwrap()
     }
 
     pub fn consume(&mut self) {
-        self.event = None;
+        self.event.set(None);
     }
 
     /// Snapshot the state for nested user copies without holding a Files borrow.
     pub fn state<'a>(&self, ids: &'a mut [u32; FB_SLOTS]) -> abi::State<'a> {
         let count = self.buffers.framebuffer_ids(ids);
         abi::State {
+            clock_khz: self.display.clock_khz(),
             active_fb: self.active.unwrap_or(0),
             universal: self.universal,
             enabled: self.active.is_some(),
@@ -247,13 +259,17 @@ impl Device {
             }
             Action::SetCrtc { fb: Some(id) } => self.present(fs, id, read)?,
             Action::PageFlip { fb, event } => {
-                if event.is_some() && self.event.is_some() {
+                if event.is_some() && self.event.get().is_some() {
                     return Err(EBUSY);
                 }
                 self.present(fs, fb, read)?;
                 self.sequence = self.sequence.wrapping_add(1);
                 if let Some(cookie) = event {
-                    self.event = Some(abi::flip_event(cookie, self.sequence, now()));
+                    self.event.set(Some(vblank::Event::Ready(abi::flip_event(
+                        cookie,
+                        self.sequence,
+                        now(),
+                    ))));
                 }
             }
             Action::CreateDumb { width, height, bpp } => {

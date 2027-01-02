@@ -64,7 +64,8 @@ static bool matches_mode(const drmModeModeInfo *mode)
     return mode->hdisplay == WIDTH && mode->vdisplay == HEIGHT &&
            !(mode->flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN)) &&
            mode->vscan <= 1 && mode->htotal && mode->vtotal &&
-           (uint64_t)mode->clock * 1000 == (uint64_t)60 * mode->htotal * mode->vtotal;
+           (uint64_t)mode->clock * 1000000 >= (uint64_t)59930 * mode->htotal * mode->vtotal &&
+           (uint64_t)mode->clock * 1000000 <= (uint64_t)60010 * mode->htotal * mode->vtotal;
 }
 
 static drmModeConnector *find_connector(int fd, const drmModeRes *resources)

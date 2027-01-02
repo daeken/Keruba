@@ -33,10 +33,7 @@ pub(super) fn driver_log(message: core::fmt::Arguments<'_>) {
     Uart::mapped(Board::Xavier).write_args(message);
 }
 
-#[cfg(all(
-    any(feature = "xavier-hdmi-test", feature = "xavier-kms"),
-    feature = "xavier-gpu"
-))]
+#[cfg(all(feature = "xavier-hdmi-test", feature = "xavier-gpu"))]
 pub(super) fn display_uart() -> Uart {
     Uart::mapped(Board::Xavier)
 }
