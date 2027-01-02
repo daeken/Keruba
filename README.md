@@ -94,7 +94,7 @@ a DNS override on its first clone and Alpine's linker. After we saved the
 DHCP resolver settings in a regular file, an ordinary GitHub clone and
 `git fsck` succeeded on the same boot.
 
-The Xavier then compiled **its own board kernel** from a fresh GitHub
+The Xavier then [compiled its own board kernel](compat/results/xavier-20270101/native-build/board/README.md) from a fresh GitHub
 checkout at [57aae0e](https://github.com/daeken/Keruba/commit/57aae0ed3a0474c4052e159e0310284ed0e15bfe).
 Both the ELF and boot image matched two Linux builds byte for byte.
 The image booted twice in QEMU and reached Keruba on the physical kit.

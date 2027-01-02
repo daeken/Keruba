@@ -1,0 +1,155 @@
+{
+  "date_utc": "2027-01-02",
+  "board": "Jetson AGX Xavier (Tegra194)",
+  "guest": "Alpine Linux 3.25.1 on Keruba 1115167",
+  "source": {
+    "commit": "57aae0ed3a0474c4052e159e0310284ed0e15bfe",
+    "tree": "2d7b5b1f0f37702b319c70096cf5741f54ed2984",
+    "checkout": "/mnt/fresh",
+    "cargo_home": "/opt/cargo"
+  },
+  "board_build_seconds": {
+    "cargo": 5067,
+    "elapsed": 5069,
+    "user": 276.83,
+    "sys": 4754
+  },
+  "board_outputs": {
+    "image": {
+      "bytes": 12435568,
+      "sha256": "42b3f7e95e4da096e6cc7d97adc1a9404646b37774d7e3ef2802d47ddc8f1143"
+    },
+    "elf": {
+      "bytes": 12712416,
+      "sha256": "a78f221d6c54eb20d8b36c45915095e07c9e79d7566bd3255415f3b4eb64612d"
+    },
+    "log": {
+      "bytes": 588,
+      "sha256": "b3575df2b99f861987e3f0ae113177cc508fb3bd0274b466d2cca93f8d160cee"
+    }
+  },
+  "alpine_aarch64_controls": [
+    {
+      "host_linker": "Alpine LLD 23.1.6 via wrapper",
+      "checkout": "/mnt/fresh",
+      "elapsed_seconds": 21.91,
+      "image": {
+        "bytes": 12435568,
+        "sha256": "42b3f7e95e4da096e6cc7d97adc1a9404646b37774d7e3ef2802d47ddc8f1143"
+      },
+      "elf": {
+        "bytes": 12712416,
+        "sha256": "a78f221d6c54eb20d8b36c45915095e07c9e79d7566bd3255415f3b4eb64612d"
+      },
+      "log": {
+        "bytes": 1315,
+        "sha256": "e1190cf84e05c92925cba1f455d06f9b180fcf36d2e9c9f5e27a8c327a26fde9"
+      }
+    },
+    {
+      "host_linker": "Bundled rust-lld 23.1.5",
+      "checkout": "/mnt/fresh",
+      "elapsed_seconds": 20.31,
+      "image": {
+        "bytes": 12435568,
+        "sha256": "42b3f7e95e4da096e6cc7d97adc1a9404646b37774d7e3ef2802d47ddc8f1143"
+      },
+      "elf": {
+        "bytes": 12712416,
+        "sha256": "a78f221d6c54eb20d8b36c45915095e07c9e79d7566bd3255415f3b4eb64612d"
+      },
+      "log": {
+        "bytes": 1689,
+        "sha256": "2484aefd4172f63ed2b2362d44cec18ae8fc12752c92337151f212050f6d614c"
+      }
+    },
+    {
+      "host_linker": "Bundled rust-lld 23.1.5",
+      "checkout": "/src",
+      "elapsed_seconds": 34.77,
+      "image": {
+        "bytes": 12435568,
+        "sha256": "70bffc0603917f6160968815cb2bcbb4dcfb7caf406390acf482ee7b533a369c"
+      },
+      "elf": {
+        "bytes": 12711848,
+        "sha256": "008ca85fab6db5f570bad1323fa7a01c48d2e7d4993f20ae3c4062bbd666af6b"
+      },
+      "log": {
+        "bytes": 2126,
+        "sha256": "5df45227c401f686233586cbfc103466e4fa20e67722aad95b7306da06f97383"
+      }
+    }
+  ],
+  "build_console_capture": {
+    "last_output_before_detach_utc": "2027-01-02T02:16:31Z",
+    "reattached_utc": "2027-01-02T02:18:52Z",
+    "joined_rx_offset": 95925,
+    "through_build_result_rx": {
+      "bytes": 105805,
+      "sha256": "86e8486b68f1ffd4490040fbb6011c767468b4951f7aedbfd8be9f5d16532e7d"
+    },
+    "through_build_result_decoded": {
+      "bytes": 62179,
+      "sha256": "5312a7ce240b54893b27a011f932a7dbd26a83d348c91b86abeb6a8bea3cd697"
+    },
+    "through_clean_tree_check_rx": {
+      "bytes": 108391,
+      "sha256": "628b3dce618b5bd807edb89ffad2f78387c6754a17e017fceb70d448fa778a29"
+    },
+    "through_clean_tree_check_decoded": {
+      "bytes": 64765,
+      "sha256": "322098bd111cddfa6817322abe3b7f047773ce49100c43bb1d32b0ef0dfce10d"
+    }
+  },
+  "qemu": {
+    "machine": "QEMU virt",
+    "cpus": 4,
+    "args": "console=ttyAMA0 root=/dev/vda rootfstype=ext4 rw init=/sbin/init keruba.audit=memory keruba.cpus=4",
+    "image": "42b3f7e95e4da096e6cc7d97adc1a9404646b37774d7e3ef2802d47ddc8f1143",
+    "ethernet": true,
+    "fixture": "345c9bff016380ad8cae6282facb702a53509e405247508ec46bb08ee6477f74",
+    "boots": [
+      {
+        "boot": 1,
+        "serial": {
+          "bytes": 4620,
+          "sha256": "a00bc6491c0ae9d3bb8605c077e32dd476b4bceda5b670dc5d0ea1b1fb1d411f"
+        },
+        "disk_after": "34bf9a54795ee1b4ceeaf38b043029fce9b0f8e12ee4e3e73a62924f31ad8b32"
+      },
+      {
+        "boot": 2,
+        "serial": {
+          "bytes": 4609,
+          "sha256": "604b3b13a216502487a833d92ed8dd1cdfeb6deec7fb72d60d92bb02fa7cc6cc"
+        },
+        "disk_after": "a1e0833dae969b8ab1894d7582c12895329fcb3986089edfe29a6b879012af60"
+      }
+    ]
+  },
+  "first_cboot": {
+    "selected_utc": "2027-01-02T03:20:48Z",
+    "sdmmc_cmd": 1,
+    "sdmmc_interrupt": 98305,
+    "root_errno": 5,
+    "serial": {
+      "bytes": 471,
+      "sha256": "cc910d180d5e851dc36fc808bb0c737204d86d164044e040c4bd838e9e0dbfae"
+    }
+  },
+  "later_working_cboot": {
+    "built_on": "macOS",
+    "commit": "46652f81860147f23c48114f3ab3c7ff1d4d9bfb"
+  },
+  "public_files": {
+    "first-attempt.bin": {
+      "bytes": 471,
+      "sha256": "cc910d180d5e851dc36fc808bb0c737204d86d164044e040c4bd838e9e0dbfae"
+    },
+    "transcript.txt": {
+      "bytes": 6032,
+      "sha256": "6570cf85e578d46f7c9d9469bfe5ccc823d2c1148da1d1efadb54e6b8d538134"
+    }
+  }
+}

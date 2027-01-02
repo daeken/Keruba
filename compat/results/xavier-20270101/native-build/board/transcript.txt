@@ -1,0 +1,130 @@
+Selected excerpts. Line endings are normalized. Blank lines and terminal queries are removed.
+Bracketed notes mark cuts and describe omitted local information.
+
+Xavier release build
+   Compiling byteorder v1.5.1
+   Compiling heapless v0.9.4
+   Compiling hash32 v0.3.1
+   Compiling stable_deref_trait v1.2.1
+[redacted dependency clone URL]
+   Compiling cfg-if v1.0.5
+   Compiling keruba-network v0.1.0 (/mnt/fresh/kernel/xavier-net)
+   Compiling managed v0.8.0
+   Compiling bitflags v1.3.2
+   Compiling arch-aarch64 v0.1.0 (/mnt/fresh/kernel/linux-net/arch-aarch64)
+    Finished `release` profile [optimized] target(s) in 84m 27s
+real	1h 24m 29s
+user	4m 36.83s
+sys	1h 19m 14s
+[... omitted console lines, including local transfer details ...]
+57aae0ed3a0474c4052e159e0310284ed0e15bfe
+a78f221d6c54eb20d8b36c45915095e07c9e79d7566bd3255415f3b4eb64612d  /opt/Xavier.elf
+42b3f7e95e4da096e6cc7d97adc1a9404646b37774d7e3ef2802d47ddc8f1143  /opt/Xavier.Image
+[... omitted console lines, including local transfer details ...]
+ 12712416 /opt/Xavier.elf
+ 12435568 /opt/Xavier.Image
+      588 /opt/xbuild.log
+[... omitted console lines, including local transfer details ...]
+/mnt/fresh
+57aae0ed3a0474c4052e159e0310284ed0e15bfe
+2d7b5b1f0f37702b319c70096cf5741f54ed2984
+/opt/cargo /opt/lld /opt/board
+[... omitted console lines, including local transfer details ...]
+rustc 1.100.1 (20ddd0171 2026-11-25)
+[... omitted console lines, including local transfer details ...]
+host: aarch64-unknown-linux-musl
+[... omitted console lines, including local transfer details ...]
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+[... omitted console lines, including local transfer details ...]
+
+Alpine AArch64 comparison at /mnt/fresh with Alpine LLD 23.1.6 via wrapper
+[... omitted lines, including local comparison file paths ...]
+    Finished `release` profile [optimized] target(s) in 21.90s
+real	0m 21.91s
+user	0m 20.78s
+sys	0m 1.20s
+a78f221d6c54eb20d8b36c45915095e07c9e79d7566bd3255415f3b4eb64612d  /out/built.elf
+42b3f7e95e4da096e6cc7d97adc1a9404646b37774d7e3ef2802d47ddc8f1143  /out/Image
+byte-for-byte match
+
+Alpine AArch64 comparison at /mnt/fresh with Bundled rust-lld 23.1.5
+[... omitted lines, including local comparison file paths ...]
+    Finished `release` profile [optimized] target(s) in 20.31s
+real	0m 20.31s
+user	0m 19.36s
+sys	0m 1.02s
+a78f221d6c54eb20d8b36c45915095e07c9e79d7566bd3255415f3b4eb64612d  /out/built.elf
+42b3f7e95e4da096e6cc7d97adc1a9404646b37774d7e3ef2802d47ddc8f1143  /out/Image
+[... omitted lines, including local comparison file paths ...]
+different-from-first-control
+same-as-guest
+
+Alpine AArch64 comparison at /src with Bundled rust-lld 23.1.5
+[... omitted lines, including local comparison file paths ...]
+   Compiling keruba-network v0.1.0 (/src/kernel/xavier-net)
+[... omitted lines, including local comparison file paths ...]
+   Compiling arch-aarch64 v0.1.0 (/src/kernel/linux-net/arch-aarch64)
+    Finished `release` profile [optimized] target(s) in 34.54s
+008ca85fab6db5f570bad1323fa7a01c48d2e7d4993f20ae3c4062bbd666af6b  /opt/keruba-build/xavier/aarch64-unknown-none-softfloat/release/keruba-linux
+70bffc0603917f6160968815cb2bcbb4dcfb7caf406390acf482ee7b533a369c  /opt/keruba-build/xavier/Image
+real	0m 34.77s
+user	0m 33.05s
+sys	0m 1.85s
+
+QEMU disk boot 1
+Keruba / QEMU virt / Xavier layout
+[... omitted lines, including network addresses and console prompts ...]
+Keruba root /dev/vda ext4 read_only=false, 491825 frames
+[... omitted lines, including network addresses and console prompts ...]
+Keruba EL0 /sbin/init entry=0xc069ddc sp=0x3feffe70
+[... omitted lines, including network addresses and console prompts ...]
+Keruba SMP online=4
+[... omitted lines, including network addresses and console prompts ...]
+/dev/root / ext4 rw,relatime 0 0
+[... omitted lines, including network addresses and console prompts ...]
+xavier-ext4: marker written and synced
+xavier-ext4: ready
+Alpine Linux 3.25.1 / aarch64 (ext4 root)
+[... omitted lines, including network addresses and console prompts ...]
+0-3
+[... omitted lines, including network addresses and console prompts ...]
+keruba-xavier-ext4-persistence-v1
+[... omitted lines, including network addresses and console prompts ...]
+children-live=20
+[... omitted lines, including network addresses and console prompts ...]
+resolver-bytes=8
+[... omitted lines, including network addresses and console prompts ...]
+2 packets transmitted, 2 packets received, 0% packet loss
+[... omitted lines, including network addresses and console prompts ...]
+1 packets transmitted, 1 packets received, 0% packet loss
+[... omitted lines, including network addresses and console prompts ...]
+Keruba power down
+
+QEMU disk boot 2
+Keruba / QEMU virt / Xavier layout
+[... omitted lines, including network addresses and console prompts ...]
+Keruba root /dev/vda ext4 read_only=false, 491825 frames
+[... omitted lines, including network addresses and console prompts ...]
+Keruba EL0 /sbin/init entry=0xc069ddc sp=0x3feffe70
+[... omitted lines, including network addresses and console prompts ...]
+Keruba SMP online=4
+[... omitted lines, including network addresses and console prompts ...]
+/dev/root / ext4 rw,relatime 0 0
+[... omitted lines, including network addresses and console prompts ...]
+xavier-ext4: marker persisted
+xavier-ext4: ready
+Alpine Linux 3.25.1 / aarch64 (ext4 root)
+[... omitted lines, including network addresses and console prompts ...]
+0-3
+[... omitted lines, including network addresses and console prompts ...]
+keruba-xavier-ext4-persistence-v1
+[... omitted lines, including network addresses and console prompts ...]
+children-live=20
+[... omitted lines, including network addresses and console prompts ...]
+resolver-bytes=8
+[... omitted lines, including network addresses and console prompts ...]
+2 packets transmitted, 2 packets received, 0% packet loss
+[... omitted lines, including network addresses and console prompts ...]
+1 packets transmitted, 1 packets received, 0% packet loss
+[... omitted lines, including network addresses and console prompts ...]
+Keruba power down
