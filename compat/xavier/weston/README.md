@@ -51,7 +51,7 @@ The DRM backend still initializes libseat, libudev and libinput with `--continue
 
 ## Windowed desktop
 
-Add `--desktop` to the build command below to include the unmodified Debian desktop shell module, its helper, weston-terminal, DejaVu Sans and Mono, and the toolkit's panel and window icons. The default build remains kiosk only. Use simple absolute paths without spaces for the bundle. The desktop launcher writes its own weston.ini to the private runtime directory. Give each desktop a separate directory.
+Add `--desktop` to the build command below to include the unmodified Debian desktop shell module, its helper, weston-terminal, DejaVu Sans and Mono, and the toolkit's panel and window icons. It also includes matching libinput device rules, a 24-pixel triangle launcher and a 1920×1080 wallpaper generated at build time by [art.py](art.py). The default build remains kiosk only. Use simple absolute paths without spaces for the bundle. The desktop launcher writes its own weston.ini to the private runtime directory. Give each desktop a separate directory.
 
 Start with the same seatd and runtime directory as for DRM above. Check that /dev/ptmx is present and devpts is mounted on /dev/pts before starting a terminal. Run these in one guest shell.
 

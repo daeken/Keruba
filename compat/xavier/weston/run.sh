@@ -42,6 +42,7 @@ desktop_env() {
     export WESTON_ZINK_ROOT="$z" WESTON_RUNTIME_ROOT="$w"
     export WESTON_RUNTIME_LOADER="$z/lib/$loader" WESTON_RUNTIME_LIBS="$z/lib:$w/lib"
     export FONTCONFIG_FILE="$w/fonts.conf" XDG_CACHE_HOME="$XDG_RUNTIME_DIR/cache"
+    export LIBINPUT_QUIRKS_DIR="$w/libinput"
     export WESTON_CONFIG_FILE="$XDG_RUNTIME_DIR/keruba-weston.ini"
 }
 case "$mode" in
@@ -55,6 +56,8 @@ animation=none
 startup-animation=none
 close-animation=none
 background-color=0xff17304c
+background-image=$w/data/keruba.png
+background-type=scale-crop
 panel-color=0xff0b1424
 clock-format=seconds-24h
 
@@ -71,7 +74,7 @@ path=$w/terminal
 displayname=Terminal
 
 [launcher]
-icon=$w/data/icon_ivi_simple-egl.png
+icon=$w/data/triangle.png
 path=$w/triangle
 displayname=OpenGL ES
 EOF

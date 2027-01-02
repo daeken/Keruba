@@ -105,8 +105,7 @@ def main():
         install(pkg_weston/"usr/bin/weston-terminal", top/"bin/weston-terminal")
         # The toy toolkit loads frame buttons as well as the launcher icons.
         data = pkg_weston/"usr/share/weston"
-        for name in ("terminal.png", "icon_ivi_simple-egl.png",
-                     "sign_close.png", "sign_minimize.png", "sign_maximize.png"):
+        for name in ("terminal.png", "sign_close.png", "sign_minimize.png", "sign_maximize.png"):
             shutil.copyfile(data/name, top/"data"/name)
         (top/"fonts").mkdir()
         for pkg, family in (("fonts-dejavu-core", "DejaVuSans"), ("fonts-dejavu-mono", "DejaVuSansMono")):
@@ -115,6 +114,10 @@ def main():
                 shutil.copyfile(package(pkg)/"usr/share/fonts/truetype/dejavu"/name, top/"fonts"/name)
         here = Path(__file__).resolve().parent
         shutil.copyfile(here/"fonts.conf", top/"fonts.conf")
+        runpy.run_path(str(here/"art.py"))["desktop"](top/"data")
+        shutil.copytree(package("libinput-bin")/"usr/share/libinput", top/"libinput")
+        if used["libinput-bin"]["Version"] != packages["libinput10"]["Version"]:
+            raise ValueError("mismatched libinput rules and library")
         for script in ("desktop-client", "terminal", "triangle", "session"):
             install(here/script, top/script)
 
