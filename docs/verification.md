@@ -32,12 +32,15 @@ Use the following filters to see just the Xavier-specific claims. The
 [fixed-pool initramfs](../verification/xavier-leaf/README.md) uses a
 descriptor format for a fixed set of user frames. The [disk image](../verification/xavier-root-window/README.md)
 uses dynamic memory and checks which sectors can hold a guarded root.
-Each board suite has its own runner. The generic Arm view leaves out
-both board-specific claims.
+The [capture image](../verification/xavier-capture-window/README.md)
+also checks HD60 Pro buffer offsets and the copy interval. Each board
+suite has its own runner. The generic Arm view omits the board-specific
+claims.
 
 ```sh
 python3 -B verification/profiles.py --xavier fixed-initramfs
 python3 -B verification/profiles.py --xavier root
+python3 -B verification/profiles.py --xavier capture
 ```
 
 Keep `profiles`, `call_sites` and `use` in the inventory alongside the

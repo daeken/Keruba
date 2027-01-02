@@ -31,6 +31,7 @@ LINUX = {
 XAVIER = {
     'fixed-initramfs': 'Xavier fixed-pool initramfs',
     'root': 'Xavier NVMe or eMMC root',
+    'capture': 'Xavier disk root with HDMI capture',
 }
 LABELS = {**NON_LINUX, **LINUX, **{f'xavier-{build}': label for build, label in XAVIER.items()}}
 for feature, label in LINUX.items():
@@ -118,9 +119,9 @@ def render(claims, arch=None, root='initramfs', network=False, paired=False, *, 
         'Networking is optional on other profiles. '
         'Multiple profile labels indicate alternative uses. Host programs, '
         'boot probes and standalone contracts have their own entries. '
-        'Use `--xavier fixed-initramfs` or `--xavier root` to view the '
-        'board-specific claims for the fixed-pool initramfs or guarded '
-        'physical disk root. Dynamic-pool descriptors are outside the '
+        'Use `--xavier fixed-initramfs`, `--xavier root` or `--xavier capture` '
+        'for the board-specific claims of the fixed-pool initramfs, guarded '
+        'disk root or disk root with HDMI capture. Dynamic-pool descriptors are outside the '
         'fixed-pool codec claim.', '',
         'The source links give representative calls or entry points. The '
         '[generator](profiles.py) checks the named text is present. This is '

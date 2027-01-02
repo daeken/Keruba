@@ -89,7 +89,10 @@ one-frame queue. Blocking and nonblocking reads, `poll`, `select` and
 scatter reads all worked. The driver drains earlier events and waits
 for a fresh completion. CPU 0 invalidates only the completed slot.
 It discards candidates if the time since the previous poll reaches
-40 ms, ahead of the expected slot reuse at 60 Hz. Shutdown stops the
+40 ms, ahead of the expected slot reuse at 60 Hz. The [linked Verus
+checks](../../verification/xavier-capture-window/README.md) cover the
+slot calculations and elapsed-time test. The physical card determines
+when it actually reuses a slot. Shutdown stops the
 card and checks both PCI bus-master enables.
 
 The [first longer run](../../compat/results/xavier-20270101/hdmi/live/README.md)

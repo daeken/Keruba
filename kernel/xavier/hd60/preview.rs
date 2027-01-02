@@ -1,14 +1,8 @@
 //! Single-channel planar preview. Each registered slot occupies a
 //! different part of one physically contiguous, boot-owned allocation.
 //! The firmware's audio input gate also needs isolated sink buffers.
-use super::{Bus, Card, Command, Error, Mode, Result};
-
-pub const SLOTS: usize = 4;
-pub const SLOT_BYTES: usize = 0x466000;
-const AUDIO_CHUNK: usize = 8192;
-const CHANNELS: usize = 8;
-const VIDEO_BYTES: usize = SLOT_BYTES * SLOTS;
-pub const DMA_BYTES: usize = VIDEO_BYTES + AUDIO_CHUNK * SLOTS * CHANNELS;
+use super::window::{AUDIO_CHUNK, CHANNELS, FULL_HD_BYTES, HD_BYTES, VIDEO_BYTES};
+use super::{Bus, Card, Command, DMA_BYTES, Error, Mode, Result, SLOT_BYTES, SLOTS};
 
 /// Only scan progressive formats whose Y and chroma strides need no
 /// unpacking. The file includes exactly one frame and no slot padding.
@@ -27,8 +21,8 @@ impl Format {
     }
     pub const fn bytes(self) -> usize {
         match self {
-            Self::FullHd => 1920 * 1080 * 3 / 2,
-            Self::Hd => 1280 * 720 * 3 / 2,
+            Self::FullHd => FULL_HD_BYTES,
+            Self::Hd => HD_BYTES,
         }
     }
     pub fn header(self) -> &'static [u8] {

@@ -97,7 +97,6 @@ unsafe fn cache(base: *mut u64, len: usize, clean: bool) {
 }
 
 const EIO: i32 = 5;
-const COPY_WINDOW: u64 = 40_000_000;
 
 struct Driver {
     hw: Hardware,
@@ -121,24 +120,19 @@ impl Driver {
     }
 
     fn copy(&mut self, idx: usize, frame: &mut [u8]) -> IoResult<()> {
-        if idx >= hd60::SLOTS
-            || frame.len() != self.format.bytes()
-            || frame.len() > hd60::SLOT_BYTES
-            || !frame.len().is_multiple_of(8)
-        {
+        if frame.len() != self.format.bytes() {
             return Err(EIO);
         }
+        let (offset, words) = hd60::window::slot(idx, frame.len()).ok_or(EIO)?;
         // SAFETY: the four DMA slots are disjoint, page-aligned and
         // permanently pinned. Only read the completed slot, never issue
         // writes to the ring or create RAM references into it.
         let start = unsafe {
-            let slot = (&raw mut RING.0)
-                .cast::<u64>()
-                .add(idx * (hd60::SLOT_BYTES / 8));
+            let slot = (&raw mut RING.0).cast::<u64>().add(offset);
             cache(slot, hd60::SLOT_BYTES, false);
             slot
         };
-        for (i, dest) in frame.chunks_exact_mut(8).enumerate() {
+        for (i, dest) in frame.chunks_exact_mut(8).take(words).enumerate() {
             // SAFETY: the checked frame length fits this slot. Access
             // storage shared with the card only through volatile loads.
             let word = unsafe { ptr::read_volatile(start.add(i)) };
@@ -205,13 +199,12 @@ impl Source for Driver {
         let delay = now.saturating_sub(previous);
         self.max_poll_us = self.max_poll_us.max(delay / 1000);
         let mut copying = 0;
-        if delay < COPY_WINDOW {
+        if hd60::window::elapsed(previous, now, now).is_some() {
             self.copy(index, frame)?;
             let end = nanos();
             copying = end.saturating_sub(now);
             self.max_copy_us = self.max_copy_us.max(copying / 1000);
-            let elapsed = end.saturating_sub(previous);
-            if elapsed < COPY_WINDOW {
+            if let Some(elapsed) = hd60::window::elapsed(previous, now, end) {
                 self.frames += 1;
                 self.slots |= 1 << index;
                 if self.frames <= 8 || self.frames.is_power_of_two() {
@@ -234,10 +227,10 @@ impl Source for Driver {
                 copying / 1000
             ));
         }
+        self.previous = nanos();
         hd60::Card::resume(&mut self.hw)
             .request()
             .map_err(Self::error)?;
-        self.previous = nanos();
         Ok(false)
     }
 }

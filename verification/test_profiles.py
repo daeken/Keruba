@@ -69,21 +69,24 @@ class ProfileTests(unittest.TestCase):
 
     def test_xavier_claims_are_board_and_build_specific(self):
         views = {
-            'fixed-initramfs': 'XAVIER-USER-LEAF',
-            'root': 'XAVIER-ROOT-WINDOW',
+            'fixed-initramfs': {'XAVIER-USER-LEAF'},
+            'root': {'XAVIER-ROOT-WINDOW'},
+            'capture': {'XAVIER-ROOT-WINDOW', 'XAVIER-CAPTURE-WINDOW'},
         }
+        board = set().union(*views.values())
         for arch in profiles.ARCHES:
             for root in profiles.ROOTS:
                 for network in (False, True):
                     for paired in (False, True):
-                        self.assertTrue(subset(arch, root, network, paired).isdisjoint(views.values()))
+                        self.assertTrue(subset(arch, root, network, paired).isdisjoint(board))
         command = [sys.executable, '-B', str(profiles.HERE / 'profiles.py'), '--xavier']
-        for build, name in views.items():
+        for build, expected in views.items():
             with self.subTest(build=build):
                 view = subprocess.check_output(command + [build], text=True)
                 rows = [line for line in view.splitlines() if line.startswith('| `')]
-                self.assertEqual(len(rows), 1)
-                self.assertTrue(rows[0].startswith(f'| `{name}` | Verified |'))
+                self.assertEqual(len(rows), len(expected))
+                for name in expected:
+                    self.assertTrue(any(row.startswith(f'| `{name}` | Verified |') for row in rows))
 
     def test_rejects_linux_options_in_xavier_view(self):
         command = [sys.executable, '-B', str(profiles.HERE / 'profiles.py'), '--xavier', 'root']

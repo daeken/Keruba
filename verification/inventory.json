@@ -696,7 +696,7 @@
       "profiles": ["linux"],
       "call_sites": [
         {"path": "kernel/linux/src/memory.rs", "anchor": "self.ledger.available()"},
-        {"path": "kernel/linux/src/memory.rs", "anchor": ".reserve_frame(s.key, va, ids.take(), ids.take(), perm, text)"},
+        {"path": "kernel/linux/src/memory.rs", "anchor": ".reserve_frame(s.key, va, batch.ids.take(), batch.ids.take(), perm, text)"},
         {"path": "kernel/linux/src/memory.rs", "anchor": "self.ledger.advance(e.frame, e, Step::Cut)"},
         {"path": "kernel/linux/src/memory.rs", "anchor": ".advance(e.frame, receipt.effect(), Step::Acknowledge)"},
         {"path": "kernel/linux/src/memory.rs", "anchor": "self.ledger.retire_frame(e)"}
@@ -1392,7 +1392,7 @@
     },
     {
       "id": "XAVIER-ROOT-WINDOW",
-      "profiles": ["xavier-root"],
+      "profiles": ["xavier-root", "xavier-capture"],
       "call_sites": [
         {"path": "kernel/linux/src/platform_common.rs", "anchor": "match crate::xavier_root::Volume::open(io, request, readonly)"},
         {"path": "kernel/linux/src/xavier/root.rs", "anchor": "Window::within(self.head, self.blocks, part.first_lba, part.last_lba, total)"},
@@ -1405,6 +1405,23 @@
       "status": "verified",
       "claim": "Admission requires a nonzero block count, a positive partition start strictly below the eight-sector-aligned head guard, and space for both guards and all data up through the supplied inclusive partition end below namespace capacity. Exact fits succeed. Every in-range block maps without overflow to the expected eight-sector interval between the guards, inside the supplied partition and namespace, and out-of-range blocks are rejected. GPT and capacity provenance, guard contents, continued extent ownership, transport lengths, DMA, PIO and durability require separate evidence.",
       "check": "python3 -B verification/xavier-root-window/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
+      "id": "XAVIER-CAPTURE-WINDOW",
+      "profiles": ["xavier-capture"],
+      "call_sites": [
+        {"path": "kernel/linux/src/xavier/capture.rs", "anchor": "hd60::window::slot(idx, frame.len()).ok_or(EIO)?"},
+        {"path": "kernel/linux/src/xavier/capture.rs", "anchor": "hd60::window::elapsed(previous, now, now).is_some()"},
+        {"path": "kernel/linux/src/xavier/capture.rs", "anchor": "hd60::window::elapsed(previous, now, end)"}
+      ],
+      "use": "The optional HD60 Pro driver checks the selected DMA slot before reading and bounds the complete software interval before publishing the picture to a reader.",
+      "scope": "kernel/xavier/hd60/window.rs and verification/xavier-capture-window/proof.rs, four slots with 720p or 1080p I420 and three supplied clock readings",
+      "status": "verified",
+      "claim": "Accepted offsets are aligned, have the requested whole-word length, stay within one video slot and exclude the audio area. Distinct slots are disjoint. The elapsed-time check accepts exactly nondecreasing samples spanning less than 40 ms. Device writes, cache maintenance, the input rate, timer accuracy and physical slot lifetime require separate evidence.",
+      "check": "python3 -B verification/xavier-capture-window/verify.py",
       "depends_on": [
         "TOOL-VERUS"
       ]

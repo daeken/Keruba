@@ -9,7 +9,10 @@ mod receiver;
 pub use receiver::Mode;
 #[path = "hd60/preview.rs"]
 mod preview;
-pub use preview::{DMA_BYTES, Format, SLOT_BYTES, SLOTS};
+pub use preview::Format;
+#[path = "hd60/window.rs"]
+pub mod window;
+pub use window::{DMA_BYTES, SLOT_BYTES, SLOTS};
 
 const BELL: usize = 0;
 const REQUEST: usize = 4;
