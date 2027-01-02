@@ -52,8 +52,10 @@ pub(super) unsafe fn attach(
         })
     };
     match rng1::Generator::start(&mut bus) {
-        Ok(source) => {
-            uart.write_line("Keruba RNG1 hardware random bytes ready");
+        Ok((source, rate)) => {
+            uart.write_args(format_args!(
+                "Keruba RNG1 hardware random bytes ready clock={rate} Hz\n"
+            ));
             devices.with_random_source(Driver { bus, source })
         }
         Err(error) => {

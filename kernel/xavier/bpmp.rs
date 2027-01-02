@@ -189,6 +189,15 @@ impl Channel {
     }
 
     #[cfg(any(test, feature = "xavier-ethernet"))]
+    pub fn rng1_minimum_rate(&mut self, hw: &mut impl Io) -> Result<u64, Error> {
+        // The R32 firmware on AGX Xavier reports a 115.2 MHz minimum.
+        // Request it only when CCPLEX has no rate for this shared gate.
+        let set = (2 << 24) | u32::from(super::storage_map::rng1::CLOCK);
+        let [lo, hi] = self.request(hw, 22, [set, 0, 115_200_000])?;
+        Ok(u64::from(lo) | (u64::from(hi) << 32))
+    }
+
+    #[cfg(any(test, feature = "xavier-ethernet"))]
     pub fn enable_eqos(&mut self, hw: &mut impl Io, clock: EthernetClock) -> Result<(), Error> {
         self.request(hw, 22, [(7 << 24) | clock as u32, 0, 0])
             .map(|_| ())
@@ -305,6 +314,11 @@ mod tests {
         let mut channel = Channel::open(&mut hw).unwrap();
         channel.enable_rng1(&mut hw).unwrap();
         assert_eq!(hw.read(TX + FRAME + 8), 0x0700007c);
+        assert_eq!(channel.rng1_minimum_rate(&mut hw), Ok(200_000_000));
+        assert_eq!(hw.read(TX + FRAME + 8), 0x0200007c);
+        assert_eq!(hw.read(TX + FRAME + 12), 0);
+        assert_eq!(hw.read(TX + FRAME + 16), 115_200_000);
+        assert_eq!(hw.read(TX + FRAME + 20), 0);
         channel.enable_eqos(&mut hw, EthernetClock::Axi).unwrap();
         assert_eq!(hw.read(TX + FRAME + 8), 0x07000020);
         channel

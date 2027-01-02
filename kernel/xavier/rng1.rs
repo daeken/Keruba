@@ -43,7 +43,12 @@ pub enum Command {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Clock(bpmp::Error),
-    Gated,
+    Gated {
+        enabled: bool,
+        before: u64,
+        requested: u64,
+        rate: u64,
+    },
     Mutex,
     Busy,
     Alarm,
@@ -113,21 +118,30 @@ pub struct Generator {
 }
 
 impl Generator {
-    pub fn start(hw: &mut impl Io) -> Result<Self, Error> {
+    pub fn start(hw: &mut impl Io) -> Result<(Self, u64), Error> {
         let mut fw = Channel::open(hw).map_err(Error::Clock)?;
-        if !fw.clock_enabled(hw, CLOCK).map_err(Error::Clock)? {
-            fw.enable_rng1(hw).map_err(Error::Clock)?;
-        }
-        if !fw.clock_enabled(hw, CLOCK).map_err(Error::Clock)?
-            || fw.rate(hw, CLOCK).map_err(Error::Clock)? == 0
-        {
-            return Err(Error::Gated);
+        let before = fw.rate(hw, CLOCK).map_err(Error::Clock)?;
+        let requested = if before == 0 {
+            fw.rng1_minimum_rate(hw).map_err(Error::Clock)?
+        } else {
+            before
+        };
+        fw.enable_rng1(hw).map_err(Error::Clock)?;
+        let enabled = fw.clock_enabled(hw, CLOCK).map_err(Error::Clock)?;
+        let rate = fw.rate(hw, CLOCK).map_err(Error::Clock)?;
+        if !enabled || requested == 0 || rate == 0 {
+            return Err(Error::Gated {
+                enabled,
+                before,
+                requested,
+                rate,
+            });
         }
         let mut source = Self::default();
         // Discard the first two blocks. Check the complete command cycle
         // before offering this source to the personality.
         source.fill(hw, &mut [0; 32])?;
-        Ok(source)
+        Ok((source, rate))
     }
 
     pub fn fill(&mut self, hw: &mut impl Io, out: &mut [u8]) -> Result<(), Error> {
