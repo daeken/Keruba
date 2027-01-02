@@ -323,11 +323,16 @@ Applications never map registers or the boot framebuffer.
 
 [The 1080p comparison](../../compat/results/xavier-20270101/gpu/scanout/README.md)
 measured the same binary and userspace against three kernels. PRIME
-snapshots now map up to 128 pages at a time. The first frame with a
-shared color curve is converted with NEON and scalar code. If any page
-differs, this head uses the scalar path thereafter. Independent channel
-curves always use the scalar path. The [verification notes](../../verification/xavier-color/README.md)
-separate the table model from the hardware tests.
+snapshots map up to 128 pages at a time. With a shared color curve,
+the driver can convert one read-only PRIME page directly into its
+upload page. That timing is logged as `snapshot_and_color_us`. Ordinary
+shared files still fill the upload pages first (`snapshot_us`) and
+then convert in place. Each path compares the complete first eligible
+frame against the scalar conversion. If any page differs, the driver
+uses the reference bytes and stays on the scalar path thereafter.
+Independent channel curves always use the scalar path. The
+[verification notes](../../verification/xavier-color/README.md)
+separate the table model from instruction and hardware tests.
 
 [The reusable CE2 channel](../../compat/results/xavier-20270101/gpu/stream/README.md)
 holds the GPU power vote, BAR2 binding, page tables and runlist while

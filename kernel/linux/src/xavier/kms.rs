@@ -23,6 +23,7 @@ impl super::Mmu {
         &mut self,
         backing: &crate::memory::gpu_pages::GpuPages,
         output: &mut [FramePage],
+        write: &mut drm::WritePage<'_>,
     ) -> Result<()> {
         use super::{BLOCK, KERNEL, RO, SCRATCH, publish};
         use keruba_linux::xavier::storage_window::prime::{BATCH, FIRST};
@@ -49,7 +50,7 @@ impl super::Mmu {
                 // bounded to one physical frame and ends before withdrawal.
                 let va = BASE + i * PAGE;
                 let bytes = unsafe { &*(va as *const [u8; PAGE]) };
-                page.0.copy_from_slice(bytes);
+                write(bytes, page);
             }
             // SAFETY: no other core uses this translation table. Complete
             // reads before withdrawal, then publish the cleared batch and
@@ -83,6 +84,7 @@ enum ColorPath {
 
 struct Display {
     color_path: ColorPath,
+    converted_copy_checked: bool,
     original: Vec<u64>,
     upload: Vec<FramePage>,
     #[cfg(not(keruba_gv11b_gr))]
@@ -260,6 +262,7 @@ pub(crate) fn install_drm(
     }
     let display = Box::new(Display {
         color_path: ColorPath::Compare,
+        converted_copy_checked: false,
         original,
         upload,
         #[cfg(not(keruba_gv11b_gr))]
@@ -310,17 +313,45 @@ impl Display {
         unsafe { asm!("dsb sy", options(nostack)) };
     }
 
-    fn convert(&mut self, gamma: &drm::gamma::Gamma) {
+    fn stage(&mut self, read: &mut ReadFrame<'_>, gamma: &drm::gamma::Gamma) -> Result<()> {
         let color = drm::rgb::Conversion::from_gamma(gamma);
         if self.color_path != ColorPath::Scalar
             && let Some(curve) = color.shared_curve()
         {
             let lut = neon::Table(curve);
+            // With PRIME, transform directly from the pinned read-only
+            // source. Check this path independently of in-place conversion.
+            let mut wrong_pages = 0;
+            let check = !self.converted_copy_checked;
+            let mut copy = |bytes: &[u8; PAGE], dst: &mut FramePage| {
+                lut.copy_page(bytes, &mut dst.0);
+                if check {
+                    let mut expected = FramePage(*bytes);
+                    color.apply_page(&mut expected);
+                    if dst.0 != expected.0 {
+                        wrong_pages += 1;
+                        *dst = expected;
+                    }
+                }
+            };
+            let target = drm::Upload::with_converter(&mut self.upload, &mut copy);
+            if read(target)? == drm::Encoding::Converted {
+                if check {
+                    self.converted_copy_checked = true;
+                    if wrong_pages != 0 {
+                        self.color_path = ColorPath::Scalar;
+                    }
+                    runtime::driver_log(format_args!(
+                        "Keruba DRM NEON checked_bytes={BYTES} wrong_pages={wrong_pages} source=PRIME\n"
+                    ));
+                }
+                return Ok(());
+            }
             if self.color_path == ColorPath::Vector {
                 for page in &mut self.upload {
                     lut.apply(&mut page.0);
                 }
-                return;
+                return Ok(());
             }
             // Compare the complete first eligible frame before presenting.
             // Use the reference result on any mismatch, now and thereafter.
@@ -344,10 +375,14 @@ impl Display {
             ));
         } else {
             // Independent CRTC ramps always use the three scalar tables.
+            if read(drm::Upload::new(&mut self.upload))? != drm::Encoding::Xrgb {
+                return Err(EIO);
+            }
             for page in &mut self.upload {
                 color.apply_page(page);
             }
         }
+        Ok(())
     }
 
     fn compare(&self) -> usize {
@@ -390,8 +425,7 @@ impl Scanout for Display {
             return Err(EIO);
         }
         let start = super::nanos();
-        read(&mut self.upload)?;
-        self.convert(gamma);
+        self.stage(read, gamma)?;
         let staged = super::nanos();
         #[cfg(not(keruba_gv11b_gr))]
         if self.stream.is_none() {

@@ -268,12 +268,12 @@ impl Memory {
     pub(crate) fn snapshot_gpu(
         &mut self,
         id: usize,
-        output: &mut [keruba_linux::drm::FramePage],
-    ) -> Result<()> {
+        output: keruba_linux::drm::Upload<'_>,
+    ) -> Result<keruba_linux::drm::Encoding> {
         assert!(!self.runs.must_wait());
         let backing = self.gpu_store.live(id)?;
         super::render_barrier();
-        self.mmu.snapshot_prime(backing, output)
+        output.paged(|pages, write| self.mmu.snapshot_prime(backing, pages, write))
     }
 
     /// NvMap cache ioctls supply a CPU address, possibly inside a page.

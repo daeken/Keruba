@@ -14,6 +14,8 @@ mod buffers;
 pub mod clients;
 pub mod gamma;
 pub mod rgb;
+mod upload;
+pub use upload::{Encoding, Upload, WritePage};
 pub mod vblank;
 use gamma::Gamma;
 #[cfg(test)]
@@ -34,7 +36,7 @@ pub struct FramePage(pub [u8; PAGE]);
 const _: () = assert!(size_of::<FramePage>() == PAGE);
 
 /// Fill the requested pages starting at byte zero of the selected image.
-pub type ReadFrame<'a> = dyn FnMut(&mut [FramePage]) -> Result<()> + 'a;
+pub type ReadFrame<'a> = dyn FnMut(Upload<'_>) -> Result<Encoding> + 'a;
 
 /// Copy the current image into upload pages. Cache entries pair aligned byte
 /// offsets in ascending order with frame indices. An uncached page comes
@@ -230,7 +232,7 @@ impl Device {
         &mut self,
         fs: &mut Vfs<'_>,
         fb: u32,
-        mut read: impl FnMut(&Vfs<'_>, Node, &mut [FramePage]) -> Result<()>,
+        mut read: impl FnMut(&Vfs<'_>, Node, Upload<'_>) -> Result<Encoding>,
     ) -> Result<()> {
         if fb == BOOT_FB_ID {
             if self.dpms == Dpms::On && self.active != Some(fb) {
@@ -258,7 +260,7 @@ impl Device {
         &mut self,
         fs: &Vfs<'_>,
         mode: Dpms,
-        mut read: impl FnMut(&Vfs<'_>, Node, &mut [FramePage]) -> Result<()>,
+        mut read: impl FnMut(&Vfs<'_>, Node, Upload<'_>) -> Result<Encoding>,
     ) -> Result<()> {
         if mode == self.dpms {
             return Ok(());
@@ -298,7 +300,7 @@ impl Device {
         &mut self,
         fs: &Vfs<'_>,
         gamma: Gamma,
-        mut read: impl FnMut(&Vfs<'_>, Node, &mut [FramePage]) -> Result<()>,
+        mut read: impl FnMut(&Vfs<'_>, Node, Upload<'_>) -> Result<Encoding>,
     ) -> Result<()> {
         if !self.master {
             return Err(EACCES);
@@ -321,7 +323,7 @@ impl Device {
         fs: &mut Vfs<'_>,
         action: Action,
         data: &mut [u8],
-        read: impl FnMut(&Vfs<'_>, Node, &mut [FramePage]) -> Result<()>,
+        read: impl FnMut(&Vfs<'_>, Node, Upload<'_>) -> Result<Encoding>,
         now: impl FnOnce() -> u64,
     ) -> Result<()> {
         if self.owner.is_none() {

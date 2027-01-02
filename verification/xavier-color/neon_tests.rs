@@ -37,6 +37,17 @@ fn every_lane_handles_every_byte_in_all_four_banks() {
                 255,
             ]);
         }
+        let mut separate = Guarded {
+            leading: [0xac; 64],
+            data: [0xca; 4096],
+            trailing: [0x31; 64],
+        };
+        let original = page.data;
+        lut.copy_page(&page.data, &mut separate.data);
+        assert_eq!(page.data, original);
+        assert_eq!(separate.leading, [0xac; 64]);
+        assert_eq!(separate.data, expected);
+        assert_eq!(separate.trailing, [0x31; 64]);
         lut.apply(&mut page.data);
         assert_eq!(page.data, expected);
         assert_eq!(page.leading, [0x7b; 64]);
@@ -53,6 +64,9 @@ fn page_agrees_with_scalar_for_identity_and_reordered_ramps() {
         let mut hardware = FramePage(core::array::from_fn(|i| (i ^ (i >> 4)) as u8));
         let mut reference = FramePage(hardware.0);
         color.apply_page(&mut reference);
+        let mut separate = FramePage([0; 4096]);
+        lut.copy_page(&hardware.0, &mut separate.0);
+        assert_eq!(separate.0, reference.0);
         lut.apply(&mut hardware.0);
         assert_eq!(hardware.0, reference.0);
     }

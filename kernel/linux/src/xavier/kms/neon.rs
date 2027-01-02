@@ -8,11 +8,22 @@ pub(super) struct Table(pub [u8; 256]);
 
 impl Table {
     pub(super) fn apply(&self, page: &mut [u8; 4096]) {
+        self.convert(None, page);
+    }
+
+    pub(super) fn copy_page(&self, source: &[u8; 4096], page: &mut [u8; 4096]) {
+        self.convert(Some(source), page);
+    }
+
+    fn convert(&self, source: Option<&[u8; 4096]>, page: &mut [u8; 4096]) {
+        let dst = page.as_mut_ptr();
+        let src = source.map_or(dst.cast_const(), |bytes| bytes.as_ptr());
         // SAFETY: the four LD1s read the entire 256-byte table once.
-        // LD4 and ST4 process the same 64 bytes per iteration. Only ST4
-        // advances the cursor. The page borrow is exclusive for all 64
-        // iterations. The kernel enables Advanced SIMD before entering
-        // userspace and saves every user vector on exception entry.
+        // Both cursors advance 64 bytes in each of 64 iterations. The
+        // source is either a distinct read-only page or the destination
+        // itself. LD4 reads the entire group before ST4 overwrites it.
+        // No reference to the source escapes this call. The kernel saves
+        // every user vector on exception entry and enables Advanced SIMD.
         unsafe {
             asm!(
                 ".arch_extension simd",
@@ -25,7 +36,7 @@ impl Table {
                 // Read B,G,R,X and produce R,G,B,255. TBL selects the
                 // first bank or zero. TBX retains its prior result on
                 // miss. Subtract 64 modulo 256 before each later bank.
-                "ld4 {{v0.16b-v3.16b}}, [{pixels}]",
+                "ld4 {{v0.16b-v3.16b}}, [{source}], #64",
                 "movi v3.16b, #64",
                 "tbl v4.16b, {{v16.16b-v19.16b}}, v2.16b",
                 "tbl v5.16b, {{v16.16b-v19.16b}}, v1.16b",
@@ -51,7 +62,8 @@ impl Table {
                 "st4 {{v4.16b-v7.16b}}, [{pixels}], #64",
                 "subs {left}, {left}, #1",
                 "b.ne 2b",
-                pixels = inout(reg) page.as_mut_ptr() => _,
+                source = inout(reg) src => _,
+                pixels = inout(reg) dst => _,
                 table = inout(reg) self.0.as_ptr() => _,
                 left = inout(reg) 64usize => _,
                 out("v0") _, out("v1") _, out("v2") _, out("v3") _,

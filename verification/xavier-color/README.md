@@ -40,10 +40,17 @@ The [bank model](banks.rs) proves the lookup for every byte and any
 output gives the expected red, green, blue and opaque alpha. It assumes
 the table contents and bank order. It does not execute or verify the
 assembly. [AArch64 tests](neon_tests.rs) run the actual instructions
-on all 256 values in every lane with guard bytes. They also compare
-full pages to the scalar routine. On the first eligible frame of each
-boot the driver compares both conversions before sending the result
-to the copy engine. Any mismatch selects the scalar path.
+on all 256 values in every lane, both in place and into a separate
+guarded destination. The out-of-place test also checks every source
+byte after conversion. Both paths must match the scalar routine on
+full pages with identity and reordered ramps.
+
+The driver checks the first eligible frame separately for the in-place
+and PRIME paths. It replaces any differing page with the scalar result
+before submission and selects scalar conversion for the rest of that
+display's lifetime. The PRIME converter reads one mapped source page
+at a time. The proof does not cover CPU mappings, assembly loads and
+stores or GPU completion.
 
 From the checkout root with the [pinned tools](../../docs/verification.md),
 run `python3 -B verification/xavier-color/verify.py`. It uses

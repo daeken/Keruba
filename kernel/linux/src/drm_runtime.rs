@@ -1,8 +1,10 @@
 //! Legacy KMS dispatch on the fixed Xavier HDMI output.
 use crate::{Kernel, Target, memory};
+#[cfg(all(keruba_runtime, keruba_file_alias))]
+use keruba_linux::drm::Encoding;
 use keruba_linux::{
     drm::{
-        Device, FramePage, abi,
+        Device, Upload, abi,
         gamma::{ENTRIES, Gamma},
     },
     vfs::Result,
@@ -142,8 +144,8 @@ impl Kernel<'_> {
         };
         let card = self.files.drm.as_mut().ok_or(5)?;
         #[cfg(all(keruba_runtime, keruba_file_alias))]
-        let mut snapshot_ns = 0;
-        let read = |fs: &crate::Vfs<'_>, node: crate::Node, out: &mut [FramePage]| {
+        let mut snapshot = (0, Encoding::Xrgb);
+        let read = |fs: &crate::Vfs<'_>, node: crate::Node, out: Upload<'_>| {
             #[cfg(all(keruba_runtime, keruba_file_alias))]
             {
                 let begin = memory::nanos();
@@ -151,22 +153,25 @@ impl Kernel<'_> {
                 let result = if let Some(b) = self.files.prime.get(node) {
                     self.memory.snapshot_gpu(*b.pages, out)
                 } else {
-                    self.memory.snapshot_frame(fs, node, out)
+                    out.raw(|pages| self.memory.snapshot_frame(fs, node, pages))
                 };
                 #[cfg(not(keruba_gv11b_gr))]
-                let result = self.memory.snapshot_frame(fs, node, out);
-                snapshot_ns = memory::nanos().saturating_sub(begin);
-                result
+                let result = out.raw(|pages| self.memory.snapshot_frame(fs, node, pages));
+                let encoding = result?;
+                snapshot = (memory::nanos().saturating_sub(begin), encoding);
+                Ok(encoding)
             }
             #[cfg(not(all(keruba_runtime, keruba_file_alias)))]
             {
                 let view = fs.file_view(node)?;
-                keruba_linux::drm::snapshot_pages(
-                    &view,
-                    out,
-                    core::iter::empty(),
-                    |_, _| unreachable!(),
-                )
+                out.raw(|pages| {
+                    keruba_linux::drm::snapshot_pages(
+                        &view,
+                        pages,
+                        core::iter::empty(),
+                        |_, _| unreachable!(),
+                    )
+                })
             }
         };
         if let Some(new) = gamma {
@@ -197,9 +202,13 @@ impl Kernel<'_> {
                 && (card.sequence() <= 2 || card.sequence().is_multiple_of(64))
             {
                 self.uart.write_args(format_args!(
-                    "Keruba DRM flip={} snapshot_us={}\n",
+                    "Keruba DRM flip={} {}={}\n",
                     card.sequence(),
-                    snapshot_ns / 1000
+                    match snapshot.1 {
+                        Encoding::Xrgb => "snapshot_us",
+                        Encoding::Converted => "snapshot_and_color_us",
+                    },
+                    snapshot.0 / 1000
                 ));
             }
         }

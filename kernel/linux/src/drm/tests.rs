@@ -31,7 +31,7 @@ impl Scanout for Display {
 
     fn present(&mut self, read: &mut ReadFrame<'_>, _gamma: &Gamma) -> Result<()> {
         let mut first = [FramePage([0; PAGE])];
-        read(&mut first)?;
+        assert_eq!(read(Upload::new(&mut first))?, Encoding::Xrgb);
         let pixel = first[0].0[..4].try_into().unwrap();
         let mut log = self.0.borrow_mut();
         log.steps.push(Step::Present(pixel));
@@ -69,9 +69,9 @@ fn action(card: &mut Device, fs: &mut Vfs<'_>, action: Action, data: &mut [u8]) 
     )
 }
 
-fn read_backing(fs: &Vfs<'_>, node: Node, out: &mut [FramePage]) -> Result<()> {
+fn read_backing(fs: &Vfs<'_>, node: Node, out: Upload<'_>) -> Result<Encoding> {
     let view = fs.file_view(node)?;
-    snapshot_pages(&view, out, core::iter::empty(), |_, _| unreachable!())
+    out.raw(|pages| snapshot_pages(&view, pages, core::iter::empty(), |_, _| unreachable!()))
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
@@ -151,9 +151,11 @@ fn flip_reads_then_presents_and_keeps_the_event_until_consumed() {
         &mut [],
         |fs, node, out| {
             log.borrow_mut().steps.push(Step::Read(node));
-            read_backing(fs, node, out)?;
-            out[0].0[..4].copy_from_slice(&pixel);
-            Ok(())
+            out.raw(|pages| {
+                read_backing(fs, node, Upload::new(pages))?;
+                pages[0].0[..4].copy_from_slice(&pixel);
+                Ok(())
+            })
         },
         || {
             let mut log = log.borrow_mut();
@@ -307,7 +309,7 @@ fn closefb_preserves_selected_storage_and_pending_flip_until_replacement() {
         assert_eq!(action(&mut card, &mut fs, stale, &mut []), Err(2));
     }
     action(&mut card, &mut fs, Action::SetDpms(Dpms::Off), &mut []).unwrap();
-    let read_first = |fs: &Vfs<'_>, node, out: &mut [FramePage]| {
+    let read_first = |fs: &Vfs<'_>, node, out: Upload<'_>| {
         assert_eq!(node, first.node);
         read_backing(fs, node, out)
     };
