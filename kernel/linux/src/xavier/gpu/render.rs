@@ -523,6 +523,32 @@ impl Hardware {
         self.0.borrow_mut().install(mem, ofd, ranges)
     }
 
+    /// Pin the complete hardware context before admitting deterministic
+    /// submissions. An idle pristine context can be released. Keep used
+    /// contexts live to preserve state until their final AS close.
+    pub(crate) fn queue_power(
+        &self,
+        mem: &Memory,
+        ofd: usize,
+        ranges: &Ranges,
+        pin: bool,
+    ) -> Result<()> {
+        let mut engines = self.0.borrow_mut();
+        if pin {
+            return engines.activate(mem, ofd, ranges).map(|_| ());
+        }
+        if let Some(slot) = engines.slot(ofd)
+            && let Some(active) = engines
+                .running
+                .as_ref()
+                .and_then(|r| r.clients[slot].as_ref())
+            && active.completions == 0
+        {
+            engines.retire(ofd);
+        }
+        Ok(())
+    }
+
     /// Allocate the actual GR context before returning ALLOC_OBJ_CTX.
     pub(crate) fn activate(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<()> {
         self.0.borrow_mut().activate(mem, ofd, ranges).map(|_| ())

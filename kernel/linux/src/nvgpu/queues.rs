@@ -4,6 +4,7 @@
 
 use super::alloc::{rc::Rc, vec::Vec};
 mod points;
+mod power;
 pub(super) use points::Counter;
 pub use points::{COUNTERS, Syncpoint};
 mod user;
@@ -29,6 +30,7 @@ struct Ring {
     entries: u32,
     pushes: Vec<Push>,
     user: Option<user::Producer>,
+    power: power::State,
 }
 
 pub struct Job<'a> {
@@ -121,7 +123,8 @@ impl Driver {
         if c.group.is_none() || c.queue.is_some() {
             return Err(22);
         }
-        if request.deterministic || request.inflight_jobs != 0 {
+        // Only the preallocated path without job tracking is available.
+        if request.inflight_jobs != 0 {
             return Err(95);
         }
         if !(2..=65536).contains(&request.entries) || !request.entries.is_power_of_two() {
@@ -145,6 +148,11 @@ impl Driver {
             entries: request.entries,
             pushes,
             user: None,
+            power: if request.deterministic {
+                power::State::Idle
+            } else {
+                power::State::Ordinary
+            },
         });
         Ok(())
     }
@@ -201,6 +209,14 @@ impl Driver {
         let queue = c.queue.as_mut().ok_or(22)?;
         if queue.user.is_some() {
             return Err(22);
+        }
+        if queue.power == power::State::Idle {
+            return Err(22);
+        }
+        if queue.power == power::State::Pinned
+            && (submission.wait.is_some() || submission.signal.is_some())
+        {
+            return Err(95);
         }
         let count = submission.count();
         if count >= queue.entries || count > PUSHES {

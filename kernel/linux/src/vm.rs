@@ -268,6 +268,7 @@ impl Kernel<'_> {
                     .as_mut()
                     .ok_or(19)?
                     .control_page(ofd, |bytes| self.memory.allocate_gpu_pages(bytes))?;
+                self.mark_control_mapping();
                 self.uart.write_args(format_args!(
                     "Keruba nvgpu mapped control notification page\n"
                 ));

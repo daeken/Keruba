@@ -26,7 +26,7 @@ pub(super) struct Producer {
     gpfifo: Buffer,
     token: u32,
     get: u32,
-    pending: bool,
+    pub(super) pending: bool,
     failed: bool,
 }
 
@@ -132,7 +132,9 @@ impl Driver {
                 Ok(true) => {
                     for other in &mut self.channels {
                         if other.control.as_deref() == Some(&page)
-                            && let Some(q) = other.queue.as_mut().and_then(|q| q.user.as_mut())
+                            && let Some(ring) = other.queue.as_mut()
+                            && ring.power != super::power::State::Idle
+                            && let Some(q) = ring.user.as_mut()
                         {
                             q.pending = true;
                         }
@@ -151,7 +153,9 @@ impl Driver {
             let (Some(ring), Some(space)) = (c.queue.as_mut(), c.space) else {
                 continue;
             };
-            if !ring.user.as_ref().is_some_and(|u| u.pending && !u.failed) {
+            if ring.power == super::power::State::Idle
+                || !ring.user.as_ref().is_some_and(|u| u.pending && !u.failed)
+            {
                 continue;
             }
             let result = self

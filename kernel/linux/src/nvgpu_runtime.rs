@@ -13,6 +13,11 @@ use keruba_linux::{
     vfs::Result,
 };
 
+// A short diagnostic window for the control page ABI. Only the CPU0
+// dispatcher arms or advances it. Record syscall numbers and status,
+// never a user address, pathname, argument buffer or returned value.
+static AFTER_MAP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
 impl nvgpu::queues::UserIo for Kernel<'_> {
     fn read_record(&mut self, id: usize, off: u64, out: &mut [u8]) -> Result<()> {
         self.memory.read_gpu_record(id, off, out)
@@ -39,6 +44,34 @@ impl nvgpu::queues::UserIo for Kernel<'_> {
 }
 
 impl Kernel<'_> {
+    pub(crate) fn mark_control_mapping(&self) {
+        AFTER_MAP.store(
+            ((self.task().tid as u64) << 32) | 24,
+            core::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    pub(crate) fn trace_control_progress(&mut self, number: usize, result: Result<usize>) {
+        use core::sync::atomic::Ordering;
+        let token = AFTER_MAP.load(Ordering::Relaxed);
+        if token == 0 || self.task().tid != (token >> 32) as i32 {
+            return;
+        }
+        if token as u32 <= 1
+            || number == 98
+            || !self.task().active()
+            || !self.files.has_gpu_control(self.fds())
+        {
+            AFTER_MAP.store(0, Ordering::Relaxed);
+        } else {
+            AFTER_MAP.store(token - 1, Ordering::Relaxed);
+        }
+        let status = result.err().unwrap_or(0);
+        self.uart.write_args(format_args!(
+            "Keruba nvgpu mapped syscall={number} status={status}\n"
+        ));
+    }
+
     pub(crate) fn service_user_queues(&mut self) {
         if self
             .files
@@ -370,6 +403,9 @@ impl Kernel<'_> {
         match channel::decode(channel::Endpoint::Channel, request, data)? {
             Operation::SetupBind(q) | Operation::AllocGpfifo(q) => {
                 driver.setup(ch, q)?;
+                driver.prepare_queue(ch, |owner, ranges, pin| {
+                    self.graphics.queue_power(&self.memory, owner, ranges, pin)
+                })?;
                 if request == channel::SETUP_BIND {
                     channel::encode_setup_bind(data)?;
                 }
@@ -388,6 +424,9 @@ impl Kernel<'_> {
                 let userd = buffer(spec.userd.fd)?;
                 let gpfifo = buffer(spec.gpfifo.fd)?;
                 let token = driver.setup_user(ch, spec, userd, gpfifo, self)?;
+                driver.prepare_queue(ch, |owner, ranges, pin| {
+                    self.graphics.queue_power(&self.memory, owner, ranges, pin)
+                })?;
                 channel::encode_user_setup_bind(data, token)?;
             }
             Operation::GetUserSyncpoint => {
@@ -579,6 +618,45 @@ impl Kernel<'_> {
             {
                 Some(self.open_gpu_queue(driver, controller, request, data)?)
             }
+            Service::Control(Endpoint::Gpu) if request == channel::SET_DETERMINISTIC_OPTS => {
+                let channel::Operation::Deterministic(opts) =
+                    channel::decode(channel::Endpoint::Control, request, data)?
+                else {
+                    return Err(22);
+                };
+                // Two active contexts with two hardware lanes each.
+                let mut done = 0u32;
+                let mut result = Ok(());
+                if opts.count() > 4 {
+                    result = Err(22);
+                } else {
+                    for i in 0..opts.count() {
+                        result = opts
+                            .channel(i, self)
+                            .and_then(|fd| {
+                                self.files
+                                    .nvgpu_channel(self.fds(), fd as i32)
+                                    .map_err(|_| 22)
+                            })
+                            .and_then(|ch| {
+                                driver.queue_policy(ch, opts.railgate, |owner, ranges, pin| {
+                                    self.graphics.queue_power(&self.memory, owner, ranges, pin)
+                                })
+                            });
+                        if result.is_err() {
+                            break;
+                        }
+                        done += 1;
+                    }
+                }
+                data[..4].copy_from_slice(&done.to_le_bytes());
+                // A partial array update reports the first unprocessed channel.
+                if let Err(err) = result {
+                    self.copyout(arg, data)?;
+                    return Err(err);
+                }
+                None
+            }
             Service::Tsg(group) => {
                 self.dispatch_group(driver, group, request, data)?;
                 None
@@ -651,14 +729,17 @@ impl Kernel<'_> {
                     | (1 << 7)
                     | (1 << 8)
                     | (1 << 9)
+                    | (1 << 18)
                     | (1 << 20)
                     | (1 << 23)
+                    | (1 << 24)
                     | (1 << 26)
                     | (1 << 28)
                     | (1 << 30);
                 if endpoint == Endpoint::Gpu && request == discovery::CLK_GET_INFO {
                     caps.clock_state_hz = self.graphics.clock_state()?;
                 }
+                caps.levels.gpu = 40;
                 caps.levels.tsg = 11;
                 caps.levels.channel = 128;
                 // The physical queue drains at a wait-for-idle boundary.

@@ -543,6 +543,10 @@ impl Kernel<'_> {
         #[cfg(not(keruba_x86))]
         let result = self.dispatch(call.num, call.args);
         #[cfg(keruba_gv11b_gr)]
+        if _fresh {
+            self.trace_control_progress(call.num, result);
+        }
+        #[cfg(keruba_gv11b_gr)]
         if _fresh
             && result.is_err()
             && matches!(
