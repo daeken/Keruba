@@ -337,6 +337,13 @@ cargo test --offline --locked --manifest-path kernel/xavier-net/Cargo.toml \
     --target "$(rustc -vV | awk '/^host: /{ print $2 }')" --features xavier-root,paired
 ```
 
+For a manual SSH exercise, the optional `--dropbear-dir DIR` on
+`alpine_ext4.py` installs only the two pinned AArch64 executables
+`dropbear` and `dropbearkey` under `/usr/local/bin`. The generator
+checks both against the [build manifest](../../compat/dropbear/artifacts.sha256)
+before formatting. It creates no keys, changes no accounts and leaves
+the server stopped.
+
 The board experiment needs a dedicated, private file on a clean ext4
 `nvme0n1p1` with 512-byte sectors. On Linux, as the owner, use
 `python3 compat/xavier/root_file.py create alpine.ext4 "$DEST"`

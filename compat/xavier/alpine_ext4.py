@@ -21,6 +21,7 @@ ALPINE = BUILD['FIXTURE']
 EXT4 = ALPINE['EXT4']
 ARCHIVE, DIGEST = BUILD['ARCHIVES']['aarch64']
 DEFAULT_HEADERS = BUILD['HEADERS']
+DROPBEAR_PINS = ROOT / 'compat/dropbear/artifacts.sha256'
 BOOT_ARGS = 'console=ttyAMA0 root=/dev/vda rootfstype=ext4 rw init=/sbin/init'
 EPOCH = 1700000000
 INITTAB = (
@@ -103,7 +104,7 @@ def add_file(archive, name, data, mode=0o644):
     archive.addfile(info, io.BytesIO(data))
 
 
-def overlay(ethernet):
+def overlay(ethernet, dropbear=()):
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode='w') as archive:
         add_file(archive, 'etc/inittab', INITTAB)
@@ -111,7 +112,22 @@ def overlay(ethernet):
         add_file(archive, 'usr/local/sbin/xavier-ext4-init', INIT, 0o755)
         add_file(archive, 'usr/local/share/xavier-ext4-marker', MARKER)
         add_file(archive, 'usr/local/bin/ethernet', ethernet, 0o755)
+        for name, payload in dropbear:
+            add_file(archive, f'usr/local/bin/{name}', payload, 0o755)
     return data.getvalue()
+
+
+def dropbear_programs(directory):
+    pins = {name: digest for digest, name in
+            (line.split() for line in DROPBEAR_PINS.read_text(encoding='ascii').splitlines())}
+    for name in ('dropbear', 'dropbearkey'):
+        binary = directory / name
+        if binary.is_symlink() or not binary.is_file():
+            raise ValueError(f'expected a regular executable: {binary}')
+        payload = binary.read_bytes()
+        if sha256(payload).hexdigest() != pins.get(name):
+            raise ValueError(f'{binary} does not match the pinned Dropbear digest')
+        yield name, payload
 
 
 def ethernet_client(work, binary, headers, clang):
@@ -160,10 +176,11 @@ def sparse_image(command, payload, image, size):
     return digest.hexdigest()
 
 
-def create(output, archive, size_mib, binary, headers, clang):
+def create(output, archive, size_mib, binary, headers, clang, *, dropbear_dir=None):
     output = output.expanduser().absolute()
     if output.exists():
         raise FileExistsError(f'output already exists: {output}')
+    dropbear = tuple(dropbear_programs(dropbear_dir.expanduser())) if dropbear_dir else ()
     alpine = ALPINE['_verified_archive'](archive, DIGEST)
     with tempfile.TemporaryDirectory(prefix='xavier-alpine-ext4-', dir=output.parent) as folder:
         work = Path(folder)
@@ -171,7 +188,7 @@ def create(output, archive, size_mib, binary, headers, clang):
         payload = work / 'input.tar'
         with tarfile.open(payload, mode='w') as bundle:
             add_file(bundle, 'archive.tar.gz', alpine)
-            add_file(bundle, 'overlay.tar', overlay(ethernet))
+            add_file(bundle, 'overlay.tar', overlay(ethernet, dropbear))
         size = size_mib * 1024 * 1024
         features = EXT4['NATIVE_MODERN'] + ',has_journal'
         image = work / 'root.ext4'
@@ -193,12 +210,14 @@ def main(argv=None):
     cli.add_argument('--archive', type=Path, default=ARCHIVE)
     cli.add_argument('--size-mib', type=int, choices=(64, 96, 128), default=64)
     cli.add_argument('--ethernet-binary', type=Path, help='use an existing static AArch64 client')
+    cli.add_argument('--dropbear-dir', type=Path,
+                     help='include the pinned static AArch64 dropbear and dropbearkey executables')
     cli.add_argument('--headers', type=Path, default=DEFAULT_HEADERS)
     cli.add_argument('--clang', default='clang')
     args = cli.parse_args(argv)
     try:
         digest = create(args.output, args.archive, args.size_mib, args.ethernet_binary,
-                        args.headers, args.clang)
+                        args.headers, args.clang, dropbear_dir=args.dropbear_dir)
     except (OSError, RuntimeError, ValueError, StopIteration, tarfile.TarError,
             subprocess.SubprocessError) as error:
         cli.exit(1, f'Xavier Alpine ext4 fixture failed: {error}\n')
