@@ -1,0 +1,247 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+umask 077
+
+share=/usr/local/share/keruba-desktop
+export XDG_RUNTIME_DIR=/opt/xdg
+fail() { printf 'keruba-desktop: %s\n' "$*" >&2; exit 1; }
+usage() {
+    echo 'usage: keruba-desktop [prepare | check | start | demo [--cuda] [--capture] | weston [--check]]'
+}
+
+ensure_dir() {
+    [ -e "$1" ] || [ -L "$1" ] || mkdir -m "$2" "$1"
+    [ -d "$1" ] && [ ! -L "$1" ] || fail "expected a directory at $1"
+}
+
+empty_mountpoint() (
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        case "$entry" in
+            # Alpine ships an empty lock directory in its ext4 /run.
+            /run/lock)
+                [ -d "$entry" ] && [ ! -L "$entry" ] && empty_mountpoint "$entry" || exit 1
+                ;;
+            *) [ ! -e "$entry" ] && [ ! -L "$entry" ] || exit 1 ;;
+        esac
+    done
+)
+
+ensure_mount() {
+    ensure_dir "$1" 0755
+    mounted=$(awk -v path="$1" '$2 == path { type = $3 } END { print type }' /proc/mounts)
+    case "$mounted" in
+        "$2") return ;;
+        '') ;;
+        *) fail "$1 is already mounted as $mounted" ;;
+    esac
+    empty_mountpoint "$1" || fail "refusing to mount over nonempty $1"
+    mount -t "$2" -o "$3" "$2" "$1"
+}
+
+verify() (
+    [ "$#" -gt 0 ] || exit 0
+    cd "$share"
+    [ -f SHA256SUMS ] && [ ! -L SHA256SUMS ] || fail 'missing bundle manifest'
+    sums=$(
+        for file do
+            [ -f "$file" ] && [ ! -L "$file" ] || fail "missing bundle input $file"
+            awk -v name="$file" '
+                $2 == name {
+                    if (NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-fA-F]/ || count++) exit 1
+                    print $1 "  " name
+                }
+                END { if (!count) exit 1 }
+            ' SHA256SUMS || fail "invalid checksum entry for $file"
+        done
+    ) || exit 1
+    printf '%s\n' "$sums" | sha256sum -c -
+)
+
+prepare() (
+    # /dev is visible before and after the new mounts, and is reset on boot.
+    lock=/dev/.keruba-desktop-prepare.lock
+    mkdir "$lock" || fail 'desktop preparation is already locked'
+    staging=
+    # shellcheck disable=SC2329 # Called by the EXIT trap.
+    finish_prepare() {
+        status=$?
+        trap - 0
+        trap '' HUP INT TERM
+        case "$staging" in
+            base) rm -rf /opt/zink /opt/weston /opt/sway /opt/wayland-demos \
+                         "$XDG_RUNTIME_DIR" /opt/.keruba-desktop-ready || status=1 ;;
+            cuda) rm -rf /opt/cuda /opt/tide /opt/.keruba-cuda-ready || status=1 ;;
+            capture) rm -f /opt/hdmi-clip /opt/.keruba-capture-ready || status=1 ;;
+        esac
+        rmdir "$lock" || status=1
+        exit "$status"
+    }
+    trap finish_prepare 0
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    ensure_mount /opt tmpfs size=1g,mode=0755
+    ensure_mount /run tmpfs size=8m,mode=0755
+    ensure_mount /dev/shm tmpfs mode=1777,size=64m
+    ensure_mount /dev/pts devpts mode=0620,ptmxmode=0666
+    ensure_dir /run/lock 0755
+    ensure_dir /run/udev 0755
+    ensure_dir /run/udev/data 0755
+
+    set --
+    base=0 install_cuda=0 install_capture=0
+    if [ ! -f /opt/.keruba-desktop-ready ]; then
+        empty_mountpoint /opt || fail 'refusing to stage over nonempty /opt'
+        base=1
+        set -- zink.tgz weston.tgz sway.tgz demos.tgz run-demos
+    fi
+    if [ "$cuda" -eq 1 ] && [ ! -f /opt/.keruba-cuda-ready ]; then
+        for dir in /opt/cuda /opt/tide; do
+            [ ! -e "$dir" ] && [ ! -L "$dir" ] || fail "refusing to replace $dir"
+        done
+        install_cuda=1
+        set -- "$@" cuda.tgz
+    fi
+    if [ "$capture" -eq 1 ] && [ ! -f /opt/.keruba-capture-ready ]; then
+        [ ! -e /opt/hdmi-clip ] && [ ! -L /opt/hdmi-clip ] || fail 'refusing to replace /opt/hdmi-clip'
+        install_capture=1
+        set -- "$@" hdmi-clip
+    fi
+    verify "$@" || fail 'bundle verification failed'
+
+    if [ "$base" -eq 1 ]; then
+        staging=base
+        for file in zink.tgz weston.tgz sway.tgz demos.tgz; do
+            tar -xzf "$share/$file" -C /
+        done
+        cp "$share/run-demos" /opt/wayland-demos/run
+        chmod 0755 /opt/wayland-demos/run
+        mkdir -m 0700 "$XDG_RUNTIME_DIR"
+    fi
+    [ -d "$XDG_RUNTIME_DIR" ] && [ ! -L "$XDG_RUNTIME_DIR" ] && [ -w "$XDG_RUNTIME_DIR" ] &&
+        [ "$(stat -c '%u:%a' "$XDG_RUNTIME_DIR")" = "$(id -u):700" ] ||
+        fail "expected a private runtime directory at $XDG_RUNTIME_DIR"
+    if [ "$base" -eq 1 ]; then
+        touch /opt/.keruba-desktop-ready
+        staging=
+    fi
+    if [ "$install_cuda" -eq 1 ]; then
+        staging=cuda
+        tar -xzf "$share/cuda.tgz" -C /
+        touch /opt/.keruba-cuda-ready
+        staging=
+    fi
+    if [ "$install_capture" -eq 1 ]; then
+        staging=capture
+        cp "$share/hdmi-clip" /opt/hdmi-clip
+        chmod 0755 /opt/hdmi-clip
+        touch /opt/.keruba-capture-ready
+        staging=
+    fi
+)
+
+demo() {
+    export WAYLAND_DISPLAY=wayland-1 SWAYSOCK=$XDG_RUNTIME_DIR/keruba-sway.sock
+    log=$(mktemp -d "$XDG_RUNTIME_DIR/demo.XXXXXX")
+    echo "Desktop demo logs in $log"
+    desktop='' showcase='' interrupted=0
+    # shellcheck disable=SC2329 # Called by the EXIT trap.
+    finish_demo() {
+        status=$?
+        trap - 0
+        trap '' HUP INT TERM
+        [ "$interrupted" -eq 0 ] || status=$interrupted
+        if [ -n "$showcase" ]; then
+            kill -TERM "$showcase" 2>/dev/null || :
+            wait "$showcase" 2>/dev/null || :
+        fi
+        if [ -n "$desktop" ]; then
+            stopped=0
+            kill -TERM "$desktop" 2>/dev/null && stopped=1
+            rc=0
+            wait "$desktop" 2>/dev/null || rc=$?
+            case "$stopped:$rc" in
+                *:0|1:143) ;;
+                *)
+                    echo "keruba-desktop: Sway launcher exited with status $rc, see $log" >&2
+                    [ "$status" -ne 0 ] || status=$rc
+                    ;;
+            esac
+        fi
+        exit "$status"
+    }
+    signal_check() { [ "$interrupted" -eq 0 ] || exit "$interrupted"; }
+    trap finish_demo 0
+    trap 'interrupted=129' HUP
+    trap 'interrupted=130' INT
+    trap 'interrupted=143' TERM
+
+    /opt/sway/start-desktop >"$log/desktop.log" 2>&1 & desktop=$!
+    tries=0
+    while :; do
+        signal_check
+        if ! kill -0 "$desktop" 2>/dev/null; then
+            rc=0
+            wait "$desktop" || rc=$?
+            desktop=
+            echo "keruba-desktop: Sway launcher exited before readiness (status $rc), see $log" >&2
+            [ "$rc" -ne 0 ] || rc=1
+            exit "$rc"
+        fi
+        if [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && [ -S "$SWAYSOCK" ] &&
+            grep -Fxq 'Sway desktop ready on wayland-1 with Zink on NVK GV11B' "$log/desktop.log"; then
+            break
+        fi
+        [ "$tries" -lt 120 ] || fail "timed out waiting for the Sway desktop, see $log"
+        sleep 1
+        tries=$((tries+1))
+    done
+    signal_check
+    /opt/sway/showcase "$@" >"$log/showcase.log" 2>&1 & showcase=$!
+    signal_check
+    rc=0
+    wait "$showcase" || rc=$?
+    signal_check
+    showcase=
+    cat "$log/showcase.log"
+    exit "$rc"
+}
+
+action=${1-start}
+[ "$#" -eq 0 ] || shift
+cuda=0 capture=0
+case "$action" in
+    help|-h|--help) [ "$#" -eq 0 ] || { usage >&2; exit 2; }; usage; exit 0 ;;
+    prepare|check|start) [ "$#" -eq 0 ] || { usage >&2; exit 2; } ;;
+    weston)
+        case "$#" in
+            0) ;;
+            1) [ "$1" = --check ] || { usage >&2; exit 2; } ;;
+            *) usage >&2; exit 2 ;;
+        esac
+        ;;
+    demo)
+        for arg do
+            case "$arg" in
+                --cuda) cuda=1 ;;
+                --capture) capture=1 ;;
+                *) usage >&2; exit 2 ;;
+            esac
+        done
+        ;;
+    *) usage >&2; exit 2 ;;
+esac
+if [ "$action" = prepare ]; then
+    if [ -e "$share/cuda.tgz" ] || [ -L "$share/cuda.tgz" ]; then cuda=1; fi
+    if [ -e "$share/hdmi-clip" ] || [ -L "$share/hdmi-clip" ]; then capture=1; fi
+fi
+prepare
+case "$action" in
+    prepare) echo "Keruba desktop prepared in /opt" ;;
+    check) exec /opt/sway/start-desktop --check ;;
+    start) exec /opt/sway/start-desktop ;;
+    demo) demo "$@" ;;
+    weston) export WAYLAND_DISPLAY=wayland-0; exec /opt/weston/start-desktop "$@" ;;
+esac
