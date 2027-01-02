@@ -293,7 +293,11 @@ impl Running {
     ) -> Result<()> {
         let bank = self.groups.get_mut(owner).ok_or(5)?;
         let gr = self.graphics.as_mut().ok_or(5)?;
-        let bytes = gr.main_bytes();
+        // R32 fifo_gv11b.c:gv11b_fifo_init_ramfc_eng_method_buffer
+        // assigns one method buffer per runqueue in the TSG. Our lanes
+        // have fixed BAR2 addresses, so carry the GR page with the image.
+        let main = gr.main_bytes();
+        let bytes = main + PAGE_BYTES;
         let transfer = |operation: Transfer<'_>| {
             let mut hw = bus();
             gr.pause(&mut hw, &mut trace).map_err(gr_error)?;
@@ -303,10 +307,18 @@ impl Running {
                 match operation {
                     Transfer::Save(from, out) => {
                         let (slot, idx) = lane_slot(owner, from)?;
-                        out.copy_from_slice(gr.saved_main(slot, idx).map_err(gr_error)?);
+                        let (image, method) = out.split_at_mut(main);
+                        image.copy_from_slice(gr.saved_main(slot, idx).map_err(gr_error)?);
+                        method.copy_from_slice(&*super::Arena::gr_method_page(
+                            &raw mut super::DMA,
+                            2 * slot + idx,
+                        ));
                     }
-                    Transfer::Restore(to, image) => {
+                    Transfer::Restore(to, saved) => {
                         let (slot, idx) = lane_slot(owner, to)?;
+                        let (image, method) = saved.split_at(main);
+                        (*super::Arena::gr_method_page(&raw mut super::DMA, 2 * slot + idx))
+                            .copy_from_slice(method);
                         gr.restore_main(&mut hw, slot, idx, image)
                             .map_err(gr_error)?;
                     }
@@ -548,11 +560,11 @@ impl Engines {
         let (slot, idx) = self.activate_lane(mem, ofd, channel, ranges)?;
         let running = self.running.as_mut().ok_or(5)?;
         if let Some(group) = group
-            && running
-                .group_context(slot % OWNERS, channel, Some(group))
-                .is_err()
+            && let Err(error) = running.group_context(slot % OWNERS, channel, Some(group))
         {
-            return self.fail();
+            // ENOMEM is possible only during first-use reservation, before
+            // transfer. A failed pause or transfer still poisons the device.
+            return if error == 12 { Err(error) } else { self.fail() };
         }
         let active = running.clients[slot].as_mut().ok_or(5)?;
         let mut hw = bus();

@@ -62,6 +62,7 @@ fn rig(entries: u32) -> (Driver, Board, u32) {
     for ofd in [4, 5] {
         d.groups.push(super::super::Group {
             identity: Rc::new(()),
+            context_space: None,
             ofd,
             runlist: super::super::Runlist::Graphics,
             schedule: super::super::Schedule::INITIAL,

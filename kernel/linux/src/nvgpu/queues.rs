@@ -76,6 +76,7 @@ impl Schedule {
 
 pub(super) struct Group {
     identity: Rc<()>,
+    pub(super) context_space: Option<usize>,
     pub(super) ofd: usize,
     runlist: Runlist,
     schedule: Schedule,
@@ -186,13 +187,20 @@ impl Driver {
     // both bind orders. Holding both references until close also prevents
     // another process reusing the numeric OFD key while it is in use.
     fn compatible(&self, space: Option<usize>, group: Option<usize>) -> Result<()> {
-        if let (Some(space), Some(group)) = (space, group)
-            && self
-                .channels
+        if let (Some(space), Some(group)) = (space, group) {
+            let held = self
+                .groups
                 .iter()
-                .any(|c| c.group == Some(group) && c.space.is_some_and(|s| s != space))
-        {
-            return Err(22);
+                .find(|g| g.ofd == group)
+                .and_then(|g| g.context_space);
+            if held.is_some_and(|s| s != space)
+                || self
+                    .channels
+                    .iter()
+                    .any(|c| c.group == Some(group) && c.space.is_some_and(|s| s != space))
+            {
+                return Err(22);
+            }
         }
         Ok(())
     }
@@ -232,6 +240,7 @@ impl Driver {
         if new {
             self.groups.push(Group {
                 identity: Rc::new(()),
+                context_space: None,
                 ofd: group,
                 runlist,
                 schedule: Schedule::INITIAL,
@@ -308,7 +317,7 @@ impl Driver {
         if c.group != Some(group) {
             return Err(22);
         }
-        files.unpin_open_tsg(group)?;
+        files.unpin_held_gpu_parent(group, Anonymous::Tsg)?;
         c.group = None;
         self.retire_ring(ch);
         self.reap = true;
@@ -387,6 +396,7 @@ impl Driver {
     /// copy runlist 1 has no GR context and accepts only the copy class.
     pub fn allocate_context(
         &mut self,
+        files: &mut Files,
         ch: usize,
         class: u16,
         cilp: bool,
@@ -401,17 +411,35 @@ impl Driver {
         }
         let lane = c.queue.as_ref().ok_or(22)?.lane;
         let space = c.space.ok_or(22)?;
-        let promote = if cilp {
-            if !matches!(class, 0xc3c0 | 0xc397) {
-                return Err(22);
+        if cilp && !matches!(class, 0xc3c0 | 0xc397) {
+            return Err(22);
+        }
+        let gr = c.runlist == Runlist::Graphics;
+        let group = c.group.ok_or(22)?;
+        let index = self.groups.iter().position(|g| g.ofd == group).ok_or(22)?;
+        let held = self.groups[index].context_space;
+        if held.is_some_and(|s| s != space) {
+            return Err(22);
+        }
+
+        // R32 gk20a_alloc_obj_ctx takes one VM reference for the first GR
+        // context and drops it on allocation failure. The channel already
+        // holds the AS even if userspace has closed its last AS descriptor.
+        let ranges = self.space(space)?.ranges();
+        let first = gr && held.is_none();
+        if first {
+            files.pin_gpu_parent(space, Anonymous::AddressSpace)?;
+        }
+        if let Err(err) = activate(hardware_owner(space), lane, ranges) {
+            if first {
+                files.unpin_held_gpu_parent(space, Anonymous::AddressSpace)?;
             }
-            let group = c.group.ok_or(22)?;
-            Some(self.groups.iter().position(|g| g.ofd == group).ok_or(22)?)
-        } else {
-            None
-        };
-        activate(hardware_owner(space), lane, self.space(space)?.ranges())?;
-        if let Some(index) = promote {
+            return Err(err);
+        }
+        if first {
+            self.groups[index].context_space = Some(space);
+        }
+        if cilp {
             self.groups[index].schedule.compute = Compute::Cilp;
         }
         self.channel(ch)?.queue.as_mut().ok_or(22)?.class = Some(class);
@@ -586,40 +614,76 @@ mod tests {
 
     #[test]
     fn distinct_lanes_across_groups_reuse_only_after_retirement() {
+        let mut arena = [0; 12288];
+        let mut fs = Vfs::new(&mut arena);
+        let mut f = Files::new();
+        let mut t = Fds::new();
         let mut d = driver();
-        d.add_space(1, space()).unwrap();
-        d.add_space(2, space()).unwrap();
-        for i in 0..8 {
-            let ch = 10 + i;
-            d.open_channel(ch, None).unwrap();
-            let c = d.channel(ch).unwrap();
-            c.space = Some(if i == 7 { 2 } else { 1 });
-            c.group = Some(if i < 4 {
-                4
+        let mut open = |kind| f.nvgpu_anonymous(&mut t, FileLimit::INITIAL, kind).unwrap();
+        let spaces = [open(Anonymous::AddressSpace), open(Anonymous::AddressSpace)];
+        let groups = [
+            open(Anonymous::Tsg),
+            open(Anonymous::Tsg),
+            open(Anonymous::Tsg),
+        ];
+        let channels: [_; 8] = core::array::from_fn(|_| open(Anonymous::Channel));
+        for (_, a) in spaces {
+            d.add_space(a, space()).unwrap();
+        }
+        for (i, &(_, ch)) in channels.iter().enumerate() {
+            let a = spaces[usize::from(i == 7)].1;
+            let g = groups[if i < 4 {
+                0
             } else if i < 7 {
-                5
+                1
             } else {
-                6
-            });
+                2
+            }]
+            .1;
+            d.open_channel(ch, None).unwrap();
+            d.bind_space(&mut f, ch, a).unwrap();
+            d.bind_group(&mut f, ch, g).unwrap();
             if i != 6 {
                 d.setup(ch, request()).unwrap();
-                d.allocate_context(ch, 0xc3c0, false, |owner, lane, _| {
-                    assert_eq!(owner, hardware_owner(if i == 7 { 2 } else { 1 }));
+                d.allocate_context(&mut f, ch, 0xc3c0, false, |owner, lane, _| {
+                    assert_eq!(owner, hardware_owner(a));
                     assert_eq!(lane, if i == 7 { 1 } else { i as u32 + 1 });
                     Ok(())
                 })
                 .unwrap();
             }
         }
-        assert_eq!(d.setup(16, request()), Err(28));
-        assert_eq!(d.release(12), [Some(1), Some(4)]);
-        assert_eq!(d.setup(16, request()), Err(28));
+        assert_eq!(d.setup(channels[6].1, request()), Err(28));
+        f.nvgpu = Some(d);
+        f.close(&mut t, channels[2].0, &mut fs, |_| unreachable!())
+            .unwrap();
+        let mut d = f.nvgpu.take().unwrap();
+        assert_eq!(d.setup(channels[6].1, request()), Err(28));
         let mut cleared = None;
         d.reap_lanes(|owner, lane, _| assert_eq!(cleared.replace((owner, lane)), None));
-        assert_eq!(cleared, Some((hardware_owner(1), 3)));
+        assert_eq!(cleared, Some((hardware_owner(spaces[0].1), 3)));
         d.reap_lanes(|_, _, _| unreachable!());
-        d.setup(16, request()).unwrap();
-        assert_eq!(d.channel(16).unwrap().queue.as_ref().unwrap().lane, 3);
+        d.setup(channels[6].1, request()).unwrap();
+        assert_eq!(
+            d.channel(channels[6].1)
+                .unwrap()
+                .queue
+                .as_ref()
+                .unwrap()
+                .lane,
+            3
+        );
+        f.nvgpu = Some(d);
+        for (fd, _) in spaces
+            .into_iter()
+            .chain(groups)
+            .chain(channels)
+            .filter(|&(fd, _)| fd != channels[2].0)
+        {
+            f.close(&mut t, fd, &mut fs, |_| unreachable!()).unwrap();
+        }
+        f.assert_drained();
+        fs.assert_drained();
     }
 
     #[test]
@@ -653,15 +717,17 @@ mod tests {
             .unwrap();
         assert_eq!(reused, asfd);
         assert!(ofd != a && ofd != g);
-        let d = f.nvgpu.as_mut().unwrap();
+        let mut d = f.nvgpu.take().unwrap();
         assert!(d.space(a).is_ok());
         assert_eq!(d.take_retirement(), None);
-        d.allocate_context(ch, 0xc3c0, false, |owner, lane, _| {
+        d.allocate_context(&mut f, ch, 0xc3c0, false, |owner, lane, _| {
             assert_eq!(lane, 1);
             assert_eq!(owner, hardware_owner(a));
             Err(5)
         })
         .unwrap_err();
+        assert_eq!(d.groups[0].context_space, None);
+        f.nvgpu = Some(d);
         f.close(&mut t, fd, &mut fs, |_| unreachable!()).unwrap();
         let d = f.nvgpu.as_mut().unwrap();
         assert_eq!(d.take_retirement(), Some(hardware_owner(a)));
@@ -675,19 +741,17 @@ mod tests {
     #[test]
     fn scheduling_follows_group_lifetime_and_requires_a_live_object_for_wfi() {
         use channel::{ComputePreemption as C, GraphicsPreemption as G};
+        let mut arena = [0; 12288];
+        let mut fs = Vfs::new(&mut arena);
         let mut f = Files::new();
         let mut t = Fds::new();
         let mut d = driver();
-        let mut open = |kind| {
-            f.nvgpu_anonymous(&mut t, FileLimit::INITIAL, kind)
-                .unwrap()
-                .1
-        };
-        let a = open(Anonymous::AddressSpace);
-        let g = open(Anonymous::Tsg);
-        let other = open(Anonymous::Tsg);
-        let ch = open(Anonymous::Channel);
-        let copy = open(Anonymous::Channel);
+        let mut open = |kind| f.nvgpu_anonymous(&mut t, FileLimit::INITIAL, kind).unwrap();
+        let (afd, a) = open(Anonymous::AddressSpace);
+        let (gfd, g) = open(Anonymous::Tsg);
+        let (ofd, other) = open(Anonymous::Tsg);
+        let (cfd, ch) = open(Anonymous::Channel);
+        let (dfd, copy) = open(Anonymous::Channel);
         d.add_space(a, space()).unwrap();
         d.open_channel(ch, None).unwrap();
         d.open_channel(copy, Some(1)).unwrap();
@@ -697,12 +761,12 @@ mod tests {
         assert_eq!(d.timeslice(g), 1024);
         assert_eq!(d.set_preemption(ch, G::Unchanged, C::Wfi), Err(22));
         assert_eq!(
-            d.allocate_context(ch, 0xc3c0, true, |_, _, _| Err(12)),
+            d.allocate_context(&mut f, ch, 0xc3c0, true, |_, _, _| Err(12)),
             Err(12)
         );
         assert_eq!(d.schedule(g), Schedule::INITIAL);
         assert_eq!(d.set_preemption(ch, G::Wfi, C::Unchanged), Err(22));
-        d.allocate_context(ch, 0xc3c0, false, |_, _, _| Ok(()))
+        d.allocate_context(&mut f, ch, 0xc3c0, false, |_, _, _| Ok(()))
             .unwrap();
         assert_eq!(d.set_preemption(ch, G::Wfi, C::Wfi), Ok(()));
         assert_eq!(d.set_preemption(ch, G::Unchanged, C::Wfi), Ok(()));
@@ -732,20 +796,28 @@ mod tests {
         assert_eq!(d.timeslice(g), 50_000);
         assert_eq!(d.schedule(g).fecs_compute(), 2);
         d.unbind_group(&mut f, ch, g).unwrap();
-        d.release(g);
+        f.nvgpu = Some(d);
+        f.close(&mut t, gfd, &mut fs, |_| unreachable!()).unwrap();
+        let mut d = f.nvgpu.take().unwrap();
         assert_eq!(d.schedule(g), Schedule::INITIAL);
         assert_eq!(d.timeslice(g), 1024);
         assert!(d.groups.is_empty());
         d.bind_group(&mut f, ch, other).unwrap();
         d.setup(ch, request()).unwrap();
         assert_eq!(
-            d.allocate_context(ch, 0xc3b5, true, |_, _, _| unreachable!()),
+            d.allocate_context(&mut f, ch, 0xc3b5, true, |_, _, _| unreachable!()),
             Err(22)
         );
-        d.allocate_context(ch, 0xc3c0, true, |_, _, _| Ok(()))
+        d.allocate_context(&mut f, ch, 0xc3c0, true, |_, _, _| Ok(()))
             .unwrap();
         assert_eq!(d.schedule(other).fecs_compute(), 2);
         assert_eq!(d.set_preemption(ch, G::Unchanged, C::Cta), Err(22));
+        f.nvgpu = Some(d);
+        for fd in [afd, ofd, cfd, dfd] {
+            f.close(&mut t, fd, &mut fs, |_| unreachable!()).unwrap();
+        }
+        f.assert_drained();
+        fs.assert_drained();
     }
 
     #[test]
@@ -775,15 +847,85 @@ mod tests {
         d.setup(ch, request()).unwrap();
         d.setup(copy, request()).unwrap();
         assert_eq!(
-            d.allocate_context(copy, 0xc3c0, false, |_, _, _| unreachable!()),
+            d.allocate_context(&mut f, copy, 0xc3c0, false, |_, _, _| unreachable!()),
             Err(22)
         );
-        d.allocate_context(copy, 0xc3b5, false, |owner, lane, _| {
+        d.allocate_context(&mut f, copy, 0xc3b5, false, |owner, lane, _| {
             assert_eq!((owner, lane), (hardware_owner(a), 2));
             Ok(())
         })
         .unwrap();
         assert_eq!(d.channel(copy).unwrap().runlist, Runlist::Copy);
+        assert_eq!(
+            d.groups.iter().find(|g| g.ofd == ce).unwrap().context_space,
+            None
+        );
+    }
+
+    #[test]
+    fn initialized_group_holds_one_vm_until_its_last_reference() {
+        let mut arena = [0; 12288];
+        let mut fs = Vfs::new(&mut arena);
+        let mut f = Files::new();
+        let mut t = Fds::new();
+        let mut d = driver();
+        let mut open = |kind| f.nvgpu_anonymous(&mut t, FileLimit::INITIAL, kind).unwrap();
+        let (afd, a) = open(Anonymous::AddressSpace);
+        let (bfd, b) = open(Anonymous::AddressSpace);
+        let (gfd, g) = open(Anonymous::Tsg);
+        let lanes = [open(Anonymous::Channel), open(Anonymous::Channel)];
+        let (first_fd, first) = open(Anonymous::Channel);
+        let (second_fd, second) = open(Anonymous::Channel);
+        d.add_space(a, space()).unwrap();
+        d.add_space(b, space()).unwrap();
+        for (_, ch) in lanes {
+            d.open_channel(ch, None).unwrap();
+            d.bind_space(&mut f, ch, a).unwrap();
+            d.bind_group(&mut f, ch, g).unwrap();
+            d.setup(ch, request()).unwrap();
+        }
+        f.nvgpu = Some(d);
+        f.close(&mut t, afd, &mut fs, |_| unreachable!()).unwrap();
+        let mut d = f.nvgpu.take().unwrap();
+        for ch in [lanes[0].1, lanes[0].1, lanes[1].1] {
+            d.allocate_context(&mut f, ch, 0xc3c0, false, |_, _, _| Ok(()))
+                .unwrap();
+        }
+        f.nvgpu = Some(d);
+        for (fd, _) in lanes {
+            f.close(&mut t, fd, &mut fs, |_| unreachable!()).unwrap();
+        }
+        let mut d = f.nvgpu.take().unwrap();
+        assert!(d.space(a).is_ok());
+        assert_eq!(d.take_retirement(), None);
+
+        // Both binding orders must honor the VM of an initialized, empty TSG.
+        d.open_channel(first, None).unwrap();
+        d.bind_group(&mut f, first, g).unwrap();
+        assert_eq!(d.bind_space(&mut f, first, b), Err(22));
+        d.unbind_group(&mut f, first, g).unwrap();
+        d.open_channel(second, None).unwrap();
+        d.bind_space(&mut f, second, b).unwrap();
+        assert_eq!(d.bind_group(&mut f, second, g), Err(22));
+
+        // Exercise recursive close: channel drops the last TSG reference,
+        // then the TSG drops the only remaining reference to the original AS.
+        d.bind_group(&mut f, first, g).unwrap();
+        f.nvgpu = Some(d);
+        f.close(&mut t, gfd, &mut fs, |_| unreachable!()).unwrap();
+        assert_eq!(f.nvgpu.as_mut().unwrap().take_retirement(), None);
+        f.close(&mut t, first_fd, &mut fs, |_| unreachable!())
+            .unwrap();
+        let d = f.nvgpu.as_mut().unwrap();
+        assert_eq!(d.take_retirement(), Some(hardware_owner(a)));
+        assert_eq!(d.take_retirement(), None);
+        assert!(d.space(a).is_err());
+        assert!(d.space(b).is_ok());
+        for fd in [bfd, second_fd] {
+            f.close(&mut t, fd, &mut fs, |_| unreachable!()).unwrap();
+        }
+        f.assert_drained();
+        fs.assert_drained();
     }
 
     #[test]
@@ -816,7 +958,7 @@ mod tests {
         d.setup(other, request()).unwrap();
         d.unbind_group(&mut f, other, g).unwrap();
         assert_eq!(
-            d.allocate_context(other, 0xc3c0, false, |_, _, _| unreachable!()),
+            d.allocate_context(&mut f, other, 0xc3c0, false, |_, _, _| unreachable!()),
             Err(22)
         );
         f.nvgpu = Some(d);

@@ -650,7 +650,8 @@ impl Renderer {
 
     /// Access the saved FECS image only while both runlists are withdrawn.
     /// A sibling has identical context VAs. Its own RAMIN, VEID header,
-    /// queue, report and BAR2 method page must remain lane-local.
+    /// queue and report remain lane-local. The platform also carries the
+    /// TSG's method contents between its fixed BAR2 pages.
     ///
     /// # Safety
     /// The caller retains the device lease, has completed a successful

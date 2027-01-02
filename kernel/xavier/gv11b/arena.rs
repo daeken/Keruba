@@ -139,12 +139,23 @@ impl Arena {
     /// neighbor or live CE2 page is accessed.
     #[cfg(any(test, keruba_gv11b_gr))]
     pub unsafe fn clear_gr_method(arena: *mut Self, stream: usize) {
+        unsafe {
+            Self::gr_method_page(arena, stream).write_bytes(0, 1);
+        }
+    }
+
+    /// # Safety
+    /// The arena is pinned. The caller withdraws and synchronizes this
+    /// stream before accessing its method page and holds no alias to it.
+    /// Keep raw field projection so CE2 can still own its separate pages.
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub unsafe fn gr_method_page(arena: *mut Self, stream: usize) -> *mut [u8; PAGE_SIZE] {
         assert!(stream < GR_STREAMS);
         unsafe {
             (&raw mut (*arena).gr_method)
                 .cast::<Page>()
                 .add(stream)
-                .write_bytes(0, 1);
+                .cast()
         }
     }
 
@@ -574,6 +585,27 @@ mod tests {
         assert_eq!(u32::from_le(arena.bar2_ramin[0x200 / 4]), 0x9200_4c06);
         assert_eq!(u32::from_le(arena.channel_ramin[0x200 / 4]), 0x9200_ec06);
         assert_eq!(u32::from_le(arena.channel_ramin[0x220 / 4]), BAR2_METHOD_VA);
+    }
+
+    #[test]
+    fn sibling_method_state_moves_without_changing_adjacent_pages_or_ce2() {
+        let mut arena = Arena::ZERO;
+        let _dma = arena.prepare(BASE, TOKEN).unwrap();
+        let before = arena.ce_method;
+        for (i, page) in arena.gr_method.iter_mut().enumerate() {
+            for (word, value) in page.iter_mut().enumerate() {
+                *value = (i * PAGE_WORDS + word) as u32;
+            }
+        }
+        let original = arena.gr_method;
+        let to = GR_STREAMS - 1;
+        unsafe {
+            let saved = Arena::gr_method_page(&raw mut arena, 0).read();
+            Arena::gr_method_page(&raw mut arena, to).write(saved);
+        }
+        assert_eq!(arena.gr_method[to], original[0]);
+        assert_eq!(arena.gr_method[..to], original[..to]);
+        assert_eq!(arena.ce_method, before);
     }
 
     #[test]

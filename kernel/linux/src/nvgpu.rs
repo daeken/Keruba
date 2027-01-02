@@ -177,12 +177,14 @@ impl Driver {
         Ok(())
     }
 
-    /// A channel can hold references to a space and a TSG. Neither can
-    /// refer back to a channel. Return the two pins to the file table.
+    /// Channels pin their AS and TSG. An initialized graphics TSG also pins
+    /// its AS. Return owned references to the file table on final release.
     pub fn release(&mut self, ofd: usize) -> [Option<usize>; 2] {
         self.notifications.release(ofd);
         self.events.release(ofd);
-        self.groups.retain(|g| g.ofd != ofd);
+        if let Some(i) = self.groups.iter().position(|g| g.ofd == ofd) {
+            return [self.groups.swap_remove(i).context_space, None];
+        }
         if let Some(i) = self.controls.iter().position(|(key, _)| *key == ofd) {
             self.controls.swap_remove(i);
             self.reap = true;

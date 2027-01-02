@@ -39,10 +39,6 @@ impl Record {
         transfer: &mut impl FnMut(Transfer<'_>) -> Result<()>,
     ) -> Result<()> {
         if let Some(old) = self.lane {
-            if self.saved.is_empty() {
-                self.saved.try_reserve_exact(bytes).map_err(|_| 12)?;
-                self.saved.resize(bytes, 0);
-            }
             if self.saved.len() != bytes {
                 return Err(5);
             }
@@ -88,12 +84,17 @@ impl ContextBank {
             transfer(Transfer::Restore(lane, &r.saved))?;
             r.lane = Some(lane);
         } else {
-            // A newly allocated ring already has a pristine golden image.
+            // Reserve before the first doorbell. A later channel close
+            // cannot return ENOMEM or safely discard a sibling's context.
+            // Both allocations precede any transfer or residency change.
+            let mut saved = Vec::new();
+            saved.try_reserve_exact(bytes).map_err(|_| 12)?;
+            saved.resize(bytes, 0);
             self.records.try_reserve(1).map_err(|_| 12)?;
             self.records.push(Record {
                 key: key.clone(),
                 lane: Some(lane),
-                saved: Vec::new(),
+                saved,
             });
         }
         Ok(())
@@ -169,6 +170,28 @@ mod tests {
             .unwrap();
         assert_eq!(bank.select(&ka, 6, 5, |_| unreachable!()), Err(22));
         assert_eq!(bank.records.len(), 2);
+    }
+
+    #[test]
+    fn failed_reservation_leaves_the_lane_unclaimed_and_retryable() {
+        let mut bank = ContextBank::default();
+        let group = Rc::new(());
+        let key = GraphicsGroup::from_group(&group);
+        assert_eq!(
+            bank.select(&key, 1, usize::MAX, |_| unreachable!()),
+            Err(12)
+        );
+        assert!(bank.records.is_empty());
+        bank.select(&key, 1, 64, |_| unreachable!()).unwrap();
+        let before = bank.records[0].saved.as_ptr();
+        bank.retire(1, 64, |op| match op {
+            Transfer::Save(1, b) => {
+                assert_eq!(b.as_ptr(), before);
+                Ok(())
+            }
+            _ => unreachable!(),
+        })
+        .unwrap();
     }
 
     #[test]

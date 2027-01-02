@@ -467,10 +467,16 @@ impl Kernel<'_> {
                 gfxp: false,
                 cilp,
             } => {
-                driver.allocate_context(ch, class, cilp, |owner, lane, ranges| {
-                    self.graphics
-                        .activate_lane(&self.memory, owner, lane, ranges)
-                })?;
+                driver.allocate_context(
+                    &mut self.files,
+                    ch,
+                    class,
+                    cilp,
+                    |owner, lane, ranges| {
+                        self.graphics
+                            .activate_lane(&self.memory, owner, lane, ranges)
+                    },
+                )?;
             }
             Operation::SetErrorNotifier(record) => {
                 let fd = record.fd as i32;

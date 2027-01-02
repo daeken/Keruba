@@ -793,8 +793,8 @@ impl Files {
         if let Some(driver) = self.nvgpu.as_mut() {
             let parents = driver.release(index);
             for parent in parents.into_iter().flatten() {
-                // A channel can pin only a TSG or an AS. Both are leaf
-                // descriptions, so this never recurses through a socket.
+                // GPU parent links form a DAG: channel -> TSG -> AS, or
+                // channel -> AS. None of these descriptions is a socket.
                 self.release_description(parent, fs, (|_| unreachable!()) as fn(usize))?;
             }
         }
@@ -1040,15 +1040,22 @@ impl Files {
     }
 
     #[cfg(any(test, keruba_gv11b_gr))]
-    pub(crate) fn unpin_open_tsg(&mut self, index: usize) -> Result<()> {
+    pub(crate) fn unpin_held_gpu_parent(
+        &mut self,
+        index: usize,
+        parent: crate::nvgpu::Anonymous,
+    ) -> Result<()> {
+        use crate::nvgpu::Anonymous;
         let file = self
             .ofds
             .get_mut(index)
             .and_then(Option::as_mut)
             .ok_or(EBADF)?;
-        // The caller still owns the description issuing the unbind.
+        // A live TSG ioctl descriptor or a channel's existing AS pin keeps
+        // the description alive. Final release always goes through the VFS.
         if file.refs < 2
-            || file.target != Target::Event(EventTarget::NvGpu(crate::nvgpu::Anonymous::Tsg))
+            || !matches!(parent, Anonymous::AddressSpace | Anonymous::Tsg)
+            || file.target != Target::Event(EventTarget::NvGpu(parent))
         {
             return Err(EINVAL);
         }
