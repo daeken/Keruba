@@ -1,0 +1,141 @@
+boot 115
+kernel 522a743
+count-aware launcher 999f355
+tree 6cc4d40012470f5bd9dcaefd8922a1c99970de93
+first-serial.rx scoped sha256 da62a23982b63e21bd5fe6ed9f482181df51c106c18035c8de173a8e9e0e430f
+kg-115.log sha256 b049483a7dfc8f3c1c4e6e2673eab7fa5c4add6073aa1c32625dc5c143e498e6
+kms-115.log sha256 58959f5f9379a8899dbf2f088b9f6ad78add24e92bce9be74aa6aeb1d6103a98
+long-115.log sha256 8f980cda0d1acf2d0d9eac6186ebb861abff7898d81dedfa4b8a3f9cf01beb9a
+drm-115.log sha256 7aba6335e9f3f361a25ba28abfb1a9e244349909626a7ac34136e6ec0ccace94
+egl-115.log sha256 a7f250043925866d869b9671491c88aa79d951c644daf14cad51516abca3123a
+tos-115.log sha256 00d51ae9338a49b46922316d325bd5939c288b8aef953e01e25790d9bf34d78e
+kms-115.y4m sha256 5c1aec9223928fb598abfa7a27bdcf328c4d71734ac51bb6c6b6d01d0b21d67f
+motion-115.times sha256 ed5da101e5cdb0ce25721a530e9c7ca470762085f689763629a30a8b0c2fe4fb
+motion-115.y4m.gz sha256 8803072b9fa4436dfa4a33d31e66dd0774b8ba532c5a93c10af46854242fa165
+kms-115.png sha256 4f60f6ec3e151c0fac45877145317e0224a7590bab1111fd5f02fd3c81779dd6
+kmscube-live.png sha256 10f7e1cbac65d857b281b8eaa731225f00b37508c7554d89380687703a2b33de
+kmscube-live.mp4 sha256 b90feb79dc42359c13ca6cf426a7c07d17e16912f16212d88458f39da5bc0d80
+postboot-ubuntu.txt sha256 6f1e1660288e76545d106829e1cfbef12147aa8a64f26107c96fad8ad08dbdb9
+
+[serial]
+e39a1ba4475811e7405b749c8aa55b0b88db4027d84d1bce40e3e6fcf16ad96d  zink2616.tgz
+dee00ca13fd8a85c9f280ad7829498a78af19681720f2883293c997145228bb5  kmsc-gbm.tgz
+5e663c15bd91fbf821efc7eb1e52ead9f12d8ab755795a20f6a0fb9446e21244  /opt/kmsc/run
+Keruba DRM first blit checked_bytes=8294400 wrong_u64=0
+Keruba PRIME render=None ioctl=0xc00c642d result=Ok(0)
+Keruba PRIME render=Some(13) ioctl=0xc00c642e result=Ok(0)
+Keruba DRM flip=1 snapshot_us=7571
+Keruba GPU CE2 stream closed=62 fence=0xfea9eacd data_and_guards=true
+cube=0
+Rendered 60 frames in 2.065674 sec (29.046213 fps)
+PASS GV11B_HARDWARE_KMSCUBE
+b049483a7dfc8f3c1c4e6e2673eab7fa5c4add6073aa1c32625dc5c143e498e6  kg.log
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  kg.y4m
+b4d42020c31f44327463654091128e2f1a382b3c8241ee9e95674cad3f9263ce  kr
+Keruba HDMI frame=4 slot=0 I420 bytes=3110400 bound_us=19063
+demo=1
+Rendered 419 frames in 13.323905 sec (31.447237 fps)
+Missing Xavier hardware renderer or completed flip count
+58959f5f9379a8899dbf2f088b9f6ad78add24e92bce9be74aa6aeb1d6103a98  kms.log
+5c1aec9223928fb598abfa7a27bdcf328c4d71734ac51bb6c6b6d01d0b21d67f  kms.y4m
+eae5cecbf55e6408f53489a37772614c1a45e5a2a3811c18e886eb81a2a3ce63  weston-gbm.tgz
+[08:53:00.765] Output 'HDMI-A-1' enabled with head(s) HDMI-A-1
+Keruba PRIME render=None ioctl=0xc00c642e result=Err(22)
+egl=137
+01a9988af22177596e69945d003c4383b241c9b3753db2949341c12720f2dd4f  egl.y4m
+a7f250043925866d869b9671491c88aa79d951c644daf14cad51516abca3123a  egl.log
+egl=137
+01a9988af22177596e69945d003c4383b241c9b3753db2949341c12720f2dd4f  tos.y4m
+00d51ae9338a49b46922316d325bd5939c288b8aef953e01e25790d9bf34d78e  tos.log
+weston-exit=139
+7aba6335e9f3f361a25ba28abfb1a9e244349909626a7ac34136e6ec0ccace94  drm.log
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  post-drm.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+bf2ca393a04af315cbfb34ad8a670f8d170e519b772c91d9a4325b44cb78f6fe  kms115
+a5007a911d26ef7e029cd09835162b9cb99ab1157526828797154c0988a51e02  hdmi-clip
+Keruba render opened ofd=13 slot=0 mapped=15
+Keruba PRIME render=None ioctl=0xc00c642d result=Ok(0)
+Keruba PRIME render=Some(13) ioctl=0xc00c642e result=Ok(0)
+Keruba DRM flip=512 snapshot_us=6807
+Keruba HDMI frame=8 slot=3 I420 bytes=3110400 bound_us=5373
+Keruba HDMI frame=64 slot=2 I420 bytes=3110400 bound_us=34537
+Keruba DRM flip=896 snapshot_us=6720
+Keruba render closed slot=0 completions=423
+Keruba GPU CE2 stream closed=421 fence=0xfa86e7c7 data_and_guards=true
+clip=0
+count=0
+Rendered 419 frames in 12.431446 sec (33.704849 fps)
+PASS GV11B_HARDWARE_KMSCUBE
+8f980cda0d1acf2d0d9eac6186ebb861abff7898d81dedfa4b8a3f9cf01beb9a  long.log
+ed5da101e5cdb0ce25721a530e9c7ca470762085f689763629a30a8b0c2fe4fb  motion.times
+ed2755224431da68ea9fcda07d3ef348294d2c0a84b3f9316608405ed28d9db9  motion.y4m
+8803072b9fa4436dfa4a33d31e66dd0774b8ba532c5a93c10af46854242fa165  motion.gz
+
+[kg-115.log]
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+version: "OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1"
+shading language version: "OpenGL ES GLSL ES 3.20"
+renderer: "zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))"
+Rendered 58 frames in 2.012928 sec (28.813742 fps)
+Rendered 60 frames in 2.065674 sec (29.046213 fps)
+PASS GV11B_HARDWARE_KMSCUBE
+
+[kms-115.log]
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+version: "OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1"
+shading language version: "OpenGL ES GLSL ES 3.20"
+renderer: "zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))"
+Rendered 45 frames in 2.034563 sec (22.117776 fps)
+Rendered 114 frames in 4.054634 sec (28.115979 fps)
+Rendered 189 frames in 6.066674 sec (31.153810 fps)
+Rendered 260 frames in 8.091377 sec (32.132974 fps)
+Rendered 324 frames in 10.131523 sec (31.979398 fps)
+Rendered 385 frames in 12.153034 sec (31.679333 fps)
+Rendered 419 frames in 13.323905 sec (31.447237 fps)
+Missing Xavier hardware renderer or completed flip count
+
+[long-115.log]
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+version: "OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1"
+shading language version: "OpenGL ES GLSL ES 3.20"
+renderer: "zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))"
+Rendered 73 frames in 2.015913 sec (36.211877 fps)
+Rendered 145 frames in 4.031047 sec (35.970802 fps)
+Rendered 213 frames in 6.034917 sec (35.294606 fps)
+Rendered 280 frames in 8.036897 sec (34.839315 fps)
+Rendered 339 frames in 10.049765 sec (33.732132 fps)
+Rendered 407 frames in 12.062160 sec (33.741882 fps)
+Rendered 419 frames in 12.431446 sec (33.704849 fps)
+PASS GV11B_HARDWARE_KMSCUBE
+
+[drm-115.log]
+[08:52:58.315] Command line: /opt/weston/bin/weston --no-config --backend=drm --renderer=gl --shell=kiosk-shell.so --drm-device=card0 --continue-without-input --idle-time=0 --socket=wayland-0
+[08:52:58.360] [libseat/libseat.c:62] Seat opened with backend 'seatd'
+[08:52:58.374] using /dev/dri/card0
+[08:53:00.242] Using rendering device: /dev/dri/renderD128
+[08:53:00.451] GL renderer: zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+[08:53:00.712] DRM: head 'HDMI-A-1' found, connector 3 is connected, EDID make 'unknown', model 'unknown', serial ''
+1920x1080@59.9, preferred, current, 148.4 MHz
+[08:53:00.765] Output 'HDMI-A-1' enabled with head(s) HDMI-A-1
+[08:53:56.602] caught signal 15
+
+[egl-115.log]
+[1659002.943] {Default Queue}  -> wl_surface#14.commit()
+[1659246.491] {mesa vk display queue}  -> zwp_linux_buffer_params_v1#25.create_immed(new id wl_buffer#24, 1920, 1080, 875713089, 0)
+[1659269.070] {mesa vk display queue}  -> zwp_linux_buffer_params_v1#26.create_immed(new id wl_buffer#27, 1920, 1080, 875713089, 0)
+[1659293.771] {mesa vk display queue}  -> zwp_linux_buffer_params_v1#28.create_immed(new id wl_buffer#29, 1920, 1080, 875713089, 0)
+[1659320.746] {mesa vk display queue}  -> zwp_linux_buffer_params_v1#30.create_immed(new id wl_buffer#31, 1920, 1080, 875713089, 0)
+[1659700.335] {mesa vk display queue}  -> wl_surface#14.attach(wl_buffer#24, 0, 0)
+[1659704.925] {mesa vk display queue}  -> wl_surface#14.commit()
+
+[tos-115.log]
+[1683321.968] {Default Queue}  -> wl_surface#3.commit()
+[1683762.914] {Default Queue}  -> wl_surface#3.attach(wl_buffer#10, 0, 0)
+[1683764.995] {Default Queue}  -> wl_surface#3.commit()
+
+[postboot-ubuntu.txt]
+/boot/Image: OK
+/boot/initrd: OK
+FIEMAP matched all 16386 pages on emmc including both guards
+checked115.img: OK
+keruba-xavier-ext4-persistence-v1

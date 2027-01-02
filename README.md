@@ -159,6 +159,13 @@ for NVK. The [lighthouse test](compat/results/xavier-20270101/gpu/zink/README.md
 ran twice, and all 24,576 pixels matched the reference both times.
 This was an offscreen test.
 
+**A stock OpenGL application can drive HDMI directly.** With no
+compositor running, Debian’s `kmscube` drew a shaded cube on the
+Xavier through Mesa’s GBM, Zink and NVK. It measured 419 frames in
+12.43 seconds (33.7 fps) while the PCIe card sampled HDMI eight times
+a second. [Watch the eight-second clip](compat/results/xavier-20270101/gpu/kmscube/kmscube-live.mp4)
+or [inspect the runs and frame hashes](compat/results/xavier-20270101/gpu/kmscube/README.md).
+
 **Wayland runs with hardware 3D.** On the Xavier, Weston 14 and
 a separate application now draw on the same GPU. Debian’s stock
 `weston-simple-egl`, `glmark2-es2-wayland` and `vkcube` passed
