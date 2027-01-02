@@ -3,7 +3,21 @@
 use super::{Board, Visitor, board, cells, spans};
 
 pub const BASE: usize = 0x1700_0000;
-pub const PAGES: [usize; 3] = [BASE, BASE + 0x2000, BASE + 0x22000];
+// Keep the TOP, status and diagnostic pages read-only on the boot CPU.
+pub const PAGES: [usize; 8] = [
+    BASE,
+    BASE + 0x1000,
+    BASE + 0x2000,
+    BASE + 0x22000,
+    BASE + 0x100000,
+    BASE + 0x104000,
+    BASE + 0x120000,
+    BASE + 0x122000,
+];
+
+pub fn read_only(pa: usize) -> bool {
+    PAGES.contains(&pa) && !matches!(pa - BASE, 0 | 0x120000 | 0x122000)
+}
 pub const FUSE_CLOCK: u16 = 40;
 pub const GPC_CLOCK: u16 = 41;
 pub const POWER_CLOCK: u16 = 42;

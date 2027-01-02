@@ -88,6 +88,16 @@ mod tests {
     use super::*;
     #[test]
     fn only_the_dedicated_peripheral_pages_resolve() {
+        #[cfg(feature = "xavier-gpu")]
+        {
+            use super::super::storage_map::gpu;
+            assert!(gpu::read_only(0x1702_2000));
+            assert!(!gpu::read_only(gpu::BASE));
+            assert!(!gpu::read_only(MMC));
+            for pa in gpu::PAGES {
+                assert!(alias(pa).is_some());
+            }
+        }
         for (i, pa) in PAGES.into_iter().enumerate() {
             assert!(pa.is_multiple_of(PAGE));
             assert_eq!(
@@ -106,7 +116,9 @@ mod tests {
             0x141a_1000,
             #[cfg(not(feature = "xavier-gpu"))]
             0x1700_0000,
+            #[cfg(not(feature = "xavier-gpu"))]
             0x1700_1000,
+            0x1700_4000,
             #[cfg(not(feature = "xavier-gpu"))]
             0x1700_2000,
             #[cfg(not(feature = "xavier-gpu"))]

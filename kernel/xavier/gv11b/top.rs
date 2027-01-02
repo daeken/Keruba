@@ -128,6 +128,34 @@ mod tests {
     const CE: [u32; 3] = [MORE | 0x4f, MORE | 0x0842aa3e, 0x0410401d];
 
     #[test]
+    fn xavier_first_live_top_table() {
+        // KerubaHD83, first-gpu.bin, SHA256 6a33fedcfc8a0f9462da06d9d4c005905fba77aa9c58a21f9f72b90fae3dac9d.
+        let mut words = [0; 64];
+        words[..12].copy_from_slice(&[
+            0x8006183e, 0x80000003, 0x00400205, 0x88028c3e, 0x8000004f, 0x0010407d, 0x8c030e3e,
+            0x8000004f, 0x04104085, 0x8423aa3e, 0x8000004f, 0x0810408d,
+        ]);
+        let mut engines = 0;
+        let route = decode(&words, |_| engines += 1).unwrap();
+        assert_eq!(engines, 4);
+        assert_eq!(route.graphics.id, 0);
+        assert_eq!(route.graphics.runlist, 0);
+        assert_eq!(
+            route.copy,
+            Engine {
+                kind: LOGICAL_COPY,
+                instance: 2,
+                id: 1,
+                runlist: 1,
+                intr: 7,
+                reset: 21,
+                base: 0x104000,
+                fault: Some(17)
+            }
+        );
+    }
+
+    #[test]
     fn uses_engine_routing_even_when_gr_is_last() {
         let route = decode(&[CE, GR].concat(), |_| {}).unwrap();
         assert_eq!(route.graphics.reset, 12);

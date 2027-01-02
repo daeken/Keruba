@@ -34,7 +34,7 @@ pub(super) unsafe fn probe(uart: &Uart, hz: u64) {
                 "Keruba GPU MC={enable:#010x} TOP gpc={gpc} tpc/gpc={tpc} fbp={fbp} ce={ce}\n"
             )),
             Event::Record(i, value) => uart.write_args(format_args!("Keruba GPU TOP[{i}]={value:#010x}\n")),
-            Event::Pbdma(map) => uart.write_args(format_args!("Keruba GPU PBDMA={map:#x?}\n")),
+            Event::Pbdma(map) => uart.write_args(format_args!("Keruba GPU PBDMA={map:x?}\n")),
             Event::Engine(e) => uart.write_args(format_args!(
                 "Keruba GPU kind={:#x} instance={} engine={} runlist={} intr={} reset={} base={:#x} fault={:?}\n",
                 e.kind, e.instance, e.id, e.runlist, e.intr, e.reset, e.base, e.fault
@@ -43,6 +43,8 @@ pub(super) unsafe fn probe(uart: &Uart, hz: u64) {
                 "Keruba GPU GR runlist={} async CE{} runlist={}\n",
                 r.graphics.runlist, r.copy.instance, r.copy.runlist
             )),
+            Event::Register(offset, value) => uart.write_args(format_args!("Keruba GPU reg[{offset:#08x}]={value:#010x}\n")),
+            Event::Dma(index) => uart.write_args(format_args!("Keruba GPU CE2 served by PBDMA{index}\n")),
             Event::Released(s) => uart.write_args(format_args!("Keruba GPU released {s:?}\n")),
         }
         uart.sync();

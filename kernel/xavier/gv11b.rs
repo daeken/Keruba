@@ -3,6 +3,8 @@
 use super::bpmp::{self, Channel, GPU_POWER, Io};
 use super::storage_map::gpu::{BASE, FUSE_CLOCK, GPC_CLOCK, POWER_CLOCK};
 
+#[path = "gv11b/fabric.rs"]
+mod fabric;
 #[path = "gv11b/top.rs"]
 mod top;
 
@@ -13,6 +15,7 @@ pub enum Error {
     Clock(u16, u64),
     Identity(u32),
     Topology(top::Invalid),
+    Fabric(fabric::Fault),
     Restore,
 }
 impl From<bpmp::Error> for Error {
@@ -58,6 +61,8 @@ pub enum Event {
     Pbdma([u32; 3]),
     Engine(top::Engine),
     Route(top::Route),
+    Register(usize, u32),
+    Dma(u8),
     Released(State),
 }
 
@@ -151,6 +156,10 @@ pub fn identify(hw: &mut impl Io, fw: &mut Channel, mut report: impl FnMut(Event
         }
         let route = top::read(hw, &mut report).map_err(Error::Topology)?;
         report(Event::Route(route));
+        if initial.powered || initial.clocks[1] || initial.clocks[2] {
+            return Err(Error::Fabric(fabric::Fault::InUse));
+        }
+        fabric::run(hw, route, &mut report)?;
         Ok(boot)
     });
     let after = votes.release(hw, fw)?;

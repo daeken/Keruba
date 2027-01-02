@@ -446,7 +446,7 @@ impl Tables {
                     assert_eq!(self.worker_gic.get(SLOT + slot), 0);
                     let word = pa as u64 | DEVICE | 3;
                     #[cfg(feature = "xavier-gpu")]
-                    let word = if keruba_linux::xavier::storage_map::gpu::PAGES.contains(&pa) {
+                    let word = if keruba_linux::xavier::storage_map::gpu::read_only(pa) {
                         word | RO
                     } else {
                         word
