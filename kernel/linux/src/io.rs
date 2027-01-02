@@ -19,7 +19,7 @@ mod select;
 #[cfg(all(test, not(any(feature = "disk", keruba_network))))]
 mod transfer_tests;
 
-const STAGE: usize = 16384;
+pub(crate) const STAGE: usize = 16384;
 const MAX_IOV: usize = 64;
 const POLLNVAL: u16 = 32;
 const EBADF: i32 = 9;
@@ -341,10 +341,13 @@ impl Kernel<'_> {
                 Ok(n)
             }
             #[cfg(keruba_network)]
-            Target::Socket(id) => {
-                self.net
-                    .write(id, data, self.tasks[self.current].group.pid, self.now())
-            }
+            Target::Socket(id) => self.net.write(
+                id,
+                data,
+                self.tasks[self.current].group.pid,
+                self.now(),
+                flags & O_NONBLOCK != 0,
+            ),
             Target::PipeWrite(_) => self.files.pipe_write(fds, fd, data),
             _ => Err(EBADF),
         }

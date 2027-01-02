@@ -318,9 +318,12 @@ fn ordinary_read_discards_a_queued_right_and_peek_preserves_it() {
         source,
         b"abc",
         None,
-        Credentials::root(1),
-        rights,
-        Timespec::default(),
+        SendOptions {
+            credentials: Credentials::root(1),
+            rights,
+            arrival: Timespec::default(),
+            nonblock: false,
+        },
     )
     .unwrap();
     unix.send(source, b"def", None, Credentials::root(1))
@@ -391,9 +394,12 @@ fn queued_unix_socket_edges_reject_cycles_and_release_on_close() {
             left_sender,
             b"self",
             None,
-            cred,
-            left_rights,
-            Timespec::default()
+            SendOptions {
+                credentials: cred,
+                rights: left_rights,
+                arrival: Timespec::default(),
+                nonblock: false
+            }
         ),
         Err(40)
     );
@@ -402,9 +408,12 @@ fn queued_unix_socket_edges_reject_cycles_and_release_on_close() {
             left_sender,
             b"first",
             None,
-            cred,
-            right_rights,
-            Timespec::default()
+            SendOptions {
+                credentials: cred,
+                rights: right_rights,
+                arrival: Timespec::default(),
+                nonblock: false
+            }
         ),
         Ok(5)
     );
@@ -413,9 +422,12 @@ fn queued_unix_socket_edges_reject_cycles_and_release_on_close() {
             right_sender,
             b"cycle",
             None,
-            cred,
-            left_rights,
-            Timespec::default()
+            SendOptions {
+                credentials: cred,
+                rights: left_rights,
+                arrival: Timespec::default(),
+                nonblock: false
+            }
         ),
         Err(40)
     );
@@ -441,8 +453,18 @@ fn datagram_timestamps_survive_peek_and_follow_the_receiving_socket() {
         unix.set_opt(b, 1, option, 1).unwrap();
         assert_eq!(unix.get_opt(b, 1, option), Ok(1));
         assert_eq!(unix.get_opt(a, 1, option), Ok(0));
-        unix.send_with_rights(a, b"time", None, cred, Rights::EMPTY, time)
-            .unwrap();
+        unix.send_with_rights(
+            a,
+            b"time",
+            None,
+            SendOptions {
+                credentials: cred,
+                rights: Rights::EMPTY,
+                arrival: time,
+                nonblock: false,
+            },
+        )
+        .unwrap();
         let peeked = unix.receive(b, &mut buf, true, true).unwrap();
         assert_eq!(peeked.timestamp, Some((option, time)));
         assert_eq!(peeked.credentials, Some(cred));
@@ -455,4 +477,47 @@ fn datagram_timestamps_survive_peek_and_follow_the_receiving_socket() {
         unix.receive(b, &mut buf, false, true).unwrap().timestamp,
         None
     );
+}
+
+#[test]
+fn blocking_stream_waits_before_publishing_a_prefix_but_nonblocking_makes_progress() {
+    let mut buffers = [[0; BUFFER]; SOCKETS];
+    let mut unix = Unix::new(&mut buffers);
+    let credentials = Credentials::root(1);
+    let (a, b) = unix.pair(Kind::Stream, credentials).unwrap();
+    let data: [u8; BUFFER] = core::array::from_fn(|i| (i % 251) as u8);
+    let mut out = [0; BUFFER];
+    assert_eq!(unix.send(a, b"pending", None, credentials), Ok(7));
+    assert_eq!(unix.send(a, &data, None, credentials), Err(AGAIN));
+    assert_eq!(unix.receive(b, &mut out, false, false).unwrap().copied, 7);
+    assert_eq!(&out[..7], b"pending");
+    assert_eq!(unix.send(a, &data, None, credentials), Ok(BUFFER));
+    let mut first = [0; 97];
+    assert_eq!(
+        unix.receive(b, &mut first, false, false).unwrap().copied,
+        first.len()
+    );
+    assert_eq!(first, data[..first.len()]);
+    let options = SendOptions {
+        credentials,
+        rights: Rights::EMPTY,
+        arrival: Timespec::default(),
+        nonblock: true,
+    };
+    assert_eq!(unix.send_with_rights(a, &data, None, options), Ok(97));
+    assert_eq!(
+        unix.receive(b, &mut out, false, false).unwrap().copied,
+        BUFFER
+    );
+    assert_eq!(out[..BUFFER - 97], data[97..]);
+    assert_eq!(out[BUFFER - 97..], data[..97]);
+
+    // SO_RCVBUF smaller than the transfer must not cause a permanent retry.
+    unix.set_opt(b, 1, 8, 1024).unwrap();
+    assert_eq!(unix.send(a, &data, None, credentials), Ok(2048));
+    assert_eq!(
+        unix.receive(b, &mut out, false, false).unwrap().copied,
+        2048
+    );
+    assert_eq!(out[..2048], data[..2048]);
 }

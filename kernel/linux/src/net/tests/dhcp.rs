@@ -182,7 +182,8 @@ fn route(provider: &Network<'_>) -> Option<IpAddress> {
 #[test]
 fn acquires_renews_and_expires_a_physical_lease() {
     let (nic, mut server) = Nic::pair();
-    let mut arena = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut arena = Box::new(Storage::empty(&mut buffers));
     let mut provider = Network::new((nic, Rng::default()), &mut arena);
     let start = memory::nanos();
     provider.poll(start);
@@ -229,7 +230,8 @@ fn acquires_renews_and_expires_a_physical_lease() {
 #[test]
 fn valid_static_configuration_takes_over_and_stops_discovery() {
     let (nic, mut server) = Nic::pair();
-    let mut arena = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut arena = Box::new(Storage::empty(&mut buffers));
     let mut provider = Network::new((nic, Rng::default()), &mut arena);
     let acquired = acquire(&mut provider, &mut server, memory::nanos());
     assert_eq!(
@@ -275,7 +277,8 @@ fn valid_static_configuration_takes_over_and_stops_discovery() {
 #[test]
 fn ifconfig_down_discards_the_lease_and_up_restarts_discovery() {
     let (nic, mut server) = Nic::pair();
-    let mut arena = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut arena = Box::new(Storage::empty(&mut buffers));
     let mut provider = Network::new((nic, Rng::default()), &mut arena);
     let acquired = acquire(&mut provider, &mut server, memory::nanos());
     let owner = provider.dhcp;
@@ -306,7 +309,8 @@ fn ifconfig_down_discards_the_lease_and_up_restarts_discovery() {
 #[test]
 fn dhcp_default_gateway_permits_off_link_udp() {
     let (nic, mut server) = Nic::pair();
-    let mut arena = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut arena = Box::new(Storage::empty(&mut buffers));
     let mut provider = Network::new((nic, Rng::default()), &mut arena);
     acquire(&mut provider, &mut server, memory::nanos());
     let i = provider.open(true).unwrap();

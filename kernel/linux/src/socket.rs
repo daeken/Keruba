@@ -324,7 +324,7 @@ impl Kernel<'_> {
             };
         }
         let result = if let Some(slot) = net::unix_slot(id) {
-            self.unix_call(num, slot, a)
+            self.unix_call(num, slot, a, nonblock)
         } else if let Some(slot) = net::route::slot(id) {
             self.route_call(num, slot, a)
         } else {

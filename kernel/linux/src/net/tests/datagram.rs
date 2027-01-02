@@ -3,7 +3,8 @@ use super::*;
 #[test]
 fn connected_datagram_defaults_to_its_peer_and_filters_replies() {
     let (nic, peer_nic) = Nic::pair();
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut provider = network(nic, &mut storage);
     let mut sockets = [const { SocketStorage::EMPTY }; 2];
     let mut peer = Peer::new(peer_nic, &mut sockets);
@@ -155,7 +156,8 @@ fn assert_peer_received(
 #[test]
 fn connected_datagram_shutdown_is_separate_from_the_stream_state() {
     let (nic, _) = Nic::pair();
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut provider = network(nic, &mut storage);
     let socket = provider.open(true).unwrap();
     assert_eq!(provider.shutdown(socket, 2), Err(NOT_CONNECTED));
@@ -181,7 +183,8 @@ fn connected_datagram_shutdown_is_separate_from_the_stream_state() {
 #[test]
 fn datagram_errors_track_the_sender_and_clear_on_close() {
     let (nic, peer_nic) = Nic::pair();
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut provider = network(nic, &mut storage);
     // The other half of this memory-only link has no listening sockets.
     // Its stack returns the normal ICMPv4 port-unreachable notification.

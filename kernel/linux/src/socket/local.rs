@@ -6,7 +6,10 @@ use super::{
 };
 use crate::{
     net::UNIX_BASE,
-    unix::{ADDRESS_MAX, Address, BUFFER, BoundName, Credentials, Kind, MAX_RIGHTS, Right, Rights},
+    unix::{
+        ADDRESS_MAX, Address, BUFFER, BoundName, Credentials, Kind, MAX_RIGHTS, Right, Rights,
+        SendOptions,
+    },
 };
 use keruba_linux::{
     fd::{PassedFd, Target},
@@ -226,7 +229,7 @@ impl Kernel<'_> {
         result
     }
 
-    fn unix_send(&mut self, slot: usize, a: [usize; 6]) -> Result<usize> {
+    fn unix_send(&mut self, slot: usize, a: [usize; 6], nonblock: bool) -> Result<usize> {
         let flags = a[3] as u32;
         if flags & !(DONTWAIT | NOSIGNAL | MORE) != 0 {
             return Err(NOT_SUPPORTED);
@@ -250,9 +253,12 @@ impl Kernel<'_> {
             slot,
             data,
             name,
-            self.unix_credentials(),
-            Rights::EMPTY,
-            self.now(),
+            SendOptions {
+                credentials: self.unix_credentials(),
+                rights: Rights::EMPTY,
+                arrival: self.now(),
+                nonblock,
+            },
         );
         self.unix_send_result(result, flags)
     }
@@ -378,7 +384,13 @@ impl Kernel<'_> {
         Ok(rights)
     }
 
-    fn unix_sendmsg(&mut self, slot: usize, address: usize, flags: u32) -> Result<usize> {
+    fn unix_sendmsg(
+        &mut self,
+        slot: usize,
+        address: usize,
+        flags: u32,
+        nonblock: bool,
+    ) -> Result<usize> {
         if flags & !(DONTWAIT | NOSIGNAL | MORE) != 0 {
             return Err(NOT_SUPPORTED);
         }
@@ -408,9 +420,12 @@ impl Kernel<'_> {
             slot,
             &stage[..copied],
             dest,
-            controls.credentials,
-            rights,
-            self.now(),
+            SendOptions {
+                credentials: controls.credentials,
+                rights,
+                arrival: self.now(),
+                nonblock,
+            },
         );
         if result.is_err() {
             for right in rights.iter() {
@@ -549,7 +564,13 @@ impl Kernel<'_> {
         })
     }
 
-    pub(super) fn unix_call(&mut self, num: usize, slot: usize, a: [usize; 6]) -> Result<usize> {
+    pub(super) fn unix_call(
+        &mut self,
+        num: usize,
+        slot: usize,
+        a: [usize; 6],
+        nonblock: bool,
+    ) -> Result<usize> {
         match num {
             200 => self.unix_bind(slot, a[1], a[2]).map(|_| 0),
             201 => self
@@ -577,7 +598,7 @@ impl Kernel<'_> {
                 self.copyout(a[2], &(len as u32).to_le_bytes())?;
                 Ok(0)
             }
-            206 => self.unix_send(slot, a),
+            206 => self.unix_send(slot, a, nonblock),
             207 => self.unix_recv(slot, a),
             208 => {
                 if (a[4] as i32) < 4 {
@@ -604,7 +625,7 @@ impl Kernel<'_> {
                 Ok(0)
             }
             210 => self.net.unix.shutdown(slot, a[1] as i32).map(|_| 0),
-            211 => self.unix_sendmsg(slot, a[1], a[2] as u32),
+            211 => self.unix_sendmsg(slot, a[1], a[2] as u32, nonblock),
             212 => self.unix_recvmsg(slot, a[1], a[2] as u32),
             _ => Err(NOT_SUPPORTED),
         }

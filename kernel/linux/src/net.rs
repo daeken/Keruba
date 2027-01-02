@@ -72,10 +72,10 @@ pub struct Storage<'a> {
     #[cfg(feature = "xavier-ethernet")]
     echo: echo::Buffers,
     routes: route::Ports,
-    unix: unix::Buffers,
+    unix: &'a mut unix::Buffers,
 }
-impl Storage<'_> {
-    pub const fn empty() -> Self {
+impl<'a> Storage<'a> {
+    pub const fn empty(unix: &'a mut unix::Buffers) -> Self {
         Self {
             sockets: [const { SocketStorage::EMPTY }; PROVIDERS],
             #[cfg(keruba_net_client)]
@@ -87,7 +87,7 @@ impl Storage<'_> {
             #[cfg(feature = "xavier-ethernet")]
             echo: echo::Buffers::empty(),
             routes: route::Ports::empty(),
-            unix: [[0; unix::BUFFER]; unix::SOCKETS],
+            unix,
         }
     }
 }
@@ -265,7 +265,7 @@ impl<'a> Network<'a> {
             #[cfg(feature = "xavier-ethernet")]
             echo,
             routes: &mut storage.routes,
-            unix: unix::Unix::new(&mut storage.unix),
+            unix: unix::Unix::new(storage.unix),
         }
     }
     #[cfg(feature = "xavier-ethernet")]
@@ -822,6 +822,7 @@ impl<'a> Network<'a> {
         bytes: &[u8],
         pid: i32,
         now: keruba_linux::vfs::Timespec,
+        nonblock: bool,
     ) -> Result<usize> {
         #[cfg(feature = "xavier-ethernet")]
         if let Some(slot) = echo::slot(i) {
@@ -836,9 +837,12 @@ impl<'a> Network<'a> {
                 slot,
                 bytes,
                 None,
-                unix::Credentials::root(pid),
-                unix::Rights::EMPTY,
-                now,
+                unix::SendOptions {
+                    credentials: unix::Credentials::root(pid),
+                    rights: unix::Rights::EMPTY,
+                    arrival: now,
+                    nonblock,
+                },
             );
         }
         self.send(i, bytes, None)

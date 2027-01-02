@@ -282,7 +282,7 @@ fn start(boot: memory::Boot) -> ! {
         ));
     }
     #[cfg(keruba_network)]
-    let mut storage = net::Storage::empty();
+    let mut storage = net::Storage::empty(boot.unix_buffers);
     #[cfg(keruba_network)]
     let mut net = net::Network::new(boot.devices, &mut storage);
     #[cfg(feature = "xavier-ethernet")]

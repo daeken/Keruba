@@ -34,7 +34,8 @@ impl Ethernet for Nic {
 #[test]
 fn nonblocking_stream_transfers_data_then_reports_fin() {
     let (nic, peer_nic) = Nic::pair();
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     #[cfg(feature = "bootstrap")]
     let (local_ip, server_ip) = (QEMU_IP, SERVER_IP);
     #[cfg(feature = "xavier-ethernet")]
@@ -163,7 +164,8 @@ fn reopening_zero_window_recovers_unacknowledged_upload_data() {
     let (nic, peer_nic) = Nic::pair();
     let to_peer = peer_nic.incoming.clone();
     let to_client = nic.incoming.clone();
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut provider = network(nic, &mut storage);
 
     let mut sockets = [SocketStorage::EMPTY];
@@ -260,7 +262,8 @@ fn reopening_zero_window_recovers_unacknowledged_upload_data() {
 #[test]
 fn blocking_connect_retries_until_completed_and_reports_refused() {
     let (nic, peer_nic) = Nic::pair();
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut provider = network(nic, &mut storage);
     let mut sockets = [SocketStorage::EMPTY];
     let mut rx = [0; 256];
@@ -305,7 +308,8 @@ fn blocking_connect_retries_until_completed_and_reports_refused() {
 #[test]
 fn nonblocking_failure_latches_one_so_error() {
     let (nic, peer_nic) = Nic::pair();
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut provider = network(nic, &mut storage);
     let mut peer = Peer::new(peer_nic, &mut []);
     let socket = provider.open(false).unwrap();
@@ -330,7 +334,8 @@ fn nonblocking_failure_latches_one_so_error() {
 #[test]
 fn no_route_and_silent_neighbor_report_distinct_errors() {
     let (nic, _) = Nic::pair();
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut provider = Network::new((nic, Rng::default()), &mut storage);
     let fd = provider.open(false).unwrap();
     let start = memory::nanos();
@@ -354,7 +359,8 @@ fn no_route_and_silent_neighbor_report_distinct_errors() {
 #[test]
 fn blocking_retry_cannot_start_a_new_connection_after_slot_reuse() {
     let (nic, _) = Nic::pair();
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut provider = network(nic, &mut storage);
     let fd = provider.open(false).unwrap();
     let start = memory::nanos();
@@ -378,7 +384,8 @@ fn blocking_retry_cannot_start_a_new_connection_after_slot_reuse() {
 #[test]
 fn xavier_ip_configuration_preserves_an_externally_supplied_gateway() {
     let (nic, _) = Nic::pair();
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut provider = Network::new((nic, Rng::default()), &mut storage);
     provider.configure(QEMU_IP, MASK, true).unwrap();
     assert!(provider.iface.routes().get_default_ipv4_route().is_none());

@@ -9,6 +9,13 @@ use super::{
 };
 use smoltcp::phy::{Device, RxToken, TxToken};
 
+fn local_buffers() -> Box<unix::Buffers> {
+    vec![[0; unix::BUFFER]; unix::SOCKETS]
+        .into_boxed_slice()
+        .try_into()
+        .unwrap_or_else(|_| unreachable!())
+}
+
 const LOCAL_IP: [u8; 4] = [192, 0, 2, 15];
 const PEER_IP: [u8; 4] = [192, 0, 2, 2];
 const MASK: [u8; 4] = [255, 255, 255, 0];
@@ -99,7 +106,8 @@ fn network<'a>(nic: Nic, storage: &'a mut Storage<'a>) -> Network<'a> {
 #[test]
 fn netlink_dump_snapshots_interface_state_and_poll_readiness() {
     let (nic, peer) = Nic::pair();
-    let mut storage = Storage::empty();
+    let mut buffers = local_buffers();
+    let mut storage = Storage::empty(&mut buffers);
     let mut net = network(nic, &mut storage);
     let id = net.routes.open(3).unwrap();
     let mut request = [0; 20];
@@ -108,7 +116,7 @@ fn netlink_dump_snapshots_interface_state_and_poll_readiness() {
     request[6..8].copy_from_slice(&0x301u16.to_ne_bytes());
     request[8..12].copy_from_slice(&12u32.to_ne_bytes());
     let send = |net: &mut Network<'_>, data: &[u8]| {
-        net.write(id, data, 7, keruba_linux::vfs::Timespec::default())
+        net.write(id, data, 7, keruba_linux::vfs::Timespec::default(), false)
     };
     assert_eq!(net.ready(id), POLLOUT);
     assert_eq!(send(&mut net, &request), Ok(20));
@@ -156,7 +164,8 @@ fn echo_request<const N: usize>(sequence: u16) -> [u8; N] {
 fn echo_ipv4_retains_the_ip_header_and_demultiplexes_odd_and_maximum_payloads() {
     use smoltcp::wire::{Icmpv4Message, Icmpv4Packet, Ipv4Packet};
     let (nic, other) = Nic::pair();
-    let mut storage = Storage::empty();
+    let mut buffers = local_buffers();
+    let mut storage = Storage::empty(&mut buffers);
     let mut net = network(nic, &mut storage);
     let mut other_storage = [SocketStorage::EMPTY];
     let mut peer = Peer::new(other, &mut other_storage);
@@ -171,7 +180,10 @@ fn echo_ipv4_retains_the_ip_header_and_demultiplexes_odd_and_maximum_payloads() 
     assert_eq!(net.send_echo(i, &a, Some(remote(0))), Ok(33));
     assert_eq!(net.send_echo(j, &a, Some(remote(0))), Err(98));
     net.connect_echo(j, remote(0)).unwrap();
-    assert_eq!(net.write(second, &b, 1, Default::default()), Ok(1480));
+    assert_eq!(
+        net.write(second, &b, 1, Default::default(), false),
+        Ok(1480)
+    );
     peer.exchange(&mut net);
     let mut out = [0; 1500];
     for (id, original) in [(second, b.as_slice()), (first, a.as_slice())] {
@@ -203,7 +215,8 @@ fn echo_ipv4_retains_the_ip_header_and_demultiplexes_odd_and_maximum_payloads() 
 #[test]
 fn echo_checks_destination_message_type_and_checksum_before_queuing() {
     let (nic, other) = Nic::pair();
-    let mut storage = Storage::empty();
+    let mut buffers = local_buffers();
+    let mut storage = Storage::empty(&mut buffers);
     let mut net = network(nic, &mut storage);
     let id = net.open_echo().unwrap();
     let i = echo::slot(id).unwrap();
@@ -305,7 +318,8 @@ impl<'a> Peer<'a> {
 #[test]
 fn bind_checks_local_addresses_port_collisions_and_transport_namespaces() {
     let (nic, _) = Nic::pair();
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut provider = network(nic, &mut storage);
     assert_eq!(
         provider.configure(LOCAL_IP, [255, 0, 255, 0], true),
@@ -352,7 +366,8 @@ fn bind_checks_local_addresses_port_collisions_and_transport_namespaces() {
 #[test]
 fn listen_hands_off_connections_without_changing_the_listener_identity() {
     let (nic, peer_nic) = Nic::pair();
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut provider = network(nic, &mut storage);
     let mut sockets = [const { SocketStorage::EMPTY }; 2];
     let mut peer = Peer::new(peer_nic, &mut sockets);
@@ -428,7 +443,7 @@ fn listen_hands_off_connections_without_changing_the_listener_identity() {
 
     let reply = b"one reply";
     assert_eq!(
-        provider.write(child, reply, 10, Default::default()),
+        provider.write(child, reply, 10, Default::default(), false),
         Ok(reply.len())
     );
     peer.exchange(&mut provider);
@@ -438,7 +453,7 @@ fn listen_hands_off_connections_without_changing_the_listener_identity() {
 
     assert_eq!(provider.shutdown(child, 1), Ok(()));
     assert_eq!(
-        provider.write(child, b"late", 10, Default::default()),
+        provider.write(child, b"late", 10, Default::default(), false),
         Err(32)
     );
     peer.exchange(&mut provider);
@@ -465,7 +480,8 @@ fn listen_hands_off_connections_without_changing_the_listener_identity() {
 #[test]
 fn datagrams_preserve_packet_boundaries_peer_addresses_and_readiness() {
     let (nic, peer_nic) = Nic::pair();
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut provider = network(nic, &mut storage);
     let mut sockets = [SocketStorage::EMPTY];
     let mut peer = Peer::new(peer_nic, &mut sockets);
@@ -657,7 +673,8 @@ fn physical_device_uses_its_mac_and_preserves_receive_while_tx_is_busy() {
         ..State::default()
     }));
     let driver = Box::leak(Box::new(EthernetFixture(state.clone())));
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut net = Network::new(Devices::xavier(driver), &mut storage);
     assert_eq!(net.mac(), Ok(MAC));
     assert_eq!(net.iface.hardware_addr(), EthernetAddress(MAC).into());
@@ -699,7 +716,8 @@ fn physical_device_uses_its_mac_and_preserves_receive_while_tx_is_busy() {
 #[cfg(feature = "xavier-ethernet")]
 #[test]
 fn missing_physical_device_leaves_network_down_without_requiring_entropy() {
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut net = Network::new(Devices::offline(), &mut storage);
     assert_eq!(net.mac(), Err(19));
     assert_eq!(net.link_stats(), None);
@@ -730,7 +748,8 @@ fn physical_entropy_is_independent_of_link_and_never_uses_the_clock_for_userspac
         }
     }
 
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut net = Network::new(
         Devices::offline().with_random_source(Source(3)),
         &mut storage,
@@ -745,7 +764,8 @@ fn physical_entropy_is_independent_of_link_and_never_uses_the_clock_for_userspac
     net.stop();
     assert_eq!(net.entropy(&mut bytes), Err(5));
 
-    let mut storage = Box::new(Storage::empty());
+    let mut buffers = local_buffers();
+    let mut storage = Box::new(Storage::empty(&mut buffers));
     let mut net = Network::new(
         Devices::offline().with_random_source(Source(0)),
         &mut storage,

@@ -18,7 +18,9 @@ type SocketMask = u128;
 #[cfg(not(feature = "server-root"))]
 type SocketMask = u32;
 const _: () = assert!(SOCKETS <= SocketMask::BITS as usize);
-pub(crate) const BUFFER: usize = 8192;
+// Hold one complete ordinary staged write. With a smaller socket queue
+// blocking callers saw a short write even on an empty stream.
+pub(crate) const BUFFER: usize = crate::io::STAGE;
 pub(crate) const ADDRESS_MAX: usize = 110;
 const RECORDS: usize = 8;
 pub(crate) const MAX_RIGHTS: usize = 8;
@@ -182,6 +184,13 @@ impl Rights {
     }
 }
 
+pub(crate) struct SendOptions {
+    pub(crate) credentials: Credentials,
+    pub(crate) rights: Rights,
+    pub(crate) arrival: Timespec,
+    pub(crate) nonblock: bool,
+}
+
 #[derive(Clone, Copy)]
 struct Record {
     size: usize,
@@ -241,6 +250,7 @@ impl Queue {
         mut record: Record,
         packet: bool,
         capacity: usize,
+        nonblock: bool,
     ) -> Result<usize> {
         let merge = !packet
             && self.count != 0
@@ -254,9 +264,14 @@ impl Queue {
         if !packet && payload.is_empty() {
             return Ok(0);
         }
+        // Enrol a blocking write for retry before committing bytes or
+        // rights. If the peer selected a buffer smaller than the request,
+        // a stream must still make partial progress. Nonblocking streams
+        // take whatever room is available. Packets always stay whole.
+        let whole = packet || (!nonblock && payload.len() <= capacity);
         let size = payload.len().min(free);
         if (!merge && self.count == RECORDS)
-            || (packet && size != payload.len())
+            || (whole && size != payload.len())
             || (size == 0 && !payload.is_empty())
         {
             return Err(AGAIN);
@@ -736,9 +751,12 @@ impl<'a> Unix<'a> {
             slot,
             bytes,
             destination,
-            credentials,
-            Rights::EMPTY,
-            Timespec::default(),
+            SendOptions {
+                credentials,
+                rights: Rights::EMPTY,
+                arrival: Timespec::default(),
+                nonblock: false,
+            },
         )
     }
 
@@ -778,10 +796,14 @@ impl<'a> Unix<'a> {
         slot: usize,
         bytes: &[u8],
         destination: Option<BoundName>,
-        credentials: Credentials,
-        rights: Rights,
-        arrival: Timespec,
+        options: SendOptions,
     ) -> Result<usize> {
+        let SendOptions {
+            credentials,
+            rights,
+            arrival,
+            nonblock,
+        } = options;
         let kind = self.kind(slot);
         if kind == Kind::Stream && bytes.is_empty() && rights != Rights::EMPTY {
             return Err(INVALID);
@@ -846,6 +868,7 @@ impl<'a> Unix<'a> {
             record,
             kind.packet(),
             capacity,
+            nonblock,
         )
     }
 

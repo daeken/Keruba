@@ -44,6 +44,11 @@ static mut READ_CACHE: crate::disk::cache::Store = crate::disk::cache::empty();
 #[cfg(not(keruba_runtime))]
 static mut FILES: [u8; layout::FILE_ARENA] = [0; layout::FILE_ARENA];
 
+// Local socket queues can occupy 1.5 MiB on Server. Keep their data off
+// the guarded boot stack even when the optimizer inlines network setup.
+#[cfg(keruba_network)]
+static mut UNIX_BUFFERS: crate::unix::Buffers = [[0; crate::unix::BUFFER]; crate::unix::SOCKETS];
+
 pub(super) struct Mmu {
     tables: &'static mut Tables,
     active: Option<usize>,
@@ -77,6 +82,8 @@ pub struct Boot {
     pub tick: Tick,
     #[cfg(keruba_network)]
     pub devices: crate::net::Devices,
+    #[cfg(keruba_network)]
+    pub unix_buffers: &'static mut crate::unix::Buffers,
     #[cfg(feature = "disk")]
     pub disk_root: Option<bool>,
     #[cfg(all(feature = "disk", not(feature = "xavier-root")))]
@@ -348,6 +355,10 @@ unsafe fn start_personality(
         audit,
         #[cfg(keruba_network)]
         devices,
+        // SAFETY: only the boot CPU hands this disjoint BSS allocation
+        // to the one network provider, once, before entering the scheduler.
+        #[cfg(keruba_network)]
+        unix_buffers: unsafe { &mut *addr_of_mut!(UNIX_BUFFERS) },
     })
 }
 
