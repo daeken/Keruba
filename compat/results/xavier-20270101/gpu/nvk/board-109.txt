@@ -1,0 +1,55 @@
+tree 39b0d8015eb7c2041cefd1fcb8fc09b2ad0af71c
+first-three-triangles.bin sha256 2db4ddf5d0c69aaf436f05648cc4d01ff3f27ecf955b453c6c4e5e44d1e80858
+first-nvk-pixels.bin sha256 65fd4a141cb8bba149fd9e9b6fcc2ee0c75f3dff780c19312a2e796d131df54a
+triangle-109.ppm sha256 986325734f2bb044f62f6254221edad20103bb720d2efa8cf40dd68be12d16bb
+first-nvk-triangle.png sha256 4b9e1c14508a85e8b189a5cf6830e1a86df6e1fa56e5ea01055e6b4b729ccfba
+Keruba DRM /dev/dri/renderD128 nouveau GV11B
+4305f185b8fa21e11ee50380b2fe5c7e34ec59b57a100a92dafc92f9117ecd86  nvk-runtime.tgz
+6b55c699dd4d1f129564a0cd348783124616526c2a0373646157091a3f66bd71  nvk/bin/nvk-triangle
+Keruba render EXEC channel=2 pushes=1 first=0x3ffffc4000/7436
+Keruba render EXEC done=1 channel=2 token=0xba732ab1
+Keruba render EXEC channel=2 pushes=1 first=0x3ffff18000/172
+Keruba render EXEC done=2 channel=2 token=0x74e65562
+Keruba render EXEC channel=1 pushes=1 first=0x3ffffc6000/48
+Keruba render EXEC done=3 channel=1 token=0x3a732ab1
+Keruba render EXEC channel=2 pushes=1 first=0x3ffff99000/1300
+Keruba render EXEC done=4 channel=2 token=0x2f598013
+nvk-status=0
+mode=NVIDIA_NVK_HARDWARE
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 api=1.3.305 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1" driver_version_raw=104857607
+selected=0 graphics_queue_family=0
+pixel=(12,12) rgba=e1573bff
+pixel=(20,12) rgba=38b2c8ff
+pixel=(55,8) rgba=09111dff
+pixel=(32,32) rgba=09111dff
+pixel=(63,63) rgba=09111dff
+triangle_pixels=864 clear_pixels=3232 pixel_mismatches=0 guard_bytes=1152 guard_errors=0
+NVIDIA_NVK_HARDWARE PASS
+986325734f2bb044f62f6254221edad20103bb720d2efa8cf40dd68be12d16bb  tri.ppm
+Keruba render EXEC channel=2 pushes=1 first=0x3ffffc4000/7436
+Keruba render EXEC done=1 channel=2 token=0x6c34c801
+Keruba render EXEC channel=2 pushes=1 first=0x3ffff18000/172
+Keruba render EXEC done=2 channel=2 token=0xd8699002
+Keruba render EXEC channel=1 pushes=1 first=0x3ffffc6000/48
+Keruba render EXEC done=3 channel=1 token=0xec34c801
+Keruba render EXEC channel=2 pushes=1 first=0x3ffff99000/1300
+Keruba render EXEC done=4 channel=2 token=0x449e5803
+repeat=2 rc=0
+triangle_pixels=864 clear_pixels=3232 pixel_mismatches=0 guard_bytes=1152 guard_errors=0
+NVIDIA_NVK_HARDWARE PASS
+986325734f2bb044f62f6254221edad20103bb720d2efa8cf40dd68be12d16bb  tri2.ppm
+same-as-first
+Keruba render EXEC channel=2 pushes=1 first=0x3ffffc4000/7436
+Keruba render EXEC done=1 channel=2 token=0x61af6e45
+Keruba render EXEC channel=2 pushes=1 first=0x3ffff18000/172
+Keruba render EXEC done=2 channel=2 token=0xc35edc8a
+Keruba render EXEC channel=1 pushes=1 first=0x3ffffc6000/48
+Keruba render EXEC done=3 channel=1 token=0xe1af6e45
+Keruba render EXEC channel=2 pushes=1 first=0x3ffff99000/1300
+Keruba render EXEC done=4 channel=2 token=0x250e4acf
+repeat=3 rc=0
+triangle_pixels=864 clear_pixels=3232 pixel_mismatches=0 guard_bytes=1152 guard_errors=0
+NVIDIA_NVK_HARDWARE PASS
+986325734f2bb044f62f6254221edad20103bb720d2efa8cf40dd68be12d16bb  tri3.ppm
+same-as-first

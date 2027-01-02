@@ -1,0 +1,32 @@
+tree 3e23d3eac5d07532806d87e82fcbd9a37b35e7b4
+first-serial.bin sha256 24853e567fa3e5e07bb4fe4572ea576204bf57180aadd1e50244ea06b118e7e6
+Keruba DRM /dev/dri/renderD128 nouveau GV11B
+4305f185b8fa21e11ee50380b2fe5c7e34ec59b57a100a92dafc92f9117ecd86  nvk-runtime.tgz
+6b55c699dd4d1f129564a0cd348783124616526c2a0373646157091a3f66bd71  nvk/bin/nvk-triangle
+Keruba render EXEC channel=2 pushes=1 first=0x3ffffc4000/7436
+Keruba GR GR EXEC FIFO/GR/channel/engine fault=[0, 80000, 16000003, 90013001]
+Keruba GR GR EXEC PBDMA0/PBDMA1 interrupts=[0, 0, 0, 0]
+Keruba GR GR EXEC MMU/instance/runlist/preempt=[0, a0083278, 2, 0]
+Keruba GR GR exception/GPC/class/status=[0, 0, 0, 3]
+Keruba GR GR method/lo/hi/MME=[102310, 419ea8, 0, 35c]
+Keruba GR FECS host/status/current/new=[20000, 140, a0083278, a0083278]
+Keruba GR FECS ctxsw mailboxes 0/1/6/7=[4, 0, 2, 0]
+Keruba render EXEC failed Execute(Fault)
+Keruba render ofd=9 ioctl=0xc0286452 result=Err(5)
+nvk-status=2
+mode=NVIDIA_NVK_HARDWARE
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 api=1.3.305 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1" driver_version_raw=104857607
+selected=0 graphics_queue_family=0
+vkCreateDevice(gpu->physical, &info, NULL, &gpu->dev) failed (VkResult -4)
+Keruba render EXEC channel=2 pushes=1 first=0x112345000/208
+Keruba render EXEC done=1 channel=2 token=0x461882a7
+render-check draw 1 PASS changed=1702 untouched=2394 guards=ok
+Keruba render EXEC channel=1 pushes=1 first=0x112345000/208
+Keruba render EXEC done=2 channel=1 token=0xc61882a7
+render-check draw 2 PASS changed=2214 untouched=1882 guards=ok
+Keruba render EXEC channel=2 pushes=1 first=0x112345000/32
+Keruba render EXEC done=3 channel=2 token=0x8c31054e
+render-check draw 3 PASS changed=2214 untouched=1882 guards=ok
+render-check PASS
+switched=0

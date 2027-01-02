@@ -121,7 +121,7 @@ hardware](compat/results/xavier-20270101/gpu/clear/README.md). Exactly
 1,702 pixels changed and all 4,096 passed the check. That operation
 uses fixed-function hardware.
 
-**Mesa now recognizes the Xavier GPU.** On the real board, Debian's
+**Linux programs can submit work to the GPU.** On the real board, Debian's
 Vulkan driver [found GV11B, picked a graphics queue and allocated its
 first buffers](compat/results/xavier-20270101/gpu/render-node/README.md)
 through Keruba's new `/dev/dri/renderD128`. A [Linux program](compat/xavier/render/README.md)
@@ -129,9 +129,16 @@ then drew two rectangles on the 3D engine. It [switched channels and drew
 again](compat/results/xavier-20270101/gpu/exec/README.md) using the first
 channel’s saved color and bounds.
 All five readbacks matched, including the untouched memory on both sides.
-Mesa now submits its first graphics queue setup. That submission stopped
-inside the graphics controller. The next test is a [small checkerboard
-triangle](compat/xavier/nvk/README.md) with both shaders running on Volta.
+
+**Mesa runs hardware 3D on Keruba.** Debian's unmodified Mesa 25.0.7 NVK
+driver ran a [Vulkan program](compat/xavier/nvk/README.md) on the integrated
+Volta GPU. A vertex shader placed the triangle and a fragment shader drew
+the checkerboard. The first three runs produced [the same image](compat/results/xavier-20270101/gpu/nvk/README.md).
+All 4,096 pixels and 1,152 guard bytes matched every time. The image below
+is the first 64 × 64 offscreen readback, enlarged eight times. Mesa marks
+this Tegra path experimental. These tests cover a small part of Vulkan.
+
+![First hardware Vulkan triangle on Keruba](compat/results/xavier-20270101/gpu/nvk/first-nvk-triangle.png)
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP

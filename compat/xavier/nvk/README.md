@@ -1,5 +1,9 @@
 # Xavier offscreen NVK triangle
 
+[The first three physical runs](../../results/xavier-20270101/gpu/nvk/README.md)
+passed on the Jetson AGX Xavier with Keruba at `97ff3a9`. All three
+images matched the software reference byte for byte.
+
 `nvk-triangle` selects a graphics queue on an NVIDIA integrated or discrete GPU that reports the Vulkan driver ID `VK_DRIVER_ID_MESA_NVK`. It prints the loader's device name, vendor and device IDs, device type, Vulkan API version, driver ID, driver name and driver information. The default mode exits with an error if it cannot select that GPU. [Vulkan driver properties](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceDriverProperties.html) · [Vulkan driver IDs](https://docs.vulkan.org/refpages/latest/refpages/source/VkDriverId.html)
 
 ## Build

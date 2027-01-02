@@ -15,7 +15,7 @@ different images. The table describes what we have run on the kit.
 | Ethernet | [Gigabit EQOS](../../compat/results/xavier-20270101/ethernet/README.md), Marvell PHY, DHCPv4, DNS, ping, TCP, UDP, HTTPS and [SSH](../../compat/results/xavier-20270101/ethernet/ssh/README.md) | One polled queue per direction. No Wi-Fi or Bluetooth driver. |
 | Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1, Tegra RTC and [MAX20024 wall time](#wall-time) | Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
 | HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) captured the boot screen and Keruba’s moving test card at 1080p through `/dev/video0` | One fixed RGB input. No V4L2 streaming queue, hot-plug support or HDMI audio. |
-| Integrated GPU | [GV11B](#integrated-gpu) power, hardware queues, fenced CE2 DMA and color fills | [Legacy DRM/KMS](#linux-display-interface) presents mapped buffers. Shader execution remains open. |
+| Integrated GPU | [GV11B](#integrated-gpu) power and queues, CE2 blits, [Vulkan shaders](#linux-render-interface) on Volta | [DRM/KMS](#linux-display-interface) presents mapped buffers. NVK is experimental and has passed offscreen tests. |
 | Video and peripherals | Serial is the working user interface | Native display output, cameras, audio, accelerator and general expansion bus drivers remain open. |
 
 ## Integrated GPU
@@ -133,6 +133,22 @@ on the Xavier. The first NVK queue setup reached the engine and reported
 a front-end controller error. After teardown, another render job and the
 HDMI display test both worked on the same boot.
 
+[Boot 108](../../compat/results/xavier-20270101/gpu/nvk/board-108.txt)
+recorded FECS host status `0x20000` and method data `0x419ea8`. NVK uses
+an MME macro to set warp exception reporting at that offset. Render
+contexts now list that additional 32-bit register. The boot self-test
+keeps the original R32 set. The register controls all bits of the SM
+warp report mask, so keep this driver limited to trusted clients.
+
+[Boot 109](../../compat/results/xavier-20270101/gpu/nvk/README.md)
+ran the unmodified Debian 13 arm64 Mesa 25.0.7 NVK driver on Alpine.
+All three [Vulkan runs](../../compat/xavier/nvk/README.md) returned
+identical images. Each completed four submissions on channels 2, 2,
+1 and 2. Both shaders ran on GV11B and every pixel and guard byte
+matched. This uses the experimental Tegra opt-in. The driver warns
+that it is non-conformant. The display copy and render sessions
+currently take turns owning the GPU.
+
 ## Linux display interface
 
 Build with `scripts/xavier_root.py --gpu --kms --cpus 8`. Include
@@ -172,8 +188,9 @@ validation fails, the nominal mode remains and WAIT_VBLANK is unsupported.
 Page flips are synchronous copies and can tear. A single event slot
 shared by vblank and copy completions serves read and poll. Closing
 the last descriptor restores the saved picture.
-There is no EDID, hotplug, clock change, hardware page latch, render
-node or shader context in this path.
+The card presents at the firmware mode. EDID, hotplug, clock changes
+and a hardware page latch remain open. Shader work uses a separate
+[render node](#linux-render-interface).
 
 After the first run, [an unmodified Debian
 `modetest`](../../compat/results/xavier-20270101/gpu/mesa/README.md)
