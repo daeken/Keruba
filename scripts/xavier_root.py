@@ -26,6 +26,8 @@ SCRIPT = (b'uname -a\ncat /sys/devices/system/cpu/online\n'
           b'ip route show\n'
           b'route -n\n'
           b'cat /proc/net/route /proc/net/pnp\n'
+          b'ping -c 2 -W 1 10.0.2.2\n'
+          b'ping -c 1 -W 1 -s 1472 10.0.2.2\n'
           b'exit\n')
 
 
@@ -49,6 +51,9 @@ def verify(data, second):
                   b'10.0.2.0/24 dev eth0 scope link  src 10.0.2.15',
                   b'Kernel IP routing table', b'eth0\t0002000A\t00000000\t0001\t',
                   b'\n#MANUAL\n',
+                  b'2 packets transmitted, 2 packets received, 0% packet loss',
+                  b'1 packets transmitted, 1 packets received, 0% packet loss',
+                  b'1480 bytes from 10.0.2.2: seq=0 ttl=',
                   b'Keruba SMP outstanding_at_stop=0', b'Keruba power down\n'):
         check(text.count(value) == 1, f'missing or repeated {value!r}')
     for value in (b'link/ether 52:54:00:12:34:56', b'mtu 1500 state UP'):

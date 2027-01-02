@@ -3,6 +3,8 @@
 
 #[cfg(feature = "bootstrap")]
 mod datagram;
+#[cfg(feature = "xavier-ethernet")]
+mod echo;
 mod local;
 mod route;
 
@@ -184,6 +186,13 @@ impl Kernel<'_> {
         if flags & !(SOCK_FLAGS | 15) != 0 {
             return Err(INVALID);
         }
+        #[cfg(feature = "xavier-ethernet")]
+        if flags & 15 == 3 && a[2] as i32 == 1 {
+            self.files
+                .check_install(self.fds(), self.process().nofile)?;
+            let id = self.net.open_echo()?;
+            return self.install_socket(id, flags);
+        }
         let udp = match (flags & 15, a[2] as i32) {
             (1, 0 | 6) => false,
             (2, 0 | 17) => true,
@@ -305,6 +314,15 @@ impl Kernel<'_> {
         let nonblock = self.files.getfl(self.fds(), fd)? & O_NONBLOCK != 0
             || matches!(num, 206 | 207 | 269) && a[3] as u32 & DONTWAIT != 0
             || matches!(num, 211 | 212) && a[2] as u32 & DONTWAIT != 0;
+        #[cfg(feature = "xavier-ethernet")]
+        if let Some(slot) = net::echo::slot(id) {
+            let result = self.echo_call(num, slot, a);
+            return if result == Err(AGAIN) && !nonblock {
+                Err(RETRY)
+            } else {
+                result
+            };
+        }
         let result = if let Some(slot) = net::unix_slot(id) {
             self.unix_call(num, slot, a)
         } else if let Some(slot) = net::route::slot(id) {

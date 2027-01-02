@@ -14,6 +14,8 @@ pub(crate) use link::{Devices, LinkStats};
 pub(crate) use link::{Ethernet, RandomSource};
 #[cfg(feature = "xavier-ethernet")]
 mod dhcp;
+#[cfg(feature = "xavier-ethernet")]
+pub(crate) mod echo;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "bootstrap")]
@@ -37,8 +39,11 @@ use smoltcp::{
 const STREAMS: usize = 12;
 const DATAGRAMS: usize = 4;
 const COUNT: usize = STREAMS + DATAGRAMS;
-const PROVIDERS: usize =
-    COUNT + cfg!(feature = "bootstrap") as usize + cfg!(feature = "xavier-ethernet") as usize;
+#[cfg(feature = "xavier-ethernet")]
+const LINK_SOCKETS: usize = 1 + echo::HANDLES; // DHCP and bounded IPv4 echo
+#[cfg(not(feature = "xavier-ethernet"))]
+const LINK_SOCKETS: usize = 0;
+const PROVIDERS: usize = COUNT + cfg!(feature = "bootstrap") as usize + LINK_SOCKETS;
 pub(crate) const UNIX_BASE: usize = COUNT;
 const BUFFER: usize = 16384;
 // A larger receive window lets a routed TCP connection keep more than one
@@ -64,6 +69,8 @@ pub struct Storage<'a> {
     tcp_transmit: [[u8; BUFFER]; STREAMS],
     datagrams: [[[u8; BUFFER]; 2]; DATAGRAMS],
     packets: [[[udp::PacketMetadata; 8]; 2]; DATAGRAMS],
+    #[cfg(feature = "xavier-ethernet")]
+    echo: echo::Buffers,
     routes: route::Ports,
     unix: unix::Buffers,
 }
@@ -77,6 +84,8 @@ impl Storage<'_> {
             tcp_transmit: [[0; BUFFER]; STREAMS],
             datagrams: [[[0; BUFFER]; 2]; DATAGRAMS],
             packets: [[[udp::PacketMetadata::EMPTY; 8]; 2]; DATAGRAMS],
+            #[cfg(feature = "xavier-ethernet")]
+            echo: echo::Buffers::empty(),
             routes: route::Ports::empty(),
             unix: [[0; unix::BUFFER]; unix::SOCKETS],
         }
@@ -171,6 +180,8 @@ pub struct Network<'a> {
     next_port: u16,
     #[cfg(keruba_net_client)]
     next_connect: u64,
+    #[cfg(feature = "xavier-ethernet")]
+    echo: echo::Service<'a>,
     pub(crate) routes: &'a mut route::Ports,
     pub(crate) unix: unix::Unix<'a>,
 }
@@ -229,6 +240,8 @@ impl<'a> Network<'a> {
                 ))
             }
         });
+        #[cfg(feature = "xavier-ethernet")]
+        let echo = storage.echo.attach(&mut sockets);
         #[cfg(feature = "bootstrap")]
         let datagram_errors = storage.error_buffers.attach(&mut sockets);
         Self {
@@ -249,6 +262,8 @@ impl<'a> Network<'a> {
             next_port: 49152 + (u16::from_le_bytes([seed[0], seed[1]]) & 0x3fff),
             #[cfg(keruba_net_client)]
             next_connect: 1,
+            #[cfg(feature = "xavier-ethernet")]
+            echo,
             routes: &mut storage.routes,
             unix: unix::Unix::new(&mut storage.unix),
         }
@@ -349,6 +364,8 @@ impl<'a> Network<'a> {
         Ok(())
     }
     fn set_ipv4(&mut self, addr: [u8; 4], prefix: u8, up: bool) {
+        #[cfg(feature = "xavier-ethernet")]
+        self.echo.reconfigure();
         self.iface.update_ip_addrs(|ips| {
             ips.clear();
             if up && addr != [0; 4] {
@@ -391,6 +408,8 @@ impl<'a> Network<'a> {
             ) {
                 break;
             }
+            #[cfg(feature = "xavier-ethernet")]
+            self.collect_echo();
             #[cfg(keruba_net_client)]
             self.update_clients(ns);
             #[cfg(feature = "bootstrap")]
@@ -453,6 +472,11 @@ impl<'a> Network<'a> {
         Ok(i)
     }
     pub fn close(&mut self, i: usize) {
+        #[cfg(feature = "xavier-ethernet")]
+        if let Some(slot) = echo::slot(i) {
+            self.echo.close(slot);
+            return;
+        }
         if let Some(slot) = route::slot(i) {
             self.routes.close(slot);
             return;
@@ -593,6 +617,10 @@ impl<'a> Network<'a> {
         }
     }
     pub fn ready(&self, i: usize) -> u16 {
+        #[cfg(feature = "xavier-ethernet")]
+        if let Some(slot) = echo::slot(i) {
+            return self.echo_ready(slot);
+        }
         if let Some(slot) = route::slot(i) {
             return self.routes.ready(slot);
         }
@@ -649,6 +677,10 @@ impl<'a> Network<'a> {
         result
     }
     pub fn queued(&mut self, i: usize) -> Result<usize> {
+        #[cfg(feature = "xavier-ethernet")]
+        if let Some(slot) = echo::slot(i) {
+            return Ok(self.echo.queued(slot));
+        }
         if let Some(slot) = route::slot(i) {
             return Ok(self.routes.queued(slot));
         }
@@ -709,6 +741,10 @@ impl<'a> Network<'a> {
         Ok((n, peer))
     }
     pub fn read(&mut self, i: usize, out: &mut [u8], peek: bool) -> Result<usize> {
+        #[cfg(feature = "xavier-ethernet")]
+        if let Some(slot) = echo::slot(i) {
+            return self.recv_echo(slot, out, peek).map(|r| r.0);
+        }
         if let Some(slot) = route::slot(i) {
             return self.routes.read(slot, out, peek);
         }
@@ -786,6 +822,10 @@ impl<'a> Network<'a> {
         pid: i32,
         now: keruba_linux::vfs::Timespec,
     ) -> Result<usize> {
+        #[cfg(feature = "xavier-ethernet")]
+        if let Some(slot) = echo::slot(i) {
+            return self.send_echo(slot, bytes, None);
+        }
         if let Some(slot) = route::slot(i) {
             return self.route_request(slot, pid, bytes);
         }

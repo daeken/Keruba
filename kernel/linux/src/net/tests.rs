@@ -141,6 +141,115 @@ fn netlink_dump_snapshots_interface_state_and_poll_readiness() {
     assert_eq!(net.queued(id), Ok(0));
 }
 
+#[cfg(feature = "xavier-ethernet")]
+fn echo_request<const N: usize>(sequence: u16) -> [u8; N] {
+    use smoltcp::wire::Icmpv4Packet;
+    let mut bytes = [0xa3; N];
+    bytes[..6].copy_from_slice(&[8, 0, 0, 0, 12, 13]);
+    bytes[6..8].copy_from_slice(&sequence.to_be_bytes());
+    Icmpv4Packet::new_unchecked(&mut bytes[..]).fill_checksum();
+    bytes
+}
+
+#[cfg(feature = "xavier-ethernet")]
+#[test]
+fn echo_ipv4_retains_the_ip_header_and_demultiplexes_odd_and_maximum_payloads() {
+    use smoltcp::wire::{Icmpv4Message, Icmpv4Packet, Ipv4Packet};
+    let (nic, other) = Nic::pair();
+    let mut storage = Storage::empty();
+    let mut net = network(nic, &mut storage);
+    let mut other_storage = [SocketStorage::EMPTY];
+    let mut peer = Peer::new(other, &mut other_storage);
+    let first = net.open_echo().unwrap();
+    let second = net.open_echo().unwrap();
+    assert_eq!(net.open_echo(), Err(NO_BUFFER));
+    let i = echo::slot(first).unwrap();
+    let j = echo::slot(second).unwrap();
+    let a = echo_request::<33>(100);
+    let b = echo_request::<1480>(101);
+    assert_eq!(net.ready(first), POLLOUT);
+    assert_eq!(net.send_echo(i, &a, Some(remote(0))), Ok(33));
+    assert_eq!(net.send_echo(j, &a, Some(remote(0))), Err(98));
+    net.connect_echo(j, remote(0)).unwrap();
+    assert_eq!(net.write(second, &b, 1, Default::default()), Ok(1480));
+    peer.exchange(&mut net);
+    let mut out = [0; 1500];
+    for (id, original) in [(second, b.as_slice()), (first, a.as_slice())] {
+        let slot = echo::slot(id).unwrap();
+        let expected = 20 + original.len();
+        assert_eq!(net.ready(id), POLLIN | POLLOUT);
+        assert_eq!(net.queued(id), Ok(expected));
+        assert_eq!(net.recv_echo(slot, &mut out[..3], true), Ok((3, remote(0))));
+        assert_eq!(net.queued(id), Ok(expected));
+        assert_eq!(net.read(id, &mut out, false), Ok(expected));
+        let ip = Ipv4Packet::new_checked(&out[..expected]).unwrap();
+        assert_eq!(ip.src_addr().octets(), PEER_IP);
+        assert_eq!(ip.dst_addr().octets(), LOCAL_IP);
+        assert!(ip.hop_limit() != 0 && ip.verify_checksum());
+        let packet = Icmpv4Packet::new_checked(ip.payload()).unwrap();
+        assert_eq!(packet.msg_type(), Icmpv4Message::EchoReply);
+        assert!(packet.verify_checksum());
+        assert_eq!(&ip.payload()[4..], &original[4..]);
+        assert_eq!(net.queued(id), Ok(0));
+        assert_eq!(net.read(id, &mut out, false), Err(AGAIN));
+        net.close(id);
+    }
+    assert_eq!(net.open_echo(), Ok(first));
+    assert_eq!(net.echo_name(i, true), Err(NOT_CONNECTED));
+    assert_eq!(net.queued(first), Ok(0));
+}
+
+#[cfg(feature = "xavier-ethernet")]
+#[test]
+fn echo_checks_destination_message_type_and_checksum_before_queuing() {
+    let (nic, other) = Nic::pair();
+    let mut storage = Storage::empty();
+    let mut net = network(nic, &mut storage);
+    let id = net.open_echo().unwrap();
+    let i = echo::slot(id).unwrap();
+    let mut request = echo_request::<8>(1);
+    assert_eq!(net.send_echo(i, &request, None), Err(89));
+    assert_eq!(
+        net.send_echo(
+            i,
+            &request,
+            Some(Address {
+                ip: [192, 0, 2, 255],
+                port: 0
+            })
+        ),
+        Err(13)
+    );
+    for ip in [
+        [0; 4],
+        [127, 0, 0, 1],
+        [224, 0, 0, 1],
+        [255; 4],
+        [192, 0, 3, 1],
+    ] {
+        assert_eq!(
+            net.send_echo(i, &request, Some(Address { ip, port: 0 })),
+            Err(101)
+        );
+    }
+    assert_eq!(net.bind_echo(i, remote(0)), Err(99));
+    net.bind_echo(i, local(0)).unwrap();
+    net.connect_echo(i, remote(0)).unwrap();
+    assert_eq!(net.send_echo(i, &request[..7], None), Err(INVALID));
+    assert_eq!(net.send_echo(i, &[0; 1481], None), Err(90));
+    request[7] ^= 1;
+    assert_eq!(net.send_echo(i, &request, None), Err(INVALID));
+    request[0] = 0;
+    assert_eq!(net.send_echo(i, &request, None), Err(NOT_SUPPORTED));
+    assert!(other.incoming.borrow().is_empty());
+    assert_eq!(net.set_echo_ttl(i, 0), Err(INVALID));
+    net.set_echo_ttl(i, 17).unwrap();
+    assert_eq!(net.echo_ttl(i), 17);
+    net.close(id);
+    assert_eq!(net.open_echo(), Ok(id));
+    assert_eq!(net.echo_ttl(i), 64);
+}
+
 struct Peer<'a> {
     iface: Interface,
     sockets: SocketSet<'a>,
