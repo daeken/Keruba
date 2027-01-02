@@ -140,6 +140,15 @@ this Tegra path experimental. These tests cover a small part of Vulkan.
 
 ![First hardware Vulkan triangle on Keruba](compat/results/xavier-20270101/gpu/nvk/first-nvk-triangle.png)
 
+**The GPU drew a moving 3D scene.** [Orbital Dawn](compat/results/xavier-20270101/gpu/orbit/README.md)
+shows a rotating satellite over five mountain ridges. The GPU drew
+241 offscreen frames. Each of the 120 poses repeated exactly on the
+second turn. After the Vulkan program exited, a [display client](compat/xavier/present/README.md)
+showed its first frame at 1080p. The Xavier captured that picture
+through its own HDMI cable.
+
+![First 3D spacecraft image captured over HDMI](compat/results/xavier-20270101/gpu/orbit/dawn-hdmi.png)
+
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP
 response](compat/results/xavier-20270101/ethernet/README.md).

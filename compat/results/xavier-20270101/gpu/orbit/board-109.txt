@@ -1,0 +1,55 @@
+tree 39b0d8015eb7c2041cefd1fcb8fc09b2ad0af71c
+first-serial.bin sha256 40e82bc198ec756fce109324710d1c76f4a0d3cd4f342d24cd2bb9a42582562a
+first-orbit.bin sha256 4df000de05d3fae74beba82ab23dd269dd8d909bcdbea7eb493fa6dfca22a683
+first-orbit-hdmi.bin sha256 590f31d39a1b6b2c285bc975cd38358e8117d713a8ec4b4eadb48dc38c53b5da
+first-orbit.png sha256 c240606cadd6abf053180bfc6af01b2fa95625ae2f45e29c840d51ca8957af03
+dawn-hdmi.png sha256 a596cc5f01b4322ed0167e8540dd8171d5cad2bf5e085e3cda45788037cfd5e5
+Keruba DRM /dev/dri/card0 HDMI-A-1 1920x1080 XR24 GV11B CE2
+Keruba DRM /dev/dri/renderD128 nouveau GV11B
+986325734f2bb044f62f6254221edad20103bb720d2efa8cf40dd68be12d16bb  tri.ppm
+da28bba96700f2330193c5174112897aed4f1009eefbc71e6adf8ab11bc30fb0  orbit109
+Keruba render EXEC done=1 channel=2 token=0x8914e765
+Keruba render EXEC done=4 channel=2 token=0x9b3eb62f
+Keruba GR restored MC/PMU engine=[40200100, 0, 0, 0]
+orbit-dawn-exit=0
+mode=NVIDIA_NVK_HARDWARE scene=orbital-dawn width=960 height=540 period=120
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1"
+selected=0 graphics_queue_family=0 depth_format=126 api=1.3.305
+geometry vertices=3576 mountain_triangles=440 spacecraft_triangles=1028
+frame=0 rgba_fnv1a64=c0b44c3dceee92ea luma_min=8 luma_max=234 bright=8483 dark=402723 nonopaque=0 guard_errors=0 submit_ms=53.283
+NVIDIA_NVK_HARDWARE PASS
+ef59a5f06f0f4e711422e94f1f2cc024d98ee853d0d281600ef1639fa8e21f7d  dawn.ppm
+f4505c327b730bab0e16626662e8871a35db7cb7908729053c72d6aa6e9d1c60  kms-present
+Keruba DRM first blit checked_bytes=8294400 wrong_u64=0
+Keruba DRM flip=1 shmem_snapshot_us=7845
+Keruba HDMI frame=3 slot=0 I420 bytes=3110400 bound_us=9710
+tri-present=0
+displayed 64x64, holding for 4700 ms
+HDMI restored
+b6bda101c93158b484c7e1bc510b54215a753f91cbcac2e751d700a1aa7c9d7c  tri.y4m
+Keruba DRM flip=2 shmem_snapshot_us=7724
+Keruba HDMI frame=4 slot=0 I420 bytes=3110400 bound_us=7247
+dawn-present=0
+displayed 960x540, holding for 4700 ms
+HDMI restored
+6195ac8fdb748aa32683e337f349d5b95c51adaf62b8ce1ac04c9d4ba70b66bd  dawn.y4m
+Keruba HDMI frame=5 slot=2 I420 bytes=3110400 bound_us=4513
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  restored.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+Keruba render EXEC done=1 channel=2 token=0x1041e549
+Keruba render EXEC done=124 channel=2 token=0xcfa92a13
+orbit-cycle-exit=0
+frame=119 rgba_fnv1a64=fbe0a238178965f2 luma_min=8 luma_max=234 bright=8658 dark=403617 nonopaque=0 guard_errors=0 submit_ms=16.225
+frame=120 rgba_fnv1a64=c0b44c3dceee92ea luma_min=8 luma_max=234 bright=8483 dark=402723 nonopaque=0 guard_errors=0 submit_ms=16.045
+NVIDIA_NVK_HARDWARE PASS
+ef59a5f06f0f4e711422e94f1f2cc024d98ee853d0d281600ef1639fa8e21f7d  cycle.ppm
+16b085b8c150c5ad71c8d969f24b20ae840d32f33ae1109ed627c723d6136e8a  cycle.log
+Keruba render EXEC done=1 channel=2 token=0xc9a7ee1d
+Keruba render EXEC done=244 channel=2 token=0x6a670587
+orbit-double-exit=0
+frame=239 rgba_fnv1a64=fbe0a238178965f2 luma_min=8 luma_max=234 bright=8658 dark=403617 nonopaque=0 guard_errors=0 submit_ms=17.138
+frame=240 rgba_fnv1a64=c0b44c3dceee92ea luma_min=8 luma_max=234 bright=8483 dark=402723 nonopaque=0 guard_errors=0 submit_ms=16.471
+NVIDIA_NVK_HARDWARE PASS
+ef59a5f06f0f4e711422e94f1f2cc024d98ee853d0d281600ef1639fa8e21f7d  double.ppm
+5c47e7d280fd52aa1d298487be7ce4001f954ce0a7aa8a2c668b07cafa6ca8bf  double.log
