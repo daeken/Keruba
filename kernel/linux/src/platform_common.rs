@@ -70,7 +70,12 @@ impl RootBlock {
     }
 }
 
+#[cfg(feature = "xavier-capture")]
+extern crate alloc;
+
 pub struct Boot {
+    #[cfg(feature = "xavier-capture")]
+    pub hdmi: Option<alloc::vec::Vec<u8>>,
     #[cfg(feature = "xavier-storage")]
     pub realtime_offset: u64,
     #[cfg(keruba_xavier_raw)]
@@ -274,15 +279,18 @@ unsafe fn start_personality(
         }
     };
     #[cfg(feature = "xavier-capture")]
-    if runtime::board() == Board::Xavier {
+    let hdmi = if runtime::board() == Board::Xavier {
         if capture_available {
             // SAFETY: the physical FDT admitted the slot, clocks, lanes and
             // aliases. Other boot-time BPMP transactions are complete.
-            unsafe { capture::inspect(&uart, counter_hz()) };
+            unsafe { capture::inspect(&uart, counter_hz()) }
         } else {
             uart.write_line("Keruba HDMI skipped unexpected C5 device tree");
+            None
         }
-    }
+    } else {
+        None
+    };
     #[cfg(feature = "xavier-ethernet")]
     let devices = match runtime::board() {
         Board::Xavier => {
@@ -342,6 +350,8 @@ unsafe fn start_personality(
     // checked storage pages only for the physical Xavier handoff.
     let storage = (runtime::board() == Board::Xavier).then(|| unsafe { ports::Ports::claim() });
     crate::start(Boot {
+        #[cfg(feature = "xavier-capture")]
+        hdmi,
         #[cfg(feature = "xavier-storage")]
         realtime_offset: rtc_offset(clocks, &uart),
         #[cfg(keruba_xavier_raw)]

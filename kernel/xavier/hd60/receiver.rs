@@ -222,3 +222,99 @@ impl<B: Bus> Card<'_, B> {
         Err(Error::Signal(status))
     }
 }
+
+// RGB to studio-range BT.709. The receiver consumes signed Q12 gains
+// per input in Cr, Y, Cb order, followed by offsets in 1/64 code units.
+const fn matrix(limited: bool) -> [i16; 12] {
+    const fn ratio(num: i64, den: i64) -> i16 {
+        ((num * 4096 + den / 2) / den) as i16
+    }
+    let span = if limited { 219 } else { 255 };
+    let r = 2126;
+    let g = 7152;
+    let b = 722;
+    let cr = ratio(112, span);
+    let crb = -ratio(112 * b, span * (10000 - r));
+    let cbr = -ratio(112 * r, span * (10000 - b));
+    let yr = ratio(219 * r, span * 10000);
+    let yg = ratio(219 * g, span * 10000);
+    [
+        cr,
+        yr,
+        cbr,
+        -cr - crb,
+        yg,
+        -cr - cbr,
+        crb,
+        ratio(219, span) - yr - yg,
+        cr,
+        128 * 64,
+        if limited { 0 } else { 16 * 64 },
+        128 * 64,
+    ]
+}
+
+impl<B: Bus> Card<'_, B> {
+    fn consecutive(&mut self, first: u8, bytes: &[u8]) -> Result<()> {
+        for (i, b) in bytes.iter().enumerate() {
+            self.wr(first + i as u8, *b)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn output(&mut self, mode: Mode) -> Result<()> {
+        // Enable the video output pins and sync before latching the
+        // conversion coefficients. Do not toggle the source's hot-plug line.
+        self.select(0)?;
+        self.wr(0xe2, 0)?;
+        self.wr(0xb0, 0x14)?;
+        self.update(0xae, 0, 4)?;
+        self.wr(0xad, 5)?;
+        self.consecutive(0xb1, &[0xc0, 0, 0, 0x54])?;
+        self.consecutive(0x1e, &[0x11, 1])?;
+        self.select(2)?;
+        let quant = (self.rd(0x4a)? >> 2) & 3;
+        self.consecutive(1, &[0x61, 0xf5])?;
+        self.update(3, 0, 2)?;
+        self.consecutive(4, &[1, 0, 8])?;
+        self.update(9, 0, 0x20)?;
+        self.wr(0x17, 0xc0)?;
+        self.consecutive(0x19, &[0xff, 0xff, 0xfc, 0x1a, 0, 0, 0, 0])?;
+        self.update(0x21, 3, 0)?;
+        self.wr(0x22, 0x26)?;
+        self.update(0x25, 0, 0xa2)?;
+        self.wr(0x27, 0)?;
+        self.update(0x2e, 0, 0xa1)?;
+        self.update(7, 0, 0x10)?;
+        self.update(7, 0x10, 0)?;
+        self.select(0x80)?;
+        self.update(0xce, 0, 0x80)?;
+        self.update(0xcf, 0x87, 2)?;
+        self.update(0xd0, 0, 3)?;
+        self.select(0)?;
+        self.update(0xab, 0, 0x80)?;
+        self.consecutive(0x90, &[0x15, 0x15])?;
+        if mode.yuv {
+            self.wr(0x92, 0x62)?;
+        } else {
+            for (i, weight) in matrix(quant == 1).into_iter().enumerate() {
+                self.consecutive(
+                    0x93 + 2 * i as u8,
+                    &((weight as u16) & 0x7fff).to_be_bytes(),
+                )?;
+            }
+            self.wr(0x92, 0x40)?;
+        }
+        self.wr(0xac, 0x95)?;
+        self.wr(0xb0, 0x21)?;
+        self.wr(0xab, 0x15)?;
+        self.bus.delay_us(70_000);
+        let status = self.rd(0x55)?;
+        self.bus
+            .trace("BT.1120", status.into(), mode.yuv.into(), quant.into());
+        if status & LOCK != LOCK {
+            return Err(Error::Signal(status));
+        }
+        Ok(())
+    }
+}

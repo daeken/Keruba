@@ -273,6 +273,15 @@ fn start(boot: memory::Boot) -> ! {
             memory::poweroff()
         }
     };
+    #[cfg(feature = "xavier-capture")]
+    if let Some(frame) = boot.hdmi {
+        match fs.install_boot_frame(&frame) {
+            Ok(()) => boot.uart.write_line("Keruba HDMI saved /dev/hdmi-boot.y4m"),
+            Err(e) => boot
+                .uart
+                .write_args(format_args!("Keruba HDMI RAM file errno {e}\n")),
+        }
+    }
     let mut mem = boot.memory;
     if boot.audit {
         let (a, b, next) = mem.exercise();

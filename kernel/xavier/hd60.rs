@@ -7,6 +7,9 @@
 #[path = "hd60/receiver.rs"]
 mod receiver;
 pub use receiver::Mode;
+#[path = "hd60/preview.rs"]
+mod preview;
+pub use preview::{DMA_BYTES, Format, SLOT_BYTES, SLOTS};
 
 const BELL: usize = 0;
 const REQUEST: usize = 4;
@@ -29,17 +32,30 @@ pub trait Bus {
     fn trace(&mut self, label: &'static str, a: u32, b: u32, c: u32);
 }
 
+/// The host owns the root bridge too. No mastering before all ring
+/// addresses have been checked and all buffer commands completed.
+pub trait Dma: Bus {
+    fn master(&mut self, enabled: bool) -> bool;
+}
+
 // Only runtime commands used by this driver. In particular, there is
 // no interface for downloading firmware or for arbitrary user requests.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 enum Command {
     Hello = 1,
+    PreviewBuffers = 2,
+    AudioBuffers = 3,
+    Start = 6,
+    Stop = 7,
     Version = 10,
     Gpio = 0x15,
     Direction = 0x17,
     Read = 0x1a,
     Write = 0x1b,
+    VideoInput = 0x29,
+    AudioInput = 0x2a,
+    Preview = 0x31,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -51,6 +67,9 @@ pub enum Error {
     Version(u32, u32),
     Receiver(u8),
     Signal(u8),
+    NoFrame(u32),
+    Slot(u8),
+    Master,
 }
 
 type Result<T> = core::result::Result<T, Error>;
@@ -58,6 +77,8 @@ type Result<T> = core::result::Result<T, Error>;
 pub struct Card<'a, B> {
     bus: &'a mut B,
     bank: Option<u8>,
+    preview: Option<u8>,
+    events: u32,
 }
 
 impl<'a, B: Bus> Card<'a, B> {
@@ -68,7 +89,12 @@ impl<'a, B: Bus> Card<'a, B> {
             return Err(Error::Address);
         }
         let bar = bar as u32;
-        let mut card = Self { bus, bank: None };
+        let mut card = Self {
+            bus,
+            bank: None,
+            preview: None,
+            events: 0,
+        };
         card.bus.delay_us(256_000);
         card.acknowledge();
         for attempt in 1..=32 {
@@ -121,9 +147,11 @@ impl<'a, B: Bus> Card<'a, B> {
         }
         if bits != 0 {
             self.bus.barrier();
-            if bits & 1 != 0 {
-                let slot = self.bus.read(VIDEO) & 15;
-                self.bus.trace("preview", bits, slot, 0);
+            self.events |= bits;
+            // Once acknowledged, both the event and its payload can
+            // change. Retain the first completion even during START.
+            if bits & 1 != 0 && self.preview.is_none() {
+                self.preview = Some((self.bus.read(VIDEO) & 15) as u8);
             }
             self.acknowledge();
         }

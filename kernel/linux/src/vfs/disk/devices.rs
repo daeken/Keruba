@@ -105,16 +105,46 @@ impl Vfs<'_> {
         major: u32,
         minor: u32,
     ) -> Result<()> {
+        self.volatile_entry(
+            parent,
+            name,
+            Stat {
+                mode,
+                major,
+                minor,
+                ..Stat::default()
+            },
+            &[],
+        )
+    }
+
+    /// A single boot photograph. It lives only in RAM and is never part
+    /// of the root image or the disk writeback set.
+    #[cfg(feature = "xavier-capture")]
+    pub fn install_boot_frame(&mut self, frame: &[u8]) -> Result<()> {
+        let dev = self.child(ROOT, b"dev").ok_or(ENOENT)?;
+        self.dir(dev)?;
+        self.volatile_entry(
+            dev,
+            b"hdmi-boot.y4m",
+            Stat {
+                mode: S_IFREG | 0o400,
+                ..Stat::default()
+            },
+            frame,
+        )
+    }
+    fn volatile_entry(
+        &mut self,
+        parent: Node,
+        name: &[u8],
+        metadata: Stat,
+        data: &[u8],
+    ) -> Result<()> {
         let name = Name::new(name)?;
-        let metadata = Stat {
-            mode,
-            major,
-            minor,
-            ..Stat::default()
-        };
         #[cfg(feature = "large-root")]
         if self.on_tmpfs(parent) {
-            return self.add(parent, name, metadata, &[]).map(|_| ());
+            return self.add(parent, name, metadata, data).map(|_| ());
         }
         let index = self.inode_index(parent)?;
         // Use the RAM allocation path even on a read-only root. Restore
@@ -122,7 +152,7 @@ impl Vfs<'_> {
         // the node cannot be added. Writeback omits every volatile entry.
         let covered = self.inodes[index];
         self.inodes[index].backing = None;
-        let result = self.add(parent, name, metadata, &[]);
+        let result = self.add(parent, name, metadata, data);
         self.inodes[index] = covered;
         result.map(|_| ())
     }
