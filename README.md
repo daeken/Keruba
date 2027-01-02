@@ -203,8 +203,11 @@ where the first attempt stopped at `cuInit`. Keruba now supports the
 [first Tegra controls and memory mappings](compat/results/xavier-20270101/gpu/tegra-control/README.md).
 The same test programs on Linux and Keruba shared 64 KiB between two
 CPU mappings and mapped those pages into GPU address space. On the
-next CUDA attempt the driver read the GPU characteristics and then
-stopped during initialization.
+next boot the [first Tegra command submission](compat/results/xavier-20270101/gpu/tegra-queues/README.md)
+made the GPU write a known value and signal completion. All four
+runs passed. The setup, notification and initial submission logs
+matched NVIDIA Linux byte for byte. The CUDA library now reads the
+engine list, then times out during initialization.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP

@@ -1,0 +1,142 @@
+boot 119
+kernel 497149f1
+setup probe f812ce2c sha256 dcf9c18856c462685a026701a48df9ad540038b403ac487764da2cc05428daa2
+submit probe 8ff8d4a9 sha256 a1e3d2120b350f4244c5d8899d6a3809f1fedcd509148ae9039e04010b378a2e
+tree 2e746e4b2cf72cef94f9932d311881910b78670f
+live-first.rx scoped sha256 862601dec84e11eb66c4d46a764c0e8bd24836703742f71cde96bfa0f29a168b
+native119/channel119.txt sha256 87212f70424f9c08428398cd086bc7a1906086273b1808fe1d1e199a4fe6ccff
+native119/submit119.txt sha256 fe10c62c8da518953240783716982dcf05c8fc1c7dfea8477cf6b56d7060d7e3
+channel-119.log sha256 87212f70424f9c08428398cd086bc7a1906086273b1808fe1d1e199a4fe6ccff
+submit-119.log sha256 fe10c62c8da518953240783716982dcf05c8fc1c7dfea8477cf6b56d7060d7e3
+again-119.log sha256 c3ae07df2837535806749a1074a5d36aa048829728d48fc7e92d3eb7e197f6b0
+after-119.log sha256 1f987e8feebc096a8c31814f2aabc7332937a25f6c2c91b36fd257e019495953
+dma-119.log sha256 493948da268fa5387ba93d5c73797792369384bb69136cae5663b76e5f05ee50
+info-119.log sha256 1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634
+vector-119.log sha256 1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634
+memory-119.log sha256 36058a3d7c463e6827578c196cc6b38aff900a4813f44ad24834ab4771936a09
+query-119.log sha256 b4c6820c6f07e4e2db7f7797e595be9e4335736bed8506f5b049b307c8eba379
+repeat-119.log sha256 f3556aba95b9ae264f3baaf3861f8e6be02f60cabb48582a579e492bf9e7d515
+
+[serial]
+dma=0
+493948da268fa5387ba93d5c73797792369384bb69136cae5663b76e5f05ee50  dma.log
+query=0
+b4c6820c6f07e4e2db7f7797e595be9e4335736bed8506f5b049b307c8eba379  query.log
+36058a3d7c463e6827578c196cc6b38aff900a4813f44ad24834ab4771936a09  memory.log
+Keruba nvgpu Control(Gpu) ioctl=0xc010471a result=Ok(0)
+cuda-exit=143
+Terminated
+1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634  info.log
+Keruba nvgpu Control(Gpu) ioctl=0xc010471a result=Ok(0)
+cuda-exit=143
+Terminated
+1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634  vector.log
+298072fb0d9bb1fa4291b3da93d7ae72aefc3fdee98321b5d53a3970ca7a7172  channel-smoke119
+notifier=pass offset=128 bytes=16 guards=unchanged
+87212f70424f9c08428398cd086bc7a1906086273b1808fe1d1e199a4fe6ccff  channel.log
+7c4923797c0a9f9672b8307fa8910cb5303caf8bd194263220e79f8e1e6a2b6e  channel-submit119
+Keruba render EXEC channel=1 pushes=1 first=0x4000000/24 slot=0 ofd=266
+Keruba render EXEC done=1 channel=1 token=0x94f6e965 slot=0 ofd=266
+Keruba nvgpu Channel(12) ioctl=0xc018486b result=Ok(0)
+Keruba render closed slot=0 completions=1
+submit=pass class=0xc3c0 release=0x93d4087b completion=sync_file-poll guards=unchanged
+fe10c62c8da518953240783716982dcf05c8fc1c7dfea8477cf6b56d7060d7e3  submit.log
+Keruba nvgpu Control(Gpu) ioctl=0xc010471a result=Ok(0)
+State:	S (sleeping)
+observed=143
+Keruba render EXEC done=1 channel=1 token=0x58a2005f slot=0 ofd=266
+Keruba render closed slot=0 completions=1
+Keruba render EXEC done=1 channel=1 token=0x5fc49fdd slot=0 ofd=267
+Keruba render closed slot=0 completions=1
+Keruba render EXEC done=1 channel=1 token=0x5e616dab slot=0 ofd=268
+Keruba render closed slot=0 completions=1
+PASS channel setup=kernel-mediated submit=tested
+exit=0
+PASS channel setup=kernel-mediated submit=tested
+exit=0
+PASS channel setup=kernel-mediated submit=tested
+exit=0
+c3ae07df2837535806749a1074a5d36aa048829728d48fc7e92d3eb7e197f6b0  again.log
+vk=0
+triangle_pixels=864 clear_pixels=3232 pixel_mismatches=0 guard_bytes=1152 guard_errors=0
+NVIDIA_NVK_HARDWARE PASS
+1f987e8feebc096a8c31814f2aabc7332937a25f6c2c91b36fd257e019495953  after.log
+f3556aba95b9ae264f3baaf3861f8e6be02f60cabb48582a579e492bf9e7d515  repeat.log
+
+[channel-119.log]
+running=./channel-smoke119
+open=pass as=kernel-managed runlist=primary-graphics
+bind=pass veid=0 tsg=bound as=bound
+queue=pass mode=kernel entries=64
+unbind=pass
+PASS channel setup=kernel-mediated notifier=unrequested
+exit=0
+running=./channel-smoke119 --notifier
+open=pass as=kernel-managed runlist=primary-graphics
+bind=pass veid=0 tsg=bound as=bound
+queue=pass mode=kernel entries=64
+notifier=pass offset=128 bytes=16 guards=unchanged
+unbind=pass
+PASS channel setup=kernel-mediated notifier=tested
+exit=0
+
+[submit-119.log]
+running=./channel-submit119 --submit
+open=pass as=kernel-managed runlist=primary-graphics
+bind=pass veid=0 tsg=bound as=bound
+queue=pass mode=kernel entries=64
+submit=pass class=0xc3c0 release=0x93d4087b completion=sync_file-poll guards=unchanged
+unbind=pass
+PASS channel setup=kernel-mediated submit=tested
+exit=0
+
+[again-119.log]
+submit=pass class=0xc3c0 release=0x93d4087b completion=sync_file-poll guards=unchanged
+PASS channel setup=kernel-mediated submit=tested
+exit=0
+submit=pass class=0xc3c0 release=0x93d4087b completion=sync_file-poll guards=unchanged
+PASS channel setup=kernel-mediated submit=tested
+exit=0
+submit=pass class=0xc3c0 release=0x93d4087b completion=sync_file-poll guards=unchanged
+PASS channel setup=kernel-mediated submit=tested
+exit=0
+
+[after-119.log]
+mode=NVIDIA_NVK_HARDWARE
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 api=1.3.305 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1" driver_version_raw=104857607
+selected=0 graphics_queue_family=0
+pixel=(12,12) rgba=e1573bff
+pixel=(20,12) rgba=38b2c8ff
+pixel=(55,8) rgba=09111dff
+pixel=(32,32) rgba=09111dff
+pixel=(63,63) rgba=09111dff
+triangle_pixels=864 clear_pixels=3232 pixel_mismatches=0 guard_bytes=1152 guard_errors=0
+NVIDIA_NVK_HARDWARE PASS
+
+[dma-119.log]
+completed_sync_file_roundtrip=pass
+PASS dma-buf kms-to-render SCM_RIGHTS and shared data
+completed_sync_file_roundtrip=pass
+imported_kms_map_dumb=pass
+PASS dma-buf render-to-kms SCM_RIGHTS and shared data
+
+[info-119.log]
+Terminated
+
+[vector-119.log]
+Terminated
+
+[memory-119.log]
+PASS address-space reserved_and_released=0x4000000 pages=2
+exit=0
+PASS nvmap cpu_alias_bytes=65536 phases=2 gpu_map=unrequested
+exit=0
+gpu_map_unmap=pass va=0x4000000 pages=16
+PASS nvmap cpu_alias_bytes=65536 phases=2 gpu_map=tested
+exit=0
+
+[query-119.log]
+gpu_ioctl_last ctrl=38 tsg=11 debug=-1 channel=128 as=11
+ioctl name=NVGPU_GPU_IOCTL_GET_ENGINE_INFO status=ok rc=0
+discovery=complete
