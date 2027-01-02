@@ -34,6 +34,7 @@ pub enum Error {
     Dma,
     Mapping(gr_vm::Error),
     MethodBuffer,
+    Timeslice,
     Channel(gr_channel::Error),
     Globals(gr_buffers::Error),
     Header(u32, u32),
@@ -141,6 +142,12 @@ impl Storage {
             buffers,
             channel,
         })
+    }
+
+    /// Update the TSG scheduling record on a withdrawn runlist.
+    pub(super) fn set_timeslice(&mut self, us: u32) -> Result<()> {
+        self.runlist[0] = gr_channel::timeslice(us).ok_or(Error::Timeslice)?.to_le();
+        Ok(())
     }
 
     /// Select CHID/TSG 0 on the CE2 runlist for a pristine render lane.
@@ -310,7 +317,13 @@ mod tests {
         assert_eq!(s.select_copy(DMA), Err(Error::Dma));
         assert_eq!(s.ramin, before);
         s.userd.fill(0);
+        let records = s.runlist;
+        assert_eq!(s.set_timeslice(0), Err(Error::Timeslice));
+        assert_eq!(s.runlist, records);
+        s.set_timeslice(12345).unwrap();
+        assert_eq!(&s.runlist[1..], &records[1..]);
         let ce = s.select_copy(DMA).unwrap();
+        assert_eq!(s.runlist[0], 0xc006_0001u32.to_le());
         assert_eq!((ce.pbdma, ce.ramin, ce.runlist), (2, p.ramin, p.runlist));
         assert_eq!((s.runlist[2], s.runlist[6]), (0, p.ramin.to_le()));
         assert_eq!(s.ramin[0xac / 4], (1_u32 << 17).to_le());

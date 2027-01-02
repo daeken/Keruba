@@ -43,6 +43,7 @@ pub const TSG_BIND_CHANNEL: u32 = code(1, b'T', 0x01, 4);
 pub const TSG_UNBIND_CHANNEL: u32 = code(1, b'T', 0x02, 4);
 pub const TSG_EVENT_ID_CTRL: u32 = code(3, b'T', 0x07, 16);
 pub const TSG_SET_TIMESLICE: u32 = code(1, b'T', 0x09, 8);
+pub const TSG_GET_TIMESLICE: u32 = code(2, b'T', 0x0a, 8);
 pub const TSG_BIND_CHANNEL_EX: u32 = code(3, b'T', 0x0b, 24);
 pub const SUBMIT_GPFIFO: u32 = code(3, b'H', 0x6b, 24);
 pub const ALLOC_OBJ_CTX: u32 = code(3, b'H', 0x6c, 16);
@@ -70,6 +71,7 @@ pub fn sizes(endpoint: Endpoint, request: u32) -> Result<(usize, usize), i32> {
             Ok((16, 16))
         }
         (Tsg, TSG_BIND_CHANNEL | TSG_UNBIND_CHANNEL) => Ok((4, 0)),
+        (Tsg, TSG_GET_TIMESLICE) => Ok((0, 8)),
         (Tsg, TSG_SET_TIMESLICE) | (Channel, CHANNEL_WDT | SET_PREEMPTION_MODE) => Ok((8, 0)),
         (Tsg, TSG_BIND_CHANNEL_EX) | (Channel, SUBMIT_GPFIFO | SET_ERROR_NOTIFIER) => Ok((24, 24)),
         (Channel, ALLOC_GPFIFO_EX) => Ok((32, 0)),
@@ -99,6 +101,7 @@ pub enum Operation {
     TsgEvent {
         event_id: u32,
     },
+    TsgGetTimeslice,
     TsgSetTimeslice {
         microseconds: u32,
     },
@@ -375,6 +378,7 @@ pub fn decode(endpoint: Endpoint, request: u32, data: &[u8]) -> Result<Operation
             // a channel exists. Registration does not enable a source.
             Ok(Operation::TsgEvent { event_id })
         }
+        TSG_GET_TIMESLICE => Ok(Operation::TsgGetTimeslice),
         TSG_SET_TIMESLICE if word(data, 4) == 0 => Ok(Operation::TsgSetTimeslice {
             microseconds: word(data, 0),
         }),
@@ -672,6 +676,7 @@ mod tests {
             (Tsg, TSG_BIND_CHANNEL, 0x4004_5401, (4, 0)),
             (Tsg, TSG_UNBIND_CHANNEL, 0x4004_5402, (4, 0)),
             (Tsg, TSG_EVENT_ID_CTRL, 0xc010_5407, (16, 16)),
+            (Tsg, TSG_GET_TIMESLICE, 0x8008_540a, (0, 8)),
             (Tsg, TSG_SET_TIMESLICE, 0x4008_5409, (8, 0)),
             (Tsg, TSG_BIND_CHANNEL_EX, 0xc018_540b, (24, 24)),
             (Channel, SUBMIT_GPFIFO, 0xc018_486b, (24, 24)),
@@ -983,6 +988,10 @@ mod tests {
         assert_eq!(
             decode(Tsg, TSG_SET_TIMESLICE, &data),
             Ok(Operation::TsgSetTimeslice { microseconds: 1000 })
+        );
+        assert_eq!(
+            decode(Tsg, TSG_GET_TIMESLICE, &[]),
+            Ok(Operation::TsgGetTimeslice)
         );
 
         put(&mut data, 0, 0xc3c0);

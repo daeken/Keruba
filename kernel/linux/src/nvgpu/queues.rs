@@ -38,6 +38,16 @@ pub enum Runlist {
     Copy,
 }
 
+/// Requested microseconds are retained separately from the rounded 8-bit
+/// timeout and four-bit shift published to GV11B on the next submission.
+pub const DEFAULT_SLICE_US: u32 = 128 << 3;
+
+pub(super) struct Group {
+    pub(super) ofd: usize,
+    runlist: Runlist,
+    slice_us: u32,
+}
+
 pub(super) struct Channel {
     runlist: Runlist,
     pub(super) ofd: usize,
@@ -69,6 +79,7 @@ impl Watchdog {
 
 struct Ring {
     lane: u32,
+    class: Option<u16>,
     entries: u32,
     pushes: Vec<Push>,
     user: Option<user::Producer>,
@@ -79,6 +90,7 @@ pub struct Job<'a> {
     pub owner: usize,
     pub lane: u32,
     pub runlist: Runlist,
+    pub slice_us: u32,
     pub watchdog: Watchdog,
     pub ranges: &'a Ranges,
     pub pushes: &'a [Push],
@@ -165,18 +177,68 @@ impl Driver {
         }
         let space = c.space;
         let runlist = c.runlist;
-        // R32 common/fifo/tsg.c requires one runlist for a TSG.
-        if self
-            .channels
-            .iter()
-            .any(|c| c.group == Some(group) && c.runlist != runlist)
-        {
-            return Err(22);
-        }
+        // R32 common/fifo/tsg.c fixes the runlist for the lifetime of
+        // the TSG, including intervals with no bound channels.
+        let new = match self.groups.iter().find(|g| g.ofd == group) {
+            Some(g) if g.runlist != runlist => return Err(22),
+            Some(_) => false,
+            None => true,
+        };
         self.compatible(space, Some(group))?;
+        if new {
+            self.groups.try_reserve(1).map_err(|_| 12)?;
+        }
         files.pin_gpu_parent(group, Anonymous::Tsg)?;
+        if new {
+            self.groups.push(Group {
+                ofd: group,
+                runlist,
+                slice_us: DEFAULT_SLICE_US,
+            });
+        }
         self.channel(ch)?.group = Some(group);
         Ok(())
+    }
+
+    pub fn timeslice(&self, group: usize) -> u32 {
+        self.groups
+            .iter()
+            .find(|g| g.ofd == group)
+            .map_or(DEFAULT_SLICE_US, |g| g.slice_us)
+    }
+
+    // No batch is outstanding between dispatches. The renderer updates
+    // the quiescent runlist before the next doorbell on each affected lane.
+    pub fn set_timeslice(&mut self, group: usize, us: u32) -> Result<()> {
+        if !(1000..=50_000).contains(&us) {
+            return Err(22);
+        }
+        self.groups
+            .iter_mut()
+            .find(|g| g.ofd == group)
+            .ok_or(22)?
+            .slice_us = us;
+        Ok(())
+    }
+
+    // R32 gr_gp10b_set_preemption_mode accepts an unchanged policy only
+    // after object-context allocation. All current contexts use WFI.
+    pub fn set_preemption(
+        &mut self,
+        ch: usize,
+        graphics: channel::GraphicsPreemption,
+        compute: channel::ComputePreemption,
+    ) -> Result<()> {
+        use channel::{ComputePreemption as C, GraphicsPreemption as G};
+        let c = self.channel(ch)?;
+        if c.group.is_none() || c.queue.as_ref().and_then(|q| q.class).is_none() {
+            return Err(22);
+        }
+        match (graphics, compute) {
+            (G::Pixel, C::Cilp) => Err(22),
+            (G::Unchanged | G::Wfi, C::Unchanged | C::Wfi) => Ok(()),
+            _ => Err(95),
+        }
     }
 
     pub fn unbind_group(&mut self, files: &mut Files, ch: usize, group: usize) -> Result<()> {
@@ -246,6 +308,7 @@ impl Driver {
             .map_err(|_| 12)?;
         self.channel(ch)?.queue = Some(Ring {
             lane,
+            class: None,
             entries: request.entries,
             pushes,
             user: None,
@@ -275,7 +338,9 @@ impl Driver {
         }
         let lane = c.queue.as_ref().ok_or(22)?.lane;
         let space = c.space.ok_or(22)?;
-        activate(hardware_owner(space), lane, self.space(space)?.ranges())
+        activate(hardware_owner(space), lane, self.space(space)?.ranges())?;
+        self.channel(ch)?.queue.as_mut().ok_or(22)?.class = Some(class);
+        Ok(())
     }
 
     pub fn set_notifier(
@@ -349,6 +414,11 @@ impl Driver {
             owner: hardware_owner(space),
             lane: queue.lane,
             runlist: c.runlist,
+            slice_us: self
+                .groups
+                .iter()
+                .find(|g| Some(g.ofd) == c.group)
+                .map_or(DEFAULT_SLICE_US, |g| g.slice_us),
             watchdog: c.watchdog,
             ranges,
             pushes: &queue.pushes,
@@ -523,6 +593,56 @@ mod tests {
             .unwrap();
         f.assert_drained();
         fs.assert_drained();
+    }
+
+    #[test]
+    fn scheduling_follows_group_lifetime_and_requires_a_live_object_for_wfi() {
+        use channel::{ComputePreemption as C, GraphicsPreemption as G};
+        let mut f = Files::new();
+        let mut t = Fds::new();
+        let mut d = driver();
+        let mut open = |kind| {
+            f.nvgpu_anonymous(&mut t, FileLimit::INITIAL, kind)
+                .unwrap()
+                .1
+        };
+        let a = open(Anonymous::AddressSpace);
+        let g = open(Anonymous::Tsg);
+        let other = open(Anonymous::Tsg);
+        let ch = open(Anonymous::Channel);
+        let copy = open(Anonymous::Channel);
+        d.add_space(a, space()).unwrap();
+        d.open_channel(ch, None).unwrap();
+        d.open_channel(copy, Some(1)).unwrap();
+        d.bind_space(&mut f, ch, a).unwrap();
+        d.bind_group(&mut f, ch, g).unwrap();
+        d.setup(ch, request()).unwrap();
+        assert_eq!(d.timeslice(g), 1024);
+        assert_eq!(d.set_preemption(ch, G::Unchanged, C::Wfi), Err(22));
+        assert_eq!(d.allocate_context(ch, 0xc3c0, |_, _, _| Err(12)), Err(12));
+        assert_eq!(d.set_preemption(ch, G::Wfi, C::Unchanged), Err(22));
+        d.allocate_context(ch, 0xc3c0, |_, _, _| Ok(())).unwrap();
+        assert_eq!(d.set_preemption(ch, G::Wfi, C::Wfi), Ok(()));
+        assert_eq!(d.set_preemption(ch, G::Unchanged, C::Wfi), Ok(()));
+        assert_eq!(d.set_preemption(ch, G::Pixel, C::Cilp), Err(22));
+        assert_eq!(d.set_preemption(ch, G::Wfi, C::Cta), Err(95));
+        for us in [1000, 12_345, 50_000] {
+            d.set_timeslice(g, us).unwrap();
+            for bad in [0, 999, 50_001, u32::MAX] {
+                assert_eq!(d.set_timeslice(g, bad), Err(22));
+                assert_eq!(d.timeslice(g), us);
+                assert_eq!(d.timeslice(other), 1024);
+            }
+        }
+        d.unbind_group(&mut f, ch, g).unwrap();
+        assert_eq!(d.set_preemption(ch, G::Wfi, C::Wfi), Err(22));
+        assert_eq!(d.bind_group(&mut f, copy, g), Err(22));
+        d.bind_group(&mut f, ch, g).unwrap();
+        assert_eq!(d.timeslice(g), 50_000);
+        d.unbind_group(&mut f, ch, g).unwrap();
+        d.release(g);
+        assert_eq!(d.timeslice(g), 1024);
+        assert!(d.groups.is_empty());
     }
 
     #[test]

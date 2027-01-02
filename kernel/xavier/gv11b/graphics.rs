@@ -498,6 +498,7 @@ pub struct Renderer {
 }
 
 struct Pair {
+    slices: [u32; 2],
     streams: [gr_exec::Stream; 2],
     roots: [u32; 2],
 }
@@ -524,6 +525,7 @@ impl Pair {
             [roots[0], roots[1], a.instance(), b.instance()],
         ));
         Ok(Self {
+            slices: [super::gr_channel::DEFAULT_SLICE_US; 2],
             streams: [
                 gr_exec::Stream::new(&a, seed).map_err(Error::Execute)?,
                 gr_exec::Stream::new(&b, seed ^ 0x8000_0000).map_err(Error::Execute)?,
@@ -700,6 +702,7 @@ impl Renderer {
         let stream = gr_exec::Stream::new(&saved, seed).map_err(Error::Execute)?;
         hw.barrier();
         hub::graphics_root(hw, pair.roots[idx]).map_err(Error::Coherence)?;
+        pair.slices[idx] = super::gr_channel::DEFAULT_SLICE_US;
         pair.streams[idx] = stream;
         Ok(())
     }
@@ -719,6 +722,36 @@ impl Renderer {
             hub::graphics_root(hw, root).map_err(Error::Coherence)?;
         }
         self.clients[slot] = None;
+        Ok(())
+    }
+
+    /// # Safety
+    /// Keep the pinned pair and VM alive and serialize with all display,
+    /// render and copy submissions. CE2 client runlists are always
+    /// withdrawn between calls. A changed live GR lane is preempted first.
+    pub unsafe fn schedule(
+        &mut self,
+        hw: &mut impl Io,
+        slot: usize,
+        idx: usize,
+        us: u32,
+        report: &mut impl FnMut(Event),
+    ) -> Result<(), Error> {
+        let pair = self
+            .clients
+            .get(slot)
+            .and_then(Option::as_ref)
+            .ok_or(Error::Owned)?;
+        if *pair.slices.get(idx).ok_or(Error::Owned)? == us {
+            return Ok(());
+        }
+        self.pause(hw, report)?;
+        let pair = self.clients[slot].as_mut().ok_or(Error::Owned)?;
+        // SAFETY: Neither engine owns this lane. Only the first runlist
+        // word changes. Preserve the saved context, PDB and ring cursors.
+        unsafe { (*storage(slot, idx)).set_timeslice(us) }.map_err(Error::Image)?;
+        hw.barrier();
+        pair.slices[idx] = us;
         Ok(())
     }
 

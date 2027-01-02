@@ -354,6 +354,15 @@ impl Kernel<'_> {
                 driver.unbind_group(&mut self.files, ch, group)?;
                 Ok(None)
             }
+            Operation::TsgSetTimeslice { microseconds } => {
+                driver.set_timeslice(group, microseconds)?;
+                Ok(None)
+            }
+            Operation::TsgGetTimeslice => {
+                data.fill(0);
+                data[..4].copy_from_slice(&driver.timeslice(group).to_le_bytes());
+                Ok(None)
+            }
             Operation::TsgEvent { event_id } => {
                 let limit = self.process().nofile;
                 let fds = &mut self.tables[self.tasks[self.current].fd_table];
@@ -397,6 +406,9 @@ impl Kernel<'_> {
                 if request == channel::SETUP_BIND {
                     channel::encode_setup_bind(data)?;
                 }
+            }
+            Operation::SetPreemption { graphics, compute } => {
+                driver.set_preemption(ch, graphics, compute)?;
             }
             Operation::Watchdog {
                 enabled,

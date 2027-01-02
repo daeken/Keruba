@@ -481,6 +481,7 @@ impl Engines {
         ranges: &Ranges,
         pushes: &[Push],
         runlist: Runlist,
+        slice_us: u32,
         watchdog: Watchdog,
     ) -> Result<Observed> {
         if pushes.is_empty() {
@@ -515,20 +516,22 @@ impl Engines {
         match unsafe {
             let graphics = running.graphics.as_mut().ok_or(5)?;
             let entries = &entries[..pushes.len()];
-            match runlist {
-                Runlist::Graphics => {
-                    graphics.execute(&mut hw, slot, idx, entries, watchdog, &mut trace)
-                }
-                Runlist::Copy => graphics.execute_copy(
-                    &mut hw,
-                    running.power.copy_session(),
-                    slot,
-                    idx,
-                    entries,
-                    watchdog,
-                    &mut trace,
-                ),
-            }
+            graphics
+                .schedule(&mut hw, slot, idx, slice_us, &mut trace)
+                .and_then(|()| match runlist {
+                    Runlist::Graphics => {
+                        graphics.execute(&mut hw, slot, idx, entries, watchdog, &mut trace)
+                    }
+                    Runlist::Copy => graphics.execute_copy(
+                        &mut hw,
+                        running.power.copy_session(),
+                        slot,
+                        idx,
+                        entries,
+                        watchdog,
+                        &mut trace,
+                    ),
+                })
         } {
             Ok(token) => {
                 active.completions += 1;
@@ -694,6 +697,7 @@ impl Hardware {
                 ranges,
                 pushes,
                 Runlist::Graphics,
+                keruba_linux::nvgpu::queues::DEFAULT_SLICE_US,
                 Watchdog::default(),
             )
             .map(|_| ())
@@ -716,6 +720,7 @@ impl Hardware {
             job.ranges,
             job.pushes,
             job.runlist,
+            job.slice_us,
             watch,
         )
     }

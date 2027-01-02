@@ -114,6 +114,7 @@ pub struct Driver {
     pub events: events::Events,
     spaces: Vec<(usize, vm::Vm)>,
     channels: Vec<queues::Channel>,
+    groups: Vec<queues::Group>,
     controls: Vec<(usize, alloc::rc::Rc<usize>)>,
     next_token: u32,
     counters: Vec<queues::Counter>,
@@ -129,6 +130,7 @@ impl Driver {
             events: events::Events::default(),
             spaces: Vec::new(),
             channels: Vec::new(),
+            groups: Vec::new(),
             controls: Vec::new(),
             next_token: 1,
             counters: Vec::new(),
@@ -179,6 +181,7 @@ impl Driver {
     pub fn release(&mut self, ofd: usize) -> [Option<usize>; 2] {
         self.notifications.release(ofd);
         self.events.release(ofd);
+        self.groups.retain(|g| g.ofd != ofd);
         if let Some(i) = self.controls.iter().position(|(key, _)| *key == ofd) {
             self.controls.swap_remove(i);
             self.reap = true;
@@ -213,7 +216,10 @@ impl Driver {
     }
 
     pub fn idle(&self) -> bool {
-        self.spaces.is_empty() && self.channels.is_empty() && self.events.is_empty()
+        self.spaces.is_empty()
+            && self.channels.is_empty()
+            && self.groups.is_empty()
+            && self.events.is_empty()
     }
 }
 

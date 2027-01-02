@@ -24,7 +24,21 @@ const COHERENT: u32 = 2;
 const VALID_INSTANCE: u32 = 1 << 31;
 const VOLTA_CHANNEL_GPFIFO_A: u32 = 0xc36f;
 const GR_AND_CE_VALID_SW_ENGINE: u32 = (3 << 16) | 0x1f;
+pub(super) const DEFAULT_SLICE_US: u32 = 128 << 3;
 const DEFAULT_TSG_TIMESLICE: u32 = (128 << 24) | (3 << 16) | 1;
+
+/// R32.6.1 common/fifo/channel.c:gk20a_channel_get_timescale_from_timeslice,
+/// include/nvgpu/ptimer.h and gv11b/fifo_gv11b.c:gv11b_get_tsg_runlist_entry.
+/// Xavier PTIMER source and reference are both 31.25 MHz. Divide by
+/// powers of two until the requested duration fits the 8-bit timeout.
+/// The low bit marks this as the TSG record. The RAMFC value is separate.
+pub(super) fn timeslice(us: u32) -> Option<u32> {
+    if !(1000..=50_000).contains(&us) {
+        return None;
+    }
+    let shift = us.ilog2() - 7;
+    Some(((us >> shift) << 24) | (shift << 16) | 1)
+}
 const DEFAULT_RAMFC_TIMESLICE: u32 = 0x1000_3080;
 const VIRTUAL_WFI: u32 = 1 << 2;
 const GPFIFO_ORDER: u32 = channel::GPFIFO_ENTRIES.ilog2();
@@ -364,6 +378,24 @@ mod tests {
             [u32::MAX; channel::USERD_WORDS],
             [0xa5; FECS_HEADER_BYTES],
         )
+    }
+
+    #[test]
+    fn xavier_timeslice_matches_the_r32_timeout_and_shift() {
+        assert_eq!(timeslice(999), None);
+        assert_eq!(timeslice(1000), Some(0xfa02_0001));
+        assert_eq!(timeslice(DEFAULT_SLICE_US), Some(DEFAULT_TSG_TIMESLICE));
+        assert_eq!(timeslice(12345), Some(0xc006_0001));
+        assert_eq!(timeslice(50000), Some(0xc308_0001));
+        assert_eq!(timeslice(50001), None);
+        for us in 1000..=50_000 {
+            let word = timeslice(us).unwrap();
+            let shift = (word >> 16) & 15;
+            let rounded = (word >> 24) << shift;
+            assert!(rounded <= us && us - rounded < 1 << shift);
+            assert_eq!(word & 0x00f0_ffff, 1);
+            assert!(word >> 24 >= 128);
+        }
     }
 
     #[test]
