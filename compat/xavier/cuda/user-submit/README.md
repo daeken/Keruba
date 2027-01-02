@@ -18,6 +18,9 @@ Build from the checkout root with the published Jetson Linux headers. Use gcc on
     ./user-submit --watchdog
     ./user-submit --multi
     ./user-submit --tsg-events
+    ./user-submit --awaken
+    ./user-submit --copy
+    ./user-submit --copy --mixed
 
 With `--power-cycle`, the driver must also advertise deterministic options and deterministic fast submission. After setting up its own channel, the probe allows and then disallows railgating with one channel descriptor per SET_DETERMINISTIC_OPTS request. Both requests must report one processed channel before the probe submits its single HOST release. This checks the channel's power policy permissions. Physical power state is outside the measurement. [R32 option flags and argument layout](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L834-L866) · [R32 policy implementation](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_ctrl.c#L1555-L1661)
 
@@ -79,4 +82,28 @@ Expected success after cleanup
 
     PASS tsg_events ids=6 fd=rdwr-blocking-cloexec-clear duplicate=EINVAL event_dup=pass reenable=pass tsg_lifetime=pass poll=empty epoll=empty
 
-An independent positive-delivery experiment could use a C397 graphics-context report semaphore release into its own mapped report buffer with `AWAKEN_ENABLE`. The targeted GR semaphore interrupt handler posts `GR_SEMAPHORE_WRITE_AWAKEN` to the issuing channel's TSG. R32's nonstall path instead routes a wake to the bound channels and posts `BLOCKING_SYNC`. The class header alone does not establish which interrupt the board will deliver for a specific release. A positive test should validate both the report payload and readiness for the selected ID. [C397 report and awaken fields](https://github.com/NVIDIA/open-gpu-doc/blob/master/classes/3d/clc397.h#L3643-L3682) · [Targeted GR handler](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gk20a/gr_gk20a.c#L5386-L5404) · [Nonstall GR handler](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gk20a/gr_gk20a.c#L6287-L6301) · [Blocking-sync notification](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/common/fifo/channel.c#L2407-L2435)
+## C397 report semaphore with awaken
+
+`--awaken` checks for the advertised C397 3D class, allocates that object on its own channel, and subscribes its TSG to both `BLOCKING_SYNC` (ID 2) and `GR_SEMAPHORE_WRITE_AWAKEN` (ID 5). A zero-timeout poll records and consumes either event already pending before submission. Run this experiment while other GPU work is idle if attributing a broadcast notification to this release.
+
+One GPFIFO entry binds C397 and executes `SET_REPORT_SEMAPHORE_A..D` to a private mapped report page. The report uses a one-word release, all pipeline stages, preceding writes complete, flush enabled and `AWAKEN_ENABLE`. It writes `0x4e387a65` at byte 384. An ordinary C36F wait-for-idle HOST release writes an independent `0x93d4087b` at byte 128. The probe requires both values, GP_GET equal to 1 and every other word in the report page unchanged. [C397 report methods](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/class/clc397.h#L3643-L3721) · [C36F HOST release](https://github.com/NVIDIA/open-gpu-doc/blob/master/classes/host/clc36f.h#L200-L229)
+
+The probe polls both event fds for up to one second after report completion. Each posted ID must yield both `POLLIN` and `POLLPRI`. R32's targeted GR semaphore handler posts ID 5 to the issuing TSG. Its nonstall path posts ID 2 to TSGs with bound channels, so unrelated GPU work can produce ID 2. The `after_submit id2=… id5=…` line records which notifications arrived. A pass requires at least one posted ID as well as the checked memory writes. Zero for both IDs fails the experiment. [R32 event polling](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_tsg.c#L231-L255) · [Targeted GR handler](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gk20a/gr_gk20a.c#L5386-L5404) · [Nonstall GR handler](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gk20a/gr_gk20a.c#L6287-L6301) · [Blocking-sync notification](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/common/fifo/channel.c#L2407-L2435)
+
+Expected successful completion
+
+    c397_report=0x4e387a65 awaken=enabled
+    release=0x93d4087b gp_get=1 guards=unchanged
+    PASS submit=c397-awaken host_release=pass guards=unchanged event=observed
+
+## CE2 coherent copies
+
+`--copy` requires the advertised Volta `C3B5` DMA class, I/O coherence and asynchronous engine instance 2 on runlist 1. It opens that runlist explicitly and uses its own TSG, ordinary NvMap buffers and the same userspace queue setup. [R32 engine inventory and channel UAPI](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h)
+
+Each of two submissions copies 128 bytes between disjoint virtual spans in a coherent mapping. The second submission inverts the source pattern and overwrites the first result at the same destination. Both submissions require the CE's system-flushed semaphore, a separate wait-for-idle HOST release and GP_GET advancement. The CPU verifies the original source, every destination word, the push, both completion words and all surrounding guards. The destination is initialized with guards before the first submission and subsequently written by CE2. [Volta C3B5 DMA methods](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/class/clc3b5.h)
+
+`--copy --mixed` additionally submits a GR HOST release before each CE2 copy, using a separate TSG and disjoint job buffer on the same address space. It checks the GR cursors again after each copy. Both modes wait for each job before sending the next.
+
+Expected success after cleanup, with `mixed=yes` when requested
+
+    PASS channel setup=usermode submit=copy runlist=1 class=0xc3b5 entries=2 mixed=no

@@ -44,6 +44,8 @@ enum {
     NOTIFY_CHANNEL_PENDING = 0x90 / 4,
     REPORT_WORD = 32,
     ATOMIC_WORD = 64,
+    GR_REPORT_WORD = 96,
+    GR_REPORT_PUSH_WORDS = 7,
     SEM_WORDS = 6,
     BASE_MAP_FLAGS = NVGPU_AS_MAP_BUFFER_FLAGS_DIRECT_KIND_CTRL |
                      NVGPU_AS_MAP_BUFFER_FLAGS_FIXED_OFFSET,
@@ -55,17 +57,31 @@ enum {
     IOVMM = 1u << 30,
     CPU_CACHEABLE = 3,
     VOLTA_COMPUTE_A = 0xc3c0,
+    VOLTA_3D_A = 0xc397,
+    VOLTA_DMA_COPY_A = 0xc3b5,
+    CE2_RUNLIST = 1,
+    COPY_JOB_BYTES = 3 * PAGE_BYTES,
+    COPY_BYTES = 128,
+    COPY_SRC = PAGE_BYTES + 256,
+    COPY_DST = PAGE_BYTES + 1024,
+    COPY_FENCE = PAGE_BYTES + 2048,
+    COPY_METHOD_WORDS = 17,
 };
 _Static_assert(CACHED_MAP_FLAGS == 0x115, "R32 coherent GPU-cacheable fixed mapping");
 _Static_assert(ATOMIC_MAP_FLAGS == 0x311, "R32 coherent platform-atomic fixed mapping");
 _Static_assert(2 * SEM_WORDS <= REPORT_WORD && REPORT_WORD < ATOMIC_WORD &&
                ATOMIC_WORD < PAGE_BYTES / 4, "single-page push and reports are disjoint");
+_Static_assert(COPY_BYTES % 4 == 0 && COPY_SRC % 4 == 0 && COPY_DST % 4 == 0 && COPY_FENCE % 4 == 0 &&
+               (COPY_METHOD_WORDS + SEM_WORDS) * 4 <= PAGE_BYTES && COPY_SRC >= PAGE_BYTES &&
+               COPY_SRC + COPY_BYTES <= COPY_DST && COPY_DST + COPY_BYTES <= COPY_FENCE &&
+               COPY_FENCE + 4 <= 2 * PAGE_BYTES, "copy push, data and completion spans are disjoint");
 // C36F SEM_EXECUTE: REDUCTION, IADD, UNSIGNED, 32-bit payload.
 static const uint32_t host_iadd = 6u | (5u << 27) | (UINT32_C(1) << 31);
 static const uint32_t atomic_seed = UINT32_C(0x12345670);
 static const uint32_t atomic_addend = UINT32_C(0x29);
 static const uint32_t release_value = UINT32_C(0x93d4087b);
 static const uint32_t second_release = UINT32_C(0x64b19ea3);
+static const uint32_t gr_payload = UINT32_C(0x4e387a65);
 static const uint32_t guard = UINT32_C(0xa5a5a5a5);
 
 struct buffer {
@@ -76,7 +92,7 @@ struct buffer {
 
 struct probe {
     int ctrl, as, tsg, channel, nvmap;
-    bool bound, mapped, platform_atomic, cached;
+    bool bound, mapped, platform_atomic, cached, awaken, copy_engine;
     uint64_t job_va;
     void *doorbell;
     struct buffer userd, ring, job;
@@ -118,6 +134,28 @@ static bool new_fd(const struct probe *p, uint32_t raw, int *target)
     return true;
 }
 
+static bool require_ce2(int ctrl)
+{
+    struct nvgpu_gpu_get_engine_info_item engines[8] = {0};
+    struct nvgpu_gpu_get_engine_info_args info = {
+        .engine_info_buf_size = sizeof(engines), .engine_info_buf_addr = (uintptr_t)engines,
+    };
+    if (!CALL(ctrl, NVGPU_GPU_IOCTL_GET_ENGINE_INFO, &info))
+        return false;
+    if (info.engine_info_buf_size > sizeof(engines) || info.engine_info_buf_size % sizeof(engines[0])) {
+        fputs("FAIL invalid GV11B engine inventory size\n", stderr);
+        return false;
+    }
+    for (size_t i = 0; i < info.engine_info_buf_size / sizeof(engines[0]); ++i) {
+        const struct nvgpu_gpu_get_engine_info_item *engine = &engines[i];
+        if (engine->engine_id == NVGPU_GPU_ENGINE_ID_ASYNC_COPY &&
+            engine->engine_instance == 2 && engine->runlist_id == CE2_RUNLIST)
+            return true;
+    }
+    fputs("FAIL driver does not advertise asynchronous CE2 runlist 1\n", stderr);
+    return false;
+}
+
 static bool open_control(struct probe *p)
 {
     p->ctrl = open("/dev/nvhost-ctrl-gpu", O_RDWR | O_CLOEXEC);
@@ -144,6 +182,10 @@ static bool open_space(struct probe *p, bool power_cycle, uint64_t *flags)
         fprintf(stderr, "FAIL driver does not advertise GV11B Volta userspace submission\n");
         return false;
     }
+    if (p->awaken && gpu.threed_class != VOLTA_3D_A) {
+        fputs("FAIL --awaken requires the GV11B C397 3D class\n", stderr);
+        return false;
+    }
     const uint64_t policy = NVGPU_GPU_FLAGS_SUPPORT_DETERMINISTIC_OPTS |
                             NVGPU_GPU_FLAGS_SUPPORT_DETERMINISTIC_SUBMIT_NO_JOBTRACKING;
     if (power_cycle && (gpu.flags & policy) != policy) {
@@ -154,6 +196,14 @@ static bool open_space(struct probe *p, bool power_cycle, uint64_t *flags)
         fprintf(stderr, "FAIL %s requires IO coherence\n",
                 p->cached ? "--cached" : "--platform-atomic");
         return false;
+    }
+    if (p->copy_engine) {
+        if (gpu.dma_copy_class != VOLTA_DMA_COPY_A || !(gpu.flags & NVGPU_GPU_FLAGS_SUPPORT_IO_COHERENCE)) {
+            fputs("FAIL --copy requires the Volta DMA class and I/O coherence\n", stderr);
+            return false;
+        }
+        if (!require_ce2(p->ctrl))
+            return false;
     }
     *flags = gpu.flags;
 
@@ -169,7 +219,7 @@ static bool open_tsg(const struct probe *p, int *fd)
 
 static bool bind_channel(struct probe *p)
 {
-    struct nvgpu_gpu_open_channel_args channel = {.in.runlist_id = -1};
+    struct nvgpu_gpu_open_channel_args channel = {.in.runlist_id = p->copy_engine ? CE2_RUNLIST : -1};
     if (!CALL(p->ctrl, NVGPU_GPU_IOCTL_OPEN_CHANNEL, &channel) ||
         !new_fd(p, (uint32_t)channel.out.channel_fd, &p->channel))
         return false;
@@ -265,9 +315,12 @@ static bool open_nvmap(struct probe *p)
 
 static bool activate_queue(struct probe *p, uint64_t flags, uint32_t *token)
 {
+    uint32_t job_bytes = (p->platform_atomic || p->cached) ? PAGE_BYTES : JOB_BYTES;
+    if (p->copy_engine)
+        job_bytes = COPY_JOB_BYTES;
     if (!alloc_buffer(p, &p->userd, PAGE_BYTES) ||
         !alloc_buffer(p, &p->ring, PAGE_BYTES) ||
-        !alloc_buffer(p, &p->job, (p->platform_atomic || p->cached) ? PAGE_BYTES : JOB_BYTES) ||
+        !alloc_buffer(p, &p->job, job_bytes) ||
         !map_job(p, flags))
         return false;
 
@@ -295,7 +348,10 @@ static bool activate_queue(struct probe *p, uint64_t flags, uint32_t *token)
         fputs("FAIL SETUP_BIND did not return a submission token\n", stderr);
         return false;
     }
-    struct nvgpu_alloc_obj_ctx_args object = {.class_num = VOLTA_COMPUTE_A};
+    uint32_t object_class = p->awaken ? VOLTA_3D_A : VOLTA_COMPUTE_A;
+    if (p->copy_engine)
+        object_class = VOLTA_DMA_COPY_A;
+    struct nvgpu_alloc_obj_ctx_args object = {.class_num = object_class};
     if (!CALL(p->channel, NVGPU_IOCTL_CHANNEL_ALLOC_OBJ_CTX, &object))
         return false;
     if (p->doorbell == MAP_FAILED) {
@@ -399,13 +455,15 @@ static bool wait_for_release(const struct probe *p, const uint32_t *packet, size
             if ((p->cached && !flush_gpu_cache(p)) ||
                 !cache_region(p, &p->job, offset, PAGE_BYTES, NVMAP_CACHE_OP_INV))
                 return false;
-            if (report[REPORT_WORD] == payload)
+            if (report[REPORT_WORD] == payload && (!p->awaken || report[GR_REPORT_WORD] == gr_payload))
                 break;
         }
         int64_t now = monotonic_ms();
         if (now < 0)
             return false;
         if (now >= deadline) {
+            if (p->awaken)
+                fprintf(stderr, "C397 expected=%#" PRIx32 " actual=%#" PRIx32 "\n", gr_payload, report[GR_REPORT_WORD]);
             fprintf(stderr, "FAIL userspace queue timed out, gp_get=%" PRIu32 " report=%#" PRIx32 "\n",
                     userd[GP_GET], report[REPORT_WORD]);
             return false;
@@ -415,6 +473,8 @@ static bool wait_for_release(const struct probe *p, const uint32_t *packet, size
     }
     for (size_t i = 0; i < PAGE_BYTES / sizeof(*report); ++i) {
         uint32_t expected = i == REPORT_WORD ? payload : guard;
+        if (p->awaken && i == GR_REPORT_WORD)
+            expected = gr_payload;
         if (p->platform_atomic && i == ATOMIC_WORD) {
             uint32_t actual = report[i];
             if (actual != atomic_seed + atomic_addend) {
@@ -431,6 +491,8 @@ static bool wait_for_release(const struct probe *p, const uint32_t *packet, size
             return false;
         }
     }
+    if (p->awaken)
+        printf("c397_report=%#" PRIx32 " awaken=enabled\n", report[GR_REPORT_WORD]);
     if (p->platform_atomic)
         printf("host_iadd=pass seed=%#" PRIx32 " addend=%#" PRIx32 " result=%#" PRIx32 "\n",
                atomic_seed, atomic_addend, report[ATOMIC_WORD]);
@@ -451,9 +513,9 @@ static void semaphore(uint32_t words[static SEM_WORDS], uint64_t address,
     words[5] = execute;
 }
 
-static bool submit_one(struct probe *p, uint32_t token, uint32_t slot, uint32_t payload)
+static bool queue_at(const struct probe *p, uint32_t slot)
 {
-    volatile uint32_t *userd = p->userd.cpu;
+    const volatile uint32_t *userd = p->userd.cpu;
     if (!cache_region(p, &p->userd, 0, PAGE_BYTES, NVMAP_CACHE_OP_INV))
         return false;
     if (userd[GP_GET] != slot || userd[GP_PUT] != slot) {
@@ -461,9 +523,36 @@ static bool submit_one(struct probe *p, uint32_t token, uint32_t slot, uint32_t 
                           "FAIL first submission has not retired\n", stderr);
         return false;
     }
+    return true;
+}
+
+static bool publish_one(struct probe *p, uint32_t token, uint32_t slot, size_t words)
+{
+    const struct nvgpu_gpfifo entry = {
+        .entry0 = (uint32_t)p->job_va,
+        .entry1 = (uint32_t)(p->job_va >> 32) | ((uint32_t)words << 10),
+    };
+    ((struct nvgpu_gpfifo *)p->ring.cpu)[slot] = entry;
+    if (!cache_region(p, &p->job, 0, p->job.bytes, NVMAP_CACHE_OP_WB_INV) ||
+        !cache_region(p, &p->ring, 0, PAGE_BYTES, NVMAP_CACHE_OP_WB))
+        return false;
+    ((volatile uint32_t *)p->userd.cpu)[GP_PUT] = slot + 1;
+    if (!cache_region(p, &p->userd, 0, PAGE_BYTES, NVMAP_CACHE_OP_WB))
+        return false;
+
+    // Publish USERD and the push before the one documented C361 store.
+    __asm__ __volatile__("dsb sy" ::: "memory");
+    ((volatile uint32_t *)p->doorbell)[NOTIFY_CHANNEL_PENDING] = token;
+    return true;
+}
+
+static bool submit_one(struct probe *p, uint32_t token, uint32_t slot, uint32_t payload)
+{
+    if (!queue_at(p, slot))
+        return false;
     const uint32_t offset = p->job.bytes - PAGE_BYTES;
     const uint64_t report_va = p->job_va + offset;
-    uint32_t packet[2 * SEM_WORDS];
+    uint32_t packet[GR_REPORT_PUSH_WORDS + SEM_WORDS];
     size_t words = 0;
     if (slot == 0) {
         if (p->cached && !flush_gpu_cache(p))
@@ -476,30 +565,88 @@ static bool submit_one(struct probe *p, uint32_t token, uint32_t slot, uint32_t 
         semaphore(packet, report_va + ATOMIC_WORD * 4, atomic_addend, host_iadd);
         words += SEM_WORDS;
     }
+    if (p->awaken) {
+        // C397 SET_OBJECT, SET_REPORT_SEMAPHORE_A..D on 3D subchannel zero.
+        const uint64_t address = report_va + GR_REPORT_WORD * 4;
+        packet[0] = increment(0x0000, 1);
+        packet[1] = VOLTA_3D_A;
+        packet[2] = increment(0x1b00, 4);
+        packet[3] = (uint32_t)(address >> 32);
+        packet[4] = (uint32_t)address;
+        packet[5] = gr_payload;
+        // One word, awaken, all pipeline stages, after writes, flush enabled.
+        packet[6] = (1u << 28) | (1u << 20) | (15u << 12) | (1u << 4);
+        words += GR_REPORT_PUSH_WORDS;
+    }
     semaphore(packet + words, report_va + REPORT_WORD * 4, payload, 1u | (1u << 20));
     words += SEM_WORDS;
-    const struct nvgpu_gpfifo entry = {
-        .entry0 = (uint32_t)p->job_va,
-        .entry1 = (uint32_t)(p->job_va >> 32) | ((uint32_t)words << 10),
-    };
     if (slot == 0) {
         memcpy(p->job.cpu, packet, words * sizeof(*packet));
     } else {
         // Reuse the same GPU VA and push cache line. Only SEM_PAYLOAD_LO changes.
         ((uint32_t *)p->job.cpu)[3] = payload;
     }
-    ((struct nvgpu_gpfifo *)p->ring.cpu)[slot] = entry;
-    if (!cache_region(p, &p->job, 0, p->job.bytes, NVMAP_CACHE_OP_WB_INV) ||
-        !cache_region(p, &p->ring, 0, PAGE_BYTES, NVMAP_CACHE_OP_WB))
+    return publish_one(p, token, slot, words) && wait_for_release(p, packet, words, slot + 1, payload);
+}
+
+static uint32_t copy_pattern(uint32_t slot, size_t word)
+{
+    uint32_t value = UINT32_C(0x13579bdf) ^ ((uint32_t)word * UINT32_C(0x01010101));
+    return slot == 0 ? value : ~value;
+}
+
+// NVIDIA clc3b5.h. Subchannel 4, virtual pitch copy, system flush, CE semaphore.
+// The final C36F HOST WFI release is a distinct completion check.
+static bool submit_copy(struct probe *p, uint32_t token, uint32_t slot, uint32_t payload)
+{
+    if (!queue_at(p, slot))
         return false;
-    userd[GP_PUT] = slot + 1;
-    if (!cache_region(p, &p->userd, 0, PAGE_BYTES, NVMAP_CACHE_OP_WB))
+    const uint64_t src = p->job_va + COPY_SRC;
+    const uint64_t dst = p->job_va + COPY_DST;
+    const uint64_t fence = p->job_va + COPY_FENCE;
+    const uint64_t report = p->job_va + 2 * PAGE_BYTES + REPORT_WORD * 4;
+    const uint32_t subchannel = 4u << 13;
+    const uint32_t launch = 2u | (1u << 2) | (1u << 3) | (1u << 7) | (1u << 8) | (1u << 9);
+    const uint32_t copy_done = ~payload;
+    uint32_t packet[COPY_METHOD_WORDS + SEM_WORDS] = {
+        increment(0x000, 1) | subchannel, VOLTA_DMA_COPY_A,
+        increment(0x240, 3) | subchannel, (uint32_t)(fence >> 32), (uint32_t)fence, copy_done,
+        increment(0x400, 8) | subchannel, (uint32_t)(src >> 32), (uint32_t)src,
+        (uint32_t)(dst >> 32), (uint32_t)dst, COPY_BYTES, COPY_BYTES, COPY_BYTES, 1,
+        increment(0x300, 1) | subchannel, launch,
+    };
+    semaphore(packet + COPY_METHOD_WORDS, report, payload, 1u | (1u << 20));
+    uint32_t *job = p->job.cpu;
+    for (size_t i = 0; i < COPY_BYTES / 4; ++i)
+        job[COPY_SRC / 4 + i] = copy_pattern(slot, i);
+    memcpy(job, packet, sizeof(packet));
+    const size_t words = sizeof(packet) / sizeof(packet[0]);
+    if (!publish_one(p, token, slot, words) || !wait_for_release(p, packet, words, slot + 1, payload) ||
+        !cache_region(p, &p->job, 0, p->job.bytes, NVMAP_CACHE_OP_INV))
         return false;
 
-    // Publish USERD and the push before the one documented C361 store.
-    __asm__ __volatile__("dsb sy" ::: "memory");
-    ((volatile uint32_t *)p->doorbell)[NOTIFY_CHANNEL_PENDING] = token;
-    return wait_for_release(p, packet, words, slot + 1, payload);
+    const volatile uint32_t *actual = job;
+    for (size_t i = 0; i < COPY_JOB_BYTES / 4; ++i) {
+        uint32_t expected = guard;
+        if (i < words)
+            expected = packet[i];
+        else if (COPY_SRC / 4 <= i && i < (COPY_SRC + COPY_BYTES) / 4)
+            expected = copy_pattern(slot, i - COPY_SRC / 4);
+        else if (COPY_DST / 4 <= i && i < (COPY_DST + COPY_BYTES) / 4)
+            expected = copy_pattern(slot, i - COPY_DST / 4);
+        else if (i == COPY_FENCE / 4)
+            expected = copy_done;
+        else if (i == 2 * PAGE_BYTES / 4 + REPORT_WORD)
+            expected = payload;
+        if (actual[i] != expected) {
+            fprintf(stderr, "FAIL CE2 word=%zu expected=%#" PRIx32 " got=%#" PRIx32 "\n",
+                    i, expected, actual[i]);
+            return false;
+        }
+    }
+    printf("copy=pass runlist=%d slot=%" PRIu32 " bytes=%d ce_fence=%#" PRIx32 " guards=unchanged\n",
+           CE2_RUNLIST, slot, COPY_BYTES, copy_done);
+    return true;
 }
 
 static bool finish(bool ok, int rc, const char *name)
@@ -558,7 +705,7 @@ struct lane {
 
 // The shared probe owns ctrl, AS, NvMap, TSG 0 and the sole notification mapping.
 // A lane borrows those resources and owns its channel, buffers and GPU VA.
-static bool setup_lane(struct lane *lane, struct probe *shared, int tsg, uint64_t flags)
+static bool setup_lane_engine(struct lane *lane, struct probe *shared, int tsg, uint64_t flags, bool copy_engine)
 {
     *lane = (struct lane){.channel = empty_probe, .report = guard};
     struct probe *p = &lane->channel;
@@ -567,11 +714,17 @@ static bool setup_lane(struct lane *lane, struct probe *shared, int tsg, uint64_
     p->nvmap = shared->nvmap;
     p->tsg = tsg;
     p->doorbell = shared->doorbell;
+    p->copy_engine = copy_engine;
     if (!bind_channel(p) || !activate_queue(p, flags, &lane->token))
         return false;
     shared->doorbell = p->doorbell;
     memset(p->job.cpu, 0xa5, p->job.bytes);
     return cache_region(p, &p->job, 0, p->job.bytes, NVMAP_CACHE_OP_WB_INV);
+}
+
+static bool setup_lane(struct lane *lane, struct probe *shared, int tsg, uint64_t flags)
+{
+    return setup_lane_engine(lane, shared, tsg, flags, false);
 }
 
 static bool check_lanes(const struct lane lanes[static LANES])
@@ -792,6 +945,115 @@ static bool tsg_events(void)
     return ok;
 }
 
+// R32 consumes the posted bit in ->poll. Collect both descriptors in one
+// poll set and preserve each observation even when the other arrives later.
+static bool observe_awaken(int blocking, int semaphore, unsigned window_ms, bool seen[2])
+{
+    const short mask = POLLIN | POLLPRI;
+    struct pollfd fds[] = {{.fd = blocking, .events = mask}, {.fd = semaphore, .events = mask}};
+    int64_t start = monotonic_ms();
+    if (start < 0)
+        return false;
+    int64_t end = start + window_ms;
+    for (;;) {
+        int64_t now = monotonic_ms();
+        if (now < 0)
+            return false;
+        int timeout = now < end ? (int)(end - now) : 0;
+        int n = poll(fds, 2, timeout);
+        if (n < 0) {
+            if (errno == EINTR && now < end)
+                continue;
+            perror("poll TSG awaken");
+            return false;
+        }
+        for (size_t i = 0; i < 2; ++i) {
+            if (fds[i].revents == 0)
+                continue;
+            if (fds[i].revents != mask) {
+                fprintf(stderr, "FAIL TSG event ID %d poll mask=%#x\n",
+                        i == 0 ? 2 : 5, (unsigned)(unsigned short)fds[i].revents);
+                return false;
+            }
+            seen[i] = true;
+            fds[i].fd = -1;
+        }
+        if (n == 0 || (seen[0] && seen[1]) || now >= end)
+            return true;
+    }
+}
+
+static bool awaken(void)
+{
+    struct probe p = empty_probe;
+    p.awaken = true;
+    int blocking = -1, semaphore_event = -1;
+    uint64_t flags;
+    uint32_t token;
+    bool initial[2] = {false, false};
+    bool seen[2] = {false, false};
+    bool ok = open_space(&p, false, &flags) && open_tsg(&p, &p.tsg) && bind_channel(&p) &&
+              open_nvmap(&p) && activate_queue(&p, flags, &token) &&
+              event_enable(p.tsg, NVGPU_IOCTL_CHANNEL_EVENT_ID_BLOCKING_SYNC, &blocking) &&
+              event_enable(p.tsg, NVGPU_IOCTL_CHANNEL_EVENT_ID_GR_SEMAPHORE_WRITE_AWAKEN,
+                           &semaphore_event) &&
+              observe_awaken(blocking, semaphore_event, 0, initial);
+    if (ok) {
+        printf("before_submit id2=%u id5=%u\n", (unsigned)initial[0], (unsigned)initial[1]);
+        ok = submit_one(&p, token, 0, release_value) &&
+             observe_awaken(blocking, semaphore_event, 1000, seen);
+    }
+    if (ok) {
+        printf("after_submit id2=%u id5=%u\n", (unsigned)seen[0], (unsigned)seen[1]);
+        if (!seen[0] && !seen[1]) {
+            fputs("FAIL C397 report completed without either TSG event\n", stderr);
+            ok = false;
+        }
+    }
+    if (!close_fd(&semaphore_event))
+        ok = false;
+    if (!close_fd(&blocking))
+        ok = false;
+    ok = cleanup(&p, ok);
+    if (ok)
+        puts("PASS submit=c397-awaken host_release=pass guards=unchanged event=observed");
+    return ok;
+}
+
+static bool copy_probe(bool mixed)
+{
+    struct probe shared = empty_probe;
+    shared.copy_engine = true;
+    struct lane ce = {.channel = empty_probe}, gr = {.channel = empty_probe};
+    int gr_tsg = -1;
+    uint64_t flags;
+    bool ok = open_space(&shared, false, &flags) && open_tsg(&shared, &shared.tsg) && open_nvmap(&shared) &&
+              setup_lane_engine(&ce, &shared, shared.tsg, flags, true);
+    if (ok && mixed) {
+        ok = open_tsg(&shared, &gr_tsg) && setup_lane(&gr, &shared, gr_tsg, flags);
+        if (ok && ce.channel.job_va < gr.channel.job_va + gr.channel.job.bytes &&
+            gr.channel.job_va < ce.channel.job_va + ce.channel.job.bytes) {
+            fputs("FAIL overlapping GR and CE2 job mappings\n", stderr);
+            ok = false;
+        }
+    }
+    for (uint32_t slot = 0; ok && slot < 2; ++slot) {
+        const uint32_t payload = slot == 0 ? release_value : second_release;
+        ok = (!mixed || submit_one(&gr.channel, gr.token, slot, payload ^ UINT32_C(0x47520000))) &&
+             submit_copy(&ce.channel, ce.token, slot, payload) &&
+             (!mixed || queue_at(&gr.channel, slot + 1));
+    }
+    ok = cleanup_lane(&gr.channel, ok);
+    if (gr_tsg >= 0)
+        ok = finish(ok, close(gr_tsg), "close GR TSG");
+    ok = cleanup_lane(&ce.channel, ok);
+    ok = cleanup(&shared, ok);
+    if (ok)
+        printf("PASS channel setup=usermode submit=copy runlist=1 class=0xc3b5 entries=2 mixed=%s\n",
+               mixed ? "yes" : "no");
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     bool power_cycle = argc == 2 && strcmp(argv[1], "--power-cycle") == 0;
@@ -800,15 +1062,25 @@ int main(int argc, char **argv)
     bool watchdog = argc == 2 && strcmp(argv[1], "--watchdog") == 0;
     bool multi_mode = argc == 2 && strcmp(argv[1], "--multi") == 0;
     bool event_mode = argc == 2 && strcmp(argv[1], "--tsg-events") == 0;
-    if (argc != 1 && !power_cycle && !platform_atomic && !cached && !watchdog && !multi_mode && !event_mode) {
+    bool awaken_mode = argc == 2 && strcmp(argv[1], "--awaken") == 0;
+    bool mixed = argc == 3 && strcmp(argv[1], "--copy") == 0 && strcmp(argv[2], "--mixed") == 0;
+    bool copy_mode = mixed || (argc == 2 && strcmp(argv[1], "--copy") == 0);
+    if (argc != 1 && !power_cycle && !platform_atomic && !cached && !watchdog && !multi_mode &&
+        !event_mode && !awaken_mode && !copy_mode) {
+        const char *usage = "usage: user-submit [--power-cycle | --platform-atomic | --cached | "
+                            "--watchdog | --multi | --tsg-events | --awaken | --copy [--mixed]]\n";
         if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-            puts("usage: user-submit [--power-cycle | --platform-atomic | --cached | --watchdog | --multi | --tsg-events]");
+            fputs(usage, stdout);
             return EXIT_SUCCESS;
         }
-        fputs("usage: user-submit [--power-cycle | --platform-atomic | --cached | --watchdog | --multi | --tsg-events]\n", stderr);
+        fputs(usage, stderr);
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (copy_mode)
+        return copy_probe(mixed) ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (awaken_mode)
+        return awaken() ? EXIT_SUCCESS : EXIT_FAILURE;
     if (event_mode)
         return tsg_events() ? EXIT_SUCCESS : EXIT_FAILURE;
     if (multi_mode)
