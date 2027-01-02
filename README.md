@@ -62,7 +62,9 @@ eight cores sent every byte of the download back to the Mac Studio.
 After each run Ubuntu checked both guards, matched all 16,386 pages
 to a direct read and ran all five passes of `e2fsck`. Both storage
 drivers restrict writes to the selected test filesystem. Ubuntu
-remains the default boot entry.
+remains the default boot entry. We have since seen [intermittent eMMC
+write timeouts](kernel/xavier/README.md#alpine-on-a-guarded-emmc-extent)
+during mount. Keruba stopped those boots before starting Alpine.
 
 **The board keeps UTC across warm reboots.** Keruba read the MAX20024
 calendar at each boot. Across 36 readings on the two eMMC boots,

@@ -53,6 +53,8 @@ struct Host {
     argument: u32,
     reply: u32,
     block: u32,
+    transfer_mode: u16,
+    snapshot_accesses: Vec<usize>,
     pending: [u8; SECTOR_BYTES],
     position: usize,
     partition: u8,
@@ -108,6 +110,8 @@ impl Host {
             argument: 0,
             reply: 0,
             block: 0,
+            transfer_mode: 0,
+            snapshot_accesses: Vec::new(),
             pending: [0; SECTOR_BYTES],
             position: 0,
             partition: BOOT_CONFIG | 1,
@@ -165,7 +169,15 @@ impl Host {
             assert_eq!(self.control2 & MODE_TUNING_PRESET_V4, 0);
         }
         let low_flags = (word >> 16) & 0xff;
-        assert_eq!(word & 0xffff, if matches!(cmd, 8 | 17) { 0x10 } else { 0 });
+        self.transfer_mode = word as u16;
+        assert_eq!(
+            self.transfer_mode,
+            match cmd {
+                8 | 17 => 0x10, // Existing single-block reads.
+                24 => 0x02,     // Count enabled, write direction, single-block PIO.
+                _ => 0,
+            }
+        );
         assert_eq!(
             low_flags,
             match cmd {
@@ -320,7 +332,10 @@ fn sector(lba: u32) -> [u8; SECTOR_BYTES] {
 impl Io for Host {
     fn read8(&mut self, offset: usize) -> u8 {
         match offset {
-            HOST_CONTROL => self.control,
+            HOST_CONTROL => {
+                self.snapshot_accesses.push(HOST_CONTROL);
+                self.control
+            }
             POWER => self.power,
             RESET => self.reset,
             TIMEOUT => self.timeout,
@@ -333,6 +348,10 @@ impl Io for Host {
             CLOCK => self.clock,
             VERSION => self.version,
             HOST_CONTROL2 => self.control2,
+            TRANSFER_COMMAND => {
+                self.snapshot_accesses.push(TRANSFER_COMMAND);
+                self.transfer_mode
+            }
             _ => panic!("unexpected halfword read at {offset:#x}"),
         }
     }
@@ -344,6 +363,10 @@ impl Io for Host {
             CQE_CONFIG => self.cqe,
             INT_STATUS => self.intr & self.enabled,
             INT_ENABLE => self.enabled,
+            BLOCK_SIZE_COUNT => {
+                self.snapshot_accesses.push(BLOCK_SIZE_COUNT);
+                self.block
+            }
             RESPONSE => {
                 assert!(matches!(
                     self.commands.last(),
@@ -385,6 +408,7 @@ impl Io for Host {
                 self.timeout = value;
             }
             RESET => {
+                self.snapshot_accesses.push(RESET);
                 assert_eq!(value, 6);
                 if self.reset_stuck {
                     self.reset = value;
@@ -996,6 +1020,7 @@ fn unobserved_write_completion_fails_with_its_pre_reset_snapshot() {
         let data = sector(12);
         let before = io.delay;
         io.commands.clear();
+        io.snapshot_accesses.clear();
         let Err(WriteError::Io(Error::WriteTransferTimeout(snapshot))) =
             card.write_sector(&mut io, 5, &data)
         else {
@@ -1008,6 +1033,14 @@ fn unobserved_write_completion_fails_with_its_pre_reset_snapshot() {
         assert_eq!(snapshot.response, io.reply);
         assert_eq!(snapshot.clock, io.clock);
         assert_eq!(snapshot.timeout_control, 0x0e);
+        assert_eq!(snapshot.host_control, io.control);
+        assert_eq!(snapshot.transfer_mode, 0x02);
+        assert_eq!((snapshot.block_size, snapshot.block_count), (512, 1));
+        assert_eq!(
+            io.snapshot_accesses,
+            [HOST_CONTROL, TRANSFER_COMMAND, BLOCK_SIZE_COUNT, RESET],
+            "capture live registers before resetting the controller"
+        );
         let present = if busy_us > waited_us {
             INHIBIT_DAT
         } else {

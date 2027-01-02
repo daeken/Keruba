@@ -66,6 +66,8 @@ const INT_EVENTS: u32 = CMD_DONE | TRANSFER_DONE | READ_READY;
 const INT_EVENTS: u32 = CMD_DONE | TRANSFER_DONE | READ_READY | WRITE_READY;
 const INT_CMD_DAT_ERRORS: u32 = 0x007f_0000;
 const TRANSFER_READ: u32 = 1 << 4;
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const TRANSFER_BLOCK_COUNT_ENABLE: u32 = 1 << 1;
 
 const POLL_US: u32 = 20;
 const HOST_TIMEOUT_US: u32 = 100_000;
@@ -178,6 +180,11 @@ pub struct WriteTimeout {
     pub response: u32,
     pub clock: u16,
     pub timeout_control: u8,
+    pub host_control: u8,
+    pub transfer_mode: u16,
+    /// Raw low half of the block register, including the DMA boundary field.
+    pub block_size: u16,
+    pub block_count: u16,
 }
 
 #[cfg(any(test, feature = "xavier-storage-write"))]
@@ -700,10 +707,13 @@ fn command(
     }
     io.write32(ARG, arg);
     let flags = (u32::from(index) << 8) | response.command_bits() | (u32::from(has_data) << 5);
-    let transfer = if matches!(data, Data::Read) {
-        TRANSFER_READ
-    } else {
-        0
+    let transfer = match data {
+        Data::Read => TRANSFER_READ,
+        // CMD24 remains one block and PIO. Arm the programmed count as
+        // Linux does for Tegra194. Leave DMA, auto-CMD and multi-block clear.
+        #[cfg(any(test, feature = "xavier-storage-write"))]
+        Data::Write => TRANSFER_BLOCK_COUNT_ENABLE,
+        Data::None => 0,
     };
     io.trace(Event::Command(index));
     io.write32(TRANSFER_COMMAND, (flags << 16) | transfer);
@@ -822,6 +832,9 @@ fn wait_write_transfer(io: &mut impl Io) -> Result<(), Error> {
             return Ok(());
         }
         if let Some(present) = terminal {
+            let host_control = io.read8(HOST_CONTROL);
+            let transfer_mode = io.read16(TRANSFER_COMMAND); // Low halfword.
+            let block = io.read32(BLOCK_SIZE_COUNT);
             return Err(Error::WriteTransferTimeout(WriteTimeout {
                 waited_us,
                 present,
@@ -830,6 +843,10 @@ fn wait_write_transfer(io: &mut impl Io) -> Result<(), Error> {
                 response: io.read32(RESPONSE),
                 clock: io.read16(CLOCK),
                 timeout_control: io.read8(TIMEOUT),
+                host_control,
+                transfer_mode,
+                block_size: block as u16,
+                block_count: (block >> 16) as u16,
             }));
         }
         io.delay_us(delay);
