@@ -7,6 +7,7 @@
 use super::{Clock, Identity, Kernel, RETRY, Result, TIMEOUT, arguments::Inputs};
 use crate::{TASKS, Task};
 
+mod donation;
 #[cfg(test)]
 mod tests;
 
@@ -88,24 +89,10 @@ fn chain(tasks: &[Task; TASKS], mut tid: i32, caller: i32) -> Result<()> {
 /// Compute the minimum nice value along each donation chain. These values
 /// only affect CPU dispatch and never replace the base nice or I/O class.
 pub(crate) fn inherited(tasks: &[Task; TASKS]) -> [i8; TASKS] {
-    let mut values = core::array::from_fn(|i| tasks[i].priority.nice());
+    let base = core::array::from_fn(|i| tasks[i].priority.nice());
     let edges: [Option<usize>; TASKS] =
         core::array::from_fn(|i| next_owner(&tasks[i]).and_then(|pid| owner(tasks, pid)));
-    for _ in 0..TASKS {
-        let mut changed = false;
-        for (i, edge) in edges.iter().enumerate() {
-            if let Some(j) = *edge
-                && values[i] < values[j]
-            {
-                values[j] = values[i];
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    values
+    donation::propagate(base, edges)
 }
 
 // Linux treats non-RT contenders alike for the handoff. Queue by

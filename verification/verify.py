@@ -26,7 +26,8 @@ BOOTSTRAP_LINKED = (
     "block-range", "journal-plan", "journal-order", "journal-replay", "ext4-groups", "ext4-search", "ext4-packing",
     "ext4-window", "ext4-length",
 )
-LINKED = (*BOOTSTRAP_LINKED, "datagram-batch")
+COLD_LINKED = (*BOOTSTRAP_LINKED, "datagram-batch")
+LINKED = (*COLD_LINKED, "pi-donation")
 
 
 def linked_at(revision=None):
@@ -37,6 +38,8 @@ def linked_at(revision=None):
         "d2cdfb4666c9959d694da84851c71a313d7e9980",
     ):
         return BOOTSTRAP_LINKED
+    if revision == "e98c618c523ce6a0142e4c22cc13b94c0eefd1c3":
+        return COLD_LINKED
     return LINKED
 
 

@@ -869,6 +869,20 @@
       "depends_on": ["TOOL-VERUS", "PO-M4-SMP", "TRUST-M4-PLATFORM"]
     },
     {
+      "id": "M4-FUTEX-PI-DONATION",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/futex/pi.rs", "anchor": "donation::propagate(base, edges)"},
+        {"path": "kernel/linux/src/priority.rs", "anchor": "crate::futex::pi::inherited(tasks)"}
+      ],
+      "use": "For a scheduling proposal, a blocked PI waiter can lend its CPU weight to the current owner, including through a chain of blocked owners.",
+      "scope": "kernel/linux/src/futex/pi/donation.rs, effective nice values from a supplied array of base nice values and owner slots at task limits 16 and 32",
+      "status": "verified",
+      "claim": "For each destination, the scan terminates and returns the minimum base nice over all slots with a directed path to it, including itself. Cycles are allowed and out-of-range destinations are ignored. The claim assumes the supplied owner graph. It excludes task identity, waiter state, lock handoff, scheduling and restoration of base values.",
+      "check": "python3 -B verification/pi-donation/verify.py",
+      "depends_on": ["TOOL-VERUS"]
+    },
+    {
       "id": "M4-SCHEDULER-PRIORITY",
       "profiles": ["linux"],
       "call_sites": [
@@ -1737,7 +1751,7 @@
       "id": "PO-M4-FUTEX",
       "state": "open",
       "scope": "kernel/linux/src/{futex,blocking,process/threads}.rs and compat/threads",
-      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Connect the wake-op store to the actual user word and prove exclusive access across every alias through both wake batches. Show the global sequence and live table agree. Prove that the VM adapter supplies accurate timespec and word results, that raw registers and the correct user limit reach entry unchanged, and that the clock adapter records an accurate sample without side effects on the table or reader. Connect successive checked turns to blocking, retry, signal delivery, timeout sampling, exit, clear_child_tid and slot reuse. Prove the separate PI lock path in futex/pi.rs, including owner transfer, transitive priority donation and removal, queue order, timeout and the robust owner-death handoff. Relate the checked robust list operations to the registration, retiring TID and old address space across exit and exec. Show successful cursor publication, word stability, shared key selection and agreement of actual access and wake effects with the checked ordering."
+      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Connect the wake-op store to the actual user word and prove exclusive access across every alias through both wake batches. Show the global sequence and live table agree. Prove that the VM adapter supplies accurate timespec and word results, that raw registers and the correct user limit reach entry unchanged, and that the clock adapter records an accurate sample without side effects on the table or reader. Connect successive checked turns to blocking, retry, signal delivery, timeout sampling, exit, clear_child_tid and slot reuse. Prove the separate PI lock path in futex/pi.rs, including owner transfer, projection of live waiters into the verified donation graph, restoration of base priorities, queue order, timeout and the robust owner-death handoff. Relate the checked robust list operations to the registration, retiring TID and old address space across exit and exec. Show successful cursor publication, word stability, shared key selection and agreement of actual access and wake effects with the checked ordering."
     },
     {
       "id": "PO-M4-SPARSE",

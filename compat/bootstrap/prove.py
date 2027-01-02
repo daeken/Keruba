@@ -27,7 +27,7 @@ PROFILES = {
     'frame-ids': {'bootstrap': WIDE},
     'retirement': {'two-banks': ('retirement_two_banks',)},
     **{name: {'server': ('server_root',)} for name in (
-        'selection', 'priority', 'file-copy', 'futex-wake', 'resource-lifetime')},
+        'selection', 'priority', 'file-copy', 'futex-wake', 'resource-lifetime', 'pi-donation')},
 }
 XAVIER = ('keruba_xavier',)
 XAVIER_PROFILES = {

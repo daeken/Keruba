@@ -172,6 +172,7 @@ class ProofTests(unittest.TestCase):
             self.assertEqual(len(review.proof_results(text, 'all', sha)), 51)
             self.assertNotIn('datagram-batch', linked.available(sha))
         for sha in (None, '1' * 40, 'd2cdfb4'):
+            self.assertIn('pi-donation', linked.available(sha))
             self.assertIn('datagram-batch', linked.available(sha))
             self.assertIn('datagram-batch', prove.cases(True, revision=sha))
             with self.assertRaisesRegex(ValueError, 'verifier messages'):
@@ -182,6 +183,7 @@ class ProofTests(unittest.TestCase):
         expected = {
             'elf-load': [(), ('keruba_xavier',)],
             'heap': [(), ('keruba_xavier',)],
+            'pi-donation': [(), ('server_root',)],
             'handoff': [(), ('keruba_xavier',)],
             'selection': [(), ('server_root',), ('keruba_xavier',), ('keruba_xavier', 'xavier_root')],
         }
@@ -202,6 +204,7 @@ class ProofTests(unittest.TestCase):
         revision = record['commit']
         text = (cold / 'linux-verus.txt').read_text()
         self.assertEqual(review.proof_results(text, 'all', revision), record['runs']['boot']['verified'])
+        self.assertNotIn('pi-donation', linked.available(revision))
         self.assertEqual(len(prove.cases(True, revision=revision)), 52)
 
     def test_tool_and_result_guards(self):

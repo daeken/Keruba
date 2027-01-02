@@ -4,7 +4,11 @@ Keruba uses smooth weighted round robin when any live task has nonzero
 niceness. The [scheduling loop](../../kernel/linux/src/scheduler.rs)
 asks for a candidate mask. The [selection proof](../selection/README.md)
 covers the scan from the current cursor with that mask. The credit
-calculation happens before the scan.
+calculation happens before the scan. A thread blocked on a PI mutex
+lends its weight to the lock owner while the scheduler evaluates the
+proposal. The [donation proof](../pi-donation/README.md) checks the
+effective nice calculation on a supplied graph. The weight proof below
+takes those effective values as inputs.
 
 ## One turn
 
