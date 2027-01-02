@@ -1,0 +1,22 @@
+//! Prepared by verify.py from the production struct and exact lane body.
+#![no_std]
+#![allow(dead_code)]
+use vstd::prelude::*;
+verus! {
+@CAPACITY@
+@WIDTH@
+@RESERVATION@
+
+impl Reservation {
+    fn lane(self, lane: u32) -> (out: Result<(usize, usize), i32>)
+        requires self.count <= MAX_PAIRS,
+        ensures
+            out == if lane == 0 || lane as int > 2 * self.count as int {
+                Err(22)
+            } else {
+                let offset = lane as int - 1;
+                Ok((self.slots@[offset / 2], (offset % 2) as usize))
+            },
+    @BODY@
+}
+}

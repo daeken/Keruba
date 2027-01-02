@@ -46,7 +46,11 @@ how one input pixel and the three color ramps produce the four bytes
 sent to the inherited display. The [NvMap range proof](../verification/nvmap-registration/README.md)
 checks which length takes priority and that every requested byte fits
 inside the minimum page span without address overflow. Page pinning
-and GPU writes have separate hardware tests. Each board suite has
+and GPU writes have separate hardware tests. The [GV11B lane
+proof](../verification/gv11b-pairs/README.md) checks a channel number
+against the size of a reservation and selects its queue. The runner
+also explores allocation and retirement in a six-pair table.
+Each board suite has
 its own runner. The generic Arm view omits the board-specific
 claims.
 

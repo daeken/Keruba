@@ -1526,6 +1526,22 @@
       ]
     },
     {
+      "id": "XAVIER-GV11B-LANE",
+      "profiles": ["xavier-gpu", "xavier-gpu-capture"],
+      "call_sites": [
+        {"path": "kernel/linux/src/xavier/gpu/render.rs", "anchor": "let owner = Reservation::choose(&self.owners, ofd, tegra)?;"},
+        {"path": "kernel/linux/src/xavier/gpu/render.rs", "anchor": "let (slot, idx) = owner.lane(channel)?;"}
+      ],
+      "use": "The render driver translates a one-based lane into a reserved queue pair and the channel within that pair.",
+      "scope": "kernel/linux/src/nvgpu/queues/pairs.rs and verification/gv11b-pairs/lane.rs.in, executable lane decoder with count bounded by the slot array",
+      "status": "verified",
+      "claim": "For every 32-bit lane, zero and lanes above twice the count return EINVAL. Otherwise the decoder returns the reserved slot at the zero-based offset divided by two and the offset modulo two. The reservation table has a separate finite state check. Publication, concurrency, hardware execution and lifetime are outside this proof.",
+      "check": "python3 -B verification/gv11b-pairs/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-VIRTQUEUE-CURSOR",
       "profiles": ["disk", "network"],
       "call_sites": [
