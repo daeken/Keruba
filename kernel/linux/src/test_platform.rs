@@ -35,6 +35,7 @@ pub(super) struct Mmu {
     aliases: BTreeMap<(usize, usize), super::shared::Entry>,
     pub(super) forged: Option<Effect>,
     pub(super) dirty: Option<usize>,
+    pub(super) code_syncs: usize,
 }
 impl Mmu {
     #[cfg(feature = "server-root")]
@@ -143,6 +144,9 @@ impl Mmu {
             page.fill(0)
         }
         page[..bytes.len()].copy_from_slice(bytes)
+    }
+    pub(super) fn sync_code(&mut self) {
+        self.code_syncs += 1;
     }
     pub(super) fn install(&mut self, e: Effect, r: usize) {
         assert!(self.leaves.insert((e.space.slot, e.va), e).is_none());

@@ -426,6 +426,41 @@ fn file_tail_survives_fork_and_can_be_protected_replaced_and_unmapped() {
 }
 
 #[test]
+fn private_code_syncs_once_per_mapping_or_fork_including_hidden_text() {
+    let (mut m, mut parent) = mapped(2);
+    let data_only = m.duplicate(&parent).unwrap();
+    m.destroy(data_only);
+    assert_eq!(m.mmu.code_syncs, 0);
+    let at = VA + REGION - PAGE;
+    let end = at + 4 * PAGE;
+    // Three resident pages across a table boundary and one file tail.
+    m.map_private(&mut parent, at..end, Perm::Execute, 3 * PAGE, false, |_| {
+        b"code"
+    })
+    .unwrap();
+    assert_eq!(m.mmu.code_syncs, 1);
+    m.protect(&mut parent, at, end, Perm::None).unwrap();
+    let mut child = m.duplicate(&parent).unwrap();
+    assert_eq!(m.mmu.code_syncs, 2);
+    m.activate(&child);
+    m.protect(&mut child, at, end, Perm::Execute).unwrap();
+    for va in (at..end - PAGE).step_by(PAGE) {
+        let mut bytes = [0; 4];
+        m.read(&child, va, &mut bytes).unwrap();
+        assert_eq!(bytes, *b"code");
+    }
+    // No new instructions were written by mprotect or a tail-only map.
+    m.map_private(&mut child, end..end + PAGE, Perm::Execute, 0, false, |_| {
+        b""
+    })
+    .unwrap();
+    assert_eq!(m.mmu.code_syncs, 2);
+    m.destroy(child);
+    m.destroy(parent);
+    m.assert_drained();
+}
+
+#[test]
 fn hidden_text_retains_its_class_through_fork_and_remapping() {
     let mut m = bank();
     let mut parent = m.space().unwrap();

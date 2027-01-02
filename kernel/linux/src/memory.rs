@@ -116,16 +116,16 @@ use frame_ids::FrameIds;
 use frame_ids::Step;
 use handoff::{Outstanding, Sharing};
 use keruba_linux::{elf::INTERP_BASE, layout::PAGE};
+#[cfg(not(test))]
+pub use platform::Boot;
 #[cfg(keruba_runtime)]
 pub(crate) use platform::dynamic::pool_bytes;
 #[cfg(keruba_runtime)]
 use platform::dynamic::with_pool;
-#[cfg(test)]
-pub(crate) use platform::with_timed_pair;
-#[cfg(not(test))]
-pub use platform::Boot;
 #[cfg(not(any(test, feature = "xavier-storage")))]
 pub use platform::realtime_seconds;
+#[cfg(test)]
+pub(crate) use platform::with_timed_pair;
 use platform::{FRAMES, Mmu, REGIONS, SPACES, Withdrawal};
 #[cfg(any(test, keruba_x86, keruba_xavier))]
 pub use platform::{Tick, Uart};
@@ -167,6 +167,26 @@ impl IdBatch {
         assert!(self.last < self.end, "identity batch was undersized");
         self.last += 1;
         self.last
+    }
+}
+
+/// One preflighted operation on a stopped address space. No caller may
+/// enter userspace or hand the new root to a worker until finish returns.
+struct InstallBatch {
+    ids: IdBatch,
+    text: bool,
+}
+
+impl InstallBatch {
+    fn new(ids: IdBatch) -> Self {
+        Self { ids, text: false }
+    }
+
+    fn finish(self, mmu: &mut Mmu) {
+        debug_assert_eq!(self.ids.last, self.ids.end);
+        if self.text {
+            mmu.sync_code();
+        }
     }
 }
 
@@ -838,18 +858,20 @@ impl Memory {
         perm: Perm,
         text: bool,
         bytes: &[u8],
-        ids: &mut IdBatch,
+        batch: &mut InstallBatch,
     ) {
         let r = self.ensure_region(s, va);
         // Reserve both identities and cleanup capacity before initializing
         // the page or publishing its user leaf.
         let (e, clean) = self
             .ledger
-            .reserve_frame(s.key, va, ids.take(), ids.take(), perm, text)
+            .reserve_frame(s.key, va, batch.ids.take(), batch.ids.take(), perm, text)
             .expect("fresh frame lease");
         s.regions[r].count += 1;
         s.resident += 1;
         self.mmu.initialize(e, bytes, clean);
+        // A fork can copy PROT_NONE text that becomes executable later.
+        batch.text |= e.text;
         self.mmu.install(e, r);
         assert!(
             self.ledger.advance(e.frame, e, Step::Publish),
@@ -967,7 +989,7 @@ impl Memory {
         if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(s, va)) {
             return Err(17);
         }
-        let mut ids = self.reserve_ids(Self::mapping_ids(pages)?)?;
+        let mut batch = InstallBatch::new(self.reserve_ids(Self::mapping_ids(pages)?)?);
         if replace {
             self.unmap(s, start, end)
                 .expect("preflighted private mapping");
@@ -978,12 +1000,12 @@ impl Memory {
             let bytes = page(offset);
             let bytes = bytes.as_ref();
             assert!(bytes.len() <= PAGE.min(backed_bytes - offset));
-            self.install(s, va, perm, perm == Perm::Execute, bytes, &mut ids);
+            self.install(s, va, perm, perm == Perm::Execute, bytes, &mut batch);
         }
         for va in (backed_end..end).step_by(PAGE) {
             self.reserve_unbacked(s, va, perm, perm == Perm::Execute);
         }
-        debug_assert_eq!(ids.last, ids.end);
+        batch.finish(&mut self.mmu);
         Ok(())
     }
     /// A new caller can no longer obtain the frame effect after cut.
@@ -1113,12 +1135,12 @@ impl Memory {
         let needed = revisions
             .checked_add(Self::mapping_ids(materialize)?)
             .ok_or(NO_MEMORY)?;
-        let mut ids = self.reserve_ids(needed)?;
+        let mut batch = InstallBatch::new(self.reserve_ids(needed)?);
         for va in (start..end).step_by(PAGE) {
             if self.sparse(s, va) {
                 if perm != Perm::None {
                     assert!(self.remove_sparse(s, va));
-                    self.install(s, va, perm, false, &[], &mut ids);
+                    self.install(s, va, perm, false, &[], &mut batch);
                 }
                 continue;
             }
@@ -1137,7 +1159,7 @@ impl Memory {
                 continue;
             }
             let e = Effect {
-                revision: ids.take(),
+                revision: batch.ids.take(),
                 perm,
                 ..old
             };
@@ -1153,7 +1175,7 @@ impl Memory {
                 "republication"
             );
         }
-        debug_assert_eq!(ids.last, ids.end);
+        batch.finish(&mut self.mmu);
         Ok(())
     }
     pub fn duplicate(&mut self, s: &Space) -> Result<Space> {
@@ -1178,8 +1200,8 @@ impl Memory {
         let needed = Self::mapping_ids(s.resident)?
             .checked_add(SPACE_IDS)
             .ok_or(NO_MEMORY)?;
-        let mut ids = self.reserve_ids(needed)?;
-        let mut child = self.open_space(slot, &mut ids);
+        let mut batch = InstallBatch::new(self.reserve_ids(needed)?);
+        let mut child = self.open_space(slot, &mut batch.ids);
         if s.sparse != 0 {
             #[cfg(keruba_runtime)]
             {
@@ -1219,11 +1241,11 @@ impl Memory {
                 } else {
                     self.mmu.read(va, &mut page);
                 }
-                self.install(&mut child, va, e.perm, e.text, &page, &mut ids);
+                self.install(&mut child, va, e.perm, e.text, &page, &mut batch);
             }
         }
         assert_eq!(s.pages(), child.pages());
-        debug_assert_eq!(ids.last, ids.end);
+        batch.finish(&mut self.mmu);
         Ok(child)
     }
     fn revoke_space(&mut self, s: &Space) {

@@ -534,10 +534,12 @@ impl Mmu {
                 }
             });
         }
-        // A fork can copy temporarily hidden text. It may be executed later.
-        if e.text {
-            sync_code();
-        }
+    }
+    // Each private code page is clean to PoU before we withdraw its
+    // scratch alias. One instruction-side sync covers all pages prepared
+    // while the destination address space remains stopped.
+    pub(super) fn sync_code(&mut self) {
+        sync_code();
     }
     pub(super) fn scrub(&mut self, withdrawn: Withdrawal) {
         self.scratch(withdrawn.0, |p| {
