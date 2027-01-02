@@ -301,7 +301,7 @@ impl Submission {
         self.count
     }
 
-    /// Read a normal unconditional main-level user fetch. Check the count
+    /// Read an unconditional main- or subroutine-level user fetch. Check the count
     /// against available ring slots and stage the decoded pushes in the
     /// kernel before enqueueing them. Never use guest descriptor words as a
     /// kernel fetch or an unchecked alternative to this decoded form.
@@ -319,7 +319,12 @@ pub fn decode_push(data: &[u8]) -> Result<Push, i32> {
     let data = data.get(..GPFIFO_ENTRY_BYTES).ok_or(EFAULT)?;
     let low = word(data, 0);
     let high = word(data, 4);
-    if low & 3 != 0 || high & (3 << 8) != 0 {
+    // C36F GP_ENTRY1_LEVEL (bit 9) selects the GET cursor. The
+    // physical renderer already rebuilds *every* client descriptor as
+    // a subroutine and the private completion as main. Both input levels
+    // are valid. Continue to reject PRIV_KERNEL, conditional and reserved
+    // fetch flags. Never copy raw descriptor words to the hardware ring.
+    if low & 3 != 0 || high & (1 << 8) != 0 {
         return Err(EOPNOTSUPP);
     }
     let va = (u64::from(high & 0xff) << 32) | u64::from(low);
@@ -1081,9 +1086,31 @@ mod tests {
         );
         assert_eq!(submit.push(1, &mut user), Err(EINVAL));
         assert_eq!(submit.push(2, &mut user), Err(EINVAL));
-        for high in [(1 << 8) | (1 << 10), (1 << 9) | (1 << 10)] {
+        for high in [(1 << 8) | (1 << 10), (3 << 8) | (1 << 10)] {
             put(&mut user.0, 20, high);
             assert_eq!(submit.push(1, &mut user), Err(EOPNOTSUPP));
+        }
+        for level in [0, 1 << 9] {
+            for wait in [false, true] {
+                put(
+                    &mut user.0,
+                    20,
+                    (u32::from(wait) << 31) | level | (3 << 10) | 1,
+                );
+                for bad in [1, 2, 3] {
+                    put(&mut user.0, 16, 0x1000 | bad);
+                    assert_eq!(submit.push(1, &mut user), Err(EOPNOTSUPP));
+                }
+                put(&mut user.0, 16, 0x1000);
+                assert_eq!(
+                    submit.push(1, &mut user),
+                    Ok(Push {
+                        va: 0x1_0000_1000,
+                        bytes: 12,
+                        wait
+                    })
+                );
+            }
         }
         put(&mut user.0, 16, u32::MAX - 3);
         put(&mut user.0, 20, (2 << 10) | 0x7f);
