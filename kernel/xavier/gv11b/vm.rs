@@ -15,7 +15,7 @@ use core::ops::Range;
 
 pub const PAGE_SIZE: usize = 4096;
 pub const TABLES_SIZE: usize = 5 * PAGE_SIZE;
-pub const MAX_MAPPINGS: usize = 9; // Five ACR pages plus four PMU trace pages.
+pub const MAX_MAPPINGS: usize = 11; // Larger of the PMU and GR bootstrap windows.
 pub const SURFACE_TABLES_SIZE: usize = 5 * PAGE_SIZE;
 #[cfg(any(test, feature = "xavier-kms"))]
 pub const SOURCE_TABLES_SIZE: usize = 4 * PAGE_SIZE;
@@ -336,7 +336,6 @@ impl SourceTables {
     }
 }
 
-#[cfg(any(test, feature = "xavier-kms"))]
 fn entry_address(entry: u64) -> u64 {
     (entry << 4) & !PAGE_MASK
 }

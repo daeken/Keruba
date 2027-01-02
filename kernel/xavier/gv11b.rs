@@ -24,6 +24,9 @@ mod fifo;
 #[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/firmware.rs"]
 mod firmware;
+#[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gv11b/gr_boot.rs"]
+mod gr_boot;
 #[cfg(test)]
 #[path = "gv11b/gr_buffers.rs"]
 mod gr_buffers;
@@ -33,7 +36,7 @@ mod gr_channel;
 #[cfg(test)]
 #[path = "gv11b/gr_device.rs"]
 mod gr_device;
-#[cfg(test)]
+#[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_methods.rs"]
 mod gr_methods;
 #[cfg(any(test, keruba_gv11b_firmware))]

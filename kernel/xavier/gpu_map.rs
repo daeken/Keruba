@@ -20,7 +20,10 @@ const COMMON: [usize; 13] = [
     BASE + 0x810000,
 ];
 #[cfg(keruba_gv11b_gr)]
-const GR: &[usize] = &[0x10a000, 0x409000, 0x41a000, 0x500000, 0x502000];
+const GR: &[usize] = &[
+    0x10a000, 0x400000, 0x404000, 0x405000, 0x406000, 0x407000, 0x408000, 0x409000, 0x40a000,
+    0x418000, 0x419000, 0x41a000, 0x41b000, 0x500000, 0x502000,
+];
 #[cfg(not(keruba_gv11b_gr))]
 const GR: &[usize] = &[];
 
@@ -42,7 +45,7 @@ pub fn read_only(pa: usize) -> bool {
     PAGES.contains(&pa)
         && matches!(
             pa - BASE,
-            0x3000 | 0x22000 | 0x44000 | 0x104000 | 0x409000 | 0x41a000 | 0x500000 | 0x502000
+            0x3000 | 0x22000 | 0x44000 | 0x104000 | 0x500000 | 0x502000
         )
 }
 pub const FUSE_CLOCK: u16 = 40;

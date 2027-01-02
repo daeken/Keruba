@@ -28,6 +28,8 @@ pub struct Workspace {
     acr: [u8; ACR_BYTES],
     trace: [u8; TRACE_BYTES],
     staging: [u8; firmware::STAGING_BYTES],
+    graphics_tables: vm::Tables,
+    graphics_ramin: [u32; 1024],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -41,6 +43,7 @@ pub enum Error {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Ready<'a> {
     pub inst: u32,
+    pub graphics_inst: u32,
     pub layout: firmware::Layout,
     pub bl: &'a [u8],
     pub args: [u32; 21],
@@ -60,6 +63,8 @@ impl Workspace {
         acr: [0; ACR_BYTES],
         trace: [0; TRACE_BYTES],
         staging: [0; firmware::STAGING_BYTES],
+        graphics_tables: vm::Tables::ZERO,
+        graphics_ramin: [0; 1024],
     };
 
     /// Before the GPU sees this instance, assemble an isolated mapping of
@@ -121,6 +126,22 @@ impl Workspace {
         if !self.tables.program(pa, &pages) || !vm::program_ramin(&mut self.ramin, pa, 0x1f_ffff) {
             return Err(Error::Mapping);
         }
+        // A separate, temporary FECS instance. Only expose the two
+        // staged graphics images in this VM, never PMU or its trace.
+        // The production PMU performs the authenticated bootstrap from
+        // the protected region using physical addressing.
+        let root = pa + core::mem::offset_of!(Self, graphics_tables) as u64;
+        let graphics_inst = pa + core::mem::offset_of!(Self, graphics_ramin) as u64;
+        let graphics_pages: [_; 11] = core::array::from_fn(|i| vm::Mapping {
+            va: 0x10_0000 + i as u64 * 4096,
+            pa: blob + 4096 + i as u64 * 4096,
+        });
+        if layout.images != [0x1000, 0x5000, 0xc000]
+            || !self.graphics_tables.program(root, &graphics_pages)
+            || !vm::program_ramin(&mut self.graphics_ramin, root, 0x1f_ffff)
+        {
+            return Err(Error::Mapping);
+        }
         let mut args = [0; 21]; // flcn_bl_dmem_desc_v1, DMA index 1 uses this VM.
         args[8..19].copy_from_slice(&[
             1,
@@ -137,6 +158,7 @@ impl Workspace {
         ]);
         Ok(Ready {
             inst: inst as u32,
+            graphics_inst: graphics_inst as u32,
             layout,
             bl: &bl[512..512 + BL_BYTES],
             args,
@@ -188,6 +210,9 @@ mod tests {
             .prepare(0x90000000, bounds, 0x8060, package, &acr, &bl)
             .unwrap();
         assert_eq!(ready.inst, 0x90005000);
+        assert_eq!(ready.graphics_inst, 0x90038000);
+        assert_eq!(work.graphics_ramin[0x200 / 4] & !4095, 0x90033000);
+        assert_eq!(work.graphics_ramin[0x208 / 4], 0x1fffff);
         assert_eq!(ready.bl, &bl[512..1024]);
         assert_eq!(ready.args[16], 0x101f00);
         assert_eq!(&work.acr[12064..12080], &acr[304..320]);

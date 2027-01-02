@@ -27,6 +27,7 @@ pub enum Error {
     Reservation,
     Stage(acr::Error),
     Management(super::pmu::Error),
+    Controllers(super::gr_boot::Error),
     Restore,
 }
 
@@ -134,10 +135,14 @@ fn inspect(hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error
             input.layout.argv,
         ],
     ));
-    let _queues = super::pmu::initialize(hw, &input, |name, values| {
+    let queues = super::pmu::initialize(hw, &input, |name, values| {
         report(Event::Graphics(name, values))
     })
     .map_err(Error::Management)?;
+    super::gr_boot::start(hw, &net, queues, input.graphics_inst, |name, values| {
+        report(Event::Graphics(name, values))
+    })
+    .map_err(Error::Controllers)?;
     Ok(())
 }
 

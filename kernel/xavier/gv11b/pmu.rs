@@ -216,11 +216,10 @@ pub struct Queues {
 impl Queues {
     fn from_init(packet: &Packet) -> Result<Self> {
         let b = &packet.data;
-        // V4: HPQ and LPQ, followed by three slots. The stock board
-        // leaves at least one unused slot before the message queue.
-        // Require exactly one populated trailing slot and verify that its
-        // start agrees with the hardware tail of the first INIT packet.
-        if b[0] != INIT || b[4] != 0 || b[1] < 28 {
+        // The pinned production firmware uses V4 slots 0/1/4, with
+        // two empty slots between LPQ and MSG. Require room for INIT
+        // and two replies before the firmware-managed area.
+        if b[0] != INIT || b[4] != 0 || b[1] != 48 {
             return Err(Error::Queues);
         }
         let half = |pos| u32::from(u16::from_le_bytes([b[pos], b[pos + 1]]));
@@ -228,14 +227,14 @@ impl Queues {
         let hp = half(20);
         let hp_end = hp + half(10);
         let msg = hp_end + half(12);
-        let sizes = [half(14), half(16), half(18)];
-        let mut populated = sizes.into_iter().filter(|&s| s != 0);
-        let msg_end = msg + populated.next().ok_or(Error::Queues)?;
-        if hp_index >= 8
+        let msg_end = msg + half(18);
+        if hp_index != 0
+            || half(14) != 0
+            || half(16) != 0
+            || half(22) != msg_end
             || hp == 0
             || (hp | hp_end | msg | msg_end) & 3 != 0
             || hp_end - hp < 64
-            || populated.next().is_some()
             || msg != packet.at
             || msg_end > RAM
             || packet.next > msg_end
@@ -264,7 +263,9 @@ impl Queues {
         Ok(())
     }
 
-    fn init_region(&self, hw: &mut impl Io, log: &mut Report<'_>) -> Result<()> {
+    fn request(&self, hw: &mut impl Io, log: &mut Report<'_>, command: Request) -> Result<()> {
+        let (words, sequence, expected) = command.message();
+        let bytes = words.len() as u32 * 4;
         let head = HEAD + self.hp_index * 4;
         let put = hw.read(head);
         let get = hw.read(TAIL + self.hp_index * 4);
@@ -272,22 +273,55 @@ impl Queues {
             "PMU command queue offset/end/head/tail",
             [self.hp, self.hp_end, put, get],
         );
-        if put != get || put & 3 != 0 || put < self.hp || put > self.hp_end - 16 {
+        if put != get || put & 3 != 0 || put < self.hp || put >= self.hp_end - bytes {
             return Err(Error::CommandBusy);
         }
-        // PMU_UNIT_ACR / INIT_WPR_REGION, sequence 0, status and interrupt.
-        store(hw, put, &[0x0003100a, 0, 1, 0])?;
-        hw.write(head, put + 16);
+        store(hw, put, words)?;
+        hw.write(head, put + bytes);
         hw.barrier();
         let reply = receive(hw, log)?;
         let b = &reply.data;
         let value = u32::from_le_bytes(b[8..12].try_into().unwrap());
-        if b[0] != UNIT_ACR || b[1] != 12 || b[3] != 0 || b[4] != 0 || value != 0 {
+        if b[0] != UNIT_ACR
+            || b[1] != 12
+            || b[2] != 1
+            || b[3] != sequence
+            // GV11B echoes BOOTSTRAP_MULTIPLE_FALCONS (3), not the
+            // single-falcon command (1). This field is independent of seq.
+            || u32::from(b[4]) != words[1]
+            || value != expected
+        {
             return Err(Error::Reply(b[4].into(), value));
         }
         self.consume(hw, &reply)?;
-        log("PMU region acknowledged", [1, put, reply.at, reply.next]);
+        let label = match command {
+            Request::Region => "PMU region acknowledged",
+            Request::Graphics => "PMU FECS and GPCCS acknowledged",
+        };
+        log(label, [value, put, reply.at, reply.next]);
         Ok(())
+    }
+
+    pub fn start_graphics(self, hw: &mut impl Io, log: &mut Report<'_>) -> Result<()> {
+        self.request(hw, log, Request::Graphics)
+    }
+}
+
+// include/nvgpu/pmuif/gpmuif_acr.h, gp10b/pmu_gp10b.c.
+// Both requests need a status reply and interrupt. Use a distinct sequence
+// for each and require an exact match, including the returned controller mask.
+#[derive(Clone, Copy)]
+enum Request {
+    Region,
+    Graphics,
+}
+
+impl Request {
+    fn message(self) -> (&'static [u32], u8, u32) {
+        match self {
+            Self::Region => (&[0x0003100a, 0, 1, 0], 0, 0),
+            Self::Graphics => (&[0x01031c0a, 3, 0, 0xc, 0, 0, 0], 1, 0xc),
+        }
     }
 }
 
@@ -338,7 +372,7 @@ pub fn initialize(
             [queues.hp, queues.hp_end, queues.msg, queues.msg_end],
         );
         queues.consume(hw, &init)?;
-        queues.init_region(hw, &mut log)?;
+        queues.request(hw, &mut log, Request::Region)?;
         Ok(queues)
     })();
     if result.is_err() {
@@ -361,6 +395,7 @@ mod tests {
         writes: Vec<(usize, u32)>,
         outcome: Option<u32>,
         reply: u32,
+        graphics_reply: Option<(u32, u32, u32)>,
         waited: u32,
     }
 
@@ -404,19 +439,34 @@ mod tests {
                         (TAIL, 0x2000),
                     ]);
                     self.dmem.extend([
-                        (0x2800, 0x2e07),
+                        (0x2800, 0x43007),
                         (0x2804, 0x02010000),
                         (0x2808, 0x04000000),
-                        (0x280c, 0x04000400),
-                        (0x2814, 0x2000),
+                        (0x280c, 0x400),
+                        (0x2810, 0x04000000),
+                        (0x2814, 0x2c002000),
                     ]);
                 }
+                HEAD if value == 0x202c => {
+                    assert_eq!(self.regs[&MSG_TAIL], 0x283c);
+                    assert_eq!(
+                        (0..7)
+                            .map(|i| self.dmem[&(0x2010 + 4 * i)])
+                            .collect::<Vec<_>>(),
+                        [0x01031c0a, 3, 0, 0xc, 0, 0, 0]
+                    );
+                    self.regs.extend([(MSG_HEAD, 0x2848), (TAIL, value)]);
+                    let (hdr, kind, val) = self.graphics_reply.unwrap_or((0x01010c0a, 3, 12));
+                    self.dmem
+                        .extend([(0x283c, hdr), (0x2840, kind), (0x2844, val)]);
+                }
                 HEAD => {
+                    self.regs.insert(TAIL, value);
                     assert_eq!(value, 0x2010);
                     assert_eq!(self.regs[&MSG_TAIL], 0x2830);
                     assert_eq!(self.dmem[&0x2000], 0x3100a);
                     self.regs.insert(MSG_HEAD, 0x283c);
-                    self.dmem.extend([(0x2830, 0xc0a), (0x2838, self.reply)]);
+                    self.dmem.extend([(0x2830, 0x10c0a), (0x2838, self.reply)]);
                 }
                 _ => (),
             }
@@ -430,6 +480,7 @@ mod tests {
     fn ready() -> acr::Ready<'static> {
         acr::Ready {
             inst: 0x82a3d000,
+            graphics_inst: 0x82a70000,
             layout: Layout {
                 argv: 0x5fc4,
                 bytes: 0x23a00,
@@ -471,6 +522,34 @@ mod tests {
     }
 
     #[test]
+    fn graphics_needs_both_controllers_and_a_matching_fresh_reply() {
+        for reply in [
+            None,
+            Some((0x10c0a, 0, 0)),
+            Some((0x01010c0a, 0, 12)),
+            Some((0x01010c0a, 1, 12)),
+            Some((0x01010c0a, 3, 4)),
+            Some((0x01000c0a, 3, 12)),
+            Some((0x00010c0a, 3, 12)),
+        ] {
+            let mut hw = Model {
+                outcome: Some(0),
+                graphics_reply: reply,
+                ..Model::default()
+            };
+            let queues = initialize(&mut hw, &ready(), |_, _| {}).unwrap();
+            assert_eq!(
+                queues.start_graphics(&mut hw, &mut |_, _| {}).is_ok(),
+                reply.is_none()
+            );
+            assert_eq!(
+                hw.regs[&MSG_TAIL],
+                if reply.is_none() { 0x2848 } else { 0x283c }
+            );
+        }
+    }
+
+    #[test]
     fn failed_or_stale_loader_never_starts_pmu() {
         for status in [None, Some(MAIL_PENDING), Some(8)] {
             let mut model = Model {
@@ -492,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn init_uses_the_only_populated_message_slot_at_the_hardware_tail() {
+    fn xavier_init_uses_the_fifth_message_slot_at_the_hardware_tail() {
         let mut p = Packet {
             at: 0x4d2c,
             next: 0x4d5c,
@@ -502,16 +581,15 @@ mod tests {
         p.data[10..14].copy_from_slice(&[128, 0, 128, 0]);
         p.data[20..22].copy_from_slice(&0x4c2cu16.to_le_bytes());
         assert_eq!(Queues::from_init(&p), Err(Error::Queues));
-        for pos in [14, 16, 18] {
-            p.data[pos] = 128;
-            let q = Queues::from_init(&p).unwrap();
-            assert_eq!((q.msg, q.msg_end), (0x4d2c, 0x4dac));
-            p.data[pos] = 0;
-        }
-        p.data[16] = 128;
+        p.data[22..24].copy_from_slice(&0x4dacu16.to_le_bytes());
         p.data[18] = 128;
-        assert_eq!(Queues::from_init(&p), Err(Error::Queues));
-        p.data[16] = 0;
+        let q = Queues::from_init(&p).unwrap();
+        assert_eq!((q.msg, q.msg_end), (0x4d2c, 0x4dac));
+        for pos in [5, 14, 16, 18, 20, 22] {
+            p.data[pos] ^= 4;
+            assert_eq!(Queues::from_init(&p), Err(Error::Queues));
+            p.data[pos] ^= 4;
+        }
         p.at += 4;
         assert_eq!(Queues::from_init(&p), Err(Error::Queues));
     }
