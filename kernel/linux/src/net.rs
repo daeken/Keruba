@@ -7,9 +7,9 @@ mod client;
 #[cfg(keruba_net_client)]
 pub(crate) use client::ConnectWait;
 mod link;
-#[cfg(feature = "xavier-ethernet")]
-pub(crate) use link::Ethernet;
 pub(crate) use link::{Devices, LinkStats};
+#[cfg(feature = "xavier-ethernet")]
+pub(crate) use link::{Ethernet, RandomSource};
 #[cfg(feature = "xavier-ethernet")]
 mod dhcp;
 #[cfg(test)]
@@ -172,9 +172,17 @@ impl<'a> Network<'a> {
         let mut devices = devices.into();
         let mut config = Config::new(EthernetAddress(devices.link.interface_mac()).into());
         let mut seed = [0u8; 8];
-        if let Some(rng) = &mut devices.rng {
-            rng.fill(&mut seed).expect("network entropy");
-        } else {
+        if let Some(rng) = &mut devices.rng
+            && let Err(error) = rng.fill(&mut seed)
+        {
+            // A missing VirtIO source is still a broken VM contract.
+            if matches!(rng, link::Entropy::Virtio(_)) {
+                panic!("network entropy errno {error}");
+            }
+            rng.stop();
+            devices.rng = None;
+        }
+        if devices.rng.is_none() {
             // This value only varies the network stack's initial sequences and
             // ports. It is never supplied to userspace as entropy.
             seed = memory::nanos().to_le_bytes();

@@ -301,16 +301,18 @@ fn start(boot: memory::Boot) -> ! {
     args.finish_args();
     args.push(b"HOME=/").unwrap();
     args.push(b"TERM=linux").unwrap();
-    let img = match exec::load(
-        &mut mem,
-        &mut fs,
-        #[cfg(feature = "disk")]
-        &mut disk,
-        ROOT,
-        init_path.as_bytes(),
-        &args,
-        net.seed().expect("process entropy"),
-    ) {
+    let img = match net.seed().and_then(|seed| {
+        exec::load(
+            &mut mem,
+            &mut fs,
+            #[cfg(feature = "disk")]
+            &mut disk,
+            ROOT,
+            init_path.as_bytes(),
+            &args,
+            seed,
+        )
+    }) {
         Ok(img) => img,
         Err(e) => {
             #[cfg(keruba_network)]

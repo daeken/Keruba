@@ -8,4 +8,5 @@ mod eqos_ring;
 mod gpt;
 mod nvme;
 mod pcie;
+mod rng1;
 mod storage_map;

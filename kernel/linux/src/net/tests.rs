@@ -557,3 +557,46 @@ fn missing_physical_device_leaves_network_down_without_requiring_entropy() {
 #[cfg(feature = "xavier-ethernet")]
 #[path = "tests/dhcp.rs"]
 mod dhcp;
+
+#[cfg(feature = "xavier-ethernet")]
+#[test]
+fn physical_entropy_is_independent_of_link_and_never_uses_the_clock_for_userspace() {
+    struct Source(u8);
+    impl RandomSource for Source {
+        fn fill(&mut self, bytes: &mut [u8]) -> Result<()> {
+            if self.0 == 0 {
+                return Err(5);
+            }
+            bytes.fill(self.0);
+            self.0 -= 1;
+            Ok(())
+        }
+        fn stop(&mut self) {
+            self.0 = 0;
+        }
+    }
+
+    let mut storage = Box::new(Storage::empty());
+    let mut net = Network::new(
+        Devices::offline().with_random_source(Source(3)),
+        &mut storage,
+    );
+    assert!(!net.up());
+    // The first fill belongs to the IP stack.
+    assert_eq!(net.seed(), Ok(Some([2; 16])));
+    let mut bytes = [0; 17];
+    assert_eq!(net.entropy(&mut bytes), Ok(()));
+    assert_eq!(bytes, [1; 17]);
+    assert_eq!(net.seed(), Err(5));
+    net.stop();
+    assert_eq!(net.entropy(&mut bytes), Err(5));
+
+    let mut storage = Box::new(Storage::empty());
+    let mut net = Network::new(
+        Devices::offline().with_random_source(Source(0)),
+        &mut storage,
+    );
+    assert_eq!(net.seed(), Ok(None));
+    assert_eq!(net.entropy(&mut bytes), Err(19));
+    assert_eq!(net.entropy(&mut []), Ok(()));
+}

@@ -140,21 +140,60 @@ impl Link {
     }
 }
 
+#[cfg(feature = "xavier-ethernet")]
+extern crate alloc;
+
+#[cfg(feature = "xavier-ethernet")]
+pub(crate) trait RandomSource {
+    fn fill(&mut self, out: &mut [u8]) -> Result<(), i32>;
+    fn stop(&mut self);
+}
+
+pub(super) enum Entropy {
+    Virtio(Rng),
+    #[cfg(feature = "xavier-ethernet")]
+    Physical(alloc::boxed::Box<dyn RandomSource>),
+}
+
+impl Entropy {
+    pub(super) fn fill(&mut self, out: &mut [u8]) -> Result<(), i32> {
+        match self {
+            Self::Virtio(rng) => rng.fill(out),
+            #[cfg(feature = "xavier-ethernet")]
+            Self::Physical(source) => source.fill(out),
+        }
+    }
+    pub(super) fn stop(&mut self) {
+        match self {
+            Self::Virtio(rng) => rng.stop(),
+            #[cfg(feature = "xavier-ethernet")]
+            Self::Physical(source) => source.stop(),
+        }
+    }
+}
+
 pub(crate) struct Devices {
     pub(super) link: Link,
-    pub(super) rng: Option<Rng>,
+    pub(super) rng: Option<Entropy>,
 }
 
 impl From<(Nic, Rng)> for Devices {
     fn from((nic, rng): (Nic, Rng)) -> Self {
         Self {
             link: Link::new(Driver::Virtio(nic)),
-            rng: Some(rng),
+            rng: Some(Entropy::Virtio(rng)),
         }
     }
 }
 
 impl Devices {
+    #[cfg(feature = "xavier-ethernet")]
+    pub(crate) fn with_random_source(mut self, source: impl RandomSource + 'static) -> Self {
+        assert!(self.rng.is_none());
+        self.rng = Some(Entropy::Physical(alloc::boxed::Box::new(source)));
+        self
+    }
+
     #[cfg(feature = "xavier-ethernet")]
     pub(crate) fn xavier(nic: &'static mut dyn Ethernet) -> Self {
         Self {

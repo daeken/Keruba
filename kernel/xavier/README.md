@@ -278,7 +278,7 @@ the descriptor rings and frame buffers in the kernel image. The
 [board check](ethernet_map.rs) requires the R32 register layout,
 coherent DMA, the Marvell PHY on MDIO address zero and GPIO PG.05.
 The factory MAC comes from the chosen node. Firmware must leave DMA
-identity mapped. There is no physical entropy driver in this profile.
+identity mapped.
 A controller failure leaves the RAM shell and disk readers available.
 
 For the controller layout see the [DWMAC4 DMA definitions](https://github.com/torvalds/linux/blob/v6.12/drivers/net/ethernet/stmicro/stmmac/dwmac4_dma.h),
@@ -313,6 +313,25 @@ To test a slow reader, restart the peer with `--pause-reads` and
 run the client again. This requests a 64 KiB receive buffer and
 pauses for 80 ms per 256 KiB. Check a packet trace to confirm
 whether that host actually advertised a zero window.
+
+### Hardware random bytes
+
+The physical Ethernet profiles also check the R32 security engine node
+and request its clock from BPMP. Only the RNG1 register page is mapped
+for the boot CPU. The [driver](rng1.rs) owns the hardware mutex for
+at most 128 bytes per transaction and polls for completion. It discards
+the startup samples and checks for timeouts, alarms, stuck output and
+failed cleanup. Any failure discards the whole read and stops the source.
+The driver uses the register layout and hardware command sequence
+documented by NVIDIA in the R32 [header](https://github.com/OE4T/linux-tegra-4.9/blob/30a11c940a505f333192ea19935e95a4d9f27e98/nvidia/drivers/crypto/tegra-se-elp.h)
+and [Linux driver](https://github.com/OE4T/linux-tegra-4.9/blob/30a11c940a505f333192ea19935e95a4d9f27e98/nvidia/drivers/crypto/tegra-se-elp.c).
+
+When present, the source supplies `AT_RANDOM`, `getrandom` and the random
+device files independently of link status. If probing fails, the shell
+can still start with no `AT_RANDOM`. User requests for random bytes fail.
+The clock can vary the network stack's initial state only. QEMU retains
+its VirtIO random device. The [simulated hardware tests](rng1_tests.rs)
+check driver behavior. They cannot establish the quality of the noise source.
 
 ### Alpine on a writable NVMe extent
 

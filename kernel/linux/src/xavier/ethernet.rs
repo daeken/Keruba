@@ -96,7 +96,7 @@ impl Ethernet for Driver {
 
 /// # Safety
 /// Only once on the boot CPU with validated Xavier mappings. The BPMP
-/// channel is polled synchronously here, before the storage claim.
+/// channel is polled synchronously here, with no other requests in flight.
 pub(super) unsafe fn claim(
     counter_hz: u64,
     mac: Option<[u8; 6]>,

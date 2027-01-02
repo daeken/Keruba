@@ -183,6 +183,12 @@ impl Channel {
     }
 
     #[cfg(any(test, feature = "xavier-ethernet"))]
+    pub fn enable_rng1(&mut self, hw: &mut impl Io) -> Result<(), Error> {
+        let enable = (7 << 24) | u32::from(super::storage_map::rng1::CLOCK);
+        self.request(hw, 22, [enable, 0, 0]).map(|_| ())
+    }
+
+    #[cfg(any(test, feature = "xavier-ethernet"))]
     pub fn enable_eqos(&mut self, hw: &mut impl Io, clock: EthernetClock) -> Result<(), Error> {
         self.request(hw, 22, [(7 << 24) | clock as u32, 0, 0])
             .map(|_| ())
@@ -297,6 +303,8 @@ mod tests {
     fn eqos_clock_and_reset_layout() {
         let mut hw = Firmware::default();
         let mut channel = Channel::open(&mut hw).unwrap();
+        channel.enable_rng1(&mut hw).unwrap();
+        assert_eq!(hw.read(TX + FRAME + 8), 0x0700007c);
         channel.enable_eqos(&mut hw, EthernetClock::Axi).unwrap();
         assert_eq!(hw.read(TX + FRAME + 8), 0x07000020);
         channel

@@ -4,6 +4,9 @@ use super::board::{self, Board, Visitor};
 #[cfg(any(test, feature = "xavier-ethernet"))]
 #[path = "ethernet_map.rs"]
 pub mod ethernet;
+#[cfg(any(test, feature = "xavier-ethernet"))]
+#[path = "rng1_map.rs"]
+pub mod rng1;
 
 pub const MMC: usize = 0x0346_0000;
 pub const APPL: usize = 0x1418_0000;

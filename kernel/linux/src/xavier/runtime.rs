@@ -66,6 +66,8 @@ pub(super) struct Handoff {
     pub(super) board: Board,
     pub(super) boot: Boot<'static>,
     #[cfg(feature = "xavier-ethernet")]
+    pub(super) rng1_available: bool,
+    #[cfg(feature = "xavier-ethernet")]
     pub(super) ethernet_mac: Option<[u8; 6]>,
     pub(super) size: usize,
     pub(super) cpus: usize,
@@ -128,6 +130,8 @@ pub(super) unsafe fn preflight(dtb: usize) -> Handoff {
     Handoff {
         board,
         boot,
+        #[cfg(feature = "xavier-ethernet")]
+        rng1_available: board == Board::Xavier && xavier::storage_map::rng1::available(tree),
         #[cfg(feature = "xavier-ethernet")]
         ethernet_mac: if board == Board::Xavier && xavier::storage_map::ethernet::available(tree) {
             xavier::ethernet_mac(tree)

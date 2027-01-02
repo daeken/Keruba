@@ -29,6 +29,9 @@ const _: () = {
     assert!(text_leaf::FRAMES * PAGE == layout::TEXT.end - layout::TEXT.start);
 };
 #[cfg(feature = "xavier-ethernet")]
+#[path = "xavier/entropy.rs"]
+mod entropy;
+#[cfg(feature = "xavier-ethernet")]
 #[path = "xavier/ethernet.rs"]
 mod ethernet;
 #[cfg(feature = "xavier-storage")]
@@ -550,6 +553,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         board,
         boot: info,
         #[cfg(feature = "xavier-ethernet")]
+        rng1_available,
+        #[cfg(feature = "xavier-ethernet")]
         ethernet_mac,
         size,
         cpus,
@@ -674,6 +679,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
                 cmdline,
                 cpus,
                 audit,
+                #[cfg(feature = "xavier-ethernet")]
+                rng1_available,
                 #[cfg(feature = "xavier-ethernet")]
                 ethernet_mac,
                 root,

@@ -95,6 +95,8 @@ pub struct Boot {
 
 struct Inputs {
     #[cfg(feature = "xavier-ethernet")]
+    rng1_available: bool,
+    #[cfg(feature = "xavier-ethernet")]
     ethernet_mac: Option<[u8; 6]>,
     cmdline: keruba_linux::vfs::info::CommandLine,
     cpus: usize,
@@ -117,6 +119,8 @@ unsafe fn start_personality(
     inputs: Inputs,
 ) -> ! {
     let Inputs {
+        #[cfg(feature = "xavier-ethernet")]
+        rng1_available,
         #[cfg(feature = "xavier-ethernet")]
         ethernet_mac,
         cmdline,
@@ -251,13 +255,16 @@ unsafe fn start_personality(
         Board::Xavier => {
             // SAFETY: the physical handoff is confirmed and CPU 0 alone owns
             // the controller and the corresponding EL1 device mappings.
-            match unsafe { ethernet::claim(counter_hz(), ethernet_mac, &uart) } {
+            let devices = match unsafe { ethernet::claim(counter_hz(), ethernet_mac, &uart) } {
                 Ok(nic) => crate::net::Devices::xavier(nic),
                 Err(error) => {
                     uart.write_args(format_args!("Keruba EQOS unavailable errno {error}\n"));
                     crate::net::Devices::offline()
                 }
-            }
+            };
+            // SAFETY: verified physical board. All prior BPMP requests
+            // were synchronous. RNG1 is independent of link status.
+            unsafe { entropy::attach(devices, counter_hz(), rng1_available, &uart) }
         }
         // SAFETY: the rehearsal is the VirtIO-backed QEMU virt board.
         Board::Virt => unsafe { crate::virtio::claim() }.into(),
