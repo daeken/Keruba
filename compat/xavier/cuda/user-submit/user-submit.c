@@ -1285,6 +1285,67 @@ static bool legacy_probe(void)
     return ok;
 }
 
+static bool preempt_probe(void)
+{
+    enum { CTA = NVGPU_COMPUTE_PREEMPTION_MODE_CTA, CILP = NVGPU_COMPUTE_PREEMPTION_MODE_CILP,
+           WFI = NVGPU_COMPUTE_PREEMPTION_MODE_WFI };
+    const struct {
+        unsigned lane;
+        uint32_t compute;
+        int expected_errno;
+    } steps[] = {
+        {0, CTA, 0}, {1, CTA, 0}, {1, CILP, 0},
+        {0, CTA, EINVAL}, // The sibling's promotion applies to this channel too.
+        {0, CILP, 0}, {1, WFI, EINVAL}, {0, 0, 0},
+        {2, 0, 0}, {2, CILP, 0}, {2, WFI, EINVAL},
+    };
+    struct probe shared = empty_probe;
+    struct lane lanes[3] = {
+        {.channel = empty_probe}, {.channel = empty_probe}, {.channel = empty_probe},
+    };
+    int second_tsg = -1;
+    uint64_t flags;
+    bool ok = open_space(&shared, false, &flags) && open_tsg(&shared, &shared.tsg) &&
+              open_tsg(&shared, &second_tsg) && open_nvmap(&shared);
+    for (unsigned i = 0; ok && i < 3; ++i)
+        ok = setup_lane(&lanes[i], &shared, i == 2 ? second_tsg : shared.tsg, flags);
+
+    bool matched = true;
+    const size_t count = sizeof(steps) / sizeof(steps[0]);
+    for (size_t i = 0; ok && i < count; ++i) {
+        unsigned which = steps[i].lane;
+        struct lane *lane = &lanes[which];
+        uint32_t before = UINT32_C(0x50720000) + (uint32_t)i * 2;
+        ok = submit_one(&lane->channel, lane->token, lane->cursor, before);
+        if (!ok)
+            break;
+        ++lane->cursor;
+        struct nvgpu_preemption_mode_args modes = {.compute_preempt_mode = steps[i].compute};
+        errno = 0;
+        int rc = ioctl(lane->channel.channel, NVGPU_IOCTL_CHANNEL_SET_PREEMPTION_MODE, &modes);
+        int err = rc < 0 ? errno : 0;
+        bool expected = steps[i].expected_errno ? rc == -1 && err == steps[i].expected_errno : rc == 0;
+        printf("preempt tsg=%u lane=%u graphics=0 compute=%" PRIu32
+               " rc=%d errno=%d expected_errno=%d match=%s\n",
+               which == 2 ? 1u : 0u, which, steps[i].compute, rc, err, steps[i].expected_errno,
+               expected ? "yes" : "no");
+        matched = matched && expected;
+        ok = submit_one(&lane->channel, lane->token, lane->cursor, before + 1);
+        if (ok)
+            ++lane->cursor;
+    }
+
+    ok = ok && matched;
+    for (unsigned i = 3; i > 0; --i)
+        ok = cleanup_lane(&lanes[i - 1].channel, ok);
+    if (second_tsg >= 0)
+        ok = finish(ok, close(second_tsg), "close second TSG");
+    ok = cleanup(&shared, ok);
+    if (ok)
+        printf("PASS preempt=c3c0 tsgs=2 lanes=3 requests=%zu guarded_releases=%zu\n", count, 2 * count);
+    return ok;
+}
+
 static bool compute_setup(void)
 {
     // Fixed GV11B C3C0 software methods from NVIDIA's gr_gv11b.h.
@@ -1350,10 +1411,11 @@ int main(int argc, char **argv)
     bool schedule_mode = wfi || (argc == 2 && strcmp(argv[1], "--schedule") == 0);
     bool legacy_mode = argc == 2 && strcmp(argv[1], "--legacy") == 0;
     bool compute_mode = argc == 2 && strcmp(argv[1], "--compute-setup") == 0;
+    bool preempt_mode = argc == 2 && strcmp(argv[1], "--preempt") == 0;
     if (argc != 1 && !power_cycle && !platform_atomic && !cached && !watchdog && !multi_mode &&
-        !event_mode && !awaken_mode && !copy_mode && !schedule_mode && !legacy_mode && !compute_mode) {
+        !event_mode && !awaken_mode && !copy_mode && !schedule_mode && !legacy_mode && !compute_mode && !preempt_mode) {
         const char *usage = "usage: user-submit [--power-cycle | --platform-atomic | --cached | "
-                            "--watchdog | --multi | --tsg-events | --awaken | --copy [--mixed] | --schedule [--wfi] | --legacy | --compute-setup]\n";
+                            "--watchdog | --multi | --tsg-events | --awaken | --copy [--mixed] | --schedule [--wfi] | --legacy | --compute-setup | --preempt]\n";
         if (argc == 2 && strcmp(argv[1], "--help") == 0) {
             fputs(usage, stdout);
             return EXIT_SUCCESS;
@@ -1362,6 +1424,8 @@ int main(int argc, char **argv)
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (preempt_mode)
+        return preempt_probe() ? EXIT_SUCCESS : EXIT_FAILURE;
     if (compute_mode)
         return compute_setup() ? EXIT_SUCCESS : EXIT_FAILURE;
     if (legacy_mode)

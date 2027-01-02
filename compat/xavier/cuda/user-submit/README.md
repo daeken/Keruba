@@ -158,3 +158,23 @@ R32's GV11B compute handler handles both methods. For `SET_SKEDCHECK` it changes
 Expected success after cleanup
 
     PASS compute_setup=c3c0 skedcheck=3 cut_collector=2 host_releases=5 guards=unchanged
+
+## Compute preemption mode requests
+
+Run `./user-submit --preempt` on Xavier. It allocates C3C0 compute objects on three GR channels. Lanes 0 and 1 share a TSG, while lane 2 has its own fresh TSG. Every request leaves the graphics field at zero. The table lists compute mode requests in order.
+
+| Lane | Request | Expected result |
+| --- | --- | --- |
+| 0 | CTA (2) | Success |
+| 1 | CTA (2), then CILP (4) | Both succeed |
+| 0 | CTA (2) | `EINVAL` after its sibling selected CILP |
+| 0 | CILP (4) | Success |
+| 1 | WFI (1) | `EINVAL` |
+| 0 | Unchanged (0) | Success |
+| 2 | Unchanged (0), then CILP (4), then WFI (1) | Success, success, `EINVAL` |
+
+Each ioctl prints the return value and errno. Its caller submits one guarded HOST release before the request and another afterward, including for expected refusals. Every release has a distinct payload and must pass the five-second GP_GET, report and guard checks. This exercises the public mode-setting contract and queue progress. Actual interruption of running compute work is outside the measurement. [R32 channel UAPI](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L1729-L1741) · [TSG context and unchanged-mode handling](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gp10b/gr_gp10b.c#L2254-L2302) · [GV11B downgrade checks](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gv11b/gr_gv11b.c#L1560-L1600)
+
+Expected success after cleanup
+
+    PASS preempt=c3c0 tsgs=2 lanes=3 requests=10 guarded_releases=20
