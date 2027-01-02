@@ -137,3 +137,12 @@ and teardown to succeed. `--info` tests device discovery only.
 a 120-frame animation, checks a second loop pixel by pixel and can
 present it to a native Wayland compositor. See the [Xavier HDMI recording
 and comparison with Jetson Linux](../../results/xavier-20270101/gpu/cuda-tide/README.md).
+
+## CUDA Runtime and cuBLAS
+
+The [CUDA C++ test](runtime/README.md) runs two kernels connected by
+stream events. The [cuBLAS test](blas/README.md) runs single and
+strided batched matrix multiplies using the board’s installed library.
+The [CUDA Runtime record](../../results/xavier-20270101/gpu/cuda-runtime/README.md)
+and [cuBLAS receipts](../../results/xavier-20270101/gpu/cuda-blas/README.md)
+include comparisons with the same programs running under Jetson Linux.

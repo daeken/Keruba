@@ -1,0 +1,3 @@
+device=0 name=Xavier sm=7.2 runtime=10020 driver=10020 cublas=10203 batches=1
+outputs=221 weighted_sum=31607 first=-143 last=49 inputs_padding_guards=pass
+PASS sgemm mode=single product=17x13 inner=11 batches=1 device_reset=pass

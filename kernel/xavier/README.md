@@ -200,6 +200,19 @@ carried 240 frames. The direct client received 240 frame callbacks and
 240 buffer releases. A separate offscreen run matched the SHA-256 of
 the entire animation on Jetson Linux.
 
+[Boot 139](../../compat/results/xavier-20270101/gpu/cuda-tide/README.md#native-wayland-buffers-on-boot-139)
+let Weston scale 960×540 buffers to the 1080p output. The
+[first CUDA Runtime tests](../../compat/results/xavier-20270101/gpu/cuda-runtime/README.md)
+on boots 139 and 140 exposed a missing context handoff between sibling
+channels. Boot 141 carried the saved GPU state between those channels.
+Two CUDA streams exchanged events and produced correct matrix results
+with both pinned and pageable memory.
+
+On [boot 142](../../compat/results/xavier-20270101/gpu/cuda-blas/README.md)
+each graphics scheduling group kept its address space and saved engine
+method page even when the last channel closed. NVIDIA’s cuBLAS library
+passed both single and strided batched SGEMM on the board.
+
 The board remains a trusted local development target. Use its installed
 libraries privately as described in the [CUDA probe](../../compat/xavier/cuda/README.md).
 For detailed Tegra ioctl traces, set `KERUBA_GV11B_TRACE_ABI=1` in the
