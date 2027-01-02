@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import station as s
 
@@ -68,6 +68,48 @@ class StateTest(unittest.TestCase):
                     controller.read()
             finally:
                 os.close(fd)
+
+    def test_network_lease_can_follow_early_prompt(self):
+        ctrl = object.__new__(s.Controller)
+        ctrl.pin = {k: k for k in ('keruba-desktop', 'dropbear', 'dropbearkey')}
+        ctrl.board = '192.0.2.7'
+        info = b'Linux 6-keruba AArch64\n' + b''.join(
+            f'{k}  /usr/local/bin/{k}\n'.encode() for k in ctrl.pin)
+        ok = b'prepare-exit=0\n'
+        ctrl.serial = Mock()
+        ctrl.stopping = Mock(return_value=False)
+        with patch.object(s, 'status'), patch.object(s.time, 'sleep'):
+            ctrl.serial.command.side_effect = [info, ok, b'', b'    inet 192.0.2.7/24\n']
+            ctrl.prepare()
+            self.assertEqual(ctrl.serial.command.call_args_list[-2:], [call('ip -4 addr')] * 2)
+            ctrl.serial.command.side_effect = [info, ok] + [b'inet 192.0.2.70/24\n'] * 12
+            with self.assertRaisesRegex(s.Failure, 'Ethernet'):
+                ctrl.prepare()
+
+    def test_cancel_before_reboot(self):
+        ctrl = object.__new__(s.Controller)
+        ctrl.board_action = Mock()
+        ctrl.stopping = Mock(return_value=True)
+        with patch.object(s, 'status'):
+            ctrl.boot()
+        ctrl.board_action.assert_called_once_with('check')
+
+    def test_no_bytes_after_stop(self):
+        for events in ([b'a', s.STOP, b'echo'], [b'a', b'\x1d', b'xecho']):
+            ctrl = object.__new__(s.Controller)
+            ctrl.host, ctrl.board = '192.0.2.1', '192.0.2.7'
+            ctrl.cancelled = False
+            ctrl.stopping = Mock(return_value=False)
+            ctrl.client = Mock()
+            ctrl.client.poll.return_value = None
+            ctrl.input = Mock(side_effect=events)
+            ctrl.serial = Mock()
+            ctrl.serial.data = SESSION
+            ctrl.serial.read.return_value = SESSION
+            ctrl.serial.command.return_value = b'host-sent\nviewer=12\n'
+            with patch.object(s, 'report'), patch.object(s.time, 'sleep'):
+                ctrl.console()
+            self.assertEqual(ctrl.serial.send.call_args_list[1:], [call(b'a', s.console_open)])
 
     def test_exclusive_lease(self):
         with tempfile.TemporaryDirectory() as tmp:

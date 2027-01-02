@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,12 +16,51 @@
 #include <linux/videodev2.h>
 #include <zstd.h>
 
-enum { WIDTH = 1920, HEIGHT = 1080, RATE = 8, MAX_FRAMES = 14400 };
-static const char header[] =
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
+
+enum {
+    WIDTH = 1920, HEIGHT = 1080, HALF_WIDTH = WIDTH / 2, HALF_HEIGHT = HEIGHT / 2,
+    RATE = 8, MAX_FRAMES = 14400,
+};
+static const char full_header[] =
     "YUV4MPEG2 W1920 H1080 F8:1 Ip A1:1 C420mpeg2 XCOLORRANGE=LIMITED\n";
+static const char half_header[] =
+    "YUV4MPEG2 W960 H540 F8:1 Ip A1:1 C420mpeg2 XCOLORRANGE=LIMITED\n";
 static uint8_t picture[6 + WIDTH * HEIGHT * 3 / 2];
+static uint8_t half_picture[6 + HALF_WIDTH * HALF_HEIGHT * 3 / 2];
 static uint8_t output[128 * 1024];
 static uint64_t sent;
+
+static void half_plane(const uint8_t *restrict src, uint8_t *restrict dst,
+                       unsigned width, unsigned height)
+{
+    for (unsigned y = 0; y < height; y += 2) {
+        const uint8_t *top = src + y * width;
+        const uint8_t *bottom = top + width;
+        unsigned x = 0;
+#ifdef __ARM_NEON
+        for (; x + 16 <= width; x += 16) {
+            uint16x8_t a = vpaddlq_u8(vld1q_u8(top + x));
+            uint16x8_t b = vpaddlq_u8(vld1q_u8(bottom + x));
+            vst1_u8(dst, vrshrn_n_u16(vaddq_u16(a, b), 2));
+            dst += 8;
+        }
+#endif
+        for (; x < width; x += 2)
+            *dst++ = (top[x] + top[x + 1] + bottom[x] + bottom[x + 1] + 2) / 4;
+    }
+}
+
+static void downsample(void)
+{
+    const size_t luma = WIDTH * HEIGHT, half_luma = HALF_WIDTH * HALF_HEIGHT;
+    half_plane(picture + 6, half_picture + 6, WIDTH, HEIGHT);
+    for (size_t i = 0; i < 2; ++i)
+        half_plane(picture + 6 + luma + i * luma / 4,
+                   half_picture + 6 + half_luma + i * half_luma / 4, WIDTH / 2, HEIGHT / 2);
+}
 
 static void fail(const char *what)
 {
@@ -108,13 +148,16 @@ static void frame(int fd, int test)
 
 int main(int argc, char **argv)
 {
-    int test = argc == 3 && !strcmp(argv[1], "--stdin");
+    const char *mode = argc == 3 ? argv[1] : "";
+    bool test = !strcmp(mode, "--stdin") || !strcmp(mode, "--stdin-half");
+    bool half = !strcmp(mode, "--stdin-half") || !strcmp(mode, "--console-half");
     const char *count = argc == 3 ? argv[2] : "";
     char *end;
     long limit = strtol(count, &end, 10);
     if (argc != 3 || *end || limit < 1 || limit > MAX_FRAMES ||
-        (!test && strcmp(argv[1], "--console")) || isatty(STDOUT_FILENO)) {
-        fputs("usage: display-capture --console|--stdin FRAMES > recording.y4m.zst\n", stderr);
+        (!test && !half && strcmp(mode, "--console")) || isatty(STDOUT_FILENO)) {
+        fputs("usage: display-capture --console|--console-half|--stdin|--stdin-half "
+              "FRAMES > recording.y4m.zst\n", stderr);
         return 2;
     }
     const char *lock = "/run/keruba-console.lock";
@@ -126,6 +169,10 @@ int main(int argc, char **argv)
         }
     }
     memcpy(picture, "FRAME\n", 6);
+    memcpy(half_picture, picture, 6);
+    const char *header = half ? half_header : full_header;
+    const uint8_t *stream_picture = half ? half_picture : picture;
+    size_t stream_size = half ? sizeof half_picture : sizeof picture;
     int fd = test ? STDIN_FILENO : capture_device();
     ZSTD_CCtx *ctx = ZSTD_createCCtx();
     if (!ctx) return 1;
@@ -134,7 +181,7 @@ int main(int argc, char **argv)
     // backgrounds cost very little. Flush each frame for low latency.
     checked(ZSTD_CCtx_setParameter(ctx, ZSTD_c_windowLog, 23));
     checked(ZSTD_CCtx_setParameter(ctx, ZSTD_c_checksumFlag, 1));
-    emit(ctx, header, sizeof(header) - 1, ZSTD_e_flush);
+    emit(ctx, header, strlen(header), ZSTD_e_flush);
     int64_t started = now(), next = started, largest = 0, previous = started;
     long count_out = 0;
     for (; count_out < limit; ++count_out) {
@@ -150,7 +197,8 @@ int main(int argc, char **argv)
         if (at - previous > largest) largest = at - previous;
         previous = at;
         next = at + 1000000 / RATE;
-        emit(ctx, picture, sizeof picture, ZSTD_e_flush);
+        if (half) downsample();
+        emit(ctx, stream_picture, stream_size, ZSTD_e_flush);
     }
     emit(ctx, NULL, 0, ZSTD_e_end);
     checked(ZSTD_freeCCtx(ctx));

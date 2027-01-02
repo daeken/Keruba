@@ -175,8 +175,9 @@ def run(args, work):
     if args.display:
         # Only video travels over this SSH channel. The local serial port
         # remains the source of keyboard and pointer events.
+        mode = '--console-half' if args.half else '--console'
         capture = ('exec /opt/zink/lib/ld-linux-aarch64.so.1 --inhibit-cache '
-                   '--library-path /opt/zink/lib /run/board/display-capture --console 14400')
+                   f'--library-path /opt/zink/lib /run/board/display-capture {mode} 14400')
         subprocess.run([*command, capture], stdin=subprocess.DEVNULL, check=True, timeout=2100)
         return
     if args.preview is not None:
@@ -210,7 +211,10 @@ def main():
                       help='send 1 to 480 frames from /opt/hdmi-view to stdout')
     mode.add_argument('--display', type=Path, metavar='DISPLAY_CAPTURE',
                       help='send compressed HDMI until the local serial console ends')
+    parser.add_argument('--half', action='store_true', help='send 960x540 with --display')
     args = parser.parse_args()
+    if args.half and not args.display:
+        parser.error('--half requires --display')
     if args.display and (sys.stdout.isatty() or not args.display.is_file()
                          or not 0 < args.display.stat().st_size <= 2 * 1024 * 1024):
         parser.error('--display requires the capture program and a file or pipe for stdout')

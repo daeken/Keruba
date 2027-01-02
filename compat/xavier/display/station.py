@@ -146,7 +146,8 @@ class Serial:
 
 
 class Controller:
-    def __init__(self, config):
+    def __init__(self, config, *, half=False):
+        self.half = half
         self.board = str(IPv4Address(config['board']))
         self.host = str(IPv4Address(config['host']))
         require(self.host != self.board, 'Expected distinct lab addresses.')
@@ -201,16 +202,26 @@ class Controller:
         require(all(mark in data for mark in HARDWARE), 'The expected desktop hardware was not ready.')
 
     def prepare(self):
-        status('Checking the desktop, network and SSH tools…')
-        info = self.serial.command('uname -a;ip -4 addr;sha256sum /usr/local/bin/keruba-desktop /usr/local/bin/dropbear*')
-        require(b'-keruba ' in info and b'inet ' + self.board.encode() + b'/' in info,
-                'Unexpected kernel or Xavier address.')
+        status('Checking the desktop and SSH tools…')
+        info = self.serial.command('uname -a;sha256sum /usr/local/bin/keruba-desktop /usr/local/bin/dropbear*')
+        require(b'-keruba ' in info, 'Unexpected Xavier kernel.')
         for name in ('keruba-desktop', 'dropbear', 'dropbearkey'):
             expected = f"{self.pin[name]}  /usr/local/bin/{name}".encode()
             require(expected in info.splitlines(), 'Unexpected version of ' + name + '.')
         status('Unpacking Mesa, Sway and CUDA into RAM…')
         ready = self.serial.command('keruba-desktop prepare;echo prepare-exit=$?', 150)
         require(b'prepare-exit=0' in ready.splitlines(), 'Desktop preparation failed.')
+        # The Alpine prompt can arrive before the first DHCP reply. Run
+        # the expensive offline preparation first and allow a bounded wait.
+        status('Waiting for the Xavier Ethernet lease…')
+        for _ in range(12):
+            if self.stopping():
+                return
+            lease = self.serial.command('ip -4 addr')
+            if b'inet ' + self.board.encode() + b'/' in lease:
+                return
+            time.sleep(1)
+        raise Failure('Expected Xavier Ethernet address unavailable.')
 
     def connect(self, diagnostics):
         status('Connecting the HDMI feed…')
@@ -227,7 +238,8 @@ class Controller:
         # The child inherits only the video pipe. Keep its log private.
         self.client = subprocess.Popen(
             [sys.executable, '-Bu', self.peer, self.host, self.board, pin[0].decode(), self.launcher,
-             '--display', self.capture], stdin=subprocess.DEVNULL, stderr=diagnostics)
+             '--display', self.capture] + (['--half'] if self.half else []),
+            stdin=subprocess.DEVNULL, stderr=diagnostics)
         # pread leaves the diagnostic writer's offset unchanged.
         deadline = time.monotonic() + 8
         while True:
@@ -340,6 +352,7 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--check', action='store_true', help='check the fixture without rebooting')
     action.add_argument('--boot', action='store_true', help='reboot the dedicated board for one session')
+    parser.add_argument('--half', action='store_true', help='downsample HDMI to 960x540 on the board')
     args = parser.parse_args()
     os.umask(0o077)
     fixture = args.fixture.resolve(strict=True)
@@ -349,7 +362,7 @@ def main():
             fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Failure('The Xavier already has a display session.') from None
-        controller = Controller(json.loads(fixture.read_bytes()))
+        controller = Controller(json.loads(fixture.read_bytes()), half=args.half)
         if args.check:
             controller.board_action('check')
             status('Xavier preflight passed')
