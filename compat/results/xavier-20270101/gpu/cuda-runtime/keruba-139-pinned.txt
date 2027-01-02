@@ -1,0 +1,9 @@
+FAIL cudaEventRecord(r.multiplied, r.compute) returned cudaErrorUnknown (unknown error)
+FAIL cudaDeviceSynchronize() returned cudaErrorUnknown (unknown error)
+FAIL cudaEventDestroy(r.completed) returned cudaErrorUnknown (unknown error)
+FAIL cudaEventDestroy(r.multiplied) returned cudaErrorUnknown (unknown error)
+FAIL cudaStreamDestroy(r.finish) returned cudaErrorUnknown (unknown error)
+FAIL cudaStreamDestroy(r.compute) returned cudaErrorUnknown (unknown error)
+FAIL cudaFree(r.device) returned cudaErrorUnknown (unknown error)
+FAIL cudaFreeHost(r.host) returned cudaErrorUnknown (unknown error)
+device=0 name=Xavier sm=7.2 runtime=10020 driver=10020 copies=pinned-async
