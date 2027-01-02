@@ -88,6 +88,11 @@ impl Storage {
         if pce != 1 || gr_channel::method_buffer_bytes(pce) > PAGE {
             return Err(Error::MethodBuffer);
         }
+        let write_map = if render.is_some() {
+            gr_buffers::write_render_access_map
+        } else {
+            gr_buffers::write_priv_access_map
+        };
         let layout = match render {
             Some(vm) => self.memory.prepare_render(dma, image_bytes, vm),
             None => self.memory.prepare(dma, image_bytes),
@@ -96,8 +101,7 @@ impl Storage {
         let buffers =
             gr_buffers::Program::new(layout.context.globals, topology.pes_masks(), layout.va_end)
                 .map_err(Error::Globals)?;
-        gr_buffers::write_priv_access_map(&mut self.memory.priv_access_map)
-            .map_err(Error::Globals)?;
+        write_map(&mut self.memory.priv_access_map).map_err(Error::Globals)?;
         self.memory.golden[image_bytes..].fill(TAIL);
         self.memory.main[image_bytes..].fill(TAIL);
         let ramin = (dma + offset_of!(Self, ramin) as u64) as u32;
@@ -222,6 +226,11 @@ mod tests {
         let p = storage
             .prepare_render(DMA, BYTES, &top, 1, &mut vm)
             .unwrap();
+        let bit = 0x419ea8 / 4;
+        assert_ne!(
+            storage.memory.priv_access_map[bit / 8] & (1 << (bit % 8)),
+            0
+        );
         let layout = p.layout;
         let word = |offset: usize| u32::from_le(storage.ramin[offset / 4]);
         for offset in [0x200, 0x2a0] {
@@ -281,5 +290,7 @@ mod tests {
         assert_eq!(s.memory.veid_header, normal);
         assert!(s.memory.patch.iter().any(|&v| v != 0));
         assert!(s.memory.priv_access_map.iter().any(|&v| v != 0));
+        let bit = 0x419ea8 / 4;
+        assert_eq!(s.memory.priv_access_map[bit / 8] & (1 << (bit % 8)), 0);
     }
 }

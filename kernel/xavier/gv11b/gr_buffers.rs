@@ -143,6 +143,10 @@ pub const TIMESLICE_REGISTERS: [TimesliceRegister; 5] = [
     },
 ];
 
+/// GV11B shader warp exception reporting, including OOR_ADDR_REPORT (bit 14).
+/// See R32 hw_gr_gv11b.h, gr_gpcs_tpcs_sms_hww_warp_esr_report_mask_r.
+pub const SM_WARP_ESR_REPORT_MASK: u32 = 0x419ea8;
+
 /// Initialize the R32 restrictive GV11B register bitmap. A bit corresponds
 /// to one aligned GPU BAR0 dword offset. Store the bitmap in an owned,
 /// non-user-writable allocation and synchronize it before binding the TSG.
@@ -164,6 +168,18 @@ pub fn write_priv_access_map(output: &mut [u8]) -> Result<(), Error> {
         let bit = offset / 4;
         output[bit / 8] |= 1 << (bit % 8);
     }
+    Ok(())
+}
+
+/// Mesa NVK programs the SM warp report mask during graphics queue
+/// initialization (mesa-25.0.7, nvk_cmd_draw.c). Its two Volta MME
+/// calls set fragment helper behavior and tune warp exception reporting.
+/// R32 already lists the first dword. The render context also needs the
+/// second. The bitmap is dword-granular, so the full mask is mutable.
+pub fn write_render_access_map(output: &mut [u8]) -> Result<(), Error> {
+    write_priv_access_map(output)?;
+    let bit = SM_WARP_ESR_REPORT_MASK as usize / 4;
+    output[bit / 8] |= 1 << (bit % 8);
     Ok(())
 }
 
@@ -513,6 +529,23 @@ mod tests {
         }
         assert_eq!(present, permitted);
         assert_eq!(bitmap[PRIV_ACCESS_MAP_BYTES], 0xa5);
+    }
+
+    #[test]
+    fn render_profile_adds_only_the_sm_warp_exception_mask() {
+        let mut boot = vec![0xa5; PRIV_ACCESS_MAP_BYTES + 1];
+        let mut render = boot.clone();
+        assert_eq!(
+            write_render_access_map(&mut render[..PRIV_ACCESS_MAP_BYTES - 1]),
+            Err(Error::AccessMapBuffer)
+        );
+        assert_eq!(render, boot);
+        write_priv_access_map(&mut boot).unwrap();
+        write_render_access_map(&mut render).unwrap();
+        let bit = 0x419ea8 / 4;
+        assert_eq!(boot[bit / 8] & (1 << (bit % 8)), 0);
+        boot[bit / 8] |= 1 << (bit % 8);
+        assert_eq!(render, boot);
     }
 
     #[test]

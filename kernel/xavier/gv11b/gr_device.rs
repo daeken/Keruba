@@ -13,7 +13,7 @@
 //! The caller serializes exclusive access, implements waits, and handles
 //! platform hooks, mapping, clock/power transitions, and recovery on error.
 
-use super::gr_buffers::{Program, TIMESLICE_REGISTERS};
+use super::gr_buffers::{Program, SM_WARP_ESR_REPORT_MASK, TIMESLICE_REGISTERS};
 use super::gr_tables::{self, Idle, Operation, RegisterTable};
 use super::gr_topology::Topology;
 use super::netlist::Netlist;
@@ -161,7 +161,7 @@ pub fn enable_reporting(io: &mut impl RegisterIo) -> Result<(), Error> {
     for (offset, value) in [
         (0x419eb4, u32::MAX),
         (0x419eb4, u32::MAX),
-        (0x419ea8, 0x04c5eb76),
+        (SM_WARP_ESR_REPORT_MASK, 0x04c5eb76),
         (0x419eac, 4), // Warp/global ESR report masks
         (0x419d0c, 0x12),
         (0x41ac94, 0x000fc004), // Four possible TPCs in the GPC
