@@ -22,7 +22,7 @@
 #include <sys/ioctl.h>
 #include <linux/nvmap.h>
 #endif
-#define OUTPUT_USAGE "[--output PATH | --wayland]"
+#define OUTPUT_USAGE "[--output PATH | --wayland [--desktop]]"
 #else
 #define OUTPUT_USAGE "[--output PATH]"
 #endif
@@ -154,7 +154,7 @@ done:
 struct options {
     const char *library, *ptx, *output;
     uint64_t frames, start;
-    bool verify_loop, wayland, mapped, dmabuf;
+    bool verify_loop, wayland, mapped, dmabuf, desktop;
 };
 
 static void usage(void)
@@ -188,6 +188,10 @@ static bool parse_options(int argc, char **argv, struct options *opts)
 #ifdef TIDE_WAYLAND
         if (!strcmp(flag, "--wayland") && !opts->wayland) {
             opts->wayland = true;
+            continue;
+        }
+        if (!strcmp(flag, "--desktop") && !opts->desktop) {
+            opts->desktop = true;
             continue;
         }
 #endif
@@ -227,6 +231,10 @@ static bool parse_options(int argc, char **argv, struct options *opts)
     }
     if (!opts->library || !opts->ptx || !opts->frames) {
         fputs("--library, --ptx and a positive --frames are required\n", stderr);
+        return false;
+    }
+    if (opts->desktop && !opts->wayland) {
+        fputs("--desktop requires --wayland\n", stderr);
         return false;
     }
     if (opts->dmabuf && !opts->wayland) {
@@ -434,6 +442,7 @@ static void *mapped_file(void)
 }
 
 struct result {
+    bool window_closed;
     uint64_t hash;
     double elapsed;
 };
@@ -485,6 +494,8 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
         _Static_assert(WINDOW_DIRECT_GUARD == sizeof(head), "direct buffer prefix");
         const char *title = "Keruba • CUDA on Wayland", *id = "org.keruba.Tide";
         int status;
+        if (opts->desktop && !window_enable_desktop())
+            goto done;
 #ifdef TIDE_DMABUF
         if (opts->dmabuf)
             status = window_open_dmabuf(title, id, unregister_frame, registrations, export_frame);
@@ -524,7 +535,11 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
 #ifdef TIDE_WAYLAND
         struct window_draw_buffer draw = {0};
         if (window && opts->mapped) {
-            if (!window_acquire_direct(&draw) || draw.width != WIDTH || draw.height != HEIGHT ||
+            if (!window_acquire_direct(&draw)) {
+                result->window_closed = window_close_requested();
+                goto done;
+            }
+            if (draw.width != WIDTH || draw.height != HEIGHT ||
                 draw.stride != WIDTH * 4 ||
                 draw.pixel_offset != (opts->dmabuf ? 4096 : sizeof(head)) ||
                 !register_frame(registrations, draw.slot, draw.base, draw.bytes, draw.pixel_offset, &target))
@@ -556,8 +571,10 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
             bool sent = opts->mapped
                 ? window_present_direct(&draw, (uint32_t)i)
                 : window_present((const uint8_t *)pixels, WIDTH, HEIGHT, WIDTH * 4, (uint32_t)i);
-            if (!sent)
+            if (!sent) {
+                result->window_closed = window_close_requested();
                 goto done;
+            }
         }
 #endif
         if (output && fwrite(pixels, 1, frame_bytes, output) != frame_bytes) {
@@ -583,8 +600,10 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
     ok = true;
 done:
 #ifdef TIDE_WAYLAND
-    if (window && window_finish(ok ? 0 : 1, 0) != 0)
-        ok = false;
+    if (window) {
+        int status = window_finish(ok || result->window_closed ? 0 : 1, 0);
+        ok = status == 0;
+    }
 #endif
     if (file_mapping != MAP_FAILED &&
         (!unregister_frame(registrations, 0, file_mapping, MAP_BYTES) ||
@@ -639,6 +658,10 @@ int main(int argc, char **argv)
     free(ptx);
     if (!ok)
         return 1;
+    if (result.window_closed) {
+        fputs("Tide desktop window closed before the requested frame count\n", stderr);
+        return 0;
+    }
     if (opts.verify_loop)
         fprintf(stderr, "loop=pass unique_phases=%d repeated_frames=%" PRIu64 " comparison=bytes\n",
                 PERIOD, opts.frames - PERIOD);

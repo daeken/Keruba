@@ -128,6 +128,18 @@ and optionally retains one loop to compare against the second. Weston
 still uploads the `wl_shm` buffer for composition. The compositor and
 the display driver can each make additional copies.
 
+## Open a desktop window
+
+Add `--desktop` to a `--wayland` command with the
+[Weston desktop](../../weston/README.md#windowed-desktop).
+Tide draws its title bar on a separate shared-memory surface.
+On a pointer-enabled seat the bar requests a move on a left press
+and accepts a close on the × button. The scene stays at 960×540
+with its existing pixel format, verification, and transport. A close
+before the requested frame count ends the program without a completed-run
+PASS. The bundled Weston launcher starts kiosk shell by default, so use
+a desktop-shell Weston session for this option.
+
 ## Share the pixel plane with Weston over DMA-BUF
 
 The optional `tide-dmabuf` build also needs the public R32.6.1

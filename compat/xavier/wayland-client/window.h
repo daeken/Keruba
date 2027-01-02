@@ -11,6 +11,11 @@
  * to a busy shared buffer until wl_buffer.release. */
 enum { RGBA_WIDTH = 960, RGBA_HEIGHT = 540, WINDOW_DIRECT_GUARD = 16 };
 
+/* Opt in before opening. The desktop titlebar is a separate wl_shm surface.
+ * The toplevel has fixed native content size and uses a seat pointer to move. */
+bool window_enable_desktop(void);
+bool window_close_requested(void);
+
 int window_open(const char *title, const char *app_id);
 bool window_present(const uint8_t *rgba, unsigned width, unsigned height, size_t stride, uint32_t frame);
 

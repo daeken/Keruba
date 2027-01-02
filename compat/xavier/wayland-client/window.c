@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #define _GNU_SOURCE
 #include "window.h"
+#include "titlebar.h"
 #include "xdg-shell-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #ifdef TIDE_DMABUF
@@ -45,6 +46,8 @@ struct frame_buffer {
 
 struct client {
     struct wl_display *display;
+    struct titlebar titlebar;
+    bool desktop;
     struct wl_registry *registry;
     struct wl_compositor *compositor;
     struct wl_shm *shm;
@@ -213,7 +216,7 @@ static int wait_for(struct client *c, enum wait_for what)
     while (!ready(c, what)) {
         if (c->direct_error)
             return fail(c->direct_error);
-        if (c->closed)
+        if (c->closed && !(c->desktop && what == RELEASED))
             return fail(ECANCELED);
         int rc = pump(c, start + EVENT_TIMEOUT_MS, NULL);
         if (rc <= 0)
@@ -270,12 +273,14 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
                    const char *interface, uint32_t version)
 {
     struct client *c = data;
+    if (c->desktop)
+        titlebar_global(&c->titlebar, registry, name, interface, version);
     if (!strcmp(interface, wl_compositor_interface.name) && !c->compositor) {
         c->compositor_name = name;
         uint32_t supported = WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION;
         c->compositor = wl_registry_bind(registry, name, &wl_compositor_interface,
                                          version < supported ? version : supported);
-    } else if (!strcmp(interface, wl_shm_interface.name) && !c->shm && !c->export_buffer) {
+    } else if (!strcmp(interface, wl_shm_interface.name) && !c->shm && (!c->export_buffer || c->desktop)) {
         c->shm_name = name;
         c->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
         if (c->shm)
@@ -305,6 +310,8 @@ static void global_remove(void *data, struct wl_registry *registry, uint32_t nam
 {
     struct client *c = data;
     (void)registry;
+    if (c->desktop)
+        titlebar_remove(&c->titlebar, name);
 #ifdef TIDE_DMABUF
     if (c->dmabuf && name == c->dmabuf_name) {
         c->direct_error = ENODEV;
@@ -342,7 +349,7 @@ static const struct wl_callback_listener sync_listener = {.done = synced};
 
 static bool can_viewport(const struct client *c)
 {
-    return c->viewporter && c->width > 0 && c->height > 0 &&
+    return !c->desktop && c->viewporter && c->width > 0 && c->height > 0 &&
            (int64_t)c->width * RGBA_HEIGHT == (int64_t)c->height * RGBA_WIDTH;
 }
 
@@ -350,8 +357,8 @@ static void surface_configure(void *data, struct xdg_surface *surface, uint32_t 
 {
     struct client *c = data;
     xdg_surface_ack_configure(surface, serial);
-    c->width = c->pending_width > 0 ? c->pending_width : RGBA_WIDTH;
-    c->height = c->pending_height > 0 ? c->pending_height : RGBA_HEIGHT;
+    c->width = !c->desktop && c->pending_width > 0 ? c->pending_width : RGBA_WIDTH;
+    c->height = !c->desktop && c->pending_height > 0 ? c->pending_height : RGBA_HEIGHT;
     c->configured = true;
     c->layout_dirty = true;
     if (c->unmap && !c->direct_error && (c->width != RGBA_WIDTH || c->height != RGBA_HEIGHT) &&
@@ -365,8 +372,14 @@ static void toplevel_configure(void *data, struct xdg_toplevel *toplevel, int32_
                                int32_t height, struct wl_array *states)
 {
     (void)toplevel;
-    (void)states;
     struct client *c = data;
+    if (c->desktop) {
+        uint32_t *state;
+        wl_array_for_each(state, states) {
+            if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED || *state == XDG_TOPLEVEL_STATE_FULLSCREEN)
+                c->direct_error = ENOTSUP;
+        }
+    }
     c->pending_width = width;
     c->pending_height = height;
 }
@@ -623,6 +636,12 @@ static int connect_window(struct client *c, const char *title, const char *app_i
         return -1;
     xdg_toplevel_set_title(c->toplevel, title);
     xdg_toplevel_set_app_id(c->toplevel, app_id);
+    if (c->desktop) {
+        xdg_toplevel_set_min_size(c->toplevel, RGBA_WIDTH, RGBA_HEIGHT + TITLEBAR_HEIGHT);
+        xdg_toplevel_set_max_size(c->toplevel, RGBA_WIDTH, RGBA_HEIGHT + TITLEBAR_HEIGHT);
+        if (titlebar_open(&c->titlebar, c->compositor, c->shm, c->surface, c->toplevel, &c->closed) < 0)
+            return -1;
+    }
     wl_surface_commit(c->surface);
     if (wait_for(c, FIRST_CONFIGURE) < 0 || update_layout(c) < 0)
         return -1;
@@ -693,7 +712,8 @@ static bool commit_buffer(struct client *c, unsigned index, uint32_t frame)
         return false;
     }
     wl_surface_attach(c->surface, slot->buffer, 0, 0);
-    xdg_surface_set_window_geometry(c->shell_surface, 0, 0, c->width, c->height);
+    const int margin = c->desktop ? TITLEBAR_HEIGHT : 0;
+    xdg_surface_set_window_geometry(c->shell_surface, 0, -margin, c->width, c->height + margin);
     if (wl_surface_get_version(c->surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION)
         wl_surface_damage_buffer(c->surface, 0, 0, slot->width, slot->height);
     else
@@ -725,7 +745,8 @@ bool window_present(const uint8_t *rgba, unsigned width, unsigned height, size_t
         return false;
     }
     if (wait_for(c, NEXT_BUFFER) < 0) {
-        report_error(c, "Wait for Wayland frame or buffer release");
+        if (!window_close_requested())
+            report_error(c, "Wait for Wayland frame or buffer release");
         return false;
     }
     if (c->closed)
@@ -801,7 +822,8 @@ bool window_present_direct(const struct window_draw_buffer *draw, uint32_t frame
         return reject_draw(EINVAL);
     c->active_lease = 0;
     if (drain_direct(c) < 0 || update_layout(c) < 0 || !commit_buffer(c, c->draw_slot, frame)) {
-        c->direct_error = errno ? errno : EIO;
+        if (!window_close_requested())
+            c->direct_error = errno ? errno : EIO;
         return false;
     }
     return true;
@@ -886,6 +908,7 @@ static int hold(struct client *c, uint32_t milliseconds)
 
 static void destroy_surface(struct client *c)
 {
+    if (c->desktop) titlebar_destroy(&c->titlebar);
     if (c->toplevel) xdg_toplevel_destroy(c->toplevel);
     if (c->shell_surface) xdg_surface_destroy(c->shell_surface);
     if (c->viewport) wp_viewport_destroy(c->viewport);
@@ -959,12 +982,26 @@ static int open_window(const char *title, const char *app_id, window_unmap_fn un
         const int error = errno;
         report_error(&session, export_buffer ? "Open xdg-shell window with linear ABGR8888 dma-bufs"
                                             : "Open xdg-shell window with sealable wl_shm buffers");
-        if (unmap)
+        if (unmap || session.desktop)
             close_window();
         errno = error;
         return interrupted ? 128 + interrupted : 1;
     }
     return 0;
+}
+
+bool window_enable_desktop(void)
+{
+    if (session.started)
+        return reject_draw(EBUSY);
+    session.desktop = true;
+    return true;
+}
+
+bool window_close_requested(void)
+{
+    return session.desktop && session.closed && !session.direct_error && !interrupted &&
+           session.display && wl_display_get_error(session.display) == 0;
 }
 
 int window_open(const char *title, const char *app_id)
@@ -1019,7 +1056,9 @@ int window_finish(int status, uint32_t hold_ms)
         report_error(&session, "Finish direct Wayland presentation");
         status = 1;
     }
-    if (status == 0 && (wait_for(&session, LAST_FRAME) < 0 || hold(&session, hold_ms) < 0)) {
+    if (status == 0 && !window_close_requested() &&
+        (wait_for(&session, LAST_FRAME) < 0 || hold(&session, hold_ms) < 0) &&
+        !window_close_requested()) {
         if (!interrupted)
             report_error(&session, "Finish Wayland presentation");
         status = 1;
