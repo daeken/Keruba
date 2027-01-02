@@ -1,0 +1,36 @@
+[nvme-entropy] 2027-01-02T00:14:16Z 41aa0b8
+Alpine Linux 3.25.1 / aarch64, writable ext4, marker written and synced
+Keruba RNG1 unavailable, clock gated
+Keruba clean shutdown, NVMe reads 2181, writes 46, flushes 17
+Host e2fsck completed all 5 passes
+Manifest verified: 18 files
+
+[rng1-clock] 2027-01-02T00:17:12Z fb69a9a
+Alpine Linux 3.25.1 / aarch64, writable ext4, marker persisted
+Keruba RNG1 hardware random bytes ready, clock 115200000 Hz
+Guest verified a 64-byte random read
+Keruba physical SSH OK
+$ stty rows 32 cols 96; stty size
+32 96
+$ uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 Linux
+Interactive SSH verified, exit status 23
+SSH save verified 2097289 bytes sha256=fe83e4c3752d1e229f8b91aac63922ffb9cbdae6a6d8082c941cc95264f5c12b
+Serial after SSH: process-group error and no controlling tty
+Keruba clean shutdown, NVMe reads 2771, writes 1090, flushes 22
+Host e2fsck completed all 5 passes
+Manifest verified: 30 files
+
+[ssh-terminal] 2027-01-02T00:28:42Z a6b2ab1
+Alpine Linux 3.25.1 / aarch64, writable ext4, marker persisted
+Keruba RNG1 hardware random bytes ready, clock 115200000 Hz
+$ stty rows 32 cols 96; stty size
+32 96
+$ uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 Linux
+Interactive SSH verified, exit status 23
+SSH read-back verified 2097289 bytes sha256=fe83e4c3752d1e229f8b91aac63922ffb9cbdae6a6d8082c941cc95264f5c12b
+Serial after SSH: controlling tty and foreground group present
+Keruba clean shutdown, NVMe reads 2749, writes 20, flushes 11
+Host e2fsck completed all 5 passes
+Manifest verified: 26 files

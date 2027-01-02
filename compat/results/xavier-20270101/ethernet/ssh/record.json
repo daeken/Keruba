@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "payload": {
+    "bytes": 2097289,
+    "sha256": "fe83e4c3752d1e229f8b91aac63922ffb9cbdae6a6d8082c941cc95264f5c12b"
+  },
+  "runs": [
+    {
+      "revision": "41aa0b8db8dafddedc07285188e568d257d1140d",
+      "selected_utc": "2027-01-02T00:14:16Z",
+      "manifest_sha256": "e5064571c36f8cf0176114f7d84bcc7b55875372e89aa161934f25fbe796ac57",
+      "verified_files": 18,
+      "image_sha256": "3e2415578f073fffa0b95481da283c006533cc49a215cad4b2229c614856dbe7",
+      "elf_sha256": "58d3fabba32f109bfe35ed25a32643a986396cc96c81b3618f27c46d6823858b",
+      "serial_sha256": "d67adf085b4fda87acd94ecc2344862c429e9fe248e9435a219061a7417bf42c",
+      "host_check_sha256": "bfceb287bbc6120126f5041f43e014a194d9eecea64b06a538d0af0d2d7db232",
+      "peer_sha256": {},
+      "ext4": {
+        "seed": "b5de3d5a8ec7f0019067c1e7a3414e7ce556b33f1d774f6da03303b62c67c8d9",
+        "before": "b5de3d5a8ec7f0019067c1e7a3414e7ce556b33f1d774f6da03303b62c67c8d9",
+        "after": "af9bb3383433e3eb95d71b977d80d1d41c034f416965d0ff49efbe8d59ad0106",
+        "guards": "bfdd374c0f3cd2bcf1dfa39c714019a3a37c757b8074a55cf5bd60b6d1b8d0d1",
+        "e2fsck_passes": 5
+      },
+      "console": {
+        "rng_clock_hz": null,
+        "entropy_read_bytes": null,
+        "marker": "written and synced",
+        "post_ssh_serial": null,
+        "nvme_shutdown": [
+          2181,
+          46,
+          17
+        ]
+      },
+      "command_ssh": false,
+      "terminal": null,
+      "transfer": null
+    },
+    {
+      "revision": "fb69a9a978b1ce997eb83c98602e0e690da5403a",
+      "selected_utc": "2027-01-02T00:17:12Z",
+      "manifest_sha256": "f0617a9ccbb5540a212d4bf43216751c2176d28cd24101019d2f0db2dae4c73e",
+      "verified_files": 30,
+      "image_sha256": "c971a54279939ccaa2981dd009938e6e3e4fceaec52825e5f625c1f4c20f36e9",
+      "elf_sha256": "de73f4bdc7d273f881f67ab133b127f81979c5a54c4964ffa0caedf0cf490eac",
+      "serial_sha256": "3d072f4e6d587c959c50a194a6e85d5b4f48a712fbe35534f019ed87bf933a5e",
+      "host_check_sha256": "48e479ed866741ebe12ac1d22b5d62555f7d9a1fc04d558e828ebb081e5d429b",
+      "peer_sha256": {
+        "command": "bdbd0967b2b38db4bbc5db497787accc175717caa08cb205215cf16f20a381cd",
+        "save": "6ae4fa59fb524671c6c1240c5d956b11a85b046ad1684aadea7d6c17c96967c3",
+        "pty": "7915217c5dae073ee714e20e9d9488db0cdd5268d433c7e8a273411e4ccd0cd6"
+      },
+      "ext4": {
+        "seed": "b5de3d5a8ec7f0019067c1e7a3414e7ce556b33f1d774f6da03303b62c67c8d9",
+        "before": "af9bb3383433e3eb95d71b977d80d1d41c034f416965d0ff49efbe8d59ad0106",
+        "after": "124f2a0f7b584a33a48c7af78e256c163e8b0d3317bf700be42f747c94a4e395",
+        "guards": "bfdd374c0f3cd2bcf1dfa39c714019a3a37c757b8074a55cf5bd60b6d1b8d0d1",
+        "e2fsck_passes": 5
+      },
+      "console": {
+        "rng_clock_hz": 115200000,
+        "entropy_read_bytes": 64,
+        "marker": "persisted",
+        "post_ssh_serial": {
+          "controlling_tty": false,
+          "foreground_group": false
+        },
+        "nvme_shutdown": [
+          2771,
+          1090,
+          22
+        ]
+      },
+      "command_ssh": true,
+      "terminal": {
+        "rows": 32,
+        "columns": 96,
+        "exit": 23,
+        "uname": "Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 Linux"
+      },
+      "transfer": "save"
+    },
+    {
+      "revision": "a6b2ab15c26a5189d247eebc5645021963815870",
+      "selected_utc": "2027-01-02T00:28:42Z",
+      "manifest_sha256": "5c66f3c522bed780967c495410cdc9b7c6bc58e2a789dac6c6c71423d847409f",
+      "verified_files": 26,
+      "image_sha256": "3496d07a86b8991c8244a5b9705ad00c02db91d70379d59d1009be0b5f0239c8",
+      "elf_sha256": "743efb65480041bf72fa896634e73f9a24b3f7f5ac46a3c01b72fdad92cdb595",
+      "serial_sha256": "30de4ccdb66d4410bbef046980e9bf542cc2d182f4c1ff424569dd68032bceff",
+      "host_check_sha256": "327fe5020e1048a0209299741ede760a6100a80d976b8d7f0d7037b91bf54045",
+      "peer_sha256": {
+        "pty": "ba20072e3311493b833c3674709618a58012c3cccc00042a3f6f095f44ab3cfe",
+        "read-back": "e45abfb371d87d3f879294bdda342fe1c714df45149521d46daaf197031c5380"
+      },
+      "ext4": {
+        "seed": "b5de3d5a8ec7f0019067c1e7a3414e7ce556b33f1d774f6da03303b62c67c8d9",
+        "before": "124f2a0f7b584a33a48c7af78e256c163e8b0d3317bf700be42f747c94a4e395",
+        "after": "b635977327d07cc56db0c52842b7204dae1d08ef749cef7990bdcefa8f44c6f9",
+        "guards": "bfdd374c0f3cd2bcf1dfa39c714019a3a37c757b8074a55cf5bd60b6d1b8d0d1",
+        "e2fsck_passes": 5
+      },
+      "console": {
+        "rng_clock_hz": 115200000,
+        "entropy_read_bytes": null,
+        "marker": "persisted",
+        "post_ssh_serial": {
+          "controlling_tty": true,
+          "foreground_group": true
+        },
+        "nvme_shutdown": [
+          2749,
+          20,
+          11
+        ]
+      },
+      "command_ssh": false,
+      "terminal": {
+        "rows": 32,
+        "columns": 96,
+        "exit": 23,
+        "uname": "Linux keruba 6.12.121-keruba Keruba Linux personality aarch64 Linux"
+      },
+      "transfer": "read-back"
+    }
+  ]
+}

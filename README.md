@@ -54,8 +54,21 @@ temporary host key in RAM using the [board’s RNG1 hardware](kernel/xavier/READ
 The Studio verified the key through the serial console, then connected
 to [Dropbear on Keruba](kernel/xavier/README.md#one-ssh-session-on-the-xavier).
 It read back `6.12.121-keruba`, four online CPUs and the marker on
-the writable NVMe root. The test accepted one connection and exited.
-The image starts with SSH off.
+the writable NVMe root. The [SSH transcript and checks](compat/results/xavier-20270101/ethernet/ssh/README.md)
+also cover an interactive terminal and a 2,097,289-byte file that
+survived a reboot. We fixed a bug where the SSH session could leave
+the serial shell without job control. Each test server accepts one
+connection. The image starts with SSH off.
+
+**The Xavier checked out Keruba from GitHub.** On the NVMe boot,
+Alpine used DNS from DHCP and downloaded both package indexes over
+HTTPS. It installed Git and curl, then cloned all 3,069 files at
+[`1115167`](https://github.com/daeken/Keruba/commit/111516703d2fad4549f5e4922d50e835409ad80d)
+into RAM. Git reported a clean checkout, `git fsck --full` passed,
+and the commit and tree IDs matched the Mac. We set the clock from
+the serial console and supplied Git with the IPv4 address from
+`getent` because curl’s own DNS lookup timed out. TLS verification
+stayed on.
 
 We saved the [first serial output](compat/results/xavier-20270101/README.md),
 the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md),

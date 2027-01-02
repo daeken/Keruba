@@ -314,6 +314,29 @@ run the client again. This requests a 64 KiB receive buffer and
 pauses for 80 ms per 256 KiB. Check a packet trace to confirm
 whether that host actually advertised a zero window.
 
+### Checking link state and DNS
+
+Alpine can inspect the link, IPv4 addresses and main routing table with
+`ip link`, `ip addr`, `ip route` and `route -n`. The route socket provides
+read-only dumps. Configuration still uses DHCP or the existing interface
+ioctls. No route editing or netlink multicast is implemented. The
+[rehearsal](../../scripts/xavier_root.py) checks the same BusyBox tools
+on VirtIO and sends ordinary and full-MTU pings to the virtual gateway.
+The physical test sent five of each size both ways between the kit and
+the Mac Studio. All 20 replies arrived. The echo interface accepts only
+unicast IPv4 echo requests. It returns matching replies with the IP header.
+
+The Ethernet fixtures use `/proc/net/pnp` as `/etc/resolv.conf` when
+Alpine did not already supply one. It follows the lease. Wait for
+`ifconfig eth0` to show an address before expecting nameserver entries.
+An older disk image can use `ln -s /proc/net/pnp /etc/resolv.conf` if
+that name is absent. The kernel also exposes `/proc/net/route`.
+On the physical kit, `nslookup` and musl's `getent` resolved names.
+The first HTTPS checkout needed `getent ahostsv4 github.com` and
+Git's per-command `http.curloptResolve` setting. The Tegra RTC counted
+seconds from reset on that boot, so we set UTC with Alpine's `date`
+before the HTTPS tests.
+
 ### Hardware random bytes
 
 The physical Ethernet profiles also check the R32 security engine node
