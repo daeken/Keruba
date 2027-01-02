@@ -117,11 +117,13 @@ fn every_mask_pair_selects_an_allowed_cpu_with_and_without_a_local_peer() {
             if !peer {
                 tasks[TASKS - 1].pending.park(RETRY);
             }
-            for mask in 0..16 {
+            for mask in 0..1 << MAX_CPUS {
                 tasks[7].affinity = mask;
-                for free in 0..16 {
-                    let order = if peer { [1, 2, 3, 0] } else { [0, 1, 2, 3] };
-                    let expected = order.into_iter().find(|&cpu| free & mask & (1 << cpu) != 0);
+                for free in 0..1 << MAX_CPUS {
+                    let first = usize::from(peer);
+                    let expected = (first..MAX_CPUS)
+                        .chain(0..first)
+                        .find(|&cpu| free & mask & (1 << cpu) != 0);
                     assert_eq!(choose_cpu(tasks, 7, free), expected);
                 }
             }
@@ -219,6 +221,34 @@ fn pair_selection_tries_both_cpu_assignments_for_exactly_the_two_winners() {
                             expected
                         );
                     }
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn sibling_pair_can_run_on_every_worker_in_either_order() {
+    with_siblings(|tasks| {
+        let blocked = [false; TASKS];
+        let j = TASKS - 1;
+        for worker in 1..MAX_CPUS {
+            let free = 1 | (1 << worker);
+            for (a, b) in [(worker, 0), (0, worker)] {
+                tasks[0].affinity = 1 << a;
+                tasks[j].affinity = 1 << b;
+                tasks[0].last_cpu = MAX_CPUS - 1;
+                let lead = tasks[0].choice(0).unwrap();
+                let (_, pair) = pick_peer(tasks, &blocked, 1, free, lead, 0);
+                let (first, second) = pair.unwrap();
+                assert_eq!((first.owner.cpu, second.owner.cpu), (a, b));
+                for busy in [a, b] {
+                    let remaining = free & !(1 << busy);
+                    assert!(
+                        pick_peer(tasks, &blocked, 1, remaining, lead, 0)
+                            .1
+                            .is_none()
+                    );
                 }
             }
         }

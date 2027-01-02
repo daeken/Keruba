@@ -15,10 +15,13 @@ VERUS=/absolute/path/to/verus python3 -B verification/handoff/verify.py
 
 The proof and the image expand the same executable bodies. All four array
 scans share their initialization, loop condition, body, increment and
-result. The proof expansion adds contracts and loop invariants. The runner
-uses `--no-cheating`, checks the Verus and Rust versions, challenges the
-contracts with 117 changes in private copies and runs the hosted memory,
-recipient and worker scheduling tests.
+result. The proof expansion adds contracts and loop invariants. The
+[shared CPU capacity](../../kernel/linux/src/cpu_capacity.rs) selects
+four slots for other builds and eight for Xavier. The runner uses
+`--no-cheating`, checks the Verus and Rust versions, and runs the hosted
+memory, recipient and worker scheduling tests at both capacities.
+It requires 155 private edits to fail the contracts on each capacity,
+plus one edit that omits the upper four slots from the Xavier free mask.
 
 ## What the contracts establish
 
@@ -27,9 +30,9 @@ recipient and worker scheduling tests.
   and sequence. Distinct entries have distinct CPU, task, principal, space
   slot and sequence. A different generation of a busy slot is still busy.
 - The free mask always includes CPU 0. Each other bit is set exactly
-  when that worker is online and its reservation is empty. No bit above
-  CPU 3 can be set. This supplies the four-bit bound used by the
-  [placement proof](../selection/README.md). For a secondary request
+  when that worker is online and its reservation is empty. The mask
+  covers CPUs 0–3 or 0–7, depending on the build. This supplies the bound
+  used by the [placement proof](../selection/README.md). For a secondary request
   satisfying the non-CPU requirements, its bit is set exactly when
   issue would succeed on this snapshot. The scheduler still has to
   supply the right process and use the snapshot before it changes.
@@ -37,7 +40,7 @@ recipient and worker scheduling tests.
   collection. Otherwise it checks every entry. Issue succeeds exactly
   for a compatible request with a positive owner count and a snapshot
   count no greater than the alias count, an online secondary within
-  the four-CPU bound, nonzero generation and principal, and room to
+  the configured CPU capacity, nonzero generation and principal, and room to
   advance the sequence.
   It changes one slot, preserves all other reservations and advances the
   sequence exactly once. The sequence never wraps.
@@ -61,7 +64,9 @@ recipient and worker scheduling tests.
   slot is reused. The executable round trip issues, consumes and reissues
   the same request and rejects the first receipt during the second run.
   It recovers both original contexts in order. A native test also collects
-  two processors out of order using noncopyable values.
+  two processors out of order using noncopyable values. Another hosted
+  test checks every online count and reservation subset, including CPU 7
+  on Xavier, and checks that stale receipts preserve the free mask.
 
 ## Waiting for a shared run
 
@@ -252,7 +257,7 @@ worker with a matching receipt,
 the output at that CPU is the original context. Every other reservation
 survives unchanged, including any outside the reported online set.
 
-The final scan of **all four** task entries reports empty exactly when
+The final scan of **all** CPU entries reports empty exactly when
 each initially occupied worker was online, had no local attachment
 and supplied its matching receipt. This is equivalent to every address-space slot being unreserved.
 The check would fail if it inspected only the reported online set.

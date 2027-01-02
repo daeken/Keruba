@@ -117,12 +117,12 @@ drivers are outside the current formal proofs.
 
 ## Multicore test
 
-The bootloader must supply an explicit `keruba.cpus=2` or
-`keruba.cpus=4` to request secondary CPUs. The default remains one.
+Choose `keruba.cpus=2`, `keruba.cpus=4` or `keruba.cpus=8` in the boot
+arguments to request secondary CPUs. The default remains one.
 Build the paired scheduler and rehearse the chosen count with
 
 ```sh
-python3 -B scripts/xavier_linux.py --cpus 4 --smoke --busybox /path/to/busybox
+python3 -B scripts/xavier_linux.py --cpus 8 --smoke --busybox /path/to/busybox
 ```
 
 This also needs Clang and the Rust linker. `target/xavier/smp/`
@@ -140,16 +140,17 @@ LABEL kerubasmp
       MENU LABEL Keruba SMP test
       LINUX /boot/KerubaSMP.Image
       INITRD /boot/KerubaSMP.cpio
-      APPEND ${cbootargs} rdinit=/init keruba.audit=memory keruba.cpus=4
+      APPEND ${cbootargs} rdinit=/init keruba.audit=memory keruba.cpus=8
 ```
 
-The [CPU map](../linux/src/xavier/cpus.rs) recognizes the first two
-Carmel clusters. It checks the requested CPUs' device tree entries
-before asking PSCI to start any worker. Logical CPUs 0, 1, 2, 3 have
-affinities `0`, `1`, `0x100`, `0x101` on the Xavier. Under QEMU
-these are `0`, `1`, `2`, `3`. Each worker verifies its own affinity,
-counter frequency and physical timer interrupt before accepting work.
-CPU 0 alone drives the console. The processor limit remains four.
+The [CPU map](../linux/src/xavier/cpus.rs) recognizes four Carmel clusters.
+It checks the requested CPU nodes before asking PSCI to start any worker.
+Logical CPUs 0 through 7 have affinities `0`, `1`, `0x100`, `0x101`, `0x200`,
+`0x201`, `0x300` and `0x301` on the Xavier. Under QEMU they use 0 through 7.
+Each worker verifies its own affinity, counter frequency and physical
+timer interrupt before accepting work. CPU 0 alone drives the console.
+Only the Xavier build reserves space for eight CPUs. The other Linux
+images retain their existing CPU limits.
 
 The initial table publication cleans the relevant data cache lines
 to the point of coherency. The workers then rely on coherent shared
@@ -646,7 +647,9 @@ uses the same block interface.
 Build a fresh [Alpine fixture](../../compat/xavier/alpine_ext4.py) with the
 cached minirootfs, musl toolchain and offline ext4 formatter. The smoke test
 runs the kernel twice on a temporary copy. It checks for a persistent file,
-the four CPUs in sysfs and two clean shutdowns. It leaves the source intact.
+the requested CPUs in sysfs and two clean shutdowns. It leaves the source
+intact. The default rehearsal uses four CPUs. Pass `--cpus 8` to the root
+script to exercise every worker, or `--cpus 2` for a single worker.
 
 ```sh
 cargo fetch --locked --manifest-path kernel/xavier-net/Cargo.toml
@@ -656,6 +659,16 @@ python3 -B -m unittest discover -s compat/xavier -p test_root_file.py
 cargo test --offline --locked --manifest-path kernel/xavier-net/Cargo.toml \
     --target "$(rustc -vV | awk '/^host: /{ print $2 }')" --features xavier-root,paired
 ```
+
+To exercise the same storage and scheduler code without Ethernet, run
+`python3 -B scripts/xavier_root.py --storage-only --cpus 8 --smoke alpine.ext4`.
+This builds `target/xavier/root-storage/Image` from the root workspace.
+Given the Rust toolchain, target and Alpine fixture, it needs no Cargo
+downloads. QEMU supplies only a VirtIO disk. Both boots still require
+eight CPU identities, the expected sysfs range, twenty concurrent
+children, a persistent marker and a complete shutdown. The linked
+[scheduler checks](../../verification/selection/README.md) use this
+profile for the eight-CPU, 32-slot configuration.
 
 For a manual SSH exercise, the optional `--dropbear-dir DIR` on
 `alpine_ext4.py` installs only the two pinned AArch64 executables

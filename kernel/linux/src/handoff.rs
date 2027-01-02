@@ -4,11 +4,13 @@ use super::{Choice, Context, Recipient, Registers};
 #[cfg(any(test, feature = "paired"))]
 use super::{Slice, paired::LocalEngine};
 
+#[path = "cpu_capacity.rs"]
+mod cpu_capacity;
+use cpu_capacity::cpu_capacity_source;
+
 macro_rules! handoff_source {
     ($data:ident, $methods:ident, $scan:ident, $facts:ident) => {
         $data! {
-            pub(super) const CPUS: usize = 4;
-
             #[derive(Clone, Copy, Debug, PartialEq, Eq)]
             pub(super) struct Ticket {
                 pub cpu: usize,
@@ -129,7 +131,12 @@ macro_rules! handoff_source {
                         forall |i:int| 0 <= i < CPUS ==> #[trigger] out.active@[i] == None::<Run<C>>,
                 ]
                 {
-                    Self { waiting: 0, local: None, epoch: 0, active: [None, None, None, None] }
+                    // Verus requires explicit elements for non-Copy contexts.
+                    #[cfg(keruba_xavier)]
+                    let active = [None, None, None, None, None, None, None, None];
+                    #[cfg(not(keruba_xavier))]
+                    let active = [None, None, None, None];
+                    Self { waiting: 0, local: None, epoch: 0, active }
                 }
 
                 pub fn must_wait(&self) -> (out: bool)
@@ -506,6 +513,7 @@ macro_rules! erase {
     ($($statement:tt)*) => {};
 }
 
+cpu_capacity_source!(data);
 handoff_source!(data, methods, scan, erase);
 recovery_source!(recovery);
 #[cfg(any(test, feature = "paired"))]

@@ -2,6 +2,9 @@
 //! principal and translation binding. Registers stay opaque throughout.
 #![no_std]
 #![allow(dead_code)]
+#[path = "../../kernel/linux/src/cpu_capacity.rs"]
+mod cpu_capacity;
+
 use vstd::prelude::*;
 
 #[macro_use]
@@ -41,6 +44,11 @@ macro_rules! checked_step {
     };
 }
 
+mod capacity {
+    use vstd::prelude::*;
+    super::cpu_capacity::cpu_capacity_source!(checked_data);
+}
+
 recipient_source!(checked_data, omit_pair_moves);
 choice_source!(checked_choice);
 
@@ -70,11 +78,11 @@ include!("returns.rs");
 
 verus! {
 
-#[cfg(not(server_root))]
+#[cfg(not(any(server_root, xavier_root)))]
 const TASKS: usize = 16;
-#[cfg(server_root)]
+#[cfg(any(server_root, xavier_root))]
 const TASKS: usize = 32;
-const MAX_CPUS: usize = 4;
+const MAX_CPUS: usize = capacity::CPUS;
 
 #[derive(PartialEq, Eq)]
 enum State {
@@ -334,10 +342,10 @@ proof fn partition(mask: usize, free: usize, local: bool, n: usize)
 {
     if local {
         assert(n == 0 && free & (1usize << n) != 0) by (bit_vector)
-            requires n < 4usize, (free & 1usize) & (1usize << n) != 0;
+            requires n < 8usize, (free & 1usize) & (1usize << n) != 0;
     } else {
         assert(n != 0 && free & (1usize << n) != 0) by (bit_vector)
-            requires n < 4usize, (free & !1usize) & (1usize << n) != 0;
+            requires n < 8usize, (free & !1usize) & (1usize << n) != 0;
     }
 }
 
@@ -355,7 +363,7 @@ proof fn on_side(tasks: &[Task; TASKS], i: usize, free: usize, n: usize)
         assert(allowed(mask, side(free, true), 0));
     } else {
         assert((free & !1usize) & (1usize << n) != 0) by (bit_vector)
-            requires 1usize <= n < 4usize, free & (1usize << n) != 0;
+            requires 1usize <= n < 8usize, free & (1usize << n) != 0;
         assert(allowed(mask, side(free, false), n as int));
         assert(has_worker(mask, side(free, false), MAX_CPUS as int));
     }
@@ -382,7 +390,31 @@ proof fn only_local(mask: usize, free: usize)
     assert forall |j: int| 1 <= j < MAX_CPUS implies !#[trigger] allowed(mask, free, j) by {
         let n = j as usize;
         assert(mask & (1usize << n) == 0 || free & (1usize << n) == 0) by (bit_vector)
-            requires mask & free == 1, 1usize <= n, n < 4usize;
+            requires mask & free == 1, 1usize <= n < 8usize;
+    }
+}
+
+spec fn set(bits: usize, n: usize) -> bool {
+    bits & (1usize << n) != 0
+}
+
+proof fn common_bit(bits: usize, end: usize)
+    requires end <= MAX_CPUS, 0 < bits < (1usize << end),
+    ensures exists |n: usize| n < end && #[trigger] set(bits, n),
+    decreases end,
+{
+    if end == 0 {
+        assert(1usize << 0usize == 1usize) by (bit_vector);
+    } else {
+        let n = (end - 1) as usize;
+        if set(bits, n) {
+            assert(n < end && set(bits, n));
+        } else {
+            assert(bits < (1usize << n)) by (bit_vector)
+                requires n < 8usize, end == n + 1, bits < (1usize << end),
+                    bits & (1usize << n) == 0;
+            common_bit(bits, n);
+        }
     }
 }
 
@@ -391,25 +423,22 @@ proof fn only_local(mask: usize, free: usize)
 proof fn placeable(tasks: &[Task; TASKS], blocked: &[bool; TASKS], free: usize,
                    start: usize, next: usize, i: usize, cpu: Option<usize>)
     requires
-        free < 16,
+        free < (1usize << MAX_CPUS),
         first(tasks, blocked, free, start, next, Some(i)),
         tasks@[i as int].pending.is_none(),
         placement(tasks, i, free, cpu),
     ensures cpu.is_some(),
 {
     let mask = tasks@[i as int].affinity;
-    assert(allowed(mask, free, 0) || allowed(mask, free, 1)
-        || allowed(mask, free, 2) || allowed(mask, free, 3)) by {
-        assert(
-            (mask & 1usize != 0 && free & 1usize != 0) ||
-            (mask & 2usize != 0 && free & 2usize != 0) ||
-            (mask & 4usize != 0 && free & 4usize != 0) ||
-            (mask & 8usize != 0 && free & 8usize != 0)
-        ) by (bit_vector) requires free < 16usize, mask & free != 0;
-        assert(1usize << 0usize == 1usize && 1usize << 1usize == 2usize &&
-            1usize << 2usize == 4usize && 1usize << 3usize == 8usize) by (bit_vector);
-    }
-    if !allowed(mask, free, 0) {
+    let common = mask & free;
+    assert(common <= free) by (bit_vector) requires common == mask & free;
+    assert(common != 0);
+    common_bit(common, MAX_CPUS);
+    let n = choose |n: usize| n < MAX_CPUS && set(common, n);
+    assert(mask & (1usize << n) != 0 && free & (1usize << n) != 0) by (bit_vector)
+        requires (mask & free) & (1usize << n) != 0;
+    assert(allowed(mask, free, n as int));
+    if n != 0 {
         assert(has_worker(mask, free, MAX_CPUS as int));
     }
 }

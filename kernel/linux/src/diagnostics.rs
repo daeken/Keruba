@@ -18,11 +18,16 @@ const INITIAL_PAIRS: [usize; 5] = [60, 61, 62, 94, 95];
 const POOLS: usize = 64;
 const _: () = assert!(POOLS + INITIAL_PAIRS.len() * 2 * 3 == INITIAL_PAIRS[3]);
 const TICKETS: usize = 96;
-const ACTIVE: usize = TICKETS + 4 * 8;
+const TICKET_WIDTH: usize = 8;
+const LEGACY_CPUS: usize = 4;
+const ACTIVE: usize = TICKETS + LEGACY_CPUS * TICKET_WIDTH;
 const WIDTH: usize = 16;
 const RING: usize = ACTIVE + 32 * WIDTH;
 const CAPACITY: usize = 1024;
-const WORDS: usize = RING + CAPACITY * WIDTH;
+const LEGACY_WORDS: usize = RING + CAPACITY * WIDTH;
+// Append Xavier's extra worker tickets after the ring to preserve every
+// existing offset and the original size of non-Xavier records.
+const WORDS: usize = LEGACY_WORDS + memory::MAX_CPUS.saturating_sub(LEGACY_CPUS) * TICKET_WIDTH;
 const _: () = assert!(TASKS <= 32);
 
 const BEGIN: u64 = 1;
@@ -331,6 +336,15 @@ pub(super) fn signal(slot: usize, errno: Option<i32>) {
     );
 }
 
+fn ticket(cpu: usize) -> usize {
+    assert!(cpu < memory::MAX_CPUS);
+    if cpu < LEGACY_CPUS {
+        TICKETS + cpu * TICKET_WIDTH
+    } else {
+        LEGACY_WORDS + (cpu - LEGACY_CPUS) * TICKET_WIDTH
+    }
+}
+
 pub(super) fn issued(
     cpu: usize,
     slot: usize,
@@ -340,7 +354,7 @@ pub(super) fn issued(
     sent: u64,
 ) {
     RECORD.publish(
-        TICKETS + cpu * 8,
+        ticket(cpu),
         &[epoch, slot as u64, principal, generation, sent, 0, 0, 1],
     );
     let active = RECORD.add(18, 1);
@@ -350,7 +364,7 @@ pub(super) fn issued(
 
 pub(super) fn collected(cpu: usize, sent: u64, released: u64) {
     let now = memory::nanos();
-    let at = TICKETS + cpu * 8;
+    let at = ticket(cpu);
     RECORD.set(at + 5, released);
     RECORD.set(at + 6, now);
     RECORD.set(at + 7, 0);

@@ -16,7 +16,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from verification.verify import linked_at
+from verification.verify import BOOTSTRAP_LINKED, linked_at
 
 WIDE = ('feature="bootstrap"',)
 SERVER = ('feature="server-root"',)
@@ -29,17 +29,30 @@ PROFILES = {
     **{name: {'server': ('server_root',)} for name in (
         'selection', 'priority', 'file-copy', 'futex-wake', 'resource-lifetime')},
 }
+XAVIER = ('keruba_xavier',)
+XAVIER_PROFILES = {
+    **{name: {'xavier': XAVIER} for name in ('elf-load', 'heap', 'handoff')},
+    'selection': {'xavier': XAVIER, 'xavier-root': (*XAVIER, 'xavier_root')},
+}
+# The archived cold run added datagram-batch before the Xavier profiles.
+ARCHIVED_COLD_REVISION = 'e98c618c523ce6a0142e4c22cc13b94c0eefd1c3'
 FOCUS = ('range', 'frame-ids', 'x86-banks', 'arm-bootstrap', 'space')
 RESULT = re.compile(r'^verification results:: (\d+) verified, (\d+) errors$', re.MULTILINE)
 
 
 def cases(full, *, revision=None):
     items = {}
-    for name in linked_at(revision) if full else FOCUS:
+    suites = linked_at(revision)
+    # Published bootstrap runs predate the Xavier verification profiles.
+    archived = suites == BOOTSTRAP_LINKED or revision == ARCHIVED_COLD_REVISION
+    for name in suites if full else FOCUS:
         path = f'verification/{name}/proof.rs'
         if full or name == 'arm-bootstrap':
             items[name] = (path, ())
-        for profile, cfg in PROFILES.get(name, {}).items():
+        profiles = PROFILES.get(name, {})
+        if not archived:
+            profiles = {**profiles, **XAVIER_PROFILES.get(name, {})}
+        for profile, cfg in profiles.items():
             if full or profile == 'bootstrap':
                 items[f'{name}/{profile}'] = (path, cfg)
     if full:

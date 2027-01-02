@@ -6,15 +6,21 @@ Run the [pinned Verus checks](../../docs/verification.md) with
 VERUS=/absolute/path/to/verus python3 -B verification/selection/verify.py
 ```
 
+The hosted Xavier disk-root tests use the storage-only profile in the
+root Cargo workspace and run offline.
+
 The [image](../../kernel/linux/src/scheduler.rs) and [verifier](proof.rs)
 expand the same [scans and placement code](../../kernel/linux/src/selection.rs)
 and [identity comparison](../../kernel/linux/src/recipient.rs).
 The image passes its actual task table. The proof represents the fields
 observed by the scans and the identity projected by `Task::choice`.
 The scans inspect the state, the presence of a context and a pending
-call, and the affinity mask. Registers stay opaque. The kernel build
-checks the table size and the four-CPU limit. The verifier runs separately
-for 16 and 32 slots.
+call, and the affinity mask. Registers stay opaque. The image and the
+proof use the same [CPU capacity](../../kernel/linux/src/cpu_capacity.rs).
+The runner verifies every production combination of CPU capacity and task
+table size. The standard and server-root profiles use four CPUs with 16
+and 32 task slots respectively. The Xavier initramfs and Xavier disk root
+profiles use eight CPUs with 16 and 32 task slots respectively.
 
 ## What is verified
 
@@ -50,7 +56,7 @@ regardless of user affinity.
   lowest numbered permitted free worker and falls back to CPU 0 if
   allowed. It returns no CPU precisely when the free and affinity masks
   have no common CPU in the profile.
-- For a free mask confined to the four CPUs and an unchanged view,
+- For a free mask confined to the configured CPUs and an unchanged view,
   a selected slot without a pending call always has a placement. The
   [reservation table](../handoff/README.md) supplies that mask. Its
   separate proof relates each worker bit to the issue decision on the
@@ -75,8 +81,10 @@ affinity masks and the current free mask. For eligible siblings,
 `legal_assignment` shows that any valid split between CPU 0 and a
 worker rules out refusal at this step. The lowest eligible worker wins.
 The hosted test enumerates both affinities, free mask and saved CPU
-of the first winner. It compares all 16,384 combinations against the
-six ordered CPU assignments.
+of the first winner over CPUs 0–3. It compares all 16,384 combinations
+against the six ordered CPU assignments. A second test checks both
+placement orders for every worker in the profile and refuses the pair
+when either required CPU is busy.
 
 The separate [reservation check](../handoff/README.md#withdrawing-two-attachments)
 requires matching root generations, distinct TIDs and principals and
@@ -115,13 +123,15 @@ timers and permission faults with the real handlers.
 
 ## Checks
 
-For each table size the runner requires 65 changes to the executable
-code to produce contract failures. [Host tests](../../kernel/linux/src/selection_tests.rs)
+For each profile the runner requires 65 changes to the executable
+code to produce contract failures. Both Xavier profiles also reject a
+placement scan limited to CPUs 0–3. [Host tests](../../kernel/linux/src/selection_tests.rs)
 use the full task and context types. They compare the winner at every
 cursor against a rotated bit mask. The 16-slot tests cover all 65,536
 ready sets. The 32-slot tests put each of those patterns in the low half,
 the high half, both halves and a mirrored pair of halves. They also
-check every pair of four-CPU masks with and without a peer and distinguish
+check every pair of affinity and free masks at the configured CPU capacity
+with and without a peer, and distinguish
 retry from EL0 entry. A changing set of competitors exercises the tight
 bound with each slot winning on the last possible turn.
 

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Stop, migrate and resume a normal CPU-bound child across QEMU CPUs. */
+/* Stop, migrate and resume a normal CPU-bound child across CPUs. */
 #include "raw-call.h"
 
 enum {
@@ -9,7 +9,7 @@ enum {
     SIGCHLD = 17, SIGCONT = 18, SIGSTOP = 19,
     WNOHANG = 1, WUNTRACED = 2, WCONTINUED = 8,
     F_SETFL = 4, NONBLOCK = 0x800, EAGAIN = 11,
-    MAX_CPUS = 4, LIMIT = 500000, CHUNKS = 8, SPINS = 1000000,
+    MAX_CPUS = 8, LIMIT = 500000, CHUNKS = 8, SPINS = 1000000,
 };
 static int notice[2], release[2], status;
 

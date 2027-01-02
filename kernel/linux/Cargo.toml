@@ -13,6 +13,10 @@ pair-stats = ["paired"]
 image = ["dep:arch-aarch64"]
 xavier = ["image"]
 xavier-storage = ["xavier", "dynamic-ram"]
+# The storage-only profile runs the root and scheduler without a network
+# dependency. kernel/xavier-net adds the physical Ethernet driver.
+xavier-storage-write = ["xavier-storage"]
+xavier-root = ["dynamic-disk", "xavier-storage-write"]
 large-initrd = []
 dynamic-ram = ["image"]
 dynamic-disk = ["dynamic-ram", "disk"]

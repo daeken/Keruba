@@ -87,6 +87,30 @@ class Diagnostics(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'ticket'):
             TEST['validate'](report, 'blocked-read', 4)
 
+    def test_xavier_extra_tickets_preserve_active_calls_and_history(self):
+        words = blocked()
+        legacy_words = len(words)
+        words.extend([0] * (4 * 8))
+        words[2] = 8
+        for cpu in range(1, 8):
+            base = 96 + cpu * 8 if cpu < 4 else legacy_words + (cpu - 4) * 8
+            words[base:base+8] = [cpu + 10, 1, 7, 3, 99, 0, 0, 1]
+        words[ACTIVE + 6] = 7
+        words[RING + WIDTH + 6] = 7
+
+        report = DIAG['decode'](raw(words))
+        self.assertEqual(report['cpus'], 8)
+        self.assertEqual([(row['cpu'], row['epoch']) for row in report['tickets']],
+                         [(cpu, cpu + 10) for cpu in range(1, 8)])
+        self.assertEqual([row['cpu'] for row in report['history']], [3, 7])
+        self.assertEqual(report['active'][0]['cpu'], 7)
+
+        with self.assertRaisesRegex(ValueError, 'invalid diagnostic header'):
+            DIAG['decode'](raw(words[:legacy_words]))
+        words[ACTIVE + 6] = 8
+        with self.assertRaisesRegex(ValueError, 'invalid event'):
+            DIAG['decode'](raw(words))
+
     def test_missing_and_torn_records(self):
         data = raw(blocked())
         for invalid in (data[:-1], b'\0'*len(data)):

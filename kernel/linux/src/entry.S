@@ -145,7 +145,7 @@ linux_secondary_start:
     .endif
     b.ne 9f
     cbz x0, 9f
-    cmp x0, #3
+    cmp x0, #{last_cpu}
     b.hi 9f
     .if {xavier}
     msr tpidr_el1, x0
@@ -175,7 +175,7 @@ fatal_exception:
     .else
     mrs x4, mpidr_el1
     .endif
-    and x4, x4, #3
+    and x4, x4, #{last_cpu}
     add x4, x4, #1
     ldr x5, =__emergency_stacks
     mov x6, #0x9000

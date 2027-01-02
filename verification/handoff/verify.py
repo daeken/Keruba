@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from linked_checks import verify
 
 SOURCE = Path("kernel/linux/src/handoff.rs")
+CAPACITY = Path("kernel/linux/src/cpu_capacity.rs")
 RECIPIENT = Path("kernel/linux/src/recipient.rs")
 PROOF = Path("verification/handoff/proof.rs")
 LOCAL = Path("kernel/linux/src/local_cycle.rs")
@@ -177,10 +178,22 @@ MUTATIONS = (
 
 
 if __name__ == "__main__":
-    verify(SOURCE, PROOF, MUTATIONS, "memory::", 80, extra_sources=(RECIPIENT, LOCAL, MODEL, BRIDGE, CHANNEL),
-           extra_filters=("recipient::", "scheduler::worker_tests::",
-                          "memory::handoff::local_tests::run_pair_preserves_both_frames_and_both_timing_records",
-                          "memory::handoff::local_tests::stale_or_misdirected_local_entry_cannot_run",
-                          "memory::handoff::local_tests::wrong_table_at_trap_or_after_withdrawal_keeps_both_reservations",
-                          "memory::handoff::local_tests::observed_idle_releases_exactly_one_local_slot_before_worker_acceptance",
-                          "memory::handoff::local_tests::wrong_idle_readback_stops_run_pair_with_worker_reply_unread"))
+    sources = (CAPACITY, RECIPIENT, LOCAL, MODEL, BRIDGE, CHANNEL)
+    tests = (
+        "recipient::",
+        "scheduler::worker_tests::",
+        "memory::handoff::tests::every_online_set_excludes_exactly_the_reserved_workers_until_return",
+        "memory::handoff::local_tests::run_pair_preserves_both_frames_and_both_timing_records",
+        "memory::handoff::local_tests::stale_or_misdirected_local_entry_cannot_run",
+        "memory::handoff::local_tests::wrong_table_at_trap_or_after_withdrawal_keeps_both_reservations",
+        "memory::handoff::local_tests::observed_idle_releases_exactly_one_local_slot_before_worker_acceptance",
+        "memory::handoff::local_tests::wrong_idle_readback_stops_run_pair_with_worker_reply_unread",
+    )
+    verify(SOURCE, PROOF, MUTATIONS, "memory::", 80, extra_sources=sources, extra_filters=tests)
+    xavier = MUTATIONS + (
+        (SOURCE, "omit upper Xavier CPUs from the free mask", "while [i < count]",
+         "while [i < count && i < 4]"),
+    )
+    verify(SOURCE, PROOF, xavier, "memory::", 80, cfg="keruba_xavier",
+           profile=("--features", "xavier", "--bin", "keruba-linux"),
+           extra_sources=sources, extra_filters=tests)

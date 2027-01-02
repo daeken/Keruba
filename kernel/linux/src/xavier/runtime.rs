@@ -28,7 +28,7 @@ const RX: usize = SCRATCH + 2 * PAGE;
 const GICD: usize = SCRATCH + 3 * PAGE;
 const GICC: usize = SCRATCH + 4 * PAGE;
 
-#[cfg(feature = "xavier-ethernet")]
+#[cfg(any(feature = "xavier-ethernet", feature = "xavier-root"))]
 pub(super) fn driver_log(message: core::fmt::Arguments<'_>) {
     Uart::mapped(Board::Xavier).write_args(message);
 }
@@ -165,7 +165,8 @@ pub(super) unsafe fn claim(board: Board) -> (Uart, Tick) {
 
 static FREQUENCY: AtomicU64 = AtomicU64::new(0);
 // The recorded affinity plus one distinguishes CPU 0 from an empty slot.
-static ONLINE: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+const _: () = assert!(xavier::MAX_CPUS == crate::memory::MAX_CPUS);
+static ONLINE: [AtomicUsize; xavier::MAX_CPUS] = [const { AtomicUsize::new(0) }; xavier::MAX_CPUS];
 
 pub(super) fn logical_id() -> usize {
     let id;
@@ -217,7 +218,7 @@ pub(super) fn publish_boot<T>(object: &T) {
 /// Called by CPU 0 once per FDT-admitted core, after publishing its root.
 /// This requests a physical CPU. The caller must still wait for ONLINE.
 pub(super) unsafe fn cpu_on(logical: usize, entry: usize) -> Result<(), i32> {
-    assert!((1..4).contains(&logical));
+    assert!((1..xavier::MAX_CPUS).contains(&logical));
     let affinity = board().affinity(logical).unwrap();
     let context = (affinity << 8) | logical;
     let status: u64;
@@ -238,7 +239,7 @@ pub(super) unsafe fn cpu_on(logical: usize, entry: usize) -> Result<(), i32> {
 
 /// Only after entry validation and installation of the worker's MMU.
 pub(super) unsafe fn claim_secondary(cpu: usize) -> Result<Tick, ()> {
-    if !(1..4).contains(&cpu) || counter_hz() != FREQUENCY.load(Acquire) {
+    if !(1..xavier::MAX_CPUS).contains(&cpu) || counter_hz() != FREQUENCY.load(Acquire) {
         return Err(());
     }
     let tick = Tick::claim(false);

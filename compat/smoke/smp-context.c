@@ -4,7 +4,7 @@
 
 enum {
     WRITE = 64, EXIT = 93, SETAFFINITY = 122, GETAFFINITY = 123,
-    GETCPU = 168, CLONE = 220, WAIT4 = 260, SIGCHLD = 17, MAX_CPUS = 4,
+    GETCPU = 168, CLONE = 220, WAIT4 = 260, SIGCHLD = 17, MAX_CPUS = 8,
 };
 
 /* Shared layout with smp-registers.S. No padding is part of the comparison. */

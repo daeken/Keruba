@@ -229,6 +229,7 @@ fn clustered_cpu_prefix_is_opt_in_and_complete() {
         (b"rdinit=/init\0".as_slice(), 1),
         (b"keruba.cpus=2\0", 2),
         (ARGS, 4),
+        (b"keruba.cpus=8\0", 8),
     ] {
         let data = Fixture::default().machine(&all, args);
         assert_eq!(parse(&data).unwrap().2, count);
@@ -240,6 +241,11 @@ fn clustered_cpu_prefix_is_opt_in_and_complete() {
         &[0, 1, 0x100, 0x101, 0x100],
     ] {
         assert!(parse(&Fixture::default().machine(wrong, ARGS)).is_none());
+    }
+    for absent in 0..all.len() {
+        let mut missing = all;
+        missing[absent] = 0x400;
+        assert!(parse(&Fixture::default().machine(&missing, b"keruba.cpus=8\0")).is_none());
     }
     let mut f = Fixture::default();
     let exact = f.machine(&[0x101, 1, 0, 0x100], ARGS);

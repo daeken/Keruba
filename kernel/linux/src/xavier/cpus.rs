@@ -2,13 +2,19 @@
 //! use compact logical IDs, including across the first cluster boundary.
 use super::{Board, Node, Tree, includes, wide, word};
 
+/// The Xavier dev kit has four Carmel clusters with two CPUs apiece.
+/// This layout is also the maximum for the Xavier Image on QEMU virt.
+pub const MAX_CPUS: usize = 8;
+
 impl Board {
     pub fn affinity(self, logical: usize) -> Option<usize> {
-        let map = match self {
-            Self::Xavier => [0, 1, 0x100, 0x101],
-            Self::Virt => [0, 1, 2, 3],
-        };
-        map.get(logical).copied()
+        if logical >= MAX_CPUS {
+            return None;
+        }
+        Some(match self {
+            Self::Xavier => ((logical / 2) << 8) | (logical % 2),
+            Self::Virt => logical,
+        })
     }
 }
 
@@ -20,6 +26,7 @@ fn requested(bootargs: &[u8]) -> Option<usize> {
                 b"1" => 1,
                 b"2" => 2,
                 b"4" => 4,
+                b"8" => 8,
                 _ => return None,
             };
             count.replace(value).is_none().then_some(())?;
@@ -86,13 +93,15 @@ mod tests {
         assert_eq!(requested(b""), Some(1));
         assert_eq!(requested(b"rdinit=/init keruba.cpus=4 other"), Some(4));
         assert_eq!(requested(b"keruba.cpus=2"), Some(2));
+        assert_eq!(requested(b"keruba.cpus=8"), Some(8));
         assert_eq!(requested(b"keruba.cpus=1"), Some(1));
         for bad in [
             b"keruba.cpus=2 keruba.cpus=2".as_slice(),
             b"keruba.cpus=0",
             b"keruba.cpus=",
             b"keruba.cpus=3",
-            b"keruba.cpus=8",
+            b"keruba.cpus=5",
+            b"keruba.cpus=9",
             b"keruba.cpus=4x",
         ] {
             assert!(requested(bad).is_none());
@@ -101,13 +110,16 @@ mod tests {
 
     #[test]
     fn affinities_are_board_specific() {
-        assert_eq!(
-            [0, 1, 2, 3, 4].map(|i| Board::Xavier.affinity(i)),
-            [Some(0), Some(1), Some(0x100), Some(0x101), None]
-        );
-        assert_eq!(
-            [0, 1, 2, 3, 4].map(|i| Board::Virt.affinity(i)),
-            [Some(0), Some(1), Some(2), Some(3), None]
-        );
+        for (i, id) in [0, 1, 0x100, 0x101, 0x200, 0x201, 0x300, 0x301]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(Board::Xavier.affinity(i), Some(id));
+            assert_eq!(Board::Virt.affinity(i), Some(i));
+        }
+        for i in [8, usize::MAX] {
+            assert_eq!(Board::Xavier.affinity(i), None);
+            assert_eq!(Board::Virt.affinity(i), None);
+        }
     }
 }

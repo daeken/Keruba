@@ -11,7 +11,9 @@ Both distributions boot from writable ext4 disks.
 **Alpine 3.25.1 boots on a physical Jetson AGX Xavier.** See the
 [hardware table](kernel/xavier/README.md#hardware-status) for the devices
 we have tested on the board and the ones still missing. Four CPUs
-ran all six musl thread tests. We installed four local packages with
+ran all six musl thread tests. The [eight-core build](kernel/xavier/README.md#multicore-test)
+has passed the migration and shutdown tests in QEMU. The kit still
+needs the same check. We installed four local packages with
 `apk`, ran `jq` and `tree`, and verified **30 GiB twice**
 in one process. Each unmap restored the exact free-memory count.
 On that boot, [one directory held a million live files](compat/results/xavier-20270101/memory/README.md).

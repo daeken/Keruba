@@ -62,7 +62,8 @@ rustup component add --toolchain 1.100.1 rustc-dev llvm-tools
 
 The UDP batch suite compiles the developer kernel's network tests
 with Cargo offline. On a fresh machine, first populate the Cargo cache
-for this separate workspace. The other suites use the root workspace.
+for this separate workspace. The other suites use the root workspace,
+including the scheduler tests for Xavier disk root.
 
 ```sh
 cargo fetch --locked --manifest-path kernel/linux-net/Cargo.toml
@@ -167,7 +168,7 @@ the same Rust bodies as the corresponding images.
 | [Paired dispatcher](../verification/handoff/README.md#collecting-a-paired-reply) | Conditional on the engine and mailbox adapters, a local refusal leaves an early response unread. Successful recovery preserves both frames and the origin of each timing record |
 | [SMP mailboxes](../verification/exchange/README.md) | Exclusive ownership, exact transfers and the saved response after observing the idle table, conditional on the atomic, cell and worker adapters |
 | [Weighted turns](../verification/priority/README.md) | Eligible credits, maximum ties, saturation, rejected choices, exact winner debit and conservation away from saturation |
-| [Scheduler decisions](../verification/selection/README.md) | First eligible slot, selection within 16 decisions by default or 32 on Server for every continuously eligible slot, local peer preference, [paired placement](../verification/selection/README.md#choosing-a-sibling), [accounting and service order after both traps](../verification/selection/README.md#serving-the-two-traps) |
+| [Scheduler decisions](../verification/selection/README.md) | First eligible slot, selection within one table length of 16 or 32 decisions for every continuously eligible slot, four- and eight-CPU placement, local peer preference, [paired placement](../verification/selection/README.md#choosing-a-sibling), [accounting and service order after both traps](../verification/selection/README.md#serving-the-two-traps) |
 | [Resource lifetimes](../verification/resource-lifetime/README.md) | Typed VM and file-table keys, the selected owner count across all task slots, publication, sharing, last-owner release, reuse and exclusion of stale keys |
 | [Private descriptor copies](../verification/file-copy/README.md) | Count every alias, preserve descriptor flags and prove that cancelling a new copy restores the original counts |
 | [Shared VM exec](../verification/resource-lifetime/README.md#replacing-one-shared-vm-owner-at-exec) | Transfer the prepared image to one owner and preserve every peer and its old VM |

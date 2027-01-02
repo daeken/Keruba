@@ -7,11 +7,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from linked_checks import verify
 
 SOURCE = Path("kernel/linux/src/selection.rs")
+CAPACITY = Path("kernel/linux/src/cpu_capacity.rs")
 RECIPIENT = Path("kernel/linux/src/recipient.rs")
 PROOF = Path("verification/selection/proof.rs")
 RETURNS = Path("kernel/linux/src/scheduler/return_pair.rs")
 MODEL = Path("verification/selection/returns.rs")
-SOURCES = (RECIPIENT, RETURNS, MODEL)
+SOURCES = (CAPACITY, RECIPIENT, RETURNS, MODEL)
 MUTATIONS = (
     (RETURNS, "omit the local charge", "turns.charge(local.0.owner.task, local.1);", ""),
     (RETURNS, "charge the worker to the local task", "charge(worker.0.owner.task", "charge(local.0.owner.task"),
@@ -101,7 +102,18 @@ MUTATIONS = (
 
 if __name__ == "__main__":
     tests = "scheduler::selection::tests::"
-    verify(SOURCE, PROOF, MUTATIONS, tests, 18, extra_sources=SOURCES,
-           extra_filters=("scheduler::worker_tests::paired::",))
+    every_worker = tests + "sibling_pair_can_run_on_every_worker_in_either_order"
+    paired = ("scheduler::worker_tests::paired::", every_worker)
+    verify(SOURCE, PROOF, MUTATIONS, tests, 18, extra_sources=SOURCES, extra_filters=paired)
     verify(SOURCE, PROOF, MUTATIONS, tests, 7, cfg="server_root", extra_sources=SOURCES,
-           profile=("--features", "image,server-root", "--bin", "keruba-linux"))
+           profile=("--features", "image,server-root", "--bin", "keruba-linux"),
+           extra_filters=(every_worker,))
+    xavier = MUTATIONS + (
+        (SOURCE, "omit upper Xavier CPUs from placement", "while [n < MAX_CPUS]",
+         "while [n < MAX_CPUS && n < 4]"),
+    )
+    verify(SOURCE, PROOF, xavier, tests, 18, cfg="keruba_xavier", extra_sources=SOURCES,
+           profile=("--features", "xavier", "--bin", "keruba-linux"), extra_filters=paired)
+    verify(SOURCE, PROOF, xavier, tests, 8, cfg=("keruba_xavier", "xavier_root"),
+           profile=("--features", "xavier-root,paired", "--bin", "keruba-linux"),
+           extra_sources=SOURCES, extra_filters=(every_worker,))

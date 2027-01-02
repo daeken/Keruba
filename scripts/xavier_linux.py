@@ -51,15 +51,15 @@ def header(image):
 
 def check_platform(raw, cpus, *, physical, dynamic=False):
     """Check the board, CPU identities and timer before comparing the workload."""
-    check(cpus in (2, 4), 'expected 2 or 4 CPUs')
+    check(cpus in (2, 4, 8), 'expected 2, 4 or 8 CPUs')
     if physical:
         name = b'Keruba / Jetson AGX Xavier / Tegra194'
         part = rb'0x4e[0-9a-f]{2}004[0-9a-f]  counter 31250000 Hz'
-        affinities = [0, 1, 0x100, 0x101]
+        affinities = [0, 1, 0x100, 0x101, 0x200, 0x201, 0x300, 0x301]
     else:
         name = b'Keruba / QEMU virt / Xavier layout'
         part = rb'0x410fd08[0-9a-f]  counter 62500000 Hz'
-        affinities = [0, 1, 2, 3]
+        affinities = range(8)
     lines = raw.split(b'\r\n')
     check(len(lines) > 12 + cpus and lines[0] == lines[-1] == b'', 'truncated serial output')
     check(lines[1] == name and re.fullmatch(rb'Keruba EL2 -> EL1  MIDR ' + part, lines[2]),
@@ -120,7 +120,7 @@ def build_images(folder, features, archives):
     objcopy, error = llvm_tool('llvm-objcopy')
     check(objcopy, error)
     package = ['-p', 'keruba-linux']
-    if {'xavier-ethernet', 'xavier-root'} & set(features.split(',')):
+    if 'xavier-ethernet' in features.split(','):
         # Keep the builder's home out of panic locations in the boot Image.
         home = Path(os.environ.get('CARGO_HOME') or Path.home() / '.cargo').absolute()
         flags = [f'--remap-path-prefix={p}=/cargo' for p in dict.fromkeys((home, home.resolve()))]
@@ -151,18 +151,18 @@ def load(path, addr):
 def rehearsal(qemu, folder, cpus, archive, stem, args, *, memory_mib=2048, ethernet=False, disk=None):
     """Prepare the device tree and return the EL2 rehearsal command."""
     check((archive is None) != (disk is None), 'select one root source')
-    check(disk is None or ethernet, 'disk rehearsal requires VirtIO')
     check(2048 <= memory_mib <= 32768, 'QEMU Xavier RAM size')
     base = [qemu, '-accel', 'tcg', '-cpu', 'cortex-a72', '-m', f'{memory_mib}M', '-smp', str(cpus),
             '-nodefaults', '-display', 'none', '-monitor', 'none', '-nic', 'none',
             '-no-reboot', '-serial', 'stdio']
     machine = MACHINE
-    if ethernet:
+    if ethernet or disk is not None:
         machine = MACHINE.replace('virtio-mmio-transports=0', 'virtio-mmio-transports=32')
+        base.extend(['-global', 'virtio-mmio.force-legacy=false'])
+    if ethernet:
         # Rehearse on an isolated virtual network. Neither Tegra hardware nor
         # the development LAN is required to test the dual-platform image.
-        base.extend(['-global', 'virtio-mmio.force-legacy=false',
-                     '-netdev', 'user,id=net0,restrict=on',
+        base.extend(['-netdev', 'user,id=net0,restrict=on',
                      '-device', 'virtio-net-device,netdev=net0,mac=52:54:00:12:34:56',
                      '-object', 'rng-random,id=rng0,filename=/dev/urandom',
                      '-device', 'virtio-rng-device,rng=rng0'])
@@ -232,8 +232,8 @@ def main():
     parser.add_argument('--busybox', type=Path, default=linux_shell.DEFAULT_BUSYBOX)
     parser.add_argument('--smoke', action='store_true', help='rehearse at EL2 with QEMU and fdtput')
     parser.add_argument('--qemu', default='qemu-system-aarch64')
-    parser.add_argument('--cpus', type=int, choices=(1, 2, 4), default=1,
-                        help='also build the paired kernel and SMP workload for 2 or 4 CPUs')
+    parser.add_argument('--cpus', type=int, choices=(1, 2, 4, 8), default=1,
+                        help='also build the paired kernel and SMP workload for 2, 4 or 8 CPUs')
     args = parser.parse_args()
     folder = build(args.busybox, args.cpus)
     if args.smoke:

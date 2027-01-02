@@ -69,7 +69,12 @@ use keruba_linux::{
 #[cfg(keruba_xavier)]
 pub use runtime::{Tick, Uart};
 
-global_asm!(include_str!("entry.S"), xavier = const cfg!(keruba_xavier) as usize);
+const _: () = assert!(super::MAX_CPUS.is_power_of_two());
+global_asm!(
+    include_str!("entry.S"),
+    xavier = const cfg!(keruba_xavier) as usize,
+    last_cpu = const super::MAX_CPUS - 1,
+);
 
 #[path = "workers.rs"]
 mod workers;
@@ -275,8 +280,8 @@ fn map_image(ram: &mut Table, image: &mut [Table; 32]) {
     let guard = (&raw const __stack_bottom) as usize - PAGE;
     let secondary = (&raw const __secondary_stacks) as usize;
     let emergency = (&raw const __emergency_stacks) as usize;
-    assert_eq!(emergency, secondary + 3 * 0x21000);
-    assert_eq!(end, emergency + 4 * 0x9000);
+    assert_eq!(emergency, secondary + (super::MAX_CPUS - 1) * 0x21000);
+    assert_eq!(end, emergency + super::MAX_CPUS * 0x9000);
     for pa in (layout::IMAGE.start..end).step_by(PAGE) {
         if pa == guard
             || (secondary..emergency).contains(&pa) && (pa - secondary).is_multiple_of(0x21000)

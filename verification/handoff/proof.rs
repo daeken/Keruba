@@ -18,6 +18,9 @@ mod production;
 #[path = "../../kernel/linux/src/recipient.rs"]
 mod recipient;
 
+#[path = "../../kernel/linux/src/cpu_capacity.rs"]
+mod cpu_capacity;
+
 use recipient::{Choice, Recipient};
 use checked::{Context, Registers};
 
@@ -106,6 +109,7 @@ mod checked {
 
     recipient_source!(checked_data, checked_recipient);
     choice_source!(checked_choice);
+    super::cpu_capacity::cpu_capacity_source!(checked_data);
     handoff_source!(checked_data, checked_methods, checked_scan, facts);
     paired_source!(checked_methods, checked_scan);
     recovery_source!(checked_recovery);
@@ -230,7 +234,7 @@ mod checked {
     }
 
     spec fn free_prefix<C>(s: &Outstanding<C>, end: usize, mask: usize) -> bool {
-        &&& mask < 16
+        &&& mask < (1usize << CPUS)
         &&& mask & 1 == 1
         &&& forall |j: usize| 1 <= j < CPUS ==>
             (#[trigger] bit(mask, j)) == (j < end && s.active@[j as int].is_none())
@@ -239,10 +243,12 @@ mod checked {
     proof fn initial_free<C>(s: &Outstanding<C>)
         ensures free_prefix(s, 1, 1),
     {
+        let cpus = CPUS;
+        assert(1usize < (1usize << cpus)) by (bit_vector) requires 1usize <= cpus <= 8usize;
         assert(1usize & 1usize == 1usize) by (bit_vector);
         assert forall |j: usize| 1 <= j < CPUS implies !#[trigger] bit(1, j) by {
             assert(1usize & (1usize << j) == 0) by (bit_vector)
-                requires 1usize <= j, j < 4usize;
+                requires 1usize <= j;
         }
     }
 
@@ -254,14 +260,16 @@ mod checked {
     {
         let added = mask | (1usize << i);
         let next = if s.active@[i as int].is_none() { added } else { mask };
-        assert((mask | (1usize << i)) < 16usize && (mask | (1usize << i)) & 1usize == 1usize)
-            by (bit_vector) requires 1usize <= i, i < 4usize, mask < 16usize, mask & 1usize == 1usize;
+        let cpus = CPUS;
+        assert(added < (1usize << cpus) && added & 1usize == 1usize) by (bit_vector)
+            requires 1usize <= i < cpus <= 8usize, mask < (1usize << cpus), mask & 1usize == 1usize,
+                added == mask | (1usize << i);
         assert forall |j: usize| 1 <= j < CPUS implies
             (#[trigger] bit(next, j)) == (j < i + 1 && s.active@[j as int].is_none()) by {
             assert(bit(mask, j) == (j < i && s.active@[j as int].is_none()));
             assert(((mask | (1usize << i)) & (1usize << j) != 0)
                 == (i == j || mask & (1usize << j) != 0)) by (bit_vector)
-                requires i < 4usize, j < 4usize;
+                requires i < 8usize, j < 8usize;
         }
     }
 
@@ -634,6 +642,9 @@ mod checked {
             }),
             out.1 == (forall |slot: usize| #[trigger] unreserved(final(s), slot)),
     {
+        #[cfg(keruba_xavier)]
+        let mut contexts: [Option<C>; CPUS] = [None, None, None, None, None, None, None, None];
+        #[cfg(not(keruba_xavier))]
         let mut contexts: [Option<C>; CPUS] = [None, None, None, None];
         let mut cpu = 1usize;
         while cpu < count

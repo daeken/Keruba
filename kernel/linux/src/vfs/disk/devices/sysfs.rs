@@ -2,9 +2,15 @@
 //! unsupported, so the set is stable for the lifetime of a mount.
 use super::*;
 
+#[cfg(keruba_xavier)]
+const MAX_ONLINE: usize = crate::xavier::MAX_CPUS;
+#[cfg(not(keruba_xavier))]
+const MAX_ONLINE: usize = 4;
+const _: () = assert!(MAX_ONLINE <= 10); // single decimal digit per ID
+
 impl Vfs<'_> {
     pub fn mount_sysfs(&mut self, covered: Node, flags: usize, cpus: usize) -> Result<()> {
-        if !(1..=4).contains(&cpus) {
+        if !(1..=MAX_ONLINE).contains(&cpus) {
             return Err(EINVAL);
         }
         self.mount_tmpfs(
@@ -71,7 +77,7 @@ mod tests {
     #[cfg(feature = "large-root")]
     #[test]
     fn topology_is_read_only_until_unmounted_and_failure_removes_the_cover() {
-        for count in [1, 2, 3, 4] {
+        for count in 1..=MAX_ONLINE {
             let mut ram = std::vec![0; 64 * 1024];
             let mut fs = Vfs::new(&mut ram);
             let covered = fs.mkdir(ROOT, b"sys", 0o755, 0).unwrap();
@@ -90,6 +96,10 @@ mod tests {
                 std::format!("0-{}\n", count - 1)
             };
             assert_eq!(&buf[..len], expected.as_bytes());
+            for id in 0..count {
+                let path = std::format!("devices/system/cpu/cpu{id}");
+                assert!(fs.chdir(root, path.as_bytes()).is_ok());
+            }
             assert_eq!(fs.write(entry, 0, b"0", false), Err(30));
             assert_eq!(fs.mkdir(root, b"new", 0o777, 0), Err(30));
             assert_eq!(fs.mkdir(root, b"fs/cgroup", 0o755, 0), Err(EEXIST));

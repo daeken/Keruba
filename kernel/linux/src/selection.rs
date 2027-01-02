@@ -304,7 +304,7 @@ macro_rules! native_proof {
 }
 
 use super::{Choice, MAX_CPUS, State, TASKS, Task};
-const _: () = assert!(matches!(TASKS, 16 | 32) && MAX_CPUS == 4);
+const _: () = assert!(matches!(TASKS, 16 | 32) && matches!(MAX_CPUS, 4 | 8));
 selection_source!(native_scan, native_proof);
 placement_source!(native_step);
 #[cfg(any(test, feature = "paired"))]

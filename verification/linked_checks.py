@@ -69,7 +69,9 @@ def verify(source, proof, mutations, test_filter, minimum, *,
         inputs = {path: (ROOT / path).read_text() for path in (source, proof, *extra_sources)}
         command = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent", str(proof)]
         if cfg is not None:
-            command[1:1] = ["--cfg", cfg]
+            configs = (cfg,) if isinstance(cfg, str) else cfg
+            for flag in configs:
+                command[1:1] = ["--cfg", flag]
         subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=verus_timeout(env))
         with tempfile.TemporaryDirectory(prefix=f"keruba-{source.stem}-") as directory:
             check_mutations(command, env, Path(directory), inputs, mutations)

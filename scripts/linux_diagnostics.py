@@ -15,9 +15,13 @@ import tempfile
 MAGIC = b'KRBDIAG1'
 OFFSET = 0x40000000  # Arm RAM base, or PVH virtual minus physical address.
 RAM = 512 << 20
-TICKETS, ACTIVE, WIDTH, CAPACITY = 96, 128, 16, 1024
+TICKETS, TICKET_WIDTH, LEGACY_CPUS, XAVIER_CPUS = 96, 8, 4, 8
+WIDTH, CAPACITY = 16, 1024
+ACTIVE = TICKETS + LEGACY_CPUS * TICKET_WIDTH
 RING = ACTIVE + 32 * WIDTH
-LENGTH = (RING + WIDTH * CAPACITY) * 8
+LEGACY_WORDS = RING + WIDTH * CAPACITY
+LENGTH = LEGACY_WORDS * 8
+XAVIER_LENGTH = (LEGACY_WORDS + (XAVIER_CPUS - LEGACY_CPUS) * TICKET_WIDTH) * 8
 MASK = (1 << 64) - 1
 PHASES = {1: 'running', 2: 'stopping', 3: 'powered-off', 4: 'shutdown-error'}
 EVENTS = ('', 'dispatch', 'wait', 'return', 'resume', 'interrupted', 'restart', 'cancel', 'retry')
@@ -89,11 +93,11 @@ def load_layout(image):
     return data
 
 
-def unpack_event(row):
+def unpack_event(row, max_cpus):
     (seq, call, kind, slot, tid, principal, cpu, native, op, category, errno, retries,
      last, start, service, attempt) = row
     require(0 < kind < len(EVENTS) and category < len(CATEGORIES)
-            and cpu < 4 and slot < 32 and seq > 0 and call > 0, 'invalid event')
+            and cpu < max_cpus and slot < 32 and seq > 0 and call > 0, 'invalid event')
     return dict(sequence=seq, call=call, phase=EVENTS[kind], slot=slot, tid=tid,
                 principal=principal, cpu=cpu, native=native, operation=SPECIAL.get(op, op),
                 category=CATEGORIES[category], errno=errno, retries=retries,
@@ -103,10 +107,13 @@ def unpack_event(row):
 
 
 def decode(raw):
-    require(len(raw) == LENGTH and raw[:8] == MAGIC, 'missing diagnostic record')
-    words = struct.unpack(f'<{LENGTH // 8}Q', raw)
+    size = len(raw)
+    require(size in (LENGTH, XAVIER_LENGTH) and raw[:8] == MAGIC, 'missing diagnostic record')
+    max_cpus = XAVIER_CPUS if size == XAVIER_LENGTH else LEGACY_CPUS
+    words = struct.unpack(f'<{size // 8}Q', raw)
     state, cpus, slots, seq = words[1:5]
-    require(state in PHASES and 1 <= cpus <= 4 and slots in (16, 32), 'invalid diagnostic header')
+    require(state in PHASES and 1 <= cpus <= max_cpus and slots in (16, 32),
+            'invalid diagnostic header')
     report = dict(schema='keruba-diagnostics/1', state='panic' if words[63] else PHASES[state],
                   cpus=cpus, slots=slots, counters={v: words[k] for k, v in COUNTERS.items()},
                   pools={}, tickets=[], devices={}, active=[], history=[], incomplete=[])
@@ -123,11 +130,15 @@ def decode(raw):
             saved = words[INITIAL_PAIRS[n // 2]]
             report['pools'][name]['initial'] = (saved >> (32 * (n % 2))) & 0xffffffff
     for cpu in range(1, cpus):
-        base = TICKETS + cpu * 8
+        if cpu < LEGACY_CPUS:
+            base = TICKETS + cpu * TICKET_WIDTH
+        else:
+            base = LEGACY_WORDS + (cpu - LEGACY_CPUS) * TICKET_WIDTH
         if words[base]:
             fields = ('epoch', 'slot', 'principal', 'space_generation', 'sent_ns',
                       'released_ns', 'collected_ns', 'outstanding')
-            report['tickets'].append(dict(cpu=cpu, **dict(zip(fields, words[base:base+8]))))
+            report['tickets'].append(
+                dict(cpu=cpu, **dict(zip(fields, words[base:base+TICKET_WIDTH]))))
     for n, op in enumerate(DEVICES):
         base = 40 + 6*n
         fields = ('requests', 'total_ns', 'max_ns', 'bytes', 'errors', 'last_errno')
@@ -137,7 +148,7 @@ def decode(raw):
     for slot in range(slots):
         base = ACTIVE + slot * WIDTH
         if words[base]:
-            event = unpack_event(words[base:base+WIDTH])
+            event = unpack_event(words[base:base+WIDTH], max_cpus)
             require(event['slot'] == slot, 'misplaced active call')
             report['active'].append(event)
     for expected in range(max(1, seq-CAPACITY+1), seq+1):
@@ -148,7 +159,7 @@ def decode(raw):
                     'missing or disordered diagnostic event')
             report['incomplete'].append(expected)
             continue
-        report['history'].append(unpack_event(words[base:base+WIDTH]))
+        report['history'].append(unpack_event(words[base:base+WIDTH], max_cpus))
     return report
 
 

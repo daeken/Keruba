@@ -177,6 +177,33 @@ class ProofTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'verifier messages'):
                 review.proof_results(text, 'all', sha)
 
+    def test_xavier_profiles_follow_the_linked_runner_order(self):
+        current = prove.cases(True)
+        expected = {
+            'elf-load': [(), ('keruba_xavier',)],
+            'heap': [(), ('keruba_xavier',)],
+            'handoff': [(), ('keruba_xavier',)],
+            'selection': [(), ('server_root',), ('keruba_xavier',), ('keruba_xavier', 'xavier_root')],
+        }
+        verified = {key: count for count, key in enumerate(current, start=1)}
+        source = {'commit': '1' * 40, 'runs': {'boot': {'verified': verified}}}
+        for name, configs in expected.items():
+            with self.subTest(suite=name):
+                cases = {key: value for key, value in current.items() if key.split('/')[0] == name}
+                self.assertEqual(list(cases.values()), [(f'verification/{name}/proof.rs', cfg) for cfg in configs])
+                counts = [verified[key] for key in cases]
+                linked.check_counts(name, {'verified_per_run': counts}, source)
+                with self.assertRaisesRegex(ValueError, 'proofs differ'):
+                    linked.check_counts(name, {'verified_per_run': counts[:-1]}, source)
+
+    def test_recorded_cold_schedule_retains_52_positive_cases(self):
+        cold = SAVED / 'cold'
+        record = json.loads((cold / 'x86_64/cycle/record.json').read_text())
+        revision = record['commit']
+        text = (cold / 'linux-verus.txt').read_text()
+        self.assertEqual(review.proof_results(text, 'all', revision), record['runs']['boot']['verified'])
+        self.assertEqual(len(prove.cases(True, revision=revision)), 52)
+
     def test_tool_and_result_guards(self):
         ok = 'verification results:: 1 verified, 0 errors\n'
         self.assertEqual(prove.tally(ok), 1)

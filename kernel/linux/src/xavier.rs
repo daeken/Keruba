@@ -4,6 +4,7 @@
 mod board;
 #[path = "xavier/cpus.rs"]
 mod cpus;
+pub use cpus::MAX_CPUS;
 #[cfg(feature = "xavier-ethernet")]
 #[path = "xavier/ethernet_mac.rs"]
 mod ethernet_mac;
@@ -197,7 +198,7 @@ struct Tree<'a> {
     reserved: Option<Node<'a>>,
     region: Node<'a>,
     cpus: Option<Node<'a>>,
-    processors: [Option<Node<'a>>; 8],
+    processors: [Option<Node<'a>>; MAX_CPUS],
     processor: Option<Node<'a>>,
 }
 

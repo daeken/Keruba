@@ -51,6 +51,7 @@ SECTIONS {
         . = ALIGN(4096);
         __bss_end = .;
     } :rw
+    __cpu_capacity = DEFINED(__xavier_profile) ? 8 : 4;
     .stack (NOLOAD) : {
         . += 4096;
         __stack_bottom = .;
@@ -58,10 +59,10 @@ SECTIONS {
         __stack_top = .;
         /* Guard plus 128 KiB per secondary. No secondary uses the boot stack. */
         __secondary_stacks = .;
-        . += 3 * 0x21000;
+        . += (__cpu_capacity - 1) * 0x21000;
         /* A guard and a private 32 KiB fatal entry stack on each CPU. */
         __emergency_stacks = .;
-        . += 4 * 0x9000;
+        . += __cpu_capacity * 0x9000;
         __image_end = .;
     } :rw
     __image_size = __image_end - __image_start;

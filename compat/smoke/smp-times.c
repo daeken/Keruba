@@ -5,7 +5,7 @@
 enum {
     MKDIRAT = 34, MOUNT = 40, OPENAT = 56, CLOSE = 57, READ = 63, WRITE = 64,
     NANOSLEEP = 101, GETAFFINITY = 123, AT_FDCWD = -100,
-    MAX_CPUS = 4, ATTEMPTS = 20, BUFFER_SIZE = 4096,
+    MAX_CPUS = 8, ATTEMPTS = 20, BUFFER_SIZE = 4096,
 };
 struct timespec { long sec, nsec; };
 struct counters { usize user, idle; };

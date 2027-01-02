@@ -459,5 +459,7 @@ parallel runs.
 The optional case lists preserve repeated tests. The reviewer compares
 their names independent of order and checks each rejection label in
 sequence. The compiler probes have their own labels with Rust error
-codes. The 52 positive checks include one extra retirement configuration
-that the normal linked script only uses for rejection tests.
+codes. The positive schedule includes the linked Xavier profiles and
+one extra retirement configuration that the normal linked script only
+uses for rejection tests. The reviewer keeps the published bootstrap
+schedules at their recorded revisions.

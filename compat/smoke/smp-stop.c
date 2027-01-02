@@ -22,7 +22,7 @@ long guest_main(long argc, char **argv) {
     (void)argv;
     usize mask = 0;
     if (call(GETAFFINITY, 0, sizeof(mask), (long)&mask, 0, 0, 0) != sizeof(mask) ||
-        (mask != 3 && mask != 7 && mask != 15) || !pin(0)) return 1;
+        (mask != 3 && mask != 7 && mask != 15 && mask != 255) || !pin(0)) return 1;
     if (call(PIPE2, (long)ready, 0, 0, 0, 0, 0) != 0) return 2;
     for (unsigned cpu = 1; (1UL << cpu) <= mask; ++cpu) {
         long pid = call(CLONE, SIGCHLD, 0, 0, 0, 0, 0);

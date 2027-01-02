@@ -6,7 +6,7 @@ enum {
     FCNTL = 25, CLOSE = 57, PIPE2 = 59, READ = 63, WRITE = 64, EXIT = 93,
     SETAFFINITY = 122, GETAFFINITY = 123, GETCPU = 168,
     MUNMAP = 215, CLONE = 220, MMAP = 222, MPROTECT = 226, WAIT4 = 260,
-    SIGCHLD = 17, PAGE = 4096, ROUNDS = 16, SPINS = 4000000, CHUNKS = 4,
+    SIGCHLD = 17, PAGE = 4096, MAX_CPUS = 8, ROUNDS = 16, SPINS = 4000000, CHUNKS = 4,
     F_SETFL = 4, NONBLOCK = 0x800, EAGAIN = 11,
     PROT_READ = 1, PROT_RW = 3, PRIVATE_ANON = 0x22, FIXED_PRIVATE_ANON = 0x32,
 };
@@ -92,14 +92,14 @@ static int child(unsigned round, unsigned first, unsigned second) {
 }
 
 long guest_main(long argc, char **argv) {
-    unsigned cpus[4], count = 0;
+    unsigned cpus[MAX_CPUS], count = 0;
     usize original, mask;
     (void)argc;
     (void)argv;
     if (get_mask(0, &original) != sizeof(original)) return fail(1);
     for (unsigned cpu = 0; cpu < 8 * sizeof(original); ++cpu) {
         if (original & (1UL << cpu)) {
-            if (count == 4) return fail(2);
+            if (count == MAX_CPUS) return fail(2);
             cpus[count++] = cpu;
         }
     }
