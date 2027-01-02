@@ -1,0 +1,89 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/ext4-window/verify.py
+verification results:: 7 verified, 0 errors
+proof rejected reject edits ending exactly at the limit
+proof rejected use the write offset for an empty truncate edit
+proof rejected use a one-byte-short page stride
+proof rejected preserve stale data in an uninitialized page
+proof rejected lose the final byte before the EOF prefix
+proof rejected allow empty or touching intervals to produce a copy
+proof rejected clip to the greater of the two interval ends
+proof rejected take the source start relative to the page
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 59.48s
+     Running unittests src/lib.rs (/tmp/keruba-window-f7a_ncqp/x86_64-unknown-linux-gnu/debug/build/keruba-linux/af38c7b6d8b41657/out/keruba_linux-af38c7b6d8b41657)
+
+running 12 tests
+test ext4::range::tests::full_volume_failed_zeroout_plan_leaves_the_reservation_unchanged ... ok
+test ext4::range::tests::full_volume_write_can_split_an_in_file_reservation ... ok
+test ext4::range::tests::insufficient_space_fails_before_any_blocks_are_written ... ok
+test ext4::range::tests::malformed_range_fails_before_staged_state_or_media_changes ... ok
+test ext4::range::tests::partial_write_initializes_unwritten_extent_from_zero ... ok
+test ext4::range::tests::range_edits_allocate_and_reclaim_an_extent_leaf ... ok
+test ext4::range::tests::range_write_only_overwrites_changed_pages_and_keeps_inode_tail ... ok
+test ext4::range::tests::sparse_range_at_limit_and_truncate_scrub_both_eof_tails ... ok
+test ext4::range::window::tests::clips_a_cross_page_edit_in_both_coordinate_spaces ... ok
+test ext4::range::window::tests::disjoint_and_zero_length_edits_return_no_slices ... ok
+test ext4::range::window::tests::earlier_eof_and_uninitialized_pages_bound_the_preserved_prefix ... ok
+test ext4::range::window::tests::edit_admission_handles_empty_exact_limit_and_overflow ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 261 filtered out; finished in 0.99s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

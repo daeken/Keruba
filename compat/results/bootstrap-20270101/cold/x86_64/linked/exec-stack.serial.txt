@@ -1,0 +1,114 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/exec-stack/verify.py
+verification results:: 19 verified, 0 errors
+proof rejected reject equal limits
+proof rejected misclassify bad order
+proof rejected allow the cap to be exceeded
+proof rejected require permission for a non-raise
+proof rejected discard the supplied permission
+proof rejected swap the two returned limits
+proof rejected accept a zero-sized initial vector
+proof rejected exclude the first staged byte
+proof rejected reject a precise fit
+proof rejected admit a stack larger than the cap
+proof rejected omit rounding a partial page
+proof rejected round down by a half-page
+proof rejected copy the entire staging area onto small stacks
+proof rejected reuse the beginning of the staging buffer
+proof rejected move the initial stack ceiling
+hosted exec_stack tests for aarch64
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 13s
+     Running unittests src/main.rs (/tmp/keruba-exec_stack-gzkb0ret/aarch64/x86_64-unknown-linux-gnu/debug/build/keruba-linux/cad30ef30b2f4359/out/keruba_linux-cad30ef30b2f4359)
+
+running 10 tests
+test exec_stack::tests::every_soft_limit_and_the_two_sides_of_the_staged_tail ... ok
+test exec_stack::tests::limit_update_checks_order_cap_and_permission_before_narrowing ... ok
+test process::tests::limits::data_has_no_separate_quota_and_rejects_a_finite_limit ... ok
+test process::tests::limits::nofile_survives_leader_exit_and_table_reuse_until_wait_reaps_the_process ... ok
+test process::tests::limits::old_value_copy_fault_follows_the_update_but_bad_input_never_commits ... ok
+test process::tests::limits::split_table_can_close_before_or_after_the_leader ... ok
+test process::tests::limits::split_tables_share_one_process_limit_and_fork_copies_it ... ok
+test process::tests::limits::split_worker_exec_keeps_its_own_table_and_the_process_limit ... ok
+test process::tests::limits::stack_is_shared_by_tid_and_copied_by_fork_and_vfork ... ok
+test process::tests::limits::worker_exec_sizes_only_the_next_stack_and_failed_load_preserves_siblings ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 316 filtered out; finished in 1.11s
+
+hosted exec_stack tests for x86_64
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 08s
+     Running unittests src/main.rs (/tmp/keruba-exec_stack-gzkb0ret/x86_64/x86_64-unknown-linux-gnu/debug/build/keruba-linux/cad30ef30b2f4359/out/keruba_linux-cad30ef30b2f4359)
+
+running 10 tests
+test exec_stack::tests::every_soft_limit_and_the_two_sides_of_the_staged_tail ... ok
+test exec_stack::tests::limit_update_checks_order_cap_and_permission_before_narrowing ... ok
+test process::tests::limits::data_has_no_separate_quota_and_rejects_a_finite_limit ... ok
+test process::tests::limits::nofile_survives_leader_exit_and_table_reuse_until_wait_reaps_the_process ... ok
+test process::tests::limits::old_value_copy_fault_follows_the_update_but_bad_input_never_commits ... ok
+test process::tests::limits::split_table_can_close_before_or_after_the_leader ... ok
+test process::tests::limits::split_tables_share_one_process_limit_and_fork_copies_it ... ok
+test process::tests::limits::split_worker_exec_keeps_its_own_table_and_the_process_limit ... ok
+test process::tests::limits::stack_is_shared_by_tid_and_copied_by_fork_and_vfork ... ok
+test process::tests::limits::worker_exec_sizes_only_the_next_stack_and_failed_load_preserves_siblings ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 317 filtered out; finished in 0.78s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

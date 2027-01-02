@@ -111,12 +111,27 @@ repository's Git checker inside a newly built kernel.
 
 Both rebuilt kernels matched the positive Verus counts from the
 [full Linux run](../../../../verification/results/e98c618.json).
-The [individual cases](linux.json) include 951 passing host tests and
-1,399 rejected changes across 38 linked suites. Linux also checked the
-standalone contracts and their tools. The offline comparison binds
-each list to its source and run summary. It compares the positive
-proof counts on both guests. Comparing the full lists of test names
-and rejected changes inside each guest is separate work.
+The x86-64 kernel built in Keruba then booted offline under KVM to
+[run the full suites](x86_64/linked/record.json). Every native test
+name and every deliberately rejected change matched the [Linux case
+lists](linux.json), including repeated cases. The 38 linked suites
+recorded **1,802 verified items, 1,399 rejected variants and 951
+passing tests**. The positive bootstrap above repeats some proofs in
+different configurations, so its total is larger.
+
+The [standalone checks](x86_64/linked/standalone.serial.txt) also
+matched, including 52 Rust tests, 33 tool tests, 13 compiler checks
+and the arithmetic proof. The [futex wake suite](x86_64/linked/futex-wake.serial.txt)
+alone checked 272 items and rejected 490 changes in the guest.
+
+These results combine seven batches on the same kernel and disk.
+The initial futex wake VM failed its filesystem check. We discarded
+that incomplete result and reran the suite from a fresh disk copy.
+Every accepted boot shut down cleanly and passed its own read-only
+ext4 check. The [offline checker](../check.py) validates the recorded
+launches, serial transcripts and filesystem reports against the
+pinned Linux control. It can run without a VM. Full case comparison
+on Arm is still in progress.
 
 ## Reproduce the comparison
 

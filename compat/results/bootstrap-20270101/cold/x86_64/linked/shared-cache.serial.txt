@@ -1,0 +1,154 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/shared-cache/verify.py
+verification results:: 26 verified, 0 errors
+proof rejected admit the first private frame
+proof rejected reject the final anonymous slot
+proof rejected use half an anonymous page stride
+proof rejected start in the preceding image block
+proof rejected alias every address onto a single slot
+proof rejected reuse a valid page for rejected indices
+proof rejected take the first optional index as a base page
+proof rejected use half the base page stride
+proof rejected admit optional pages in the base-only profile
+proof rejected admit the first excluded optional page
+proof rejected alias optional indices onto base pages
+proof rejected treat an empty extent as overlapping
+proof rejected treat an extent starting at the exclusive end as overlapping
+proof rejected treat an extent ending at the first byte as overlapping
+proof rejected ignore a supplied initrd overlap
+
+running 12 tests
+test fdt::tests::a_bank_must_be_available ... ok
+test fdt::tests::accepts_pinned_cpu_counts_in_any_order ... ok
+test fdt::tests::generic_armv8_cpu_is_specific_to_the_developer_machine ... ok
+test fdt::tests::rejects_duplicate_holey_or_out_of_range_affinities ... ok
+test fdt::tests::rejects_duplicate_topology_property ... ok
+test fdt::tests::rejects_overlap_and_bad_tokens ... ok
+test fdt::tests::rejects_reserved_and_truncation ... ok
+test fdt::tests::rejects_unusable_topology_properties ... ok
+test fdt::tests::valid_tree ... ok
+test layout::tests::low_shared_frames_fill_one_block_and_cannot_overlap_the_image_or_private_pool ... ok
+test layout::tests::pool_never_clips_boot_inputs ... ok
+test low_bank_enumerates_every_frame_between_image_and_pool ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+
+running 14 tests
+test fdt::tests::a_bank_must_be_available ... ok
+test fdt::tests::accepts_pinned_cpu_counts_in_any_order ... ok
+test fdt::tests::disk_root_needs_explicit_unique_kernel_arguments ... ok
+test fdt::tests::generic_armv8_cpu_is_specific_to_the_developer_machine ... ok
+test fdt::tests::rejects_duplicate_holey_or_out_of_range_affinities ... ok
+test fdt::tests::rejects_duplicate_topology_property ... ok
+test fdt::tests::rejects_overlap_and_bad_tokens ... ok
+test fdt::tests::rejects_reserved_and_truncation ... ok
+test fdt::tests::rejects_unusable_topology_properties ... ok
+test fdt::tests::valid_tree ... ok
+test layout::tests::disk_boot_retains_the_whole_input_reservation ... ok
+test layout::tests::low_shared_frames_fill_one_block_and_cannot_overlap_the_image_or_private_pool ... ok
+test layout::tests::pool_never_clips_boot_inputs ... ok
+test low_bank_enumerates_every_frame_between_image_and_pool ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+
+running 15 tests
+test compiled_layout_selects_every_cache_page_exactly_once ... ok
+test fdt::tests::a_bank_must_be_available ... ok
+test fdt::tests::accepts_pinned_cpu_counts_in_any_order ... ok
+test fdt::tests::disk_root_needs_explicit_unique_kernel_arguments ... ok
+test fdt::tests::generic_armv8_cpu_is_specific_to_the_developer_machine ... ok
+test fdt::tests::rejects_duplicate_holey_or_out_of_range_affinities ... ok
+test fdt::tests::rejects_duplicate_topology_property ... ok
+test fdt::tests::rejects_overlap_and_bad_tokens ... ok
+test fdt::tests::rejects_reserved_and_truncation ... ok
+test fdt::tests::rejects_unusable_topology_properties ... ok
+test fdt::tests::valid_tree ... ok
+test layout::tests::boot_inputs_cannot_cover_the_supplemental_bank ... ok
+test layout::tests::cache_indices_end_at_each_banks_last_page ... ok
+test layout::tests::disk_boot_retains_the_whole_input_reservation ... ok
+test layout::tests::pool_never_clips_boot_inputs ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+
+running 17 tests
+test compiled_layout_selects_every_cache_page_exactly_once ... ok
+test either_supplied_extent_disables_the_extra_cache_if_it_has_a_common_byte ... ok
+test fdt::tests::a_bank_must_be_available ... ok
+test fdt::tests::accepts_pinned_cpu_counts_in_any_order ... ok
+test fdt::tests::disk_root_needs_explicit_unique_kernel_arguments ... ok
+test fdt::tests::generic_armv8_cpu_is_specific_to_the_developer_machine ... ok
+test fdt::tests::rejects_duplicate_holey_or_out_of_range_affinities ... ok
+test fdt::tests::rejects_duplicate_topology_property ... ok
+test fdt::tests::rejects_overlap_and_bad_tokens ... ok
+test fdt::tests::rejects_reserved_and_truncation ... ok
+test fdt::tests::rejects_unusable_topology_properties ... ok
+test fdt::tests::valid_tree ... ok
+test layout::tests::boot_inputs_cannot_cover_the_supplemental_bank ... ok
+test layout::tests::cache_indices_end_at_each_banks_last_page ... ok
+test layout::tests::disk_boot_retains_the_whole_input_reservation ... ok
+test layout::tests::overlapping_loader_inputs_disable_the_optional_cache_without_rejecting_boot ... ok
+test layout::tests::pool_never_clips_boot_inputs ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

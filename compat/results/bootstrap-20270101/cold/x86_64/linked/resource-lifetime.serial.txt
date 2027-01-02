@@ -1,0 +1,297 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/resource-lifetime/verify.py
+verification results:: 34 verified, 0 errors
+proof rejected accept a task beyond the table
+proof rejected replace a remote context
+proof rejected accept a missing prepared image
+proof rejected consume an image on refusal
+proof rejected change VM without permission to split
+proof rejected take the source slot from task zero
+proof rejected use the generation of task zero
+proof rejected publish into the old slot
+proof rejected update a peer instead
+proof rejected leave the task on its old VM
+proof rejected keep the old registers
+proof rejected drop a descriptor table key
+proof rejected leak the old VM reference
+proof rejected split beyond the task array
+proof rejected split a table for an absent context
+proof rejected split without a prepared copy
+proof rejected consume the copy on refusal
+proof rejected move a descriptor table owner without permission
+proof rejected accept an already bound descriptor table
+proof rejected bind the old slot to the new table
+proof rejected bind the old generation to the new table
+proof rejected select the first descriptor slot
+proof rejected select the first descriptor generation
+proof rejected publish over the old table
+proof rejected leave the caller on the old table
+proof rejected move another table owner instead
+proof rejected drop the VM on descriptor split
+proof rejected drop the continuation on descriptor split
+proof rejected leak an old table reference
+proof rejected bind generation zero
+proof rejected rebind an attached table
+proof rejected ignore a successful binding
+proof rejected bind the wrong record lock slot
+proof rejected lose a generation during binding
+proof rejected clear the lock owner on refusal
+proof rejected accept an out-of-range destination
+proof rejected ignore the old owner scan
+proof rejected transfer even the last owner
+proof rejected skip the next generation check
+proof rejected reuse a vacant slot still named by a task
+proof rejected select a file slot for a VM
+proof rejected use a file generation for a VM
+proof rejected select a VM slot for a file table
+proof rejected use a VM generation for a file table
+proof rejected accept an out-of-range task
+proof rejected read the leader instead of the selected task
+proof rejected accept an out-of-range resource
+proof rejected read the wrong resource
+proof rejected scan another resource
+proof rejected trust a stored count alone
+proof rejected report a sole owner unconditionally
+proof rejected accept a remote thread
+proof rejected skip the VM slot bound
+proof rejected skip the descriptor slot bound
+proof rejected ignore a stale VM key
+proof rejected ignore a stale file table
+proof rejected retire the leader instead
+proof rejected release the wrong VM slot
+proof rejected release the wrong file slot
+proof rejected forget to clear the registers
+proof rejected clear a refused thread
+proof rejected forget the membership change
+proof rejected keep the old VM key
+proof rejected keep the old descriptor key
+proof rejected use another vacant index
+proof rejected lose a final VM
+proof rejected lose a final file table
+proof rejected confuse a process with a file table
+proof rejected confuse a process with a VM
+proof rejected reuse a slot with one reference
+proof rejected wrap the generation
+proof rejected treat a vacant slot as live
+proof rejected look up a stale generation
+proof rejected count unrelated slots
+proof rejected ignore stale owners
+proof rejected stop after the first owner
+proof rejected accept unowned references
+proof rejected omit the live payload check
+proof rejected publish the previous generation
+proof rejected forget the shared reference
+proof rejected forget the released reference
+proof rejected take the value with one reference left
+proof rejected drop the final releaser's value
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 21s
+     Running unittests src/main.rs (/tmp/keruba-lifetime-ytreutox/x86_64-unknown-linux-gnu/debug/build/keruba-linux/cad30ef30b2f4359/out/keruba_linux-cad30ef30b2f4359)
+
+running 56 tests
+test process::tests::anonymous::clear_tid_checks_the_count_before_consuming_the_address_or_waking_a_joiner ... ok
+test process::tests::anonymous::clear_tid_counts_vm_owners_when_the_leader_leaves_before_the_worker ... ok
+test process::tests::anonymous::clear_tid_keeps_a_shared_word_and_waiter_when_the_child_owns_its_vm_alone ... ok
+test process::tests::anonymous::clear_tid_reaches_a_vfork_parent_on_exit_or_exec_across_thread_groups ... ok
+test process::tests::anonymous::clear_tid_wakes_one_waiter_on_a_read_only_shared_mapping_without_writing ... ok
+test process::tests::files::clone_and_clone3_can_copy_descriptors_while_sharing_the_process_and_vm ... ok
+test process::tests::files::failed_table_reservation_changes_no_owner_and_publishes_no_tid ... ok
+test process::tests::files::only_the_caller_leaves_a_shared_table_and_its_next_thread_joins_it ... ok
+test process::tests::limits::data_has_no_separate_quota_and_rejects_a_finite_limit ... ok
+test process::tests::limits::nofile_survives_leader_exit_and_table_reuse_until_wait_reaps_the_process ... ok
+test process::tests::limits::old_value_copy_fault_follows_the_update_but_bad_input_never_commits ... ok
+test process::tests::limits::split_table_can_close_before_or_after_the_leader ... ok
+test process::tests::limits::split_tables_share_one_process_limit_and_fork_copies_it ... ok
+test process::tests::limits::split_worker_exec_keeps_its_own_table_and_the_process_limit ... ok
+test process::tests::limits::stack_is_shared_by_tid_and_copied_by_fork_and_vfork ... ok
+test process::tests::limits::worker_exec_sizes_only_the_next_stack_and_failed_load_preserves_siblings ... ok
+test process::tests::shared_vm::clone_vm_clears_only_the_child_alt_stack_and_keeps_vfork_distinct ... ok
+test process::tests::shared_vm::shared_vm_child_exec_splits_only_its_group_from_the_old_image ... ok
+test process::tests::shared_vm::shared_vm_child_is_waitable_and_joins_the_same_private_futex_queue ... ok
+test resources::tests::every_reference_up_to_the_limit_keeps_the_slot_live ... ok
+test resources::tests::exhausted_generations_never_wrap ... ok
+test resources::tests::invalid_retirement_cannot_release_either_half ... ok
+test resources::tests::last_reference_returns_the_value_and_reuse_rejects_the_old_key ... ok
+test resources::tests::owner_scan_checks_the_payload_and_reference_limit ... ok
+test resources::tests::owner_scan_rejects_stale_extra_missing_and_retired_keys ... ok
+test resources::tests::private_files_can_bind_their_lock_owner_only_once ... ok
+test resources::tests::private_files_preserve_the_copy_on_refusal_and_move_just_one_task ... ok
+test resources::tests::retirement_keeps_the_three_last_owner_decisions_independent ... ok
+test resources::tests::selected_count_requires_a_live_key_and_unanimous_generations_for_only_its_slot ... ok
+test resources::tests::shared_exec_refuses_an_incomplete_transfer_before_consuming_the_image ... ok
+test resources::tests::sharing_at_the_limit_is_rejected - should panic ... ok
+test resources::tests::stale_release_cannot_take_the_replacement - should panic ... ok
+test scheduler::worker_tests::distinct_processes_serialize_until_only_one_owns_the_root ... ok
+test scheduler::worker_tests::forked_roots_with_anonymous_aliases_run_serially_until_unmap ... ok
+test scheduler::worker_tests::interrupted_pipe_retry_waits_for_its_pinned_worker_before_entering_the_handler ... ok
+test scheduler::worker_tests::paired::a_flexible_lead_keeps_both_winners_and_leaves_the_worker_to_its_peer ... ok
+test scheduler::worker_tests::paired::a_masked_alarm_on_the_first_turn_reaches_the_unmasked_peer_before_entry ... ok
+test scheduler::worker_tests::paired::a_niced_sibling_keeps_the_weighted_cursor_and_credits ... ok
+test scheduler::worker_tests::paired::both_intervals_count_before_the_first_trap_and_only_finished_calls_count_as_system_time ... ok
+test scheduler::worker_tests::paired::classify_the_second_siblings_trap_before_the_first_unmaps_the_page ... ok
+test scheduler::worker_tests::paired::exec_discards_a_retired_trap_even_when_the_leader_slot_is_reused ... ok
+test scheduler::worker_tests::paired::itimer_expires_on_combined_user_time_before_either_syscall ... ok
+test scheduler::worker_tests::paired::refusing_a_weighted_turn_does_not_pay_or_advance_it ... ok
+test scheduler::worker_tests::paired::retry_affinity_and_signal_turns_keep_the_serial_path ... ok
+test scheduler::worker_tests::paired::the_surviving_thread_gets_its_trap_after_peer_exit ... ok
+test scheduler::worker_tests::paired::two_traps_keep_distinct_registers_tls_and_affinity_in_both_orders ... ok
+test scheduler::worker_tests::reaping_and_reusing_the_same_task_and_vm_slots_changes_the_recipient ... ok
+test scheduler::worker_tests::shared_exec_rejects_only_the_replaced_choice_and_allows_both_workers ... ok
+test scheduler::worker_tests::shutdown_rejects_an_outstanding_worker_before_releasing_any_keys ... ok
+test scheduler::worker_tests::siblings_borrow_one_root_and_return_to_their_own_tls ... ok
+test scheduler::worker_tests::stop_or_group_exit_before_user_entry_never_dispatches_the_selected_thread ... ok
+test scheduler::worker_tests::unrelated_roots_return_in_reverse_order_and_at_shutdown ... ok
+test scheduler::worker_tests::worker_checks_every_vm_key_before_taking_the_context_or_root ... ok
+test system::local::tests::close_range_is_inclusive_and_bounded_even_for_uint_max ... ok
+test system::local::tests::unshare_checks_table_owners_before_copy_or_close ... ok
+test system::local::tests::unshare_copies_a_shared_table_before_close ... ok
+
+test result: ok. 56 passed; 0 failed; 0 ignored; 0 measured; 270 filtered out; finished in 6.99s
+
+verification results:: 34 verified, 0 errors
+proof rejected accept a task beyond the table
+proof rejected replace a remote context
+proof rejected accept a missing prepared image
+proof rejected consume an image on refusal
+proof rejected change VM without permission to split
+proof rejected take the source slot from task zero
+proof rejected use the generation of task zero
+proof rejected publish into the old slot
+proof rejected update a peer instead
+proof rejected leave the task on its old VM
+proof rejected keep the old registers
+proof rejected drop a descriptor table key
+proof rejected leak the old VM reference
+proof rejected split beyond the task array
+proof rejected split a table for an absent context
+proof rejected split without a prepared copy
+proof rejected consume the copy on refusal
+proof rejected move a descriptor table owner without permission
+proof rejected accept an already bound descriptor table
+proof rejected bind the old slot to the new table
+proof rejected bind the old generation to the new table
+proof rejected select the first descriptor slot
+proof rejected select the first descriptor generation
+proof rejected publish over the old table
+proof rejected leave the caller on the old table
+proof rejected move another table owner instead
+proof rejected drop the VM on descriptor split
+proof rejected drop the continuation on descriptor split
+proof rejected leak an old table reference
+proof rejected bind generation zero
+proof rejected rebind an attached table
+proof rejected ignore a successful binding
+proof rejected bind the wrong record lock slot
+proof rejected lose a generation during binding
+proof rejected clear the lock owner on refusal
+proof rejected accept an out-of-range destination
+proof rejected ignore the old owner scan
+proof rejected transfer even the last owner
+proof rejected skip the next generation check
+proof rejected reuse a vacant slot still named by a task
+proof rejected select a file slot for a VM
+proof rejected use a file generation for a VM
+proof rejected select a VM slot for a file table
+proof rejected use a VM generation for a file table
+proof rejected accept an out-of-range task
+proof rejected read the leader instead of the selected task
+proof rejected accept an out-of-range resource
+proof rejected read the wrong resource
+proof rejected scan another resource
+proof rejected trust a stored count alone
+proof rejected report a sole owner unconditionally
+proof rejected accept a remote thread
+proof rejected skip the VM slot bound
+proof rejected skip the descriptor slot bound
+proof rejected ignore a stale VM key
+proof rejected ignore a stale file table
+proof rejected retire the leader instead
+proof rejected release the wrong VM slot
+proof rejected release the wrong file slot
+proof rejected forget to clear the registers
+proof rejected clear a refused thread
+proof rejected forget the membership change
+proof rejected keep the old VM key
+proof rejected keep the old descriptor key
+proof rejected use another vacant index
+proof rejected lose a final VM
+proof rejected lose a final file table
+proof rejected confuse a process with a file table
+proof rejected confuse a process with a VM
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 29s
+     Running unittests src/main.rs (/tmp/keruba-lifetime-tdd49s8u/x86_64-unknown-linux-gnu/debug/build/keruba-linux/b5ca81495fe5b168/out/keruba_linux-b5ca81495fe5b168)
+
+running 11 tests
+test resources::tests::every_reference_up_to_the_limit_keeps_the_slot_live ... ok
+test resources::tests::exhausted_generations_never_wrap ... ok
+test resources::tests::invalid_retirement_cannot_release_either_half ... ok
+test resources::tests::last_reference_returns_the_value_and_reuse_rejects_the_old_key ... ok
+test resources::tests::owner_scan_checks_the_payload_and_reference_limit ... ok
+test resources::tests::owner_scan_rejects_stale_extra_missing_and_retired_keys ... ok
+test resources::tests::private_files_can_bind_their_lock_owner_only_once ... ok
+test resources::tests::retirement_keeps_the_three_last_owner_decisions_independent ... ok
+test resources::tests::selected_count_requires_a_live_key_and_unanimous_generations_for_only_its_slot ... ok
+test resources::tests::sharing_at_the_limit_is_rejected - should panic ... ok
+test resources::tests::stale_release_cannot_take_the_replacement - should panic ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 221 filtered out; finished in 0.92s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

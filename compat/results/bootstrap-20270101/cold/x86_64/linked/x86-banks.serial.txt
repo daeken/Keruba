@@ -1,0 +1,110 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/x86-banks/verify.py
+verification results:: 70 verified, 0 errors
+verification results:: 70 verified, 0 errors
+verification results:: 70 verified, 0 errors
+proof rejected shift the second private bank
+proof rejected include the first page beyond the bank
+proof rejected treat reserved bits as irrelevant
+proof rejected decode a hidden frame as a vacant word
+proof rejected swap the server bank selector
+proof rejected admit the excluded text frame
+proof rejected admit writable text
+proof rejected move the split to the last high page
+proof rejected shift the low text bank
+proof rejected shift the first bootstrap bank
+proof rejected accept the bootstrap low boundary as a private page
+proof rejected misnumber the banks above four GiB
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 57.39s
+     Running unittests src/main.rs (/tmp/keruba-x86-banks-k2bvbivk/x86_64-unknown-linux-gnu/debug/build/keruba-linux/59791a464fed0c59/out/keruba_linux-59791a464fed0c59)
+
+running 1 test
+test memory::banks::tests::all_private_pages_and_tags_match_the_layout ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 221 filtered out; finished in 0.08s
+
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 48.74s
+     Running unittests src/main.rs (/tmp/keruba-x86-banks-k2bvbivk/x86_64-unknown-linux-gnu/debug/build/keruba-linux/b5ca81495fe5b168/out/keruba_linux-b5ca81495fe5b168)
+
+running 1 test
+test memory::banks::tests::all_private_pages_and_tags_match_the_layout ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 235 filtered out; finished in 0.13s
+
+    Finished `test` profile [unoptimized] target(s) in 0.19s
+     Running unittests src/main.rs (/tmp/keruba-x86-banks-k2bvbivk/x86_64-unknown-linux-gnu/debug/build/keruba-linux/b5ca81495fe5b168/out/keruba_linux-b5ca81495fe5b168)
+
+running 1 test
+test memory::text_leaf::tests::snapshots_avoid_cache_and_firmware_and_refuse_write ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 235 filtered out; finished in 0.08s
+
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 48.79s
+     Running unittests src/main.rs (/tmp/keruba-x86-banks-k2bvbivk/x86_64-unknown-linux-gnu/debug/build/keruba-linux/90a38b89d1f7cda6/out/keruba_linux-90a38b89d1f7cda6)
+
+running 1 test
+test memory::banks::tests::all_private_pages_and_tags_match_the_layout ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 236 filtered out; finished in 0.52s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

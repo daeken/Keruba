@@ -1,0 +1,118 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/frame-window/verify.py
+verification results:: 89 verified, 0 errors
+   Compiling frame-pool v0.1.0 (/work/Keruba/crates/frame-pool)
+    Finished `test` profile [unoptimized] target(s) in 27.83s
+     Running unittests src/lib.rs (crates/frame-pool/target/x86_64-unknown-linux-gnu/debug/build/frame-pool/c280829fa698fe60/out/frame_pool-c280829fa698fe60)
+
+running 43 tests
+test identity_tests::a_failed_reservation_does_not_consume_either_identity_or_hold_the_window ... ok
+test identity_tests::an_exhausted_lease_or_incarnation_does_not_consume_scrub_completion ... ok
+test identity_tests::effect_exhaustion_does_not_open_an_initial_scrub ... ok
+test tests::a_forged_request_cannot_publish ... ok
+test tests::a_mapping_cannot_be_used_after_withdrawal ... ok
+test tests::a_new_pool_has_no_lease_and_no_window_use ... ok
+test tests::a_quarantined_frame_acknowledges_nothing ... ok
+test tests::a_quarantined_frame_never_comes_back ... ok
+test tests::a_read_only_mapping_refuses_writes ... ok
+test tests::a_receipt_is_acknowledged_exactly_once ... ok
+test tests::a_replacement_mapping_needs_the_acknowledged_withdrawal ... ok
+test tests::a_revoked_grant_is_denied_everywhere ... ok
+test tests::a_scrub_needs_the_matching_acknowledged_withdrawal ... ok
+test tests::a_scrub_pass_is_single_use_and_belongs_to_one_frame ... ok
+test tests::access_is_bounded_to_aligned_words_inside_the_page ... ok
+test tests::adjacent_frames_have_distinct_page_aligned_pas_inside_the_bank ... ok
+test tests::an_allocation_before_the_scrub_is_refused ... ok
+test tests::an_uncertain_install_must_be_withdrawn_and_scrubbed_before_reuse ... ok
+test tests::duplicate_other_frame_receipt_does_not_release_the_window ... ok
+test tests::forged_receipts_are_refused ... ok
+test tests::old_acknowledgement_cannot_release_a_newer_window_effect ... ok
+test tests::quarantine_keeps_an_unresolved_window_unavailable ... ok
+test tests::the_ab_discriminator_produces_b_and_refuses_a ... ok
+test tests::the_allocation_refuses_a_second_eligible_frame ... ok
+test tests::the_full_page_scrub_zeroes_every_byte ... ok
+test tests::the_initial_scrub_needs_the_window ... ok
+test tests::the_initial_scrub_publishes_a_fresh_incarnation_and_lease ... ok
+test tests::the_pages_are_independent ... ok
+test tests::the_pool_quarantines_an_uncertain_frame_that_cannot_be_resolved ... ok
+test tests::the_scrub_completion_must_be_the_latest_one ... ok
+test tests::the_window_admits_one_effect_at_a_time ... ok
+test tests::window_a_uncertain_b_initialize ... ok
+test tests::window_a_uncertain_b_reserve ... ok
+test tests::window_a_uncertain_b_scrub ... ok
+test tests::window_a_withdrawn_b_initialize ... ok
+test tests::window_a_withdrawn_b_reserve ... ok
+test tests::window_a_withdrawn_b_scrub ... ok
+test tests::window_b_uncertain_a_initialize ... ok
+test tests::window_b_uncertain_a_reserve ... ok
+test tests::window_b_uncertain_a_scrub ... ok
+test tests::window_b_withdrawn_a_initialize ... ok
+test tests::window_b_withdrawn_a_reserve ... ok
+test tests::window_b_withdrawn_a_scrub ... ok
+
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.74s
+
+   Doc-tests frame_pool
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

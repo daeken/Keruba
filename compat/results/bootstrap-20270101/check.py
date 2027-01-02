@@ -119,6 +119,13 @@ def compare(directory, commit, tree, control, machines, *, cold, git=False, tota
         require(source['runs']['boot']['verified'] == expected, 'guest counts differ from Linux')
         if full is not None:
             check_positive(source, full)
+            if commit == 'e98c618c523ce6a0142e4c22cc13b94c0eefd1c3' and arch == 'x86_64':
+                proofs = machine / 'linked'
+                require(digest(proofs / 'record.json') ==
+                        'ef86a79af2814c8d15ed914589bc033a3f031290b0f1a729d1c26fd6dbb6f4ed',
+                        'changed x86-64 linked record')
+                linked.check(proofs, source, linked.available(commit), full)
+                print(arch, 'all 38 linked suites and standalone cases matched Linux')
         if git:
             provenance.check_source(source, json.loads((machine / 'cycle/tools.json').read_text()))
         if commit == 'e98c618c523ce6a0142e4c22cc13b94c0eefd1c3' and arch in HISTORY_RECORDS:

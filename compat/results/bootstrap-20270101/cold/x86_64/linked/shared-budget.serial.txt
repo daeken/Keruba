@@ -1,0 +1,107 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/shared-budget/verify.py
+verification results:: 6 verified, 0 errors
+proof rejected reject a full cache with all pages resident
+proof rejected forget the resident pages
+proof rejected reject the last free slot
+proof rejected charge read-only aliases
+proof rejected ignore a writable descriptor
+proof rejected fail to allow an exact writeback fit
+proof rejected charge only missing writer pages
+proof rejected ignore reservations outside the interval
+proof rejected treat the entire cache as the per-file limit
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 08s
+     Running unittests src/main.rs (/tmp/keruba-shared_budget-msridpff/x86_64-unknown-linux-gnu/debug/build/keruba-linux/b5ca81495fe5b168/out/keruba_linux-b5ca81495fe5b168)
+
+running 29 tests
+test memory::shared::anonymous_tests::anonymous_shared_pages_survive_fork_and_scrub_on_last_unmap ... ok
+test memory::shared::anonymous_tests::futex_identity_survives_aliasing_but_not_recycling_an_anonymous_page ... ok
+test memory::shared::anonymous_tests::shared_anonymous_fixed_replacement_preflights_capacity_and_permissions ... ok
+test memory::shared::anonymous_tests::sparse_and_shared_pages_reject_partial_permission_changes_and_replace_cleanly ... ok
+test memory::shared::budget::tests::both_limits_are_exact_even_for_extreme_counts ... ok
+test memory::shared::budget::tests::full_pool_can_reuse_pages_and_readers_do_not_charge_writeback ... ok
+test memory::shared::disk::writeback_tests::a_failed_disk_batch_defers_resident_writeback_and_all_pin_releases ... ok
+test memory::shared::disk::writeback_tests::failed_writeback_stops_and_keeps_unmapped_bytes_and_inode_pins_for_retry ... ok
+test memory::shared::disk::writeback_tests::refused_pins_scrub_staged_pages_and_leave_the_old_alias_for_retry ... ok
+test memory::shared::disk::writeback_tests::writeback_submits_one_ordered_batch_per_selected_file ... ok
+test memory::shared::tests::a_late_read_error_scrubs_only_unpublished_frames_before_fixed_replacement ... ok
+test memory::shared::tests::alias_plan_tracks_discontiguous_pages_and_new_writer_permissions ... ok
+test memory::shared::tests::anonymous_and_file_aliases_reuse_only_free_slots_and_sync_only_files ... ok
+test memory::shared::tests::executable_span_shares_only_the_file_prefix_and_preserves_eof_faults ... ok
+test memory::shared::tests::failed_private_remainder_releases_new_and_reused_snapshot_pins ... ok
+test memory::shared::tests::fixed_replacements_clean_up_only_superseded_pages ... ok
+test memory::shared::tests::full_snapshot_store_shares_a_library_prefix_and_keeps_the_rest_private ... ok
+test memory::shared::tests::immutable_text_keeps_exact_contents_permissions_and_fork_references ... ok
+test memory::shared::tests::journal_rotation_reserves_each_file_once_and_rejects_later_single_file_overflow ... ok
+test memory::shared::tests::loader_can_replace_a_reservation_with_shared_text_and_a_private_tail ... ok
+test memory::shared::tests::memfd_aliases_share_offsets_and_retain_the_inode_after_close ... ok
+test memory::shared::tests::memfd_write_seals_distinguish_inherited_rights_and_new_readers ... ok
+test memory::shared::tests::mixed_copy_observes_per_fork_permissions_and_last_file_alias_removal ... ok
+test memory::shared::tests::mixed_copy_visits_all_four_page_kinds_before_touching_bytes ... ok
+test memory::shared::tests::optional_file_cache_stays_disjoint_from_text_and_preserves_writeback_budget ... ok
+test memory::shared::tests::plan_counts_each_file_offset_once_across_overlapping_aliases ... ok
+test memory::shared::tests::read_only_file_authority_applies_to_every_mixed_page_before_a_copy_or_protect ... ok
+test memory::shared::tests::shared_tail_and_aliases_keep_one_pinned_page_until_the_last_exit ... ok
+test memory::shared::tests::snapshot_capacity_failure_returns_pins_and_preserves_the_old_mapping ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 203 filtered out; finished in 6.84s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

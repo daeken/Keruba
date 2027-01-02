@@ -1,0 +1,92 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/datagram-batch/verify.py
+verification results:: 8 verified, 0 errors
+proof rejected use the wrong LP64 message stride
+proof rejected use the wrong result field offset
+proof rejected wrap the entry offset
+proof rejected wrap the header address
+proof rejected wrap the result address
+proof rejected use the full register for the unsigned count
+proof rejected stop one entry below the batch limit
+proof rejected discard the first failure
+proof rejected return an error after partial progress
+proof rejected retry a batch entry
+   Compiling heapless v0.9.4
+   Compiling byteorder v1.5.1
+   Compiling hash32 v0.3.1
+   Compiling stable_deref_trait v1.2.1
+   Compiling smoltcp v0.14.0
+   Compiling cfg-if v1.0.5
+   Compiling keruba-network v0.1.0 (/work/Keruba/kernel/linux-net)
+   Compiling managed v0.8.0
+   Compiling bitflags v1.3.2
+    Finished `test` profile [unoptimized] target(s) in 1m 53s
+     Running unittests ../linux/src/main.rs (/tmp/keruba-datagram-batch-so2tx47h/cargo/x86_64-unknown-linux-gnu/debug/build/keruba-network/f5e1e5af1838f8a1/out/keruba_linux-f5e1e5af1838f8a1)
+
+running 5 tests
+test socket::datagram::batch::tests::an_address_failure_after_one_valid_entry_returns_partial_progress ... ok
+test socket::datagram::batch::tests::batch_stops_at_the_first_error_and_preserves_only_completed_progress ... ok
+test socket::datagram::batch::tests::batch_uses_the_low_u32_count_and_caps_calls_at_1024 ... ok
+test socket::datagram::batch::tests::lp64_message_address_uses_the_linux_stride_and_result_offset ... ok
+test socket::datagram::batch::tests::message_address_rejects_overflow_at_each_operation ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 265 filtered out; finished in 0.27s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

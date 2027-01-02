@@ -1,0 +1,233 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/selection/verify.py
+verification results:: 56 verified, 0 errors
+proof rejected omit the local charge
+proof rejected charge the worker to the local task
+proof rejected charge the wrong interval
+proof rejected omit the worker charge
+proof rejected ignore the first winner
+proof rejected treat an IRQ like a fault
+proof rejected classify the wrong trap
+proof rejected allow unmap before fault classification
+proof rejected serve the wrong slot first
+proof rejected cross the two returned slices
+proof rejected reactivate before the first handler
+proof rejected trust the pre-syscall identity
+proof rejected skip a surviving trap
+proof rejected check the retired peer instead
+proof rejected serve the same trap twice
+proof rejected forget the second activation
+proof rejected capture another slot
+proof rejected save the wrong slot number
+proof rejected lose a selected context
+proof rejected execute before syscall retry
+proof rejected use an old placement
+proof rejected substitute the previous observation
+proof rejected revalidate another thread
+proof rejected enter on CPU zero after placement
+proof rejected restart at zero
+proof rejected skip the last position
+proof rejected admit a stopped slot
+proof rejected reuse a remote context
+proof rejected ignore a blocked retry
+proof rejected refuse a pending service
+proof rejected ignore free CPUs
+proof rejected retain the winning cursor
+proof rejected count self as a peer
+proof rejected reserve CPU 0 for a pending retry
+proof rejected always prefer CPU 0
+proof rejected place on a busy worker
+proof rejected ignore worker affinity
+proof rejected skip the last worker
+proof rejected drop the local fallback
+proof rejected ignore peer self selection
+proof rejected ignore peer leader
+proof rejected ignore peer PID
+proof rejected ignore peer VM slot
+proof rejected ignore peer VM generation
+proof rejected ignore peer thread pending bits
+proof rejected ignore peer shared pending bits
+proof rejected forget peer mask
+proof rejected pair CPU zero twice
+proof rejected pair two workers
+proof rejected place peer on CPU zero when unavailable
+proof rejected select the peer in both places
+proof rejected select the lead in both places
+proof rejected put the first on the wrong CPU class
+proof rejected put the peer on the wrong CPU class
+proof rejected swap the winner order
+proof rejected skip the first arrangement
+proof rejected ignore the alternate assignment
+proof rejected drop a pair after both CPUs were placed
+proof rejected retry with unavailable CPUs
+proof rejected skip the next winning peer
+proof rejected advance after refusing the next peer
+proof rejected drop an admitted peer turn
+proof rejected lose the second cursor update
+proof rejected serve an old trap after exec
+proof rejected take the wrong task after exit
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 24s
+     Running unittests src/main.rs (/tmp/keruba-selection-t52z0_17/x86_64-unknown-linux-gnu/debug/build/keruba-linux/cad30ef30b2f4359/out/keruba_linux-cad30ef30b2f4359)
+
+running 18 tests
+test scheduler::selection::tests::a_changed_winner_never_inherits_an_earlier_placement ... ok
+test scheduler::selection::tests::a_retry_may_use_the_dispatcher_but_user_entry_must_respect_affinity ... ok
+test scheduler::selection::tests::an_urgent_service_turn_or_changed_identity_prevents_paired_entry ... ok
+test scheduler::selection::tests::every_mask_pair_selects_an_allowed_cpu_with_and_without_a_local_peer ... ok
+test scheduler::selection::tests::one_continuously_eligible_slot_can_win_on_the_last_decision ... ok
+test scheduler::selection::tests::pair_selection_tries_both_cpu_assignments_for_exactly_the_two_winners ... ok
+test scheduler::selection::tests::readiness_masks_and_every_cursor_select_the_first_in_rotation ... ok
+test scheduler::worker_tests::paired::a_flexible_lead_keeps_both_winners_and_leaves_the_worker_to_its_peer ... ok
+test scheduler::worker_tests::paired::a_masked_alarm_on_the_first_turn_reaches_the_unmasked_peer_before_entry ... ok
+test scheduler::worker_tests::paired::a_niced_sibling_keeps_the_weighted_cursor_and_credits ... ok
+test scheduler::worker_tests::paired::both_intervals_count_before_the_first_trap_and_only_finished_calls_count_as_system_time ... ok
+test scheduler::worker_tests::paired::classify_the_second_siblings_trap_before_the_first_unmaps_the_page ... ok
+test scheduler::worker_tests::paired::exec_discards_a_retired_trap_even_when_the_leader_slot_is_reused ... ok
+test scheduler::worker_tests::paired::itimer_expires_on_combined_user_time_before_either_syscall ... ok
+test scheduler::worker_tests::paired::refusing_a_weighted_turn_does_not_pay_or_advance_it ... ok
+test scheduler::worker_tests::paired::retry_affinity_and_signal_turns_keep_the_serial_path ... ok
+test scheduler::worker_tests::paired::the_surviving_thread_gets_its_trap_after_peer_exit ... ok
+test scheduler::worker_tests::paired::two_traps_keep_distinct_registers_tls_and_affinity_in_both_orders ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 308 filtered out; finished in 2.17s
+
+verification results:: 56 verified, 0 errors
+proof rejected omit the local charge
+proof rejected charge the worker to the local task
+proof rejected charge the wrong interval
+proof rejected omit the worker charge
+proof rejected ignore the first winner
+proof rejected treat an IRQ like a fault
+proof rejected classify the wrong trap
+proof rejected allow unmap before fault classification
+proof rejected serve the wrong slot first
+proof rejected cross the two returned slices
+proof rejected reactivate before the first handler
+proof rejected trust the pre-syscall identity
+proof rejected skip a surviving trap
+proof rejected check the retired peer instead
+proof rejected serve the same trap twice
+proof rejected forget the second activation
+proof rejected capture another slot
+proof rejected save the wrong slot number
+proof rejected lose a selected context
+proof rejected execute before syscall retry
+proof rejected use an old placement
+proof rejected substitute the previous observation
+proof rejected revalidate another thread
+proof rejected enter on CPU zero after placement
+proof rejected restart at zero
+proof rejected skip the last position
+proof rejected admit a stopped slot
+proof rejected reuse a remote context
+proof rejected ignore a blocked retry
+proof rejected refuse a pending service
+proof rejected ignore free CPUs
+proof rejected retain the winning cursor
+proof rejected count self as a peer
+proof rejected reserve CPU 0 for a pending retry
+proof rejected always prefer CPU 0
+proof rejected place on a busy worker
+proof rejected ignore worker affinity
+proof rejected skip the last worker
+proof rejected drop the local fallback
+proof rejected ignore peer self selection
+proof rejected ignore peer leader
+proof rejected ignore peer PID
+proof rejected ignore peer VM slot
+proof rejected ignore peer VM generation
+proof rejected ignore peer thread pending bits
+proof rejected ignore peer shared pending bits
+proof rejected forget peer mask
+proof rejected pair CPU zero twice
+proof rejected pair two workers
+proof rejected place peer on CPU zero when unavailable
+proof rejected select the peer in both places
+proof rejected select the lead in both places
+proof rejected put the first on the wrong CPU class
+proof rejected put the peer on the wrong CPU class
+proof rejected swap the winner order
+proof rejected skip the first arrangement
+proof rejected ignore the alternate assignment
+proof rejected drop a pair after both CPUs were placed
+proof rejected retry with unavailable CPUs
+proof rejected skip the next winning peer
+proof rejected advance after refusing the next peer
+proof rejected drop an admitted peer turn
+proof rejected lose the second cursor update
+proof rejected serve an old trap after exec
+proof rejected take the wrong task after exit
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 27s
+     Running unittests src/main.rs (/tmp/keruba-selection-fcknpaog/x86_64-unknown-linux-gnu/debug/build/keruba-linux/b5ca81495fe5b168/out/keruba_linux-b5ca81495fe5b168)
+
+running 7 tests
+test scheduler::selection::tests::a_changed_winner_never_inherits_an_earlier_placement ... ok
+test scheduler::selection::tests::a_retry_may_use_the_dispatcher_but_user_entry_must_respect_affinity ... ok
+test scheduler::selection::tests::an_urgent_service_turn_or_changed_identity_prevents_paired_entry ... ok
+test scheduler::selection::tests::every_mask_pair_selects_an_allowed_cpu_with_and_without_a_local_peer ... ok
+test scheduler::selection::tests::one_continuously_eligible_slot_can_win_on_the_last_decision ... ok
+test scheduler::selection::tests::pair_selection_tries_both_cpu_assignments_for_exactly_the_two_winners ... ok
+test scheduler::selection::tests::readiness_masks_and_every_cursor_select_the_first_in_rotation ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 225 filtered out; finished in 1.56s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

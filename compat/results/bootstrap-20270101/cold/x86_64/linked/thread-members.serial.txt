@@ -1,0 +1,175 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/thread-members/verify.py
+verification results:: 45 verified, 0 errors
+proof rejected start with a stale leader
+proof rejected report the last occupied slot as empty
+proof rejected admit a duplicate join
+proof rejected drop prior owners on join
+proof rejected retire an absent member
+proof rejected retire the other members
+proof rejected accept a different sole owner
+proof rejected exclude slot 31
+proof rejected promote before sibling retirement
+proof rejected leave a survivor in its old slot
+proof rejected retain the survivor after moving
+proof rejected reject a full table
+proof rejected skip the high bit during comparison
+proof rejected ignore owners outside the table
+proof rejected accept a mismatched owner
+proof rejected reject exact ownership
+proof rejected cancel an unrelated waiter
+proof rejected cancel the first slot every time
+proof rejected omit one cancellation
+proof rejected cancel a slot twice
+proof rejected skip the initial owner check
+proof rejected admit an inactive caller
+proof rejected retire before wait cancellation
+proof rejected retire the caller too
+proof rejected leave the old leader live
+proof rejected retire the wrong slot
+proof rejected send the old member word
+proof rejected skip the actual cleanup call
+proof rejected return the original membership
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 48.74s
+     Running unittests src/main.rs (/tmp/keruba-members-6jlpvydh/x86_64-unknown-linux-gnu/debug/build/keruba-linux/cad30ef30b2f4359/out/keruba_linux-cad30ef30b2f4359)
+
+running 77 tests
+test process::members::tests::a_mismatched_projection_has_no_effect ... ok
+test process::members::tests::both_walks_cover_sparse_and_full_groups_including_slot_31 ... ok
+test process::members::tests::owner_check_accounts_for_inactive_slots_and_machine_width ... ok
+test process::members::tests::publication_and_withdrawal_cover_every_pair_of_task_slots ... ok
+test process::tests::adopted_zombie_obeys_init_sigchld_disposition_and_releases_slot ... ok
+test process::tests::anonymous::a_shared_wait_matches_the_inherited_page_and_byte_only ... ok
+test process::tests::anonymous::clear_tid_checks_the_count_before_consuming_the_address_or_waking_a_joiner ... ok
+test process::tests::anonymous::clear_tid_counts_vm_owners_when_the_leader_leaves_before_the_worker ... ok
+test process::tests::anonymous::clear_tid_keeps_a_shared_word_and_waiter_when_the_child_owns_its_vm_alone ... ok
+test process::tests::anonymous::clear_tid_reaches_a_vfork_parent_on_exit_or_exec_across_thread_groups ... ok
+test process::tests::anonymous::clear_tid_wakes_one_waiter_on_a_read_only_shared_mapping_without_writing ... ok
+test process::tests::anonymous::exiting_waiter_is_removed_before_anonymous_backing_and_task_slots_are_reused ... ok
+test process::tests::anonymous::small_root_accepts_anonymous_sharing_and_keeps_file_sharing_unsupported ... ok
+test process::tests::clone3::all_abi_sizes_and_zero_tail_accept_a_waitable_child ... ok
+test process::tests::clone3::clear_sighand_is_independent_of_shared_memory_and_does_not_reset_the_parent ... ok
+test process::tests::clone3::legacy_child_tid_store_also_restores_the_callers_active_vm ... ok
+test process::tests::clone3::rejected_arguments_leave_all_outputs_and_the_vfork_parent_untouched ... ok
+test process::tests::clone3::separate_parent_outputs_and_child_store_obey_vm_and_table_sharing ... ok
+test process::tests::clone3_publishes_one_thread_only_after_all_checks ... ok
+test process::tests::directed_fatal_signal_ends_vfork_wait_without_resuming_parent_userspace ... ok
+test process::tests::exec_after_leader_exit_moves_only_the_survivor_and_frees_its_old_slot ... ok
+test process::tests::exec_migrates_the_surviving_parents_children_without_reporting_its_death ... ok
+test process::tests::exhausting_then_reusing_the_last_slot_preserves_identity_and_resources ... ok
+test process::tests::failed_exec_preserves_siblings_and_successful_commit_cancels_waits ... ok
+test process::tests::files::clone_and_clone3_can_copy_descriptors_while_sharing_the_process_and_vm ... ok
+test process::tests::files::failed_table_reservation_changes_no_owner_and_publishes_no_tid ... ok
+test process::tests::files::only_the_caller_leaves_a_shared_table_and_its_next_thread_joins_it ... ok
+test process::tests::fork_is_a_snapshot_even_when_slots_are_recycled ... ok
+test process::tests::heap::heap_mapping_changes_reach_siblings_but_leave_the_fork_snapshot_alone ... ok
+test process::tests::heap::occupied_heap_and_crossing_ranges_fail_without_changing_any_page ... ok
+test process::tests::heap::replacing_with_a_guard_scrubs_contents_and_preserves_adjacent_pages ... ok
+test process::tests::heap::the_last_partial_heap_page_can_be_unmapped_replaced_and_regrown ... ok
+test process::tests::kill_accepts_a_worker_tid_but_targets_its_process ... ok
+test process::tests::leader_exit_defers_parent_notification_and_usage_until_final_wait ... ok
+test process::tests::limits::data_has_no_separate_quota_and_rejects_a_finite_limit ... ok
+test process::tests::limits::nofile_survives_leader_exit_and_table_reuse_until_wait_reaps_the_process ... ok
+test process::tests::limits::old_value_copy_fault_follows_the_update_but_bad_input_never_commits ... ok
+test process::tests::limits::split_table_can_close_before_or_after_the_leader ... ok
+test process::tests::limits::split_tables_share_one_process_limit_and_fork_copies_it ... ok
+test process::tests::limits::split_worker_exec_keeps_its_own_table_and_the_process_limit ... ok
+test process::tests::limits::stack_is_shared_by_tid_and_copied_by_fork_and_vfork ... ok
+test process::tests::limits::worker_exec_sizes_only_the_next_stack_and_failed_load_preserves_siblings ... ok
+test process::tests::proc_exec_keeps_the_leader_and_retires_every_worker_view ... ok
+test process::tests::proc_stat_distinguishes_group_ticks_and_wait_retires_the_last_view ... ok
+test process::tests::process_cpu_clock_keeps_departed_usage_and_thread_clock_is_local ... ok
+test process::tests::recycled_tids_cannot_receive_a_signal_or_leak_process_references ... ok
+test process::tests::robust_exec_releases_both_lists_before_worker_changes_tid ... ok
+test process::tests::robust_exit_marks_owned_words_preserves_other_owners_and_wakes_one ... ok
+test process::tests::robust_exit_respects_walk_bound_and_unreadable_or_incomplete_records ... ok
+test process::tests::robust_pending_unlock_releases_waiter_without_marking_unowned_word ... ok
+test process::tests::robust_registration_is_per_thread_and_reports_native_size ... ok
+test process::tests::shared_files::exec_by_a_worker_detaches_only_the_surviving_process_before_cloexec ... ok
+test process::tests::shared_files::pidfd_failure_never_publishes_a_child_or_closes_the_parent_table ... ok
+test process::tests::shared_files::pidfd_is_visible_only_through_a_shared_table_independently_of_the_vm ... ok
+test process::tests::shared_files::pidfd_refusal_preserves_duplicate_pipe_writers_until_the_last_parent_close ... ok
+test process::tests::shared_files::shared_table_allocations_use_each_callers_own_limit_including_remote_prlimit ... ok
+test process::tests::shared_files::sharing_needs_no_vacancy_and_failed_exec_preserves_all_external_owners ... ok
+test process::tests::shared_vm::clone_vm_clears_only_the_child_alt_stack_and_keeps_vfork_distinct ... ok
+test process::tests::shared_vm::shared_vm_child_exec_splits_only_its_group_from_the_old_image ... ok
+test process::tests::shared_vm::shared_vm_child_is_waitable_and_joins_the_same_private_futex_queue ... ok
+test process::tests::shutdown_drains_waits_and_shared_tables_even_after_leader_exit ... ok
+test process::tests::shutdown_rejects_an_extra_table_reference - should panic ... ok
+test process::tests::shutdown_rejects_an_extra_vm_reference - should panic ... ok
+test process::tests::shutdown_rejects_orphaned_pipe_descriptions - should panic ... ok
+test process::tests::shutdown_rejects_wrong_live_thread_slots_even_at_the_right_count - should panic ... ok
+test process::tests::siblings::retiring_siblings_leaves_the_clear_tid_wake_for_a_waiter_in_another_group ... ok
+test process::tests::siblings::retiring_siblings_respects_holes_and_a_departed_leaders_reservation ... ok
+test process::tests::siblings::sibling_retirement_rejects_equal_counts_with_different_members_before_cancellation ... ok
+test process::tests::sole_owner_exec_invalidates_the_saved_translation_binding ... ok
+test process::tests::thread_owned_wait_and_parent_death_follow_adoption_inside_the_process ... ok
+test process::tests::tids_never_overlap_the_mutex_state_bits ... ok
+test process::tests::vfork_completion_cannot_release_a_job_control_stop ... ok
+test process::tests::vfork_shares_memory_until_exit_but_uses_a_separate_fd_table_and_registers ... ok
+test process::tests::worker_exec_keeps_children_and_old_vfork_cannot_release_the_new_image ... ok
+test process::tests::zombie_is_reported_to_init_after_its_adopting_process_exits ... ok
+test process::wait::tests::waitid_returns_child_info_while_wait4_reports_encoded_status ... ok
+test process::wait::tests::waitid_uses_distinct_selector_and_event_masks ... ok
+
+test result: ok. 77 passed; 0 failed; 0 ignored; 0 measured; 249 filtered out; finished in 4.84s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

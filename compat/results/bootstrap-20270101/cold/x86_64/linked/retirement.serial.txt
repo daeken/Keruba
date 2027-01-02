@@ -1,0 +1,156 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/retirement/verify.py
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/server.rs:162:5
+    |
+162 |     fn server_round_trip(i: usize, p: Perm) -> (ok: bool)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+   --> verification/retirement/server.rs:162:5
+    |
+162 |     fn server_round_trip(i: usize, p: Perm) -> (ok: bool)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+    |
+   ::: verification/retirement/server.rs:194:5
+    |
+194 |       readback_with_record!(server_readback_and_record, encode, decode, 65536);
+    |       ------------------------------------------------------------------------ in this macro invocation
+
+note: function body check finished in 2 seconds
+   --> verification/retirement/leaf.rs:295:13
+    |
+292 |   macro_rules! readback_with_record {
+...
+295 | /             fn $name(
+296 | |                 word: u64, record: Record, space: SpaceKey, dep: Effect, write: bool,
+297 | |             ) -> (ok: bool)
+    | |__________________________^
+    |
+   ::: verification/retirement/server.rs:194:5
+    |
+194 |       readback_with_record!(server_readback_and_record, encode, decode, 65536);
+    |       ------------------------------------------------------------------------ in this macro invocation
+
+verification results:: 97 verified, 0 errors
+rejected leaf mutation: extra frame
+rejected leaf mutation: write enabled on read
+rejected leaf mutation: wrong frame stride
+rejected leaf mutation: empty leaf as hidden frame
+rejected leaf mutation: wrong permission on readback
+rejected leaf mutation: unknown word ignored
+proof rejected writeable text
+proof rejected execution of data
+proof rejected changed frame class
+proof rejected unchecked permission revision
+proof rejected offset a supplemental physical address by one page
+proof rejected reject the final supplemental frame
+proof rejected change the permission of a supplemental descriptor
+proof rejected clear a supplemental descriptor address bit
+proof rejected remove one page from the supplemental translation offset
+proof rejected return a primary index for a supplemental descriptor
+proof rejected reject the final Server frame
+proof rejected alias the two Server banks
+proof rejected offset a Server physical address by one page
+proof rejected change the permission of a Server descriptor
+proof rejected clear a Server descriptor address bit
+proof rejected return the next frame for a Server descriptor
+
+running 6 tests
+test every_changed_effect_field_denies_publication_cut_receipt_and_scrub ... ok
+test free_retains_the_frame_and_both_high_water_values ... ok
+test only_an_active_effect_in_the_exact_space_allows_use ... ok
+test reprotect_keeps_the_lease_and_does_not_change_execute_authority ... ok
+test user_leaf::tests::all_frames_and_permissions_match_the_platform_and_round_trip ... ok
+test user_leaf::tests::invalid_flags_and_non_pool_addresses_are_not_leaf_entries ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 10s
+     Running unittests src/main.rs (/tmp/keruba-profile-leaf-u1l58hy5/x86_64-unknown-linux-gnu/debug/build/keruba-linux/59791a464fed0c59/out/keruba_linux-59791a464fed0c59)
+
+running 1 test
+test memory::user_leaf::tests::profile_frames_round_trip_in_both_banks_only ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 217 filtered out; finished in 0.15s
+
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 01s
+     Running unittests src/main.rs (/tmp/keruba-profile-leaf-u1l58hy5/x86_64-unknown-linux-gnu/debug/build/keruba-linux/b5ca81495fe5b168/out/keruba_linux-b5ca81495fe5b168)
+
+running 1 test
+test memory::server_leaf::tests::every_private_frame_round_trips_and_excludes_the_workspace ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 231 filtered out; finished in 0.16s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

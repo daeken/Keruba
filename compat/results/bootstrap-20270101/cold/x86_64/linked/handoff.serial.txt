@@ -1,0 +1,333 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/handoff/verify.py
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+   --> verification/handoff/proof.rs:338:5
+    |
+338 | /     fn pair_cycle<C>(
+339 | |         s: &mut Outstanding<C>, worker: Choice, local: Choice, count: usize, sharing: Sharing,
+340 | |         sent: u64, context: C, attempt: Ticket, reply: Ticket, slot: usize,
+341 | |     ) -> (out: Option<C>)
+    | |________________________^
+
+note: function body check finished in 8 seconds
+   --> verification/handoff/proof.rs:338:5
+    |
+338 | /     fn pair_cycle<C>(
+339 | |         s: &mut Outstanding<C>, worker: Choice, local: Choice, count: usize, sharing: Sharing,
+340 | |         sent: u64, context: C, attempt: Ticket, reply: Ticket, slot: usize,
+341 | |     ) -> (out: Option<C>)
+    | |________________________^
+
+verification results:: 87 verified, 0 errors
+proof rejected post to the local processor
+proof rejected post the idle root
+proof rejected post the local register frame
+proof rejected omit the paired post
+proof rejected collect a waiting response before local validation
+proof rejected exchange the local root arguments
+proof rejected skip the paired wait
+proof rejected wait on CPU zero
+proof rejected mark withdrawal at trap time
+proof rejected collect from CPU zero
+proof rejected discard the received ticket
+proof rejected recover on the local CPU
+proof rejected recover with the local frame
+proof rejected exchange the two returned slices
+proof rejected omit the returned pair
+proof rejected lose a reply that arrived during the wait
+proof rejected leave a read reply available
+proof rejected give the local ticket to the paired transfer
+proof rejected run without checking local ticket
+proof rejected enter on idle table
+proof rejected skip local slot on entry
+proof rejected skip installed table on entry
+proof rejected start before arming local timer
+proof rejected acknowledge local syscall
+proof rejected leave local timer armed
+proof rejected return from a different slot
+proof rejected return from a different table
+proof rejected omit local detach
+proof rejected ignore logical alias after detach
+proof rejected trust idle slot without readback
+proof rejected expect user table at local release
+proof rejected record local release before withdrawal
+proof rejected discard local ticket before detach
+proof rejected leave local ticket active on success
+proof rejected report a different local trap kind
+proof rejected exchange the local clock samples
+proof rejected call the local step with the remote ticket
+proof rejected use the wrong worker frame after local entry
+proof rejected ignore the last CPU on admission
+proof rejected ignore the selected task
+proof rejected ignore the selected tid
+proof rejected ignore the selected leader
+proof rejected ignore the selected pid
+proof rejected ignore the selected vm
+proof rejected ignore the selected generation
+proof rejected ignore the selected principal
+proof rejected ignore the selected root
+proof rejected ignore the selected root_generation
+proof rejected keep the previous CPU
+proof rejected lose the request cpu
+proof rejected lose the request task
+proof rejected lose the request principal
+proof rejected lose the request slot
+proof rejected lose the request generation
+proof rejected skip the identity read before issue
+proof rejected take before validating the reservation
+proof rejected lose the thread on incomplete dispatch
+proof rejected lose the root on incomplete dispatch
+proof rejected misroute a selected task
+proof rejected return to another CPU
+proof rejected ignore the returned task
+proof rejected ignore the returned tid
+proof rejected ignore the returned leader
+proof rejected ignore the returned pid
+proof rejected ignore the returned vm
+proof rejected ignore the returned generation
+proof rejected overwrite an occupied thread
+proof rejected overwrite an occupied root
+proof rejected report success without a thread
+proof rejected report success without a root
+proof rejected restore the pre-trap registers
+proof rejected ignore a recipient change
+proof rejected share a reference-free VM
+proof rejected accept impossible snapshot count
+proof rejected let a second owner overlap
+proof rejected let shared mutable pages overlap
+proof rejected serialize immutable text
+proof rejected wait on the wrong CPU
+proof rejected admit another entry before return
+proof rejected overlook a required return
+proof rejected touch an alias before return
+proof rejected open after an unrelated return
+proof rejected never reopen after return
+proof rejected exclude the dispatcher
+proof rejected skip the last online CPU
+proof rejected offer a busy CPU
+proof rejected offer the preceding CPU
+proof rejected miss a held slot
+proof rejected share a processor
+proof rejected share a task
+proof rejected share an address space
+proof rejected share a principal
+proof rejected assign the dispatcher
+proof rejected allow offline CPUs
+proof rejected allow generation zero
+proof rejected wrap the sequence
+proof rejected pair without checking CPU 0
+proof rejected pair without checking distinct tasks
+proof rejected pair without checking distinct TIDs
+proof rejected pair without checking worker TID
+proof rejected pair without checking local TID
+proof rejected pair without checking live PID
+proof rejected pair without checking live VM
+proof rejected pair without checking group PID
+proof rejected pair without checking leader slot
+proof rejected pair without checking VM slot
+proof rejected pair without checking VM generation
+proof rejected pair without checking local principal
+proof rejected pair without checking distinct principals
+proof rejected pair without checking root slot
+proof rejected pair without checking root generation
+proof rejected pair without checking VM owners
+proof rejected pair without checking vacancy
+proof rejected skip a reserved CPU on joint admission
+proof rejected leave CPU 0 unreserved
+proof rejected detach CPU 0 using an old epoch
+proof rejected accept worker while CPU 0 is still attached
+proof rejected ignore local withdrawal cpu
+proof rejected ignore local withdrawal task
+proof rejected ignore local withdrawal principal
+proof rejected ignore local withdrawal slot
+proof rejected ignore local withdrawal generation
+proof rejected ignore local withdrawal epoch
+proof rejected leave the local attachment in place
+proof rejected open before worker withdrawal
+proof rejected wait for the local ticket in the worker queue
+proof rejected ignore receipt CPU
+proof rejected ignore receipt task
+proof rejected ignore receipt principal
+proof rejected ignore receipt slot
+proof rejected recover with mismatched saved CPU
+proof rejected recover with mismatched saved task
+proof rejected recover with mismatched execution principal
+proof rejected recover with mismatched continuation slot
+proof rejected recover with mismatched continuation generation
+proof rejected recover with mismatched owned root slot
+proof rejected recover with mismatched owned root generation
+proof rejected reinstall the suspended registers
+proof rejected replace the recipient at recovery
+proof rejected lose the reservation after an incomplete reply
+proof rejected apply the wrong paired reply
+proof rejected skip paired withdrawal
+proof rejected ignore receipt generation
+proof rejected replay an old receipt
+proof rejected leave the reservation active
+proof rejected return a different CPU's context
+proof rejected lose the returned context
+proof rejected replace the dispatch timestamp
+proof rejected read a different CPU's timestamp
+proof rejected hide a reserved CPU from the shutdown check
+proof rejected exchange the two recovered contexts
+proof rejected collect the previous CPU's reply
+proof rejected misplace a returned context
+proof rejected only check online workers for outstanding work
+proof rejected declare a partial drain complete
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 19s
+     Running unittests src/main.rs (/tmp/keruba-handoff-46k79m_y/x86_64-unknown-linux-gnu/debug/build/keruba-linux/cad30ef30b2f4359/out/keruba_linux-cad30ef30b2f4359)
+
+running 90 tests
+test memory::handoff::local_tests::observed_idle_releases_exactly_one_local_slot_before_worker_acceptance ... ok
+test memory::handoff::local_tests::run_pair_preserves_both_frames_and_both_timing_records ... ok
+test memory::handoff::local_tests::stale_or_misdirected_local_entry_cannot_run ... ok
+test memory::handoff::local_tests::wrong_idle_readback_stops_run_pair_with_worker_reply_unread ... ok
+test memory::handoff::local_tests::wrong_table_at_trap_or_after_withdrawal_keeps_both_reservations ... ok
+test memory::handoff::tests::a_pair_shares_one_live_root_and_requires_a_quiet_dispatcher ... ok
+test memory::handoff::tests::both_exact_withdrawals_precede_access_even_if_the_worker_finished_first ... ok
+test memory::handoff::tests::every_online_set_excludes_exactly_the_reserved_workers_until_return ... ok
+test memory::handoff::tests::exclusivity_and_completion_are_bound_to_the_exact_dispatch ... ok
+test memory::handoff::tests::mismatched_saved_metadata_never_releases_the_root_or_installs_registers ... ok
+test memory::handoff::tests::no_wrap_or_offline_issue ... ok
+test memory::handoff::tests::only_independent_spaces_with_no_mutable_alias_can_overlap ... ok
+test memory::handoff::tests::rejected_issue_and_out_of_order_returns_preserve_noncopy_contexts ... ok
+test memory::handoff::tests::shared_runs_block_new_admission_until_their_own_receipt ... ok
+test memory::handoff::tests::the_actual_paired_context_changes_registers_only_after_both_receipts ... ok
+test memory::platform::cycle_tests::both_trap_kinds_return_the_exact_ticket_and_fresh_frame_after_idle ... ok
+test memory::platform::cycle_tests::failed_user_switch_keeps_the_exchange_held_without_entry ... ok
+test memory::platform::cycle_tests::failed_withdrawal_never_returns_the_saved_frame ... ok
+test memory::platform::cycle_tests::misdirected_or_idle_work_never_installs_a_table ... ok
+test memory::platform::exchange::tests::a_single_caller_wins_each_phase ... ok
+test memory::platform::exchange::tests::abandoned_work_cannot_be_reissued ... ok
+test memory::platform::exchange::tests::two_threads_round_trip_every_word ... ok
+test memory::shared::anonymous_tests::anonymous_shared_pages_survive_fork_and_scrub_on_last_unmap ... ok
+test memory::shared::anonymous_tests::futex_identity_survives_aliasing_but_not_recycling_an_anonymous_page ... ok
+test memory::shared::anonymous_tests::shared_anonymous_fixed_replacement_preflights_capacity_and_permissions ... ok
+test memory::shared::anonymous_tests::sparse_and_shared_pages_reject_partial_permission_changes_and_replace_cleanly ... ok
+test memory::shared::budget::tests::both_limits_are_exact_even_for_extreme_counts ... ok
+test memory::shared::budget::tests::full_pool_can_reuse_pages_and_readers_do_not_charge_writeback ... ok
+test memory::sparse::tests::address_selection_covers_every_bitmap_word_and_both_arena_edges ... ok
+test memory::sparse::tests::addresses_outside_the_arena_leave_the_bitmap_unchanged ... ok
+test memory::sparse::tests::inserting_the_same_page_twice_is_rejected - should panic ... ok
+test memory::sparse::tests::removal_reports_previous_occupancy_and_preserves_every_other_page ... ok
+test memory::tests::access_checks_alias_kind_direction_and_exact_address_space ... ok
+test memory::tests::access_rejects_inactive_wrong_space_and_out_of_range_records ... ok
+test memory::tests::access_walk_uses_real_authority_and_only_the_pages_in_range ... ok
+test memory::tests::control_and_frame_grants_are_independently_required ... ok
+test memory::tests::disjoint_frame_replacement_and_exclusive_scrub ... ok
+test memory::tests::duplicate_exhaustion_leaves_the_active_root_and_all_ledgers_intact ... ok
+test memory::tests::exact_receipt_must_match_before_any_reuse ... ok
+test memory::tests::failed_maps_do_not_consume_a_frame_or_publish_a_prefix ... ok
+test memory::tests::failed_scrub_cannot_publish_reuse ... ok
+test memory::tests::file_tail_survives_fork_and_can_be_protected_replaced_and_unmapped ... ok
+test memory::tests::fixed_replacement_retires_executable_effects_only_after_preflight ... ok
+test memory::tests::fork_preserves_hidden_data_without_usable_aliases ... ok
+test memory::tests::hidden_text_retains_its_class_through_fork_and_remapping ... ok
+test memory::tests::interpreter_relro_is_read_only_and_does_not_cross_the_device_hole ... ok
+test memory::tests::map_exhaustion_does_not_attach_a_region_or_publish_a_prefix ... ok
+test memory::tests::migration_retires_the_local_root_and_blocks_edits_until_collection ... ok
+test memory::tests::mixed_protection_change_preflights_every_class_and_id ... ok
+test memory::tests::multi_region_exhaustion_and_recovery ... ok
+test memory::tests::no_access_anonymous_reservation_survives_fork_and_replacement ... ok
+test memory::tests::partial_range_error_has_no_copy_and_no_permission_change ... ok
+test memory::tests::protect_reserves_new_and_existing_page_identities_together ... ok
+test memory::tests::protect_reserves_only_changed_revisions_before_any_withdrawal ... ok
+test memory::tests::replacement_at_identity_exhaustion_keeps_the_original_principal ... ok
+test memory::tests::sibling_registers_follow_a_shared_root_between_cpus ... ok
+test memory::tests::space_reserves_both_identities_without_leaving_a_slot_on_exhaustion ... ok
+test memory::tests::sparse_activation_preflights_region_capacity_before_changing_the_first_page ... ok
+test memory::tests::sparse_partial_replacement_preserves_holes_and_fork_snapshots ... ok
+test memory::tests::sparse_whole_window_and_fragmented_reservations_do_not_need_leaf_tables ... ok
+test memory::tests::string_prefix_stops_at_the_count_or_nul_before_an_unmapped_page ... ok
+test memory::tests::unaligned_range_checks_every_page_and_excludes_the_end_page ... ok
+test memory::tests::user_pool_bytes_track_private_pages_across_fork_and_exit ... ok
+test memory::tests::zero_length_uses_no_active_root_and_top_byte_is_the_last_accessible_one ... ok
+test memory::user_leaf::tests::all_frames_and_permissions_match_the_platform_and_round_trip ... ok
+test memory::user_leaf::tests::invalid_flags_and_non_pool_addresses_are_not_leaf_entries ... ok
+test recipient::tests::a_recycled_slot_or_replaced_vm_cannot_receive_an_old_context ... ok
+test recipient::tests::a_second_return_cannot_overwrite_either_destination ... ok
+test recipient::tests::both_parts_move_together_only_for_a_selected_owner ... ok
+test scheduler::worker_tests::distinct_processes_serialize_until_only_one_owns_the_root ... ok
+test scheduler::worker_tests::forked_roots_with_anonymous_aliases_run_serially_until_unmap ... ok
+test scheduler::worker_tests::interrupted_pipe_retry_waits_for_its_pinned_worker_before_entering_the_handler ... ok
+test scheduler::worker_tests::paired::a_flexible_lead_keeps_both_winners_and_leaves_the_worker_to_its_peer ... ok
+test scheduler::worker_tests::paired::a_masked_alarm_on_the_first_turn_reaches_the_unmasked_peer_before_entry ... ok
+test scheduler::worker_tests::paired::a_niced_sibling_keeps_the_weighted_cursor_and_credits ... ok
+test scheduler::worker_tests::paired::both_intervals_count_before_the_first_trap_and_only_finished_calls_count_as_system_time ... ok
+test scheduler::worker_tests::paired::classify_the_second_siblings_trap_before_the_first_unmaps_the_page ... ok
+test scheduler::worker_tests::paired::exec_discards_a_retired_trap_even_when_the_leader_slot_is_reused ... ok
+test scheduler::worker_tests::paired::itimer_expires_on_combined_user_time_before_either_syscall ... ok
+test scheduler::worker_tests::paired::refusing_a_weighted_turn_does_not_pay_or_advance_it ... ok
+test scheduler::worker_tests::paired::retry_affinity_and_signal_turns_keep_the_serial_path ... ok
+test scheduler::worker_tests::paired::the_surviving_thread_gets_its_trap_after_peer_exit ... ok
+test scheduler::worker_tests::paired::two_traps_keep_distinct_registers_tls_and_affinity_in_both_orders ... ok
+test scheduler::worker_tests::reaping_and_reusing_the_same_task_and_vm_slots_changes_the_recipient ... ok
+test scheduler::worker_tests::shared_exec_rejects_only_the_replaced_choice_and_allows_both_workers ... ok
+test scheduler::worker_tests::shutdown_rejects_an_outstanding_worker_before_releasing_any_keys ... ok
+test scheduler::worker_tests::siblings_borrow_one_root_and_return_to_their_own_tls ... ok
+test scheduler::worker_tests::stop_or_group_exit_before_user_entry_never_dispatches_the_selected_thread ... ok
+test scheduler::worker_tests::unrelated_roots_return_in_reverse_order_and_at_shutdown ... ok
+test scheduler::worker_tests::worker_checks_every_vm_key_before_taking_the_context_or_root ... ok
+
+test result: ok. 90 passed; 0 failed; 0 ignored; 0 measured; 236 filtered out; finished in 17.75s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

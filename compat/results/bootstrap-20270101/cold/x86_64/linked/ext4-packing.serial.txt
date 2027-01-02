@@ -1,0 +1,81 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/ext4-packing/verify.py
+verification results:: 6 verified, 0 errors
+proof rejected rotate an extent which already ends the packed cache
+proof rejected skip a rotation with one live byte past the target
+proof rejected move the prefix which is outside the rotated slice
+proof rejected leave the target at its previous position
+proof rejected leave extents following the target at their old starts
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 03s
+     Running unittests src/lib.rs (/tmp/keruba-packing-5rm6sgpl/x86_64-unknown-linux-gnu/debug/build/keruba-linux/af38c7b6d8b41657/out/keruba_linux-af38c7b6d8b41657)
+
+running 7 tests
+test vfs::disk::cache::packing::tests::empty_and_final_extents_skip_rotation ... ok
+test vfs::disk::cache::packing::tests::extent_positions_match_the_rotated_bytes ... ok
+test vfs::disk::cache::packing::tests::mapping_positions_near_the_integer_limit_does_not_overflow ... ok
+test vfs::disk::cache::tests::cache_keeps_pinned_and_dirty_files_until_they_can_be_evicted ... ok
+test vfs::disk::cache::tests::cache_reloads_clean_files_and_sparse_holes_after_eviction ... ok
+test vfs::disk::cache::tests::cold_metadata_and_truncate_to_zero_sync_without_loading_contents ... ok
+test vfs::disk::cache::tests::growth_packs_around_pinned_files_and_preserves_sparse_offsets ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 266 filtered out; finished in 0.43s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

@@ -1,0 +1,653 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/futex-wake/verify.py
+verification results:: 136 verified, 0 errors
+proof rejected accept a different futex width
+proof rejected treat a private word as shared
+proof rejected truncate a wide wake mask or wait value
+proof rejected truncate a wide wait mask
+proof rejected reverse the wake limit and mask
+proof rejected wait on the wake opcode
+proof rejected drop the absolute deadline
+proof rejected read the clock selector for an untimed call
+proof rejected use monotonic for a realtime wait
+proof rejected ignore a reserved field
+proof rejected allow a wide requeue value
+proof rejected fetch the wrong descriptor
+proof rejected read a requeue descriptor despite call flags
+proof rejected place the second descriptor at a different stride
+proof rejected return EINVAL on descriptor address overflow
+proof rejected allow mixed queue scopes
+proof rejected requeue unconditionally
+proof rejected switch the requeue counts
+proof rejected compare a constant instead of the source
+proof rejected read descriptors on a typed retry
+proof rejected lose the typed syscall number
+proof rejected wake a waiter with a zero typed count
+proof rejected skip pointer and mask checks for a zero wake
+proof rejected forward untranslated registers
+proof rejected restore a positive error
+proof rejected put the result in the second word
+proof rejected rewind after returning an error
+proof rejected swap the two syscall layouts
+proof rejected rewind x86 by four bytes
+proof rejected rewind Arm by two bytes
+proof rejected use a different x86 underflow error
+proof rejected clear X8 before detecting underflow
+proof rejected restore a different x86 syscall
+proof rejected write the native number to X7
+proof rejected shift the Arm arguments
+proof rejected omit the last x86 argument
+proof rejected overwrite the last saved word
+proof rejected overwrite the x86 frame pointer
+proof rejected ignore the restart action flag
+proof rejected treat any flag as restart
+proof rejected restart an unrelated x86 operation
+proof rejected retry a timed legacy futex
+proof rejected apply the legacy deadline rule to typed waits
+proof rejected use the raw x86 futex number
+proof rejected drop a supported transfer
+proof rejected retry an unsupported transfer
+proof rejected lose the wait4 restart
+proof rejected lose the sendmmsg restart
+proof rejected keep the waiter during signal delivery
+proof rejected discard the actual timeout classification
+proof rejected restart without checking the action
+proof rejected zero extend the low twelve bits
+proof rejected shift the operand by one less bit
+proof rejected use the encoded shift as a literal
+proof rejected wrap shifts at sixteen
+proof rejected drop a SET operation
+proof rejected add without the old value
+proof rejected replace OR with XOR
+proof rejected clear the wrong bits
+proof rejected replace XOR with OR
+proof rejected compare signed words as unsigned
+proof rejected test equality for a not-equal request
+proof rejected accept unsupported comparisons
+proof rejected read a private first word
+proof rejected ignore second alignment
+proof rejected ignore second range
+proof rejected take the old word from the first address
+proof rejected store to the first address
+proof rejected ignore failed update
+proof rejected compare the new value
+proof rejected leave a wake when comparison is false
+proof rejected repeat the first limit for both keys
+proof rejected reuse the first key
+proof rejected wake before expiring old waiters
+proof rejected serve the second key twice
+proof rejected return just the second count
+proof rejected dispatch both wakes to the same queue
+proof rejected resume slot zero instead of the caller
+proof rejected ignore a saved wait
+proof rejected read user data before checking for a saved wait
+proof rejected advance the sequence on a retry
+proof rejected report success for an unfinished wait
+proof rejected sample before fetching the arguments
+proof rejected sample twice for a new operation
+proof rejected prepare a new request twice
+proof rejected pass the wrong user limit
+proof rejected replace the incoming registers
+proof rejected discard the prepared operation
+proof rejected discard the applied result
+proof rejected treat a private request as shared
+proof rejected allow unknown command bits
+proof rejected accept realtime on a relative wait
+proof rejected allow an unaligned first word
+proof rejected allow an empty bitset
+proof rejected accept a negative requeue count
+proof rejected truncate the requeue target alignment
+proof rejected accept a destination at the limit
+proof rejected skip the shared destination read
+proof rejected check a different source address
+proof rejected accept the wrong comparison
+proof rejected force a shared destination key
+proof rejected use wake count for both requeue limits
+proof rejected read the timeout on wake
+proof rejected take the timeout from the fifth register
+proof rejected check alignment before copying the timeout
+proof rejected ignore compare on requeue
+proof rejected select only the low bit for ordinary operations
+proof rejected reject the last valid private wake
+proof rejected copy in the private wake word
+proof rejected skip shared wake validation
+proof rejected leave a zero wake limit
+proof rejected treat a signed wake limit as unsigned
+proof rejected read the wait word at the wrong address
+proof rejected choose the wrong wait key
+proof rejected ignore the expected value
+proof rejected convert a relative wait to absolute
+proof rejected forget the clock selection
+proof rejected change the counter on a preparation error
+proof rejected enroll the wrong task
+proof rejected use the expected value for the observed word
+proof rejected dispatch a wake with a different mask
+proof rejected swap the requeue directions on dispatch
+proof rejected follow a disabled registration
+proof rejected read a different list owner
+proof rejected skip a failed header read
+proof rejected read a different offset field
+proof rejected discard the signed displacement
+proof rejected truncate a negative displacement
+proof rejected read the wrong pending field
+proof rejected hide header address overflow
+proof rejected start on the pending entry
+proof rejected skip the last allowed list entry
+proof rejected allow an extra list entry
+proof rejected mistake a tagged sentinel for a node
+proof rejected read through a tagged successor
+proof rejected fetch after releasing the current word
+proof rejected read another slot for the next link
+proof rejected stop before handling the current lock on a failed fetch
+proof rejected release a linked pending lock twice
+proof rejected use the pending tag to suppress a skip
+proof rejected drop the current PI tag
+proof rejected apply pending semantics to an ordinary node
+proof rejected continue after a failed current lock operation
+proof rejected use the first link again
+proof rejected skip a pending unlock at the list limit
+proof rejected treat only a tag as a pending pointer
+proof rejected omit priority tag on pending release
+proof rejected forget the pending unlock
+proof rejected release the pending operation twice
+proof rejected swallow the pending operation error
+proof rejected keep the PI tag in the address
+proof rejected ignore the signed lock offset
+proof rejected wrap the lock address on overflow
+proof rejected load an unaligned lock
+proof rejected return a fault for misalignment
+proof rejected read the leader instead of the retiring slot
+proof rejected read the node instead of the word
+proof rejected treat a failed load as an unlocked word
+proof rejected treat every lock as pending
+proof rejected drop the PI tag on release
+proof rejected write a different slot
+proof rejected write the node instead of the word
+proof rejected store the old word
+proof rejected swallow a failed store
+proof rejected publish a wake after a failed store
+proof rejected wake before storing abandonment
+proof rejected wake the leader instead of the retiring slot
+proof rejected wake using the node address
+proof rejected wake a private robust key
+proof rejected filter robust waiters
+proof rejected wake two robust waiters
+proof rejected write through a disabled registration
+proof rejected clear on last VM release
+proof rejected skip a two-owner VM
+proof rejected leave a stale TID
+proof rejected write to another word
+proof rejected skip the clear attempt
+proof rejected wake an unaligned address
+proof rejected lose a read-only shared wake
+proof rejected wake without a usable key
+proof rejected wake a private join key
+proof rejected restrict the join bitset
+proof rejected wake two joiners
+proof rejected wake before clearing
+proof rejected issue owner zero
+proof rejected skip the last owner
+proof rejected overlap the owner died bit
+proof rejected fail with a different exhaustion error
+proof rejected reissue the same owner
+proof rejected compare mutex flags as part of the owner
+proof rejected replace a different owner
+proof rejected drop the waiter flag
+proof rejected retain the dead owner
+proof rejected clear the owner without marking its death
+proof rejected suppress the waiter wake
+proof rejected wake a priority-inheritance waiter
+proof rejected wake an unlinked non-pending record
+proof rejected miss a pending release
+proof rejected wake on a pending priority-inheritance unlock
+proof rejected count only a prefix of the table
+proof rejected count completed or unrelated waiters
+proof rejected count only one source mask
+proof rejected skip the last transfer
+proof rejected move a destination waiter
+proof rejected omit sequence advance during a move
+proof rejected change sequence without moving
+proof rejected reuse the old source sequence
+proof rejected reset the deadline
+proof rejected lose the wake mask
+proof rejected complete a moved wait
+proof rejected skip expiration before counting
+proof rejected include woken slots in the move count
+proof rejected ignore move limit
+proof rejected append same-key waiters
+proof rejected wake before reporting sequence exhaustion
+proof rejected lose the moved count
+proof rejected expire a previous success
+proof rejected omit realtime offset
+proof rejected miss the exact deadline
+proof rejected enroll despite a changed word
+proof rejected repeat a sequence number
+proof rejected ignore relative start
+proof rejected restart a timed wait
+proof rejected drop the waiter bitset
+proof rejected park an expired wait
+proof rejected omit publication
+proof rejected omit sequence advance
+proof rejected return a stale completion
+proof rejected leave a canceled wait enrolled
+proof rejected lose an untimed restart
+proof rejected wake only once even for a larger limit
+proof rejected lose a partial wake count
+proof rejected ignore the mask in the wake loop
+proof rejected skip the last timeout
+proof rejected forget an expired result
+proof rejected select before sampling time
+proof rejected reselect a completed wait
+proof rejected ignore the futex identity
+proof rejected accept any bitset
+proof rejected require identical bitsets
+proof rejected prefer a newer enrollment
+proof rejected prefer a later slot on a tie
+proof rejected omit the last task slot
+proof rejected omit result publication
+proof rejected publish to the wrong slot
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 03s
+     Running unittests src/main.rs (/tmp/keruba-selection-wa6t69se/x86_64-unknown-linux-gnu/debug/build/keruba-linux/cad30ef30b2f4359/out/keruba_linux-cad30ef30b2f4359)
+
+running 55 tests
+test blocking::tests::interrupted_result_preserves_pc_and_every_non_result_slot_on_both_abis ... ok
+test blocking::tests::offset_sentinel_decodes_to_ordinary_vectors_but_leaves_the_native_call_intact ... ok
+test blocking::tests::repeated_interruptions_rewind_only_the_native_instruction_and_arguments ... ok
+test blocking::tests::restart_policy_uses_the_decoded_operation_for_every_transfer_and_wait ... ok
+test blocking::tests::restart_preserves_every_unrelated_word_on_both_abis ... ok
+test blocking::tests::signal_consumes_each_real_wait_before_return_or_native_restart ... ok
+test blocking::tests::signal_restarts_at_zero_but_never_wraps_the_program_counter ... ok
+test futex::arguments::tests::compare_requeue_checks_destination_before_source_and_never_reads_a_private_destination ... ok
+test futex::arguments::tests::signed_wake_count_and_private_range_are_checked_without_user_reads ... ok
+test futex::arguments::tests::wait_register_widths_mask_and_clock_reach_the_enrollment_request ... ok
+test futex::arguments::tests::wake_operation_decodes_two_signed_fields_and_compares_the_original_word ... ok
+test futex::arguments::tests::wake_operation_finishes_the_store_before_decoding_the_comparison ... ok
+test futex::enrollment::tests::a_result_already_published_wins_even_if_the_clock_changes_before_resume ... ok
+test futex::enrollment::tests::a_retry_never_extends_a_relative_deadline_or_observes_the_realtime_offset ... ok
+test futex::enrollment::tests::cancellation_reports_an_untimed_wait_and_clears_the_slot ... ok
+test futex::enrollment::tests::mismatch_timeout_and_exhaustion_never_consume_a_slot_or_wrap ... ok
+test futex::owner::list::tests::broken_successor_still_releases_current_and_skips_pending ... ok
+test futex::owner::list::tests::disabled_and_incomplete_headers_stop_before_the_first_lock ... ok
+test futex::owner::list::tests::every_link_counts_toward_the_limit_even_if_it_is_pending ... ok
+test futex::owner::list::tests::failed_store_stops_before_wake_successor_and_pending ... ok
+test futex::owner::list::tests::pending_node_is_skipped_by_address_and_uses_its_own_tag_last ... ok
+test futex::owner::tests::abandoned_word_is_stored_in_the_retiring_slot_before_shared_wake ... ok
+test futex::owner::tests::abandonment_preserves_waiters_and_never_steals_a_different_owner ... ok
+test futex::owner::tests::failed_access_has_no_following_effect_even_for_pending_unlock ... ok
+test futex::owner::tests::last_tid_is_usable_but_the_next_cursor_is_exhausted ... ok
+test futex::owner::tests::no_store_for_foreign_owner_or_completed_pending_unlock ... ok
+test futex::requeue::compare_and_argument_errors_leave_a_real_enrollment_untouched ... ok
+test futex::requeue::same_key_counts_once_and_exhaustion_cannot_publish_a_partial_wake ... ok
+test futex::requeue::transfers_append_in_source_order_after_existing_destination_waiters ... ok
+test futex::requeue::zero_wakes_only_moves_live_waiters_and_retains_deadline_and_restart_policy ... ok
+test futex::selection::tests::overlapping_masks_skip_completed_and_choose_the_first_slot_on_a_tie ... ok
+test futex::selection::tests::wake_batch_expires_before_selecting_and_counts_only_new_completions ... ok
+test futex::tests::clearing_child_tid_publishes_zero_and_wakes_the_shared_join_key_only ... ok
+test futex::tests::fifo_masked_wakes_do_not_recheck_the_word_or_count_a_waiter_twice ... ok
+test futex::tests::private_wake_keeps_address_checks_and_wakes_a_requeued_waiter ... ok
+test futex::tests::private_wake_uses_the_vm_and_address_without_reading_a_protected_word ... ok
+test futex::tests::saved_wait_takes_precedence_over_fresh_wake_arguments ... ok
+test futex::tests::timeout_and_interruption_remove_enrollment_before_the_next_wake ... ok
+test futex::tests::wait_alignment_masks_and_clocks ... ok
+test futex::tests::wait_copies_the_timeout_before_testing_the_address_and_mask ... ok
+test futex::tests::wake_op_updates_once_and_same_queue_consumes_distinct_waiters ... ok
+test futex::typed::tests::requeue_checks_both_descriptors_and_compares_only_the_source ... ok
+test futex::typed::tests::requeue_reports_the_first_descriptor_error_before_reading_the_second ... ok
+test futex::typed::tests::single_word_widths_and_clocks_follow_the_typed_abi ... ok
+test futex::typed::tests::typed_wake_has_a_strict_limit_and_shares_the_legacy_queue ... ok
+test process::tests::anonymous::clear_tid_checks_the_count_before_consuming_the_address_or_waking_a_joiner ... ok
+test process::tests::anonymous::clear_tid_counts_vm_owners_when_the_leader_leaves_before_the_worker ... ok
+test process::tests::anonymous::clear_tid_keeps_a_shared_word_and_waiter_when_the_child_owns_its_vm_alone ... ok
+test process::tests::anonymous::clear_tid_reaches_a_vfork_parent_on_exit_or_exec_across_thread_groups ... ok
+test process::tests::anonymous::clear_tid_wakes_one_waiter_on_a_read_only_shared_mapping_without_writing ... ok
+test process::tests::robust_exec_releases_both_lists_before_worker_changes_tid ... ok
+test process::tests::robust_exit_marks_owned_words_preserves_other_owners_and_wakes_one ... ok
+test process::tests::robust_exit_respects_walk_bound_and_unreadable_or_incomplete_records ... ok
+test process::tests::robust_pending_unlock_releases_waiter_without_marking_unowned_word ... ok
+test process::tests::robust_registration_is_per_thread_and_reports_native_size ... ok
+
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 271 filtered out; finished in 2.68s
+
+verification results:: 136 verified, 0 errors
+proof rejected accept a different futex width
+proof rejected treat a private word as shared
+proof rejected truncate a wide wake mask or wait value
+proof rejected truncate a wide wait mask
+proof rejected reverse the wake limit and mask
+proof rejected wait on the wake opcode
+proof rejected drop the absolute deadline
+proof rejected read the clock selector for an untimed call
+proof rejected use monotonic for a realtime wait
+proof rejected ignore a reserved field
+proof rejected allow a wide requeue value
+proof rejected fetch the wrong descriptor
+proof rejected read a requeue descriptor despite call flags
+proof rejected place the second descriptor at a different stride
+proof rejected return EINVAL on descriptor address overflow
+proof rejected allow mixed queue scopes
+proof rejected requeue unconditionally
+proof rejected switch the requeue counts
+proof rejected compare a constant instead of the source
+proof rejected read descriptors on a typed retry
+proof rejected lose the typed syscall number
+proof rejected wake a waiter with a zero typed count
+proof rejected skip pointer and mask checks for a zero wake
+proof rejected forward untranslated registers
+proof rejected restore a positive error
+proof rejected put the result in the second word
+proof rejected rewind after returning an error
+proof rejected swap the two syscall layouts
+proof rejected rewind x86 by four bytes
+proof rejected rewind Arm by two bytes
+proof rejected use a different x86 underflow error
+proof rejected clear X8 before detecting underflow
+proof rejected restore a different x86 syscall
+proof rejected write the native number to X7
+proof rejected shift the Arm arguments
+proof rejected omit the last x86 argument
+proof rejected overwrite the last saved word
+proof rejected overwrite the x86 frame pointer
+proof rejected ignore the restart action flag
+proof rejected treat any flag as restart
+proof rejected restart an unrelated x86 operation
+proof rejected retry a timed legacy futex
+proof rejected apply the legacy deadline rule to typed waits
+proof rejected use the raw x86 futex number
+proof rejected drop a supported transfer
+proof rejected retry an unsupported transfer
+proof rejected lose the wait4 restart
+proof rejected lose the sendmmsg restart
+proof rejected keep the waiter during signal delivery
+proof rejected discard the actual timeout classification
+proof rejected restart without checking the action
+proof rejected zero extend the low twelve bits
+proof rejected shift the operand by one less bit
+proof rejected use the encoded shift as a literal
+proof rejected wrap shifts at sixteen
+proof rejected drop a SET operation
+proof rejected add without the old value
+proof rejected replace OR with XOR
+proof rejected clear the wrong bits
+proof rejected replace XOR with OR
+proof rejected compare signed words as unsigned
+proof rejected test equality for a not-equal request
+proof rejected accept unsupported comparisons
+proof rejected read a private first word
+proof rejected ignore second alignment
+proof rejected ignore second range
+proof rejected take the old word from the first address
+proof rejected store to the first address
+proof rejected ignore failed update
+proof rejected compare the new value
+proof rejected leave a wake when comparison is false
+proof rejected repeat the first limit for both keys
+proof rejected reuse the first key
+proof rejected wake before expiring old waiters
+proof rejected serve the second key twice
+proof rejected return just the second count
+proof rejected dispatch both wakes to the same queue
+proof rejected resume slot zero instead of the caller
+proof rejected ignore a saved wait
+proof rejected read user data before checking for a saved wait
+proof rejected advance the sequence on a retry
+proof rejected report success for an unfinished wait
+proof rejected sample before fetching the arguments
+proof rejected sample twice for a new operation
+proof rejected prepare a new request twice
+proof rejected pass the wrong user limit
+proof rejected replace the incoming registers
+proof rejected discard the prepared operation
+proof rejected discard the applied result
+proof rejected treat a private request as shared
+proof rejected allow unknown command bits
+proof rejected accept realtime on a relative wait
+proof rejected allow an unaligned first word
+proof rejected allow an empty bitset
+proof rejected accept a negative requeue count
+proof rejected truncate the requeue target alignment
+proof rejected accept a destination at the limit
+proof rejected skip the shared destination read
+proof rejected check a different source address
+proof rejected accept the wrong comparison
+proof rejected force a shared destination key
+proof rejected use wake count for both requeue limits
+proof rejected read the timeout on wake
+proof rejected take the timeout from the fifth register
+proof rejected check alignment before copying the timeout
+proof rejected ignore compare on requeue
+proof rejected select only the low bit for ordinary operations
+proof rejected reject the last valid private wake
+proof rejected copy in the private wake word
+proof rejected skip shared wake validation
+proof rejected leave a zero wake limit
+proof rejected treat a signed wake limit as unsigned
+proof rejected read the wait word at the wrong address
+proof rejected choose the wrong wait key
+proof rejected ignore the expected value
+proof rejected convert a relative wait to absolute
+proof rejected forget the clock selection
+proof rejected change the counter on a preparation error
+proof rejected enroll the wrong task
+proof rejected use the expected value for the observed word
+proof rejected dispatch a wake with a different mask
+proof rejected swap the requeue directions on dispatch
+proof rejected follow a disabled registration
+proof rejected read a different list owner
+proof rejected skip a failed header read
+proof rejected read a different offset field
+proof rejected discard the signed displacement
+proof rejected truncate a negative displacement
+proof rejected read the wrong pending field
+proof rejected hide header address overflow
+proof rejected start on the pending entry
+proof rejected skip the last allowed list entry
+proof rejected allow an extra list entry
+proof rejected mistake a tagged sentinel for a node
+proof rejected read through a tagged successor
+proof rejected fetch after releasing the current word
+proof rejected read another slot for the next link
+proof rejected stop before handling the current lock on a failed fetch
+proof rejected release a linked pending lock twice
+proof rejected use the pending tag to suppress a skip
+proof rejected drop the current PI tag
+proof rejected apply pending semantics to an ordinary node
+proof rejected continue after a failed current lock operation
+proof rejected use the first link again
+proof rejected skip a pending unlock at the list limit
+proof rejected treat only a tag as a pending pointer
+proof rejected omit priority tag on pending release
+proof rejected forget the pending unlock
+proof rejected release the pending operation twice
+proof rejected swallow the pending operation error
+proof rejected keep the PI tag in the address
+proof rejected ignore the signed lock offset
+proof rejected wrap the lock address on overflow
+proof rejected load an unaligned lock
+proof rejected return a fault for misalignment
+proof rejected read the leader instead of the retiring slot
+proof rejected read the node instead of the word
+proof rejected treat a failed load as an unlocked word
+proof rejected treat every lock as pending
+proof rejected drop the PI tag on release
+proof rejected write a different slot
+proof rejected write the node instead of the word
+proof rejected store the old word
+proof rejected swallow a failed store
+proof rejected publish a wake after a failed store
+proof rejected wake before storing abandonment
+proof rejected wake the leader instead of the retiring slot
+proof rejected wake using the node address
+proof rejected wake a private robust key
+proof rejected filter robust waiters
+proof rejected wake two robust waiters
+proof rejected write through a disabled registration
+proof rejected clear on last VM release
+proof rejected skip a two-owner VM
+proof rejected leave a stale TID
+proof rejected write to another word
+proof rejected skip the clear attempt
+proof rejected wake an unaligned address
+proof rejected lose a read-only shared wake
+proof rejected wake without a usable key
+proof rejected wake a private join key
+proof rejected restrict the join bitset
+proof rejected wake two joiners
+proof rejected wake before clearing
+proof rejected issue owner zero
+proof rejected skip the last owner
+proof rejected overlap the owner died bit
+proof rejected fail with a different exhaustion error
+proof rejected reissue the same owner
+proof rejected compare mutex flags as part of the owner
+proof rejected replace a different owner
+proof rejected drop the waiter flag
+proof rejected retain the dead owner
+proof rejected clear the owner without marking its death
+proof rejected suppress the waiter wake
+proof rejected wake a priority-inheritance waiter
+proof rejected wake an unlinked non-pending record
+proof rejected miss a pending release
+proof rejected wake on a pending priority-inheritance unlock
+proof rejected count only a prefix of the table
+proof rejected count completed or unrelated waiters
+proof rejected count only one source mask
+proof rejected skip the last transfer
+proof rejected move a destination waiter
+proof rejected omit sequence advance during a move
+proof rejected change sequence without moving
+proof rejected reuse the old source sequence
+proof rejected reset the deadline
+proof rejected lose the wake mask
+proof rejected complete a moved wait
+proof rejected skip expiration before counting
+proof rejected include woken slots in the move count
+proof rejected ignore move limit
+proof rejected append same-key waiters
+proof rejected wake before reporting sequence exhaustion
+proof rejected lose the moved count
+proof rejected expire a previous success
+proof rejected omit realtime offset
+proof rejected miss the exact deadline
+proof rejected enroll despite a changed word
+proof rejected repeat a sequence number
+proof rejected ignore relative start
+proof rejected restart a timed wait
+proof rejected drop the waiter bitset
+proof rejected park an expired wait
+proof rejected omit publication
+proof rejected omit sequence advance
+proof rejected return a stale completion
+proof rejected leave a canceled wait enrolled
+proof rejected lose an untimed restart
+proof rejected wake only once even for a larger limit
+proof rejected lose a partial wake count
+proof rejected ignore the mask in the wake loop
+proof rejected skip the last timeout
+proof rejected forget an expired result
+proof rejected select before sampling time
+proof rejected reselect a completed wait
+proof rejected ignore the futex identity
+proof rejected accept any bitset
+proof rejected require identical bitsets
+proof rejected prefer a newer enrollment
+proof rejected prefer a later slot on a tie
+proof rejected omit the last task slot
+proof rejected omit result publication
+proof rejected publish to the wrong slot
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 46.71s
+     Running unittests src/main.rs (/tmp/keruba-selection-xjxdi9iv/x86_64-unknown-linux-gnu/debug/build/keruba-linux/b5ca81495fe5b168/out/keruba_linux-b5ca81495fe5b168)
+
+running 30 tests
+test blocking::tests::interrupted_result_preserves_pc_and_every_non_result_slot_on_both_abis ... ok
+test blocking::tests::offset_sentinel_decodes_to_ordinary_vectors_but_leaves_the_native_call_intact ... ok
+test blocking::tests::restart_policy_uses_the_decoded_operation_for_every_transfer_and_wait ... ok
+test blocking::tests::restart_preserves_every_unrelated_word_on_both_abis ... ok
+test futex::arguments::tests::compare_requeue_checks_destination_before_source_and_never_reads_a_private_destination ... ok
+test futex::arguments::tests::signed_wake_count_and_private_range_are_checked_without_user_reads ... ok
+test futex::arguments::tests::wait_register_widths_mask_and_clock_reach_the_enrollment_request ... ok
+test futex::arguments::tests::wake_operation_decodes_two_signed_fields_and_compares_the_original_word ... ok
+test futex::arguments::tests::wake_operation_finishes_the_store_before_decoding_the_comparison ... ok
+test futex::enrollment::tests::a_result_already_published_wins_even_if_the_clock_changes_before_resume ... ok
+test futex::enrollment::tests::a_retry_never_extends_a_relative_deadline_or_observes_the_realtime_offset ... ok
+test futex::enrollment::tests::cancellation_reports_an_untimed_wait_and_clears_the_slot ... ok
+test futex::enrollment::tests::mismatch_timeout_and_exhaustion_never_consume_a_slot_or_wrap ... ok
+test futex::owner::list::tests::broken_successor_still_releases_current_and_skips_pending ... ok
+test futex::owner::list::tests::disabled_and_incomplete_headers_stop_before_the_first_lock ... ok
+test futex::owner::list::tests::every_link_counts_toward_the_limit_even_if_it_is_pending ... ok
+test futex::owner::list::tests::failed_store_stops_before_wake_successor_and_pending ... ok
+test futex::owner::list::tests::pending_node_is_skipped_by_address_and_uses_its_own_tag_last ... ok
+test futex::owner::tests::abandoned_word_is_stored_in_the_retiring_slot_before_shared_wake ... ok
+test futex::owner::tests::abandonment_preserves_waiters_and_never_steals_a_different_owner ... ok
+test futex::owner::tests::failed_access_has_no_following_effect_even_for_pending_unlock ... ok
+test futex::owner::tests::last_tid_is_usable_but_the_next_cursor_is_exhausted ... ok
+test futex::owner::tests::no_store_for_foreign_owner_or_completed_pending_unlock ... ok
+test futex::requeue::same_key_counts_once_and_exhaustion_cannot_publish_a_partial_wake ... ok
+test futex::requeue::transfers_append_in_source_order_after_existing_destination_waiters ... ok
+test futex::requeue::zero_wakes_only_moves_live_waiters_and_retains_deadline_and_restart_policy ... ok
+test futex::selection::tests::overlapping_masks_skip_completed_and_choose_the_first_slot_on_a_tie ... ok
+test futex::selection::tests::wake_batch_expires_before_selecting_and_counts_only_new_completions ... ok
+test futex::tests::wait_alignment_masks_and_clocks ... ok
+test futex::typed::tests::single_word_widths_and_clocks_follow_the_typed_abi ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 202 filtered out; finished in 1.26s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

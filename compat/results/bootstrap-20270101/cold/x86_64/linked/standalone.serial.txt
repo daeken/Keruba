@@ -1,0 +1,1161 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# command -v tee || ln -s /bin/busybox /bin/tee
+/bin/tee
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# "$VERUS" --no-cheating --crate-type=lib verification/checked_byte_end.rs
+verification results:: 1 verified, 0 errors
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# python3 -B scripts/rust_tools_test.py
+.................................
+----------------------------------------------------------------------
+Ran 33 tests in 1.359s
+
+OK
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# bash scripts/authority-verify.sh
+== verify crates/authority/src/lib.rs
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:6281:17
+     |
+6281 | broadcast proof fn done_preserves_inv(old: &Core, new: &Core, key: EffectKey)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:6281:17
+     |
+6281 | broadcast proof fn done_preserves_inv(old: &Core, new: &Core, key: EffectKey)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:5770:7
+     |
+5770 | proof fn frame_preserves_inv(old: &Core, new: &Core)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 83 seconds
+    --> crates/authority/src/lib.rs:5770:7
+     |
+5770 | proof fn frame_preserves_inv(old: &Core, new: &Core)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:7110:17
+     |
+7110 |   broadcast proof fn finalize_preserves_inv(
+     |  _________________^
+7111 | |     old: &Core,
+7112 | |     new: &Core,
+7113 | |     ticket: Ticket,
+7114 | |     completion: Completion,
+7115 | | )
+     | |_^
+
+note: function body check finished in 25 seconds
+    --> crates/authority/src/lib.rs:7110:17
+     |
+7110 |   broadcast proof fn finalize_preserves_inv(
+     |  _________________^
+7111 | |     old: &Core,
+7112 | |     new: &Core,
+7113 | |     ticket: Ticket,
+7114 | |     completion: Completion,
+7115 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:3055:5
+     |
+3055 |     fn attenuate(&mut self, ctx: &AuthCtx, parent: Handle, rights: Rights, scope: Scope) -> (r: Result<Handle, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:3055:5
+     |
+3055 |     fn attenuate(&mut self, ctx: &AuthCtx, parent: Handle, rights: Rights, scope: Scope) -> (r: Result<Handle, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:3161:5
+     |
+3161 | /     fn delegate(
+3162 | |         &mut self,
+3163 | |         ctx: &AuthCtx,
+3164 | |         parent: Handle,
+...    |
+3168 | |         scope: Scope,
+3169 | |     ) -> (r: Result<Handle, Error>)
+     | |__________________________________^
+
+note: function body check finished in 3 seconds
+    --> crates/authority/src/lib.rs:3161:5
+     |
+3161 | /     fn delegate(
+3162 | |         &mut self,
+3163 | |         ctx: &AuthCtx,
+3164 | |         parent: Handle,
+...    |
+3168 | |         scope: Scope,
+3169 | |     ) -> (r: Result<Handle, Error>)
+     | |__________________________________^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:6662:7
+     |
+6662 |   proof fn install_keeps_cut_ledger(
+     |  _______^
+6663 | |     old: &Core,
+6664 | |     new: &Core,
+6665 | |     idx: int,
+6666 | |     g: Grant,
+6667 | |     r_old: RetirementRecord,
+6668 | | )
+     | |_^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:6662:7
+     |
+6662 |   proof fn install_keeps_cut_ledger(
+     |  _______^
+6663 | |     old: &Core,
+6664 | |     new: &Core,
+6665 | |     idx: int,
+6666 | |     g: Grant,
+6667 | |     r_old: RetirementRecord,
+6668 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:4223:17
+     |
+4223 | broadcast proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 4 seconds
+    --> crates/authority/src/lib.rs:4223:17
+     |
+4223 | broadcast proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:4602:17
+     |
+4602 |   broadcast proof fn exec_install_preserves_inv(
+     |  _________________^
+4603 | |     old: &Core,
+4604 | |     new: &Core,
+4605 | |     h: Handle,
+...    |
+4609 | |     scope: Scope,
+4610 | | )
+     | |_^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:4602:17
+     |
+4602 |   broadcast proof fn exec_install_preserves_inv(
+     |  _________________^
+4603 | |     old: &Core,
+4604 | |     new: &Core,
+4605 | |     h: Handle,
+...    |
+4609 | |     scope: Scope,
+4610 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:7824:7
+     |
+7824 | proof fn revoke_ledger(old: &Core, new: &Core, ctx: &AuthCtx, target: Handle, ticket: Ticket)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 3 seconds
+    --> crates/authority/src/lib.rs:7824:7
+     |
+7824 | proof fn revoke_ledger(old: &Core, new: &Core, ctx: &AuthCtx, target: Handle, ticket: Ticket)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:3299:5
+     |
+3299 |     fn dispatch(&mut self, ctx: &AuthCtx, request: Request) -> (r: Result<Response, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:3299:5
+     |
+3299 |     fn dispatch(&mut self, ctx: &AuthCtx, request: Request) -> (r: Result<Response, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8182:1
+     |
+8182 | pub fn successful_scenario() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 4 seconds
+    --> crates/authority/src/lib.rs:8182:1
+     |
+8182 | pub fn successful_scenario() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8307:1
+     |
+8307 | pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 457 seconds
+    --> crates/authority/src/lib.rs:8307:1
+     |
+8307 | pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8593:1
+     |
+8593 | pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 9 seconds
+    --> crates/authority/src/lib.rs:8593:1
+     |
+8593 | pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8785:1
+     |
+8785 | pub fn revoke_witness_old_ticket_while_occupied() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 7 seconds
+    --> crates/authority/src/lib.rs:8785:1
+     |
+8785 | pub fn revoke_witness_old_ticket_while_occupied() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5892:30
+     |
+5892 |                     let k2 = choose|k2: EffectKey| new.retained == Some(k2) && same_effect_key(k2, k);
+     |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:5892:80
+     |
+5892 |                     let k2 = choose|k2: EffectKey| new.retained == Some(k2) && same_effect_key(k2, k);
+     |                                                                                ^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5959:42
+     |
+5959 |   ...                   let k2 = choose|k2: EffectKey|
+     |  ________________________________^
+5960 | | ...                       new.retained == Some(k2) && same_effect_key(k2, k);
+     | |____________________________________________________________________________^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:5960:65
+     |
+5960 | ...                   new.retained == Some(k2) && same_effect_key(k2, k);
+     |                                                   ^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5978:33
+     |
+5978 |                           let d = choose|d: Dependency|
+     |  _________________________________^
+5979 | |                             r_new.dependency == Some(d) && same_effect_key(d.key, d_old.key)
+5980 | |                                 && d.satisfied == d_old.satisfied;
+     | |_________________________________________________________________^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:5979:60
+     |
+5979 | ...                   r_new.dependency == Some(d) && same_effect_key(d.key, d_old.key)
+     |                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5452:14
+     |
+5452 |       let kx = choose|kx: EffectKey| new.retained == Some(kx)
+     |  ______________^
+5453 | |         && same_key(kx.grant, receipt.grant)
+5454 | |         && kx.kind == effect
+5455 | |         && same_instance(kx.instance, new.instance)
+5456 | |         && same_object(kx.object, new.manifest.object)
+5457 | |         && kx.number == new.admissions;
+     | |______________________________________^
+
+note:   trigger 1 of 2:
+    --> crates/authority/src/lib.rs:5453:12
+     |
+5453 |         && same_key(kx.grant, receipt.grant)
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note:   trigger 2 of 2:
+    --> crates/authority/src/lib.rs:5455:12
+     |
+5455 |         && same_instance(kx.instance, new.instance)
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5411:13
+     |
+5411 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:5411:56
+     |
+5411 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |                                                        ^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:3522:26
+     |
+3522 |                   Ok(_) => exists|dk: EffectKey|
+     |  __________________________^
+3523 | |                     same_effect_key_option(old(self).provider.captured, Some(dk))
+3524 | |                         && activity_ended(&final(self).core, &old(self).core, dk),
+     | |_________________________________________________________________________________^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:3524:28
+     |
+3524 |                         && activity_ended(&final(self).core, &old(self).core, dk),
+     |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:7802:13
+     |
+7802 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:7802:56
+     |
+7802 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |                                                        ^^^^^^^^^^^^^^^^^
+
+note: Verus printed one or more automatically chosen quantifier triggers
+      because it had low confidence in the chosen triggers.
+      To suppress these messages, do one of the following:
+        (1) manually annotate a single desired trigger using `#[trigger]`
+            (example: `forall|i: int, j: int| f(i) && #[trigger] g(i) && #[trigger] h(j)`),
+        (2) manually annotate multiple desired triggers using `#![trigger ...]`
+            (example: `forall|i: int| #![trigger f(i)] #![trigger g(i)] f(i) && g(i)`),
+        (3) accept the automatically chosen trigger using `#![auto]`
+            (example: `forall|i: int, j: int| #![auto] f(i) && g(i) && h(j)`)
+        (4) use the `--triggers-mode silent` command-line option to suppress all printing of triggers.
+      (Note: triggers are used by the underlying SMT theorem prover to instantiate quantifiers;
+      the theorem prover instantiates a quantifier whenever some expression matches the
+      pattern specified by one of the quantifier's triggers.)
+    --> crates/authority/src/lib.rs:7802:13
+     |
+7802 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+verification results:: 217 verified, 0 errors
+== host tests
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:6281:17
+     |
+6281 | broadcast proof fn done_preserves_inv(old: &Core, new: &Core, key: EffectKey)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:6281:17
+     |
+6281 | broadcast proof fn done_preserves_inv(old: &Core, new: &Core, key: EffectKey)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:5770:7
+     |
+5770 | proof fn frame_preserves_inv(old: &Core, new: &Core)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 76 seconds
+    --> crates/authority/src/lib.rs:5770:7
+     |
+5770 | proof fn frame_preserves_inv(old: &Core, new: &Core)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:7110:17
+     |
+7110 |   broadcast proof fn finalize_preserves_inv(
+     |  _________________^
+7111 | |     old: &Core,
+7112 | |     new: &Core,
+7113 | |     ticket: Ticket,
+7114 | |     completion: Completion,
+7115 | | )
+     | |_^
+
+note: function body check finished in 23 seconds
+    --> crates/authority/src/lib.rs:7110:17
+     |
+7110 |   broadcast proof fn finalize_preserves_inv(
+     |  _________________^
+7111 | |     old: &Core,
+7112 | |     new: &Core,
+7113 | |     ticket: Ticket,
+7114 | |     completion: Completion,
+7115 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:3161:5
+     |
+3161 | /     fn delegate(
+3162 | |         &mut self,
+3163 | |         ctx: &AuthCtx,
+3164 | |         parent: Handle,
+...    |
+3168 | |         scope: Scope,
+3169 | |     ) -> (r: Result<Handle, Error>)
+     | |__________________________________^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:3161:5
+     |
+3161 | /     fn delegate(
+3162 | |         &mut self,
+3163 | |         ctx: &AuthCtx,
+3164 | |         parent: Handle,
+...    |
+3168 | |         scope: Scope,
+3169 | |     ) -> (r: Result<Handle, Error>)
+     | |__________________________________^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:4223:17
+     |
+4223 | broadcast proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:4223:17
+     |
+4223 | broadcast proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8182:1
+     |
+8182 | pub fn successful_scenario() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 4 seconds
+    --> crates/authority/src/lib.rs:8182:1
+     |
+8182 | pub fn successful_scenario() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8307:1
+     |
+8307 | pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 483 seconds
+    --> crates/authority/src/lib.rs:8307:1
+     |
+8307 | pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8593:1
+     |
+8593 | pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 9 seconds
+    --> crates/authority/src/lib.rs:8593:1
+     |
+8593 | pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8785:1
+     |
+8785 | pub fn revoke_witness_old_ticket_while_occupied() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 4 seconds
+    --> crates/authority/src/lib.rs:8785:1
+     |
+8785 | pub fn revoke_witness_old_ticket_while_occupied() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5892:30
+     |
+5892 |                     let k2 = choose|k2: EffectKey| new.retained == Some(k2) && same_effect_key(k2, k);
+     |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:5892:80
+     |
+5892 |                     let k2 = choose|k2: EffectKey| new.retained == Some(k2) && same_effect_key(k2, k);
+     |                                                                                ^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5959:42
+     |
+5959 |   ...                   let k2 = choose|k2: EffectKey|
+     |  ________________________________^
+5960 | | ...                       new.retained == Some(k2) && same_effect_key(k2, k);
+     | |____________________________________________________________________________^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:5960:65
+     |
+5960 | ...                   new.retained == Some(k2) && same_effect_key(k2, k);
+     |                                                   ^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5978:33
+     |
+5978 |                           let d = choose|d: Dependency|
+     |  _________________________________^
+5979 | |                             r_new.dependency == Some(d) && same_effect_key(d.key, d_old.key)
+5980 | |                                 && d.satisfied == d_old.satisfied;
+     | |_________________________________________________________________^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:5979:60
+     |
+5979 | ...                   r_new.dependency == Some(d) && same_effect_key(d.key, d_old.key)
+     |                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5452:14
+     |
+5452 |       let kx = choose|kx: EffectKey| new.retained == Some(kx)
+     |  ______________^
+5453 | |         && same_key(kx.grant, receipt.grant)
+5454 | |         && kx.kind == effect
+5455 | |         && same_instance(kx.instance, new.instance)
+5456 | |         && same_object(kx.object, new.manifest.object)
+5457 | |         && kx.number == new.admissions;
+     | |______________________________________^
+
+note:   trigger 1 of 2:
+    --> crates/authority/src/lib.rs:5453:12
+     |
+5453 |         && same_key(kx.grant, receipt.grant)
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note:   trigger 2 of 2:
+    --> crates/authority/src/lib.rs:5455:12
+     |
+5455 |         && same_instance(kx.instance, new.instance)
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5411:13
+     |
+5411 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:5411:56
+     |
+5411 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |                                                        ^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:3522:26
+     |
+3522 |                   Ok(_) => exists|dk: EffectKey|
+     |  __________________________^
+3523 | |                     same_effect_key_option(old(self).provider.captured, Some(dk))
+3524 | |                         && activity_ended(&final(self).core, &old(self).core, dk),
+     | |_________________________________________________________________________________^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:3524:28
+     |
+3524 |                         && activity_ended(&final(self).core, &old(self).core, dk),
+     |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:7802:13
+     |
+7802 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:7802:56
+     |
+7802 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |                                                        ^^^^^^^^^^^^^^^^^
+
+note: Verus printed one or more automatically chosen quantifier triggers
+      because it had low confidence in the chosen triggers.
+      To suppress these messages, do one of the following:
+        (1) manually annotate a single desired trigger using `#[trigger]`
+            (example: `forall|i: int, j: int| f(i) && #[trigger] g(i) && #[trigger] h(j)`),
+        (2) manually annotate multiple desired triggers using `#![trigger ...]`
+            (example: `forall|i: int| #![trigger f(i)] #![trigger g(i)] f(i) && g(i)`),
+        (3) accept the automatically chosen trigger using `#![auto]`
+            (example: `forall|i: int, j: int| #![auto] f(i) && g(i) && h(j)`)
+        (4) use the `--triggers-mode silent` command-line option to suppress all printing of triggers.
+      (Note: triggers are used by the underlying SMT theorem prover to instantiate quantifiers;
+      the theorem prover instantiates a quantifier whenever some expression matches the
+      pattern specified by one of the quantifier's triggers.)
+    --> crates/authority/src/lib.rs:7802:13
+     |
+7802 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+verification results:: 217 verified, 0 errors
+
+running 28 tests
+test tests::amplification_is_denied ... ok
+test tests::cross_domain_replay_is_denied ... ok
+test tests::cross_instance_selectors_are_stale ... ok
+test tests::delegation_destination_and_one_shot_are_enforced ... ok
+test tests::derive_only_parent_cannot_spend_the_delegation_permit ... ok
+test tests::failed_transitions_leave_state_unchanged ... ok
+test tests::full_delegation_destination_reports_no_space ... ok
+test tests::install_beneath_an_outstanding_cut_keeps_the_cut_exact ... ok
+test tests::issuer_exhaustion_is_fail_closed ... ok
+test tests::manifest_inventory_is_checked ... ok
+test tests::per_domain_geometry_and_revoke_rights ... ok
+test tests::poll_matches_the_stored_record_observer ... ok
+test tests::positive_witness_runs ... ok
+test tests::public_entries_commit_once ... ok
+test tests::receipt_names_the_admitted_effect ... ok
+test tests::revoke_witness_blocked_then_ready_runs ... ok
+test tests::revoke_witness_cancel_runs ... ok
+test tests::revoke_witness_old_ticket_runs ... ok
+test tests::stale_and_invalid_selectors_are_denied ... ok
+test tests::trace_four_exhausted_counters_keep_accepted_work_alive ... ok
+test tests::trace_four_last_issuable_counter_values_are_exact ... ok
+test tests::trace_one_cut_blocked_drain_and_unaffected_sibling ... ok
+test tests::trace_three_blocked_delegation_after_a_cut ... ok
+test tests::trace_three_cancellation_and_ready_cut ... ok
+test tests::trace_three_named_targets_and_revoker_authority ... ok
+test tests::trace_three_unspent_permit_survives_a_pending_cut ... ok
+test tests::trace_three_whole_root_cut_and_no_resurrection ... ok
+test tests::trace_two_exact_completion_and_same_slot_reuse ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+== external construction
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:2752:5
+     |
+2752 | /     fn begin_revoke(
+2753 | |         &mut self,
+2754 | |         ctx: &AuthCtx,
+2755 | |         revoker: Handle,
+2756 | |         target: Handle,
+2757 | |         disposition: Disposition,
+2758 | |     ) -> (r: Result<Ticket, Error>)
+     | |__________________________________^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:2752:5
+     |
+2752 | /     fn begin_revoke(
+2753 | |         &mut self,
+2754 | |         ctx: &AuthCtx,
+2755 | |         revoker: Handle,
+2756 | |         target: Handle,
+2757 | |         disposition: Disposition,
+2758 | |     ) -> (r: Result<Ticket, Error>)
+     | |__________________________________^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:5770:7
+     |
+5770 | proof fn frame_preserves_inv(old: &Core, new: &Core)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 82 seconds
+    --> crates/authority/src/lib.rs:5770:7
+     |
+5770 | proof fn frame_preserves_inv(old: &Core, new: &Core)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:7110:17
+     |
+7110 |   broadcast proof fn finalize_preserves_inv(
+     |  _________________^
+7111 | |     old: &Core,
+7112 | |     new: &Core,
+7113 | |     ticket: Ticket,
+7114 | |     completion: Completion,
+7115 | | )
+     | |_^
+
+note: function body check finished in 24 seconds
+    --> crates/authority/src/lib.rs:7110:17
+     |
+7110 |   broadcast proof fn finalize_preserves_inv(
+     |  _________________^
+7111 | |     old: &Core,
+7112 | |     new: &Core,
+7113 | |     ticket: Ticket,
+7114 | |     completion: Completion,
+7115 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:3055:5
+     |
+3055 |     fn attenuate(&mut self, ctx: &AuthCtx, parent: Handle, rights: Rights, scope: Scope) -> (r: Result<Handle, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:3055:5
+     |
+3055 |     fn attenuate(&mut self, ctx: &AuthCtx, parent: Handle, rights: Rights, scope: Scope) -> (r: Result<Handle, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:3161:5
+     |
+3161 | /     fn delegate(
+3162 | |         &mut self,
+3163 | |         ctx: &AuthCtx,
+3164 | |         parent: Handle,
+...    |
+3168 | |         scope: Scope,
+3169 | |     ) -> (r: Result<Handle, Error>)
+     | |__________________________________^
+
+note: function body check finished in 3 seconds
+    --> crates/authority/src/lib.rs:3161:5
+     |
+3161 | /     fn delegate(
+3162 | |         &mut self,
+3163 | |         ctx: &AuthCtx,
+3164 | |         parent: Handle,
+...    |
+3168 | |         scope: Scope,
+3169 | |     ) -> (r: Result<Handle, Error>)
+     | |__________________________________^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:4223:17
+     |
+4223 | broadcast proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 3 seconds
+    --> crates/authority/src/lib.rs:4223:17
+     |
+4223 | broadcast proof fn install_preserves_inv(old: &Core, new: &Core, idx: int, g: Grant)
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:4602:17
+     |
+4602 |   broadcast proof fn exec_install_preserves_inv(
+     |  _________________^
+4603 | |     old: &Core,
+4604 | |     new: &Core,
+4605 | |     h: Handle,
+...    |
+4609 | |     scope: Scope,
+4610 | | )
+     | |_^
+
+note: function body check finished in 3 seconds
+    --> crates/authority/src/lib.rs:4602:17
+     |
+4602 |   broadcast proof fn exec_install_preserves_inv(
+     |  _________________^
+4603 | |     old: &Core,
+4604 | |     new: &Core,
+4605 | |     h: Handle,
+...    |
+4609 | |     scope: Scope,
+4610 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:5488:17
+     |
+5488 |   broadcast proof fn retain_preserves_inv(
+     |  _________________^
+5489 | |     old: &Core,
+5490 | |     new: &Core,
+5491 | |     ctx: &AuthCtx,
+...    |
+5494 | |     receipt: UseReceipt,
+5495 | | )
+     | |_^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:5488:17
+     |
+5488 |   broadcast proof fn retain_preserves_inv(
+     |  _________________^
+5489 | |     old: &Core,
+5490 | |     new: &Core,
+5491 | |     ctx: &AuthCtx,
+...    |
+5494 | |     receipt: UseReceipt,
+5495 | | )
+     | |_^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:7824:7
+     |
+7824 | proof fn revoke_ledger(old: &Core, new: &Core, ctx: &AuthCtx, target: Handle, ticket: Ticket)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:7824:7
+     |
+7824 | proof fn revoke_ledger(old: &Core, new: &Core, ctx: &AuthCtx, target: Handle, ticket: Ticket)
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:3299:5
+     |
+3299 |     fn dispatch(&mut self, ctx: &AuthCtx, request: Request) -> (r: Result<Response, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 2 seconds
+    --> crates/authority/src/lib.rs:3299:5
+     |
+3299 |     fn dispatch(&mut self, ctx: &AuthCtx, request: Request) -> (r: Result<Response, Error>)
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8182:1
+     |
+8182 | pub fn successful_scenario() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 5 seconds
+    --> crates/authority/src/lib.rs:8182:1
+     |
+8182 | pub fn successful_scenario() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8307:1
+     |
+8307 | pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 543 seconds
+    --> crates/authority/src/lib.rs:8307:1
+     |
+8307 | pub fn revoke_witness_blocked_then_ready() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8593:1
+     |
+8593 | pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 11 seconds
+    --> crates/authority/src/lib.rs:8593:1
+     |
+8593 | pub fn revoke_witness_cancel_and_cut_before_retain() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check has been running for 2 seconds
+      reporting errors as they are discovered (they may not be in source order)
+    --> crates/authority/src/lib.rs:8785:1
+     |
+8785 | pub fn revoke_witness_old_ticket_while_occupied() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: function body check finished in 8 seconds
+    --> crates/authority/src/lib.rs:8785:1
+     |
+8785 | pub fn revoke_witness_old_ticket_while_occupied() -> (ok: bool)
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5892:30
+     |
+5892 |                     let k2 = choose|k2: EffectKey| new.retained == Some(k2) && same_effect_key(k2, k);
+     |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:5892:80
+     |
+5892 |                     let k2 = choose|k2: EffectKey| new.retained == Some(k2) && same_effect_key(k2, k);
+     |                                                                                ^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5959:42
+     |
+5959 |   ...                   let k2 = choose|k2: EffectKey|
+     |  ________________________________^
+5960 | | ...                       new.retained == Some(k2) && same_effect_key(k2, k);
+     | |____________________________________________________________________________^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:5960:65
+     |
+5960 | ...                   new.retained == Some(k2) && same_effect_key(k2, k);
+     |                                                   ^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5978:33
+     |
+5978 |                           let d = choose|d: Dependency|
+     |  _________________________________^
+5979 | |                             r_new.dependency == Some(d) && same_effect_key(d.key, d_old.key)
+5980 | |                                 && d.satisfied == d_old.satisfied;
+     | |_________________________________________________________________^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:5979:60
+     |
+5979 | ...                   r_new.dependency == Some(d) && same_effect_key(d.key, d_old.key)
+     |                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5452:14
+     |
+5452 |       let kx = choose|kx: EffectKey| new.retained == Some(kx)
+     |  ______________^
+5453 | |         && same_key(kx.grant, receipt.grant)
+5454 | |         && kx.kind == effect
+5455 | |         && same_instance(kx.instance, new.instance)
+5456 | |         && same_object(kx.object, new.manifest.object)
+5457 | |         && kx.number == new.admissions;
+     | |______________________________________^
+
+note:   trigger 1 of 2:
+    --> crates/authority/src/lib.rs:5453:12
+     |
+5453 |         && same_key(kx.grant, receipt.grant)
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note:   trigger 2 of 2:
+    --> crates/authority/src/lib.rs:5455:12
+     |
+5455 |         && same_instance(kx.instance, new.instance)
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:5411:13
+     |
+5411 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:5411:56
+     |
+5411 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |                                                        ^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:3522:26
+     |
+3522 |                   Ok(_) => exists|dk: EffectKey|
+     |  __________________________^
+3523 | |                     same_effect_key_option(old(self).provider.captured, Some(dk))
+3524 | |                         && activity_ended(&final(self).core, &old(self).core, dk),
+     | |_________________________________________________________________________________^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:3524:28
+     |
+3524 |                         && activity_ended(&final(self).core, &old(self).core, dk),
+     |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: automatically chose triggers for this expression:
+    --> crates/authority/src/lib.rs:7802:13
+     |
+7802 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note:   trigger 1 of 1:
+    --> crates/authority/src/lib.rs:7802:56
+     |
+7802 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |                                                        ^^^^^^^^^^^^^^^^^
+
+note: Verus printed one or more automatically chosen quantifier triggers
+      because it had low confidence in the chosen triggers.
+      To suppress these messages, do one of the following:
+        (1) manually annotate a single desired trigger using `#[trigger]`
+            (example: `forall|i: int, j: int| f(i) && #[trigger] g(i) && #[trigger] h(j)`),
+        (2) manually annotate multiple desired triggers using `#![trigger ...]`
+            (example: `forall|i: int| #![trigger f(i)] #![trigger g(i)] f(i) && g(i)`),
+        (3) accept the automatically chosen trigger using `#![auto]`
+            (example: `forall|i: int, j: int| #![auto] f(i) && g(i) && h(j)`)
+        (4) use the `--triggers-mode silent` command-line option to suppress all printing of triggers.
+      (Note: triggers are used by the underlying SMT theorem prover to instantiate quantifiers;
+      the theorem prover instantiates a quantifier whenever some expression matches the
+      pattern specified by one of the quantifier's triggers.)
+    --> crates/authority/src/lib.rs:7802:13
+     |
+7802 |     let p = choose|p: GrantKey| g.parent == Some(p) && key_resolve(c, p) == Some(pg);
+     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+verification results:: 217 verified, 0 errors
+rejected forge_handle.rs (E0451)
+rejected construct_dispatcher.rs (E0451)
+rejected construct_authctx.rs (E0603)
+rejected construct_receipt.rs (E0603)
+rejected construct_instance.rs (E0451)
+rejected host_issuer_private.rs (E0603)
+rejected boot_with_instance_private.rs (E0603)
+rejected construct_done.rs (E0603)
+rejected construct_ticket.rs (E0451)
+rejected driver_deliver_private.rs (E0624)
+rejected driver_finalize_private.rs (E0624)
+rejected no_deliver_request.rs (E0599)
+rejected no_finalize_request.rs (E0599)
+== public API
+== cross-instance identity
+cross-instance selectors are stale at every entry; own selectors still work
+ok: authority slice verified and tested
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# bash crates/memory-plan/check.sh
+== verify crates/memory-plan/src/lib.rs
+verification results:: 60 verified, 0 errors
+== host tests
+verification results:: 60 verified, 0 errors
+
+running 24 tests
+test tests::a_nonempty_raw_image_is_required ... ok
+test tests::adjacent_non_ram_declarations_may_block_the_same_page ... ok
+test tests::alternate_valid_inputs_plan_to_the_same_pinned_geometry ... ok
+test tests::candidate_crossing_the_bank_boundary_is_rejected ... ok
+test tests::duplicate_and_overlapping_non_ram_declarations_are_rejected ... ok
+test tests::empty_and_reversed_spans_are_rejected ... ok
+test tests::exact_two_page_result ... ok
+test tests::image_crossing_the_table_page_by_one_byte_is_rejected ... ok
+test tests::image_crossing_the_table_page_by_one_page_is_rejected ... ok
+test tests::image_ending_at_the_first_table_page_is_accepted ... ok
+test tests::image_rounding_overflow_is_rejected ... ok
+test tests::image_rounding_starts_at_the_observed_end ... ok
+test tests::non_ram_count_above_the_bound_is_rejected ... ok
+test tests::non_ram_empty_or_reversed_entry_is_rejected ... ok
+test tests::non_ram_inside_the_bank_is_rejected ... ok
+test tests::non_ram_rounding_overflow_is_rejected ... ok
+test tests::non_ram_straddling_the_bank_edges_is_rejected ... ok
+test tests::non_ram_touching_the_bank_edges_is_accepted ... ok
+test tests::pinned_geometry_deviations_are_rejected ... ok
+test tests::positive_witness_is_the_exact_literal_plan ... ok
+test tests::rejection_returns_no_plan ... ok
+test tests::the_planner_does_not_check_the_device_inventory ... ok
+test tests::the_reviewed_inventory_uses_the_whole_bound ... ok
+test tests::unaligned_spans_are_rejected ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+== structural probe
+ok: M2b planner verified and host-tested
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down

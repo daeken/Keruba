@@ -1,0 +1,111 @@
+Keruba x86_64 / PVH 0x21e0
+Keruba root /dev/vda ext4 read_only=false, 507904 frames
+Keruba vda sectors=4194304 read_only=false
+Keruba CPL3 /sbin/init entry=0x4388c6 sp=0x3feffe70
+builder# uname -a
+Linux keruba 6.12.121-keruba Keruba Linux personality x86_64 GNU/Linux
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# cd /work/Keruba && git fsck --full --no-progress && git rev-parse HEAD 'HEAD^{tree}'
+e98c618c523ce6a0142e4c22cc13b94c0eefd1c3
+65c40e2589c0eeb5c89ceb254d186116703b1b11
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export VERUS=/opt/verus/keruba-verus CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# export CARGO_PROFILE_TEST_CODEGEN_UNITS=1 RUST_MIN_STACK=8388608 RUST_TEST_THREADS=1
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/opt/rust/lib RUST_MIN_STACK=16777216 VERUS_Z3_PATH=/opt/verus/z3' >"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' 'exec /opt/verus/rust_verify --sysroot /opt/rust --num-threads 1 "$@"' >>"$VERUS"
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# printf '%s\n' '#!/bin/sh' 'export RUST_MIN_STACK=100663296' 'exec "$@"' >/opt/tester
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# chmod 755 "$VERUS" /opt/tester && "$VERUS" --version
+Verus
+  Version: 0.2026.12.06.d8ac11a
+  Profile: release
+  Platform: linux_x86_64
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# KERUBA_VERUS_TIMEOUT=300 python3 -B verification/block-range/verify.py
+verification results:: 11 verified, 0 errors
+proof rejected accept unaligned whole spans
+proof rejected refuse an empty span at capacity
+proof rejected refuse an exact-fit span
+proof rejected check only half the sectors
+proof rejected allow an empty DMA transfer
+proof rejected allow a DMA transfer larger than the bounce buffer
+proof rejected use the Server bound in the disk profile
+proof rejected reduce the Server limit to one page
+proof rejected double the Server limit
+proof rejected fail to advance the chunk cursor
+proof rejected forget the whole-transfer end
+proof rejected decode the high capacity word at the wrong offset
+proof rejected allow unsupported sector sizes
+proof rejected admit a zero-capacity device
+Checking native driver on image,disk
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 06s
+     Running unittests src/main.rs (target/verification/block-range/keruba-block-range-q4lv3xvx/cargo/x86_64-unknown-linux-gnu/debug/build/keruba-linux/ebd9de0f5c33dbe0/out/keruba_linux-ebd9de0f5c33dbe0)
+
+running 9 tests
+test virtio::block::tests::a_chain_and_its_completion_can_cross_the_ring_and_index_boundaries ... ok
+test virtio::block::tests::both_directions_accept_the_exact_profile_bound_and_reject_oversized_requests ... ok
+test virtio::block::tests::capacity_validation_covers_the_entire_transfer ... ok
+test virtio::block::tests::completions_require_exact_index_identity_extent_and_status ... ok
+test virtio::block::tests::configuration_reconstructs_both_capacity_words_and_requires_512_byte_sectors ... ok
+test virtio::block::tests::durability_barrier_has_a_separate_bounded_wait ... ok
+test virtio::block::tests::read_write_and_flush_publish_exact_dma_extents ... ok
+test virtio::block::tests::report_records_the_unanswered_chunk_and_its_own_deadline ... ok
+test virtio::block::tests::validated_chunks_advance_to_the_exact_capacity_without_wrapping ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 184 filtered out; finished in 0.52s
+
+Checking native driver on image,server-root
+   Compiling keruba-linux v0.1.0 (/work/Keruba/kernel/linux)
+    Finished `test` profile [unoptimized] target(s) in 1m 01s
+     Running unittests src/main.rs (target/verification/block-range/keruba-block-range-q4lv3xvx/cargo/x86_64-unknown-linux-gnu/debug/build/keruba-linux/b5ca81495fe5b168/out/keruba_linux-b5ca81495fe5b168)
+
+running 9 tests
+test virtio::block::tests::a_chain_and_its_completion_can_cross_the_ring_and_index_boundaries ... ok
+test virtio::block::tests::both_directions_accept_the_exact_profile_bound_and_reject_oversized_requests ... ok
+test virtio::block::tests::capacity_validation_covers_the_entire_transfer ... ok
+test virtio::block::tests::completions_require_exact_index_identity_extent_and_status ... ok
+test virtio::block::tests::configuration_reconstructs_both_capacity_words_and_requires_512_byte_sectors ... ok
+test virtio::block::tests::durability_barrier_has_a_separate_bounded_wait ... ok
+test virtio::block::tests::read_write_and_flush_publish_exact_dma_extents ... ok
+test virtio::block::tests::report_records_the_unanswered_chunk_and_its_own_deadline ... ok
+test virtio::block::tests::validated_chunks_advance_to_the_exact_capacity_without_wrapping ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 223 filtered out; finished in 0.51s
+
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# git status --porcelain
+builder# printf '\nGuest status %d\n' "$?";
+
+Guest status 0
+builder# exit 0
+exit
+Keruba power down
