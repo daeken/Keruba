@@ -830,3 +830,6 @@ fn physical_entropy_is_independent_of_link_and_never_uses_the_clock_for_userspac
     assert_eq!(net.entropy(&mut bytes), Err(19));
     assert_eq!(net.entropy(&mut []), Ok(()));
 }
+
+#[cfg(not(feature = "disk"))]
+mod receive_timeout;

@@ -387,6 +387,9 @@ impl Kernel<'_> {
             if matches!(num, 207 | 212) && self.net.datagram_read_closed(id) {
                 return Ok(0);
             }
+            if matches!(num, 202 | 207 | 212 | 242) {
+                return self.wait_socket_receive(id);
+            }
             Err(RETRY)
         } else {
             result

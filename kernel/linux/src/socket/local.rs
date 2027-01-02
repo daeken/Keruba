@@ -7,8 +7,8 @@ use super::{
 use crate::{
     net::UNIX_BASE,
     unix::{
-        ADDRESS_MAX, Address, BUFFER, BoundName, Credentials, Kind, MAX_RIGHTS, Right, Rights,
-        SendOptions,
+        ADDRESS_MAX, Address, BUFFER, BoundName, Credentials, Kind, MAX_RIGHTS, ReceiveTimeout,
+        Right, Rights, SendOptions,
     },
 };
 use keruba_linux::{
@@ -261,6 +261,29 @@ impl Kernel<'_> {
             },
         );
         self.unix_send_result(result, flags)
+    }
+
+    /// Called after an empty blocking read or accept. Data, EOF and hard errors
+    /// are checked first on every retry, including at the deadline.
+    pub(crate) fn wait_socket_receive(&mut self, id: usize) -> Result<usize> {
+        let Some(slot) = crate::net::unix_slot(id) else {
+            return Err(crate::RETRY);
+        };
+        if self.net.unix.kind(slot) != Kind::Stream {
+            return Err(crate::RETRY);
+        }
+        let now = crate::memory::nanos();
+        if !self.task().pending.unix_receiving {
+            let deadline = self.net.unix.receive_timeout(slot).deadline(now);
+            let pending = &mut self.task_mut().pending;
+            pending.unix_receiving = true;
+            pending.deadline = deadline;
+        }
+        if self.task().pending.deadline.is_some_and(|end| now >= end) {
+            Err(super::AGAIN)
+        } else {
+            Err(crate::RETRY)
+        }
     }
 
     fn unix_recv(&mut self, slot: usize, a: [usize; 6]) -> Result<usize> {
@@ -600,6 +623,27 @@ impl Kernel<'_> {
             }
             206 => self.unix_send(slot, a, nonblock),
             207 => self.unix_recv(slot, a),
+            208 | 209 if matches!((a[1] as i32, a[2] as i32), (1, 20 | 66)) => {
+                if self.net.unix.kind(slot) != Kind::Stream {
+                    return Err(92);
+                }
+                if num == 208 {
+                    if (a[4] as i32) < 16 {
+                        return Err(INVALID);
+                    }
+                    let mut bytes = [0; 16];
+                    self.copyin(a[3], &mut bytes)?;
+                    self.net
+                        .unix
+                        .set_receive_timeout(slot, ReceiveTimeout::decode(bytes)?);
+                } else {
+                    let bytes = self.net.unix.receive_timeout(slot).timeval();
+                    let n = self.output_length(a[3], a[4], bytes.len())?;
+                    self.copyout(a[3], &bytes[..n])?;
+                    self.copyout(a[4], &(n as i32).to_le_bytes())?;
+                }
+                Ok(0)
+            }
             208 => {
                 if (a[4] as i32) < 4 {
                     return Err(INVALID);

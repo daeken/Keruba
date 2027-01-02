@@ -8,7 +8,9 @@ use keruba_linux::{
 };
 
 mod send;
+mod timeout;
 use send::{AGAIN, SendRequest, TOO_LARGE, send_plan};
+pub(crate) use timeout::ReceiveTimeout;
 
 pub(crate) const SOCKETS: usize = if cfg!(feature = "server-root") {
     96
@@ -390,6 +392,7 @@ struct Endpoint {
     listener: Option<Listener>,
     rx: Queue,
     rcvbuf: usize,
+    receive_timeout: ReceiveTimeout,
     sndbuf: usize,
     reuse_addr: bool,
     passcred: bool,
@@ -411,6 +414,7 @@ impl Endpoint {
         listener: None,
         rx: Queue::EMPTY,
         rcvbuf: BUFFER,
+        receive_timeout: ReceiveTimeout::UNLIMITED,
         sndbuf: BUFFER,
         reuse_addr: false,
         passcred: false,
@@ -944,6 +948,14 @@ impl<'a> Unix<'a> {
             (1, 39) => Ok(1),
             _ => Err(92),
         }
+    }
+
+    pub(crate) fn receive_timeout(&self, slot: usize) -> ReceiveTimeout {
+        self.entries[slot].receive_timeout
+    }
+
+    pub(crate) fn set_receive_timeout(&mut self, slot: usize, timeout: ReceiveTimeout) {
+        self.entries[slot].receive_timeout = timeout;
     }
 
     pub(crate) fn set_opt(&mut self, slot: usize, level: i32, opt: i32, value: i32) -> Result<()> {

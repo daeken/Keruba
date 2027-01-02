@@ -592,6 +592,14 @@ impl Kernel<'_> {
         } else {
             self.read_backend(fd, target, &mut stage[..n], pos, flags)
         };
+        #[cfg(keruba_network)]
+        if !writing
+            && result == Err(EAGAIN)
+            && flags & O_NONBLOCK == 0
+            && let Target::Socket(id) = target
+        {
+            return self.wait_socket_receive(id);
+        }
         let done = self.transfer_result(result, flags)?;
         if !writing {
             let mut copied = 0;

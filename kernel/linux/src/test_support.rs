@@ -11,7 +11,12 @@ use keruba_linux::{
 
 pub(super) const USER: usize = 0x1800_0000;
 
+#[cfg(not(keruba_network))]
 pub(super) fn kernel(arena: &mut [u8]) -> Kernel<'_> {
+    kernel_with_network(arena, net::Offline)
+}
+
+pub(super) fn kernel_with_network<'a>(arena: &'a mut [u8], net: net::Network<'a>) -> Kernel<'a> {
     let mut memory = memory::test_bank();
     let mut space = memory.space().unwrap();
     memory
@@ -61,7 +66,7 @@ pub(super) fn kernel(arena: &mut [u8]) -> Kernel<'_> {
         cpus: 1,
         stats: scheduler::Stats::new(memory::nanos()),
         audit: false,
-        net: net::Offline,
+        net,
         uart: Uart,
         tick: Tick { stops: 0 },
         tty: Tty::serial(),

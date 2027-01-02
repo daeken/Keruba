@@ -90,6 +90,9 @@ struct Blocked {
 pub(crate) struct Pending {
     blocked: Option<Blocked>,
     pub deadline: Option<u64>,
+    // A blocked AF_UNIX stream receive snapshots even an unlimited timeout.
+    #[cfg(keruba_network)]
+    pub unix_receiving: bool,
     #[cfg(feature = "xavier-kms")]
     pub vblank: Option<keruba_linux::drm::vblank::Wait>,
     pub saved_mask: Option<u64>,
@@ -103,6 +106,8 @@ impl Pending {
     pub const EMPTY: Self = Self {
         blocked: None,
         deadline: None,
+        #[cfg(keruba_network)]
+        unix_receiving: false,
         #[cfg(feature = "xavier-kms")]
         vblank: None,
         saved_mask: None,
@@ -176,6 +181,10 @@ impl Kernel<'_> {
             operation.linux_number(),
             action.flags,
         ) || (pi && action.flags & SA_RESTART != 0);
+        // A caught signal interrupts a timed socket receive even with SA_RESTART.
+        #[cfg(keruba_network)]
+        let restart = restart
+            && !(self.task().pending.unix_receiving && self.task().pending.deadline.is_some());
         let errno = if restart {
             None
         } else {
@@ -190,6 +199,10 @@ impl Kernel<'_> {
         crate::diagnostics::signal(self.current, errno);
         let task = self.task_mut();
         task.pending.deadline = None;
+        #[cfg(keruba_network)]
+        {
+            task.pending.unix_receiving = false;
+        }
         #[cfg(feature = "xavier-kms")]
         {
             task.pending.vblank = None;
