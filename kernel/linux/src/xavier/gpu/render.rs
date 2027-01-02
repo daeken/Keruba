@@ -3,6 +3,7 @@ use super::gv11b::render_vm::{Access, Error, Kind, PAGE_BYTES, RenderVm, Slot, T
 use crate::memory::Memory;
 use keruba_linux::{
     nouveau::{Ranges, USER_END},
+    nvgpu::address_space::XAVIER_SYNC_RO,
     vfs::Result,
 };
 
@@ -59,7 +60,10 @@ fn errno(err: Error) -> i32 {
     }
 }
 
-fn populate(vm: &mut RenderVm<'_>, mem: &Memory, ranges: &Ranges) -> Result<()> {
+fn populate(vm: &mut RenderVm<'_>, mem: &Memory, ranges: &Ranges, tegra: bool) -> Result<()> {
+    if tegra {
+        vm.map_sync_ro(XAVIER_SYNC_RO.base).map_err(errno)?;
+    }
     for r in ranges.sparse_ranges() {
         if r.addr + r.bytes > USER_END {
             return Err(22);
@@ -81,12 +85,12 @@ fn populate(vm: &mut RenderVm<'_>, mem: &Memory, ranges: &Ranges) -> Result<()> 
 
 /// Validate the complete transaction against real page table storage. An
 /// inactive client's authoritative state is the retained software snapshot.
-pub(crate) fn stage_render(mem: &Memory, ranges: &Ranges) -> Result<()> {
+fn stage_render(mem: &Memory, ranges: &Ranges, tegra: bool) -> Result<()> {
     // SAFETY: never submitted to a live GPU. The single CPU0 dispatcher
     // performs all VM_BIND requests and retains no borrow between syscalls.
     let stage = unsafe { &mut *(&raw mut STAGING) };
     let mut vm = stage.empty(N - PRIVATE)?;
-    populate(&mut vm, mem, ranges)
+    populate(&mut vm, mem, ranges, tegra)
 }
 
 use super::super::{counter_hz, runtime::driver_log};
@@ -159,6 +163,7 @@ impl Pool {
 }
 
 struct Active {
+    tegra: bool,
     pools: [Pool; 2],
     completions: u64,
 }
@@ -169,9 +174,10 @@ fn root_ptr(slot: usize) -> *mut [TablePage; 2] {
 }
 
 impl Active {
-    fn new(slot: usize) -> Result<Self> {
+    fn new(slot: usize, tegra: bool) -> Result<Self> {
         let ptr = root_ptr(slot).cast::<TablePage>();
         Ok(Self {
+            tegra,
             pools: [
                 Pool::new(ptr.addr() as u64)?,
                 Pool::new(ptr.wrapping_add(1).addr() as u64)?,
@@ -192,8 +198,8 @@ impl Active {
         let [a, b] = &mut self.pools;
         let mut a = a.empty(left)?;
         let mut b = b.empty(right)?;
-        populate(&mut a, mem, ranges)?;
-        populate(&mut b, mem, ranges)?;
+        populate(&mut a, mem, ranges, self.tegra)?;
+        populate(&mut b, mem, ranges, self.tegra)?;
         Ok([a, b])
     }
 }
@@ -350,7 +356,7 @@ impl Engines {
     }
 
     fn install(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<()> {
-        stage_render(mem, ranges)?;
+        stage_render(mem, ranges, ofd >= keruba_linux::fd::MAX_OFD)?;
         if let Some(slot) = self.slot(ofd) {
             let running = self.running.as_mut().ok_or(5)?;
             if running.clients[slot].is_none() {
@@ -377,7 +383,7 @@ impl Engines {
             slot
         } else {
             let slot = self.owners.iter().position(Option::is_none).ok_or(16)?;
-            let client = Active::new(slot)?;
+            let client = Active::new(slot, ofd >= keruba_linux::fd::MAX_OFD)?;
             self.power()?.clients[slot] = Some(client);
             self.owners[slot] = Some(ofd);
             if self
@@ -483,6 +489,21 @@ impl Hardware {
             #[cfg(feature = "xavier-kms")]
             frames: None,
         })))
+    }
+
+    pub(crate) fn validate_tegra_vm(&self, mem: &Memory) -> Result<()> {
+        stage_render(mem, &Ranges::new(), true)
+    }
+
+    /// GPCCLK is shared with all display and rendering clients. Sample
+    /// it through the BPMP channel already owned by the live session.
+    pub(crate) fn clock_state(&self) -> Result<[Option<u64>; 3]> {
+        let mut engine = self.0.borrow_mut();
+        if let Some(running) = &mut engine.running {
+            running.power.clock_state()
+        } else {
+            Blitter::idle_clock_state()
+        }
     }
 
     pub(crate) fn retire(&self, ofd: usize) {

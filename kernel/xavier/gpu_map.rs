@@ -1,5 +1,5 @@
 //! NVIDIA R32 GV11B handoff on the AGX Xavier developer kit.
-//! This consumer owns neither the display heads nor the host1x syncpoints.
+//! The synchronization aperture is read-only. No counter is claimed.
 use super::{Board, Visitor, board, cells, spans};
 
 pub const BASE: usize = 0x1700_0000;
@@ -56,7 +56,8 @@ pub const POWER_CLOCK: u16 = 42;
 const GPU: u8 = 1;
 const FUSE: u8 = 2;
 const CHOSEN: u8 = 4;
-const ALL: u32 = (1 << 13) - 1;
+const HOST: u8 = 8;
+const ALL: u32 = (1 << 17) - 1;
 
 #[derive(Default)]
 struct Map {
@@ -72,6 +73,7 @@ impl Visitor<'_> for Map {
                 b"gv11b" => GPU,
                 b"efuse@3820000" => FUSE,
                 b"chosen" => CHOSEN,
+                b"host1x" => HOST,
                 _ => 0,
             };
             if self.seen & self.node != 0 {
@@ -113,6 +115,22 @@ impl Visitor<'_> for Map {
             (FUSE, b"clocks") => (10, cells(v, &[4, FUSE_CLOCK as usize, 4, 14])),
             (FUSE, b"clock-names") => (11, v == b"fuse\0clk_m\0"),
             (FUSE, b"status") => (12, v == b"okay\0"),
+            (HOST, b"compatible") => (13, v == b"nvidia,tegra194-host1x\0simple-bus\0"),
+            (HOST, b"reg") => (
+                14,
+                spans(
+                    v,
+                    &[
+                        (0x13e1_0000, 0x1_0000),
+                        (0x13e0_0000, 0x1_0000),
+                        (0x13ec_0000, 0x4_0000),
+                        (0x6000_0000, 0x40_0000),
+                    ],
+                ),
+            ),
+            (HOST, b"reg-names") => (15, v == b"guest\0hypervisor\0actmon\0sem-syncpt-shim\0"),
+            (HOST, b"nvidia,vmid") => (16, cells(v, &[1])),
+            (HOST, b"status") if v != b"okay\0" => return None,
             // Different power or address-space owners need a different driver.
             (CHOSEN, b"nvidia,tegra-joint_xpu_rail")
             | (GPU, b"iommus" | b"power-domains" | b"vdd-supply") => return None,
@@ -130,7 +148,7 @@ impl Visitor<'_> for Map {
 pub fn valid(tree: &[u8]) -> bool {
     let mut map = Map::default();
     board::inspect(tree, &mut map) == Some(Board::Xavier)
-        && map.seen == GPU | FUSE | CHOSEN
+        && map.seen == GPU | FUSE | CHOSEN | HOST
         && map.fields == ALL
 }
 
@@ -163,6 +181,7 @@ mod tests {
             b"nvidia,gv11b\0".as_slice(),
             b"gpu\0gpu_sys\0",
             b"stall\0nonstall\0",
+            b"guest\0hypervisor\0actmon\0sem-syncpt-shim\0",
             b"nvidia,tegra194-efuse\0",
             b"fuse\0clk_m\0",
         ] {

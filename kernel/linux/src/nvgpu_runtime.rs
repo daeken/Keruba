@@ -14,6 +14,28 @@ use keruba_linux::{
 };
 
 impl Kernel<'_> {
+    /// Bounded ABI diagnostics for early bring-up. No caller addresses,
+    /// application contents or file names are emitted.
+    pub(crate) fn trace_gpu_call(&mut self, call: crate::Call, result: Result<usize>) {
+        use core::sync::atomic::{AtomicU32, Ordering};
+        static LEFT: AtomicU32 = AtomicU32::new(48);
+        if LEFT
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_err()
+        {
+            return;
+        }
+        let detail = match call.num {
+            222 => call.args[1],       // mapping length
+            98 => call.args[1] & 0xff, // futex operation
+            _ => 0,
+        };
+        self.uart.write_args(format_args!(
+            "Keruba nvgpu client syscall={} detail={} result={result:?}\n",
+            call.num, detail
+        ));
+    }
+
     pub(crate) fn nvgpu_ioctl(
         &mut self,
         service: Service,
@@ -405,7 +427,11 @@ impl Kernel<'_> {
             }
             Service::Control(Endpoint::Gpu) if request == address_space::GPU_ALLOC_AS => {
                 let options = address_space::decode_gpu_alloc(data)?;
-                let space = AddressSpace::for_alloc(options, &XAVIER_REGIONS)?;
+                let mut space = AddressSpace::for_alloc(options, &XAVIER_REGIONS)?;
+                // Validate the reserved read-only shim in the same physical
+                // table builder as every later activation and remap.
+                self.graphics.validate_tegra_vm(&self.memory)?;
+                space.set_sync_ro_map(Some(address_space::XAVIER_SYNC_RO))?;
                 let limit = self.process().nofile;
                 let fds = &mut self.tables[self.tasks[self.current].fd_table];
                 let (fd, ofd) = self
@@ -445,10 +471,14 @@ impl Kernel<'_> {
                     heaps: &heaps,
                     ..Capabilities::GV11B
                 };
-                // Partial mappings, sync_file, kernel mediated TSGs,
-                // IO coherence and direct pitch kind selection. No user
-                // doorbells or hardware syncpoints are exposed.
-                caps.flags = (1 << 1) | (1 << 3) | (1 << 8) | (1 << 20) | (1 << 23);
+                // R32 clock queries share the clock-controls bit. Changing
+                // the board clock policy remains unsupported. The syncpoint
+                // address is read-only, with no user doorbells or writable IDs.
+                caps.flags =
+                    (1 << 1) | (1 << 3) | (1 << 8) | (1 << 9) | (1 << 20) | (1 << 23) | (1 << 26);
+                if endpoint == Endpoint::Gpu && request == discovery::CLK_GET_INFO {
+                    caps.clock_state_hz = self.graphics.clock_state()?;
+                }
                 caps.levels.tsg = 11;
                 caps.levels.channel = 128;
                 // The physical queue drains at a wait-for-idle boundary.
@@ -456,7 +486,7 @@ impl Kernel<'_> {
                 caps.compute_preemption_modes = 1;
                 caps.default_graphics_preemption = 1;
                 caps.default_compute_preemption = 1;
-                caps.levels.address_space = 11;
+                caps.levels.address_space = 12;
                 caps.map_buffer_batch_limit = mapping::BATCH_LIMIT;
                 discovery::ioctl(endpoint, request, data, self, &caps)?;
                 None

@@ -107,6 +107,29 @@ impl Blitter {
         })
     }
 
+    #[cfg(keruba_gv11b_gr)]
+    fn read_gpc(fw: &mut bpmp::Channel, hw: &mut Bus) -> Result<[Option<u64>; 3], i32> {
+        use keruba_linux::xavier::storage_map::gpu::GPC_CLOCK;
+        let enabled = fw.clock_enabled(hw, GPC_CLOCK).map_err(|_| 5)?;
+        let actual = fw.rate(hw, GPC_CLOCK).map_err(|_| 5)?;
+        // No userspace target has been accepted. BPMP gives the programmed
+        // rate. A gated domain has a known effective rate of zero.
+        Ok([None, Some(actual), (!enabled).then_some(0)])
+    }
+
+    #[cfg(keruba_gv11b_gr)]
+    pub(super) fn clock_state(&mut self) -> Result<[Option<u64>; 3], i32> {
+        Self::read_gpc(&mut self.fw, &mut bus())
+    }
+
+    #[cfg(keruba_gv11b_gr)]
+    pub(super) fn idle_clock_state() -> Result<[Option<u64>; 3], i32> {
+        let _lease = super::Lease::acquire().ok_or(16)?;
+        let mut hw = bus();
+        let mut fw = bpmp::Channel::open(&mut hw).map_err(|_| 5)?;
+        Self::read_gpc(&mut fw, &mut hw)
+    }
+
     /// Submit the next prebuilt packet. A failure requires immediate stop.
     #[cfg(feature = "xavier-kms")]
     pub(crate) fn blit(&mut self) -> bool {

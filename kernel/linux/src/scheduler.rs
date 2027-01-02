@@ -542,6 +542,18 @@ impl Kernel<'_> {
         let result = self.dispatch_x86(call.num, call.args);
         #[cfg(not(keruba_x86))]
         let result = self.dispatch(call.num, call.args);
+        #[cfg(keruba_gv11b_gr)]
+        if _fresh
+            && result.is_err()
+            && matches!(
+                call.num,
+                56 | 72 | 73 | 98 | 101 | 113 | 115 | 220 | 222 | 226 | 435
+            )
+            && self.task().active()
+            && self.files.has_gpu_control(self.fds())
+        {
+            self.trace_gpu_call(call, result);
+        }
         if self.task().active() {
             self.task_mut().usage.charge_kernel(start);
             self.expire_cpu_timers(self.task().group, false);

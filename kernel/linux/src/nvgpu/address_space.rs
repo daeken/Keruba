@@ -125,6 +125,14 @@ pub struct SyncRoMap {
     pub bytes: u64,
 }
 
+/// The RO aperture spans all host1x shim pages, including the holes
+/// above the hardware counter count. It is outside every user region.
+pub const XAVIER_SYNC_RO: SyncRoMap = SyncRoMap {
+    base: XAVIER_REGIONS[0].end,
+    sync_size: PAGE_4K,
+    bytes: 4 << 20,
+};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Placement {
     Fixed(u64),
@@ -651,6 +659,10 @@ mod tests {
         assert_eq!(wide(&args, 0), 0x1f_0000_0000);
         assert_eq!(word(&args, 8), 4096);
         assert_eq!(word(&args, 12), 0);
+        space.set_sync_ro_map(Some(XAVIER_SYNC_RO)).unwrap();
+        space.ioctl(GET_SYNC_RO_MAP, &mut args, &mut mem).unwrap();
+        assert_eq!(wide(&args, 0), XAVIER_REGIONS[0].end);
+        assert_eq!(word(&args, 8), PAGE_4K);
         space.set_sync_ro_map(None).unwrap();
         assert_eq!(
             space.ioctl(GET_SYNC_RO_MAP, &mut args, &mut mem),

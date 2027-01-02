@@ -258,6 +258,36 @@ impl<'a> RenderVm<'a> {
         Ok(())
     }
 
+    /// Tegra194 host1x sem-syncpt-shim from the admitted Xavier DTB.
+    /// The 4 MiB resource has 1,024 slots. This grants no write access or
+    /// ownership of any counter. Use volatile noncoherent device PTEs.
+    /// https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gv11b/fifo_gv11b.c#L1908-L1985
+    pub fn map_sync_ro(&mut self, va: u64) -> Result<(), Error> {
+        const BASE: u64 = 0x6000_0000;
+        const COUNT: usize = 0x40_0000 / PAGE_BYTES;
+        const SYSTEM_NCOH_VOLATILE: u64 = (3 << 1) | (1 << 3);
+        check_range(va, COUNT)?;
+        if self
+            .dma
+            .iter()
+            .any(|&p| (BASE..BASE + 0x40_0000).contains(&p))
+        {
+            return Err(Error::TableAlias);
+        }
+        self.check_empty(va, COUNT)?;
+        let mut dma = BASE;
+        for (address, count) in leaf_ranges(va, COUNT) {
+            let page = self.ensure_leaf(address);
+            let start = pte_slot(address);
+            for entry in &mut self.tables[page].0[start..start + count] {
+                self.slots[page].present += u16::from(*entry == 0);
+                *entry = ((dma >> 4) | VALID | READ_ONLY | SYSTEM_NCOH_VOLATILE).to_le();
+                dma += PAGE_BYTES as u64;
+            }
+        }
+        Ok(())
+    }
+
     /// Install hardware sparse entries without attaching any data backing.
     /// Re-reserving sparse entries is allowed. A valid mapping is an error.
     pub fn reserve_sparse(&mut self, va: u64, pages: usize) -> Result<(), Error> {
@@ -491,6 +521,36 @@ mod tests {
         let mut vm = RenderVm::new(&mut pages, &dma, &mut metadata).unwrap();
         assert_eq!(vm.root_dma(), dma[0]);
         run(&mut vm);
+    }
+
+    #[test]
+    fn syncpoint_shim_is_read_only_and_covers_only_the_fdt_resource() {
+        let base = 0x1f_0000_0000;
+        with_pool(10, |vm| {
+            vm.map_sync_ro(base).unwrap();
+            assert_eq!(vm.entry(base - PAGE), Ok(Entry::Hole(Hole::Fault)));
+            assert_eq!(vm.entry(base + 0x40_0000), Ok(Entry::Hole(Hole::Fault)));
+            for i in 0..1024 {
+                let addr = base + PAGE * i;
+                let dma = 0x6000_0000 + PAGE * i;
+                let leaf = vm.path(addr).unwrap()[LEVELS];
+                let pte = u64::from_le(vm.tables[leaf].0[pte_slot(addr)]);
+                assert_eq!(pte, (dma >> 4) | 0x4f);
+                assert_eq!(
+                    vm.entry(addr),
+                    Ok(Entry::Mapped {
+                        dma,
+                        kind: Kind::PITCH,
+                        access: Access::ReadOnly,
+                    })
+                );
+            }
+            assert!(vm.map_sync_ro(base).is_err());
+        });
+        with_pool(5, |vm| {
+            assert_eq!(vm.map_sync_ro(base), Err(Error::Exhausted));
+            assert_eq!(vm.entry(base), Ok(Entry::Hole(Hole::Fault)));
+        });
     }
 
     #[test]
