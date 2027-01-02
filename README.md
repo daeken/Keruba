@@ -244,6 +244,13 @@ Weston composited both windows on the same GPU.
 
 ![The Alpine terminal on the Keruba Wayland desktop](compat/results/xavier-20270101/gpu/desktop-mixed/sunrise-146.png)
 
+**The terminal accepts keyboard input.** On the Xavier, a
+[virtual keyboard and mouse](compat/results/xavier-20270101/gpu/input/README.md)
+sent events through Keruba’s evdev driver and libinput to stock Weston.
+You can [watch the terminal run `uname -a`](compat/results/xavier-20270101/gpu/input/keruba-input.mp4)
+and print the Keruba release. This was a fixed input sequence.
+Physical USB keyboards and mice are still untested.
+
 **NVIDIA’s cuBLAS library runs too.** One matrix product and a batch
 of three gave [884 exact results](compat/results/xavier-20270101/gpu/cuda-blas/README.md).
 The test checks every output, both inputs and the padding around them.

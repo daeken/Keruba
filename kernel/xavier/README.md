@@ -195,6 +195,16 @@ six pairs in one run. That run needed the terminal to close and
 checks](../../verification/gv11b-pairs/README.md) cover allocation in a
 finite model and the translation from channel number to queue.
 
+[Boot 147](../../compat/results/xavier-20270101/gpu/input/README.md)
+registered a keyboard and mouse with [uinput](../../compat/xavier/input/README.md)
+before starting Weston. The fixture publishes their seat records in
+`/run/udev` from the guest’s sysfs data. Both runs delivered the full
+`uname -a` sequence through evdev, libinput, Weston and the terminal PTY.
+This tests coldplug only. USB and input hotplug remain open. The strict
+launcher now stops before DRM if the seat has no event nodes. An earlier
+run reached Weston’s empty-seat error path and exited with status 139.
+That shutdown issue remains unresolved.
+
 ## Tegra CUDA interface
 
 [Boot 137](../../compat/results/xavier-20270101/gpu/cuda/README.md)

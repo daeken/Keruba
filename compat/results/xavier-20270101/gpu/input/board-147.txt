@@ -1,0 +1,6 @@
+boot=147 kernel=748e667c fixture=9b97f505
+evdev devices=2 reports=4 events=10 syn=4 nonblocking=pass dup=pass epoll=pass timestamps=monotonic destroyed=2
+desktop seat_caps=2,3 keyboard_enter=1 pointer_enter=1 pointer_motion=1 compose_warning=1 destroyed=2
+strict launcher=2cf33f29 empty_exit=139 seat_caps=2,3 keyboard_enter=1 pointer_enter=1 pointer_motion=1 compose_warning=0 lag_warnings=1 lag_ms=33 destroyed=2
+keys in each desktop run=22d,22u,49d,49u,30d,30u,50d,50u,18d,18u,57d,57u,12d,12u,30d,30u,28d,28u
+guard launcher=53c76202 empty_exit=69 drm_on_empty=0 keyboard_found=1 pointer_found=1 keys_emitted=0 destroyed=2
