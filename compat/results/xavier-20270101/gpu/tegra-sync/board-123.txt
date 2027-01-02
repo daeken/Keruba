@@ -1,0 +1,151 @@
+boot 123
+kernel d0512e61
+syncpoint probe b21a2acb
+tree a5c5d80b512ed31148f547cf09b2af15114c49cb
+first-serial.rx scoped sha256 cef79206208b804a1d8a732b64daf490c8cd9e292977b2e89d823ca8a7afacb9
+native123/sync123.txt sha256 656c2b58b2391d2ea04dcf5fb99673068b283a252d565eca00d240d7f0b2ef4c
+sync-123.log sha256 7247a9c94e0a7fa2340cbf320d42d6d336bec09989b4143bacae6d5c1fff58b9
+sync-repeat-123.log sha256 edd58a4d1fe0c982a9e2d33db949152252f5369bb6e3fc66038f4f3c6f3922a3
+compute-123.log sha256 43e982d4f09f5db334eead15e7432b990e5d87adba9072da0b8021b3dcbfd94f
+info-123.log sha256 1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634
+vector-123.log sha256 1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634
+eager-123.log sha256 1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634
+
+[serial]
+Keruba nvgpu mapped control notification page
+Keruba nvgpu wait threads=1 expected=two timed=false
+Keruba nvgpu client syscall=98 detail=128 result=Err(-1)
+cuda-exit=143
+1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634  info.log
+Keruba nvgpu mapped control notification page
+Keruba nvgpu wait threads=1 expected=two timed=false
+Keruba nvgpu client syscall=98 detail=128 result=Err(-1)
+cuda-exit=143
+1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634  vector.log
+429569ad3d3ef63996ba7ae9b38181f876734bf1489f352bf4a22abbea8f988f  user-sync123
+Keruba render EXEC channel=1 pushes=1 first=0x4000000/40 slot=0 ofd=268
+Keruba render EXEC done=1 channel=1 token=0xba135645 slot=0 ofd=268
+Keruba nvgpu Channel(14) ioctl=0xc018486b result=Ok(0)
+Keruba nvgpu Control(Host) ioctl=0xc0104806 result=Ok(0)
+Keruba render closed slot=0 completions=1
+PASS user-sync submit=unrequested
+WAITEX id=1 threshold=1 value=1
+PASS user-sync submit=one-release
+7247a9c94e0a7fa2340cbf320d42d6d336bec09989b4143bacae6d5c1fff58b9  sync.log
+Keruba render EXEC channel=1 pushes=1 first=0x4000000/40 slot=0 ofd=267
+Keruba render EXEC done=1 channel=1 token=0xb7724bab slot=0 ofd=267
+Keruba nvgpu Channel(13) ioctl=0xc018486b result=Ok(0)
+Keruba nvgpu Control(Host) ioctl=0xc0104806 result=Ok(0)
+Keruba render closed slot=0 completions=1
+Keruba render EXEC channel=1 pushes=1 first=0x4000000/40 slot=0 ofd=268
+Keruba render EXEC done=1 channel=1 token=0xb7af379f slot=0 ofd=268
+Keruba nvgpu Channel(14) ioctl=0xc018486b result=Ok(0)
+Keruba nvgpu Control(Host) ioctl=0xc0104806 result=Ok(0)
+Keruba render closed slot=0 completions=1
+Keruba render EXEC channel=1 pushes=1 first=0x4000000/40 slot=0 ofd=269
+Keruba render EXEC done=1 channel=1 token=0xb6dbd637 slot=0 ofd=269
+Keruba nvgpu Channel(15) ioctl=0xc018486b result=Ok(0)
+Keruba nvgpu Control(Host) ioctl=0xc0104806 result=Ok(0)
+Keruba render closed slot=0 completions=1
+Keruba render EXEC channel=1 pushes=1 first=0x4000000/40 slot=0 ofd=269
+Keruba render EXEC done=1 channel=1 token=0xb5142525 slot=0 ofd=269
+Keruba nvgpu Channel(15) ioctl=0xc018486b result=Ok(0)
+Keruba nvgpu Control(Host) ioctl=0xc0104806 result=Ok(0)
+Keruba render closed slot=0 completions=1
+WAITEX id=1 threshold=2 value=2
+WAITEX id=1 threshold=3 value=3
+WAITEX id=1 threshold=4 value=4
+WAITEX id=1 threshold=5 value=5
+edd58a4d1fe0c982a9e2d33db949152252f5369bb6e3fc66038f4f3c6f3922a3  sync-repeat.log
+compute-exit=0
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+43e982d4f09f5db334eead15e7432b990e5d87adba9072da0b8021b3dcbfd94f  compute.log
+Keruba nvgpu mapped control notification page
+Keruba nvgpu wait threads=1 expected=two timed=false
+Keruba nvgpu client syscall=98 detail=128 result=Err(-1)
+cuda-eager-exit=143
+1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634  eager.log
+
+[native123/sync123.txt]
+running=./user-sync123
+gpu arch=0x150 impl=0xb flags=0x17fdd03df
+original id=22 gpu_va=0x1f00003000 user_max=0 read_max=0 current=0
+duplicate id=22 gpu_va=0x1f00003000 user_max=0 read_max=0 current=0
+surviving-fd id=22 gpu_va=0x1f00003000 user_max=0 read_max=0 current=0
+PASS user-sync submit=unrequested
+exit=0
+running=./user-sync123 --submit
+gpu arch=0x150 impl=0xb flags=0x17fdd03df
+original id=22 gpu_va=0x1f00003000 user_max=131072 read_max=131072 current=131072
+duplicate id=22 gpu_va=0x1f00003000 user_max=131072 read_max=131072 current=131072
+WAITEX id=22 threshold=131073 value=131073
+surviving-fd id=22 gpu_va=0x1f00003000 user_max=131072 read_max=131072 current=131073
+PASS user-sync submit=one-release
+exit=0
+
+[sync-123.log]
+running=./user-sync123
+gpu arch=0x150 impl=0xb flags=0x5490030b
+original id=1 gpu_va=0x1f00401000 user_max=0 read_max=0 current=0
+duplicate id=1 gpu_va=0x1f00401000 user_max=0 read_max=0 current=0
+surviving-fd id=1 gpu_va=0x1f00401000 user_max=0 read_max=0 current=0
+PASS user-sync submit=unrequested
+exit=0
+running=./user-sync123 --submit
+gpu arch=0x150 impl=0xb flags=0x5490030b
+original id=1 gpu_va=0x1f00401000 user_max=0 read_max=0 current=0
+duplicate id=1 gpu_va=0x1f00401000 user_max=0 read_max=0 current=0
+WAITEX id=1 threshold=1 value=1
+surviving-fd id=1 gpu_va=0x1f00401000 user_max=0 read_max=0 current=1
+PASS user-sync submit=one-release
+exit=0
+
+[sync-repeat-123.log]
+run=1
+gpu arch=0x150 impl=0xb flags=0x5490030b
+original id=1 gpu_va=0x1f00401000 user_max=1 read_max=1 current=1
+duplicate id=1 gpu_va=0x1f00401000 user_max=1 read_max=1 current=1
+WAITEX id=1 threshold=2 value=2
+surviving-fd id=1 gpu_va=0x1f00401000 user_max=1 read_max=1 current=2
+PASS user-sync submit=one-release
+exit=0
+run=2
+gpu arch=0x150 impl=0xb flags=0x5490030b
+original id=1 gpu_va=0x1f00401000 user_max=2 read_max=2 current=2
+duplicate id=1 gpu_va=0x1f00401000 user_max=2 read_max=2 current=2
+WAITEX id=1 threshold=3 value=3
+surviving-fd id=1 gpu_va=0x1f00401000 user_max=2 read_max=2 current=3
+PASS user-sync submit=one-release
+exit=0
+run=3
+gpu arch=0x150 impl=0xb flags=0x5490030b
+original id=1 gpu_va=0x1f00401000 user_max=3 read_max=3 current=3
+duplicate id=1 gpu_va=0x1f00401000 user_max=3 read_max=3 current=3
+WAITEX id=1 threshold=4 value=4
+surviving-fd id=1 gpu_va=0x1f00401000 user_max=3 read_max=3 current=4
+PASS user-sync submit=one-release
+exit=0
+run=4
+gpu arch=0x150 impl=0xb flags=0x5490030b
+original id=1 gpu_va=0x1f00401000 user_max=4 read_max=4 current=4
+duplicate id=1 gpu_va=0x1f00401000 user_max=4 read_max=4 current=4
+WAITEX id=1 threshold=5 value=5
+surviving-fd id=1 gpu_va=0x1f00401000 user_max=4 read_max=4 current=5
+PASS user-sync submit=one-release
+exit=0
+
+[compute-123.log]
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+device="GV11B Tegra (NVK GV11B)" vendor=0x10de device=000000 driver="NVK" info="Mesa 25.0.7-2+deb13u1" driver_id=24 compute_queue_family=0
+storage_memory_type=0 flags=0xe
+dispatch groups=3 local_size=128 elements=257
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+
+[info-123.log]
+Terminated
+
+[vector-123.log]
+Terminated
+
+[eager-123.log]
+Terminated

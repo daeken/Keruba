@@ -218,9 +218,14 @@ On the [next two boots](compat/results/xavier-20270101/gpu/tegra-user/README.md)
 Keruba matched Linux’s counter reads, waits and poll events. A program
 then submitted work through its own command queue. Keruba checked
 each entry before handing it to the GPU. All nine runs returned the
-expected value and left the surrounding memory intact. NVIDIA’s CUDA
-library maps the queue notification page, then waits on a futex until
-the initialization test times out.
+expected value and left the surrounding memory intact.
+
+The GPU can also [advance its channel’s own counter](compat/results/xavier-20270101/gpu/tegra-sync/README.md).
+Five submissions advanced it from 0 to 5 across channel reopens, and
+each CPU wait observed the requested value. Linux and Keruba start
+the next channel at different counts. NVIDIA’s CUDA library maps the
+queue notification page, then waits on a futex until the initialization
+test times out.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP
