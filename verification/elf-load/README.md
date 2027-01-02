@@ -36,6 +36,11 @@ relocation, VFS and mapping installation are outside this suite. The native
 tests run through the actual parser under both architecture configurations.
 They include static ELF acceptance and rejection, the native PIE and
 interpreter paths, direct dynamic execution, file prefixes and segment limits.
+The same parser also plans files using only metadata reads. Tests cover a
+sparse executable, a long interpreter path and a failed read. The
+[ext4 loader](../../kernel/linux/src/exec/stream.rs) uses that interface.
+Disk reads, batching, and cleanup of an incomplete address space have
+separate regression tests and remain outside this proof.
 
 Run with the [pinned Verus and Rust versions](../../docs/verification.md) and
 Rust on `PATH`.

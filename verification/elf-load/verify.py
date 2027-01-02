@@ -44,7 +44,7 @@ def main():
     with TemporaryDirectory(prefix="keruba-elf-load-") as directory:
         scratch = Path(directory)
         check_mutations(command, env, scratch, inputs, MUTATIONS)
-        for profile, minimum in (("AArch64", 16), ("x86-64", 16)):
+        for profile, minimum in (("AArch64", 19), ("x86-64", 19)):
             native_env = dict(env, CARGO_TARGET_DIR=str(scratch / profile))
             native_env.pop("KERUBA_X86_TEST", None)
             if profile == "x86-64":

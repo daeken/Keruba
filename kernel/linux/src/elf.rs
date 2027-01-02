@@ -1,5 +1,7 @@
 //! Checked native ELF64 mapping plans for the 4 KiB user profile.
 
+use core::ops::Range;
+
 #[path = "elf_load.rs"]
 mod load;
 
@@ -31,7 +33,7 @@ pub struct Plan {
     pub phdr: usize,
     pub phnum: usize,
     pub brk: usize,
-    interp: Option<(usize, usize)>,
+    interp: Option<Range<usize>>,
     segments: [Segment; MAX_SEGMENTS],
     count: usize,
 }
@@ -40,16 +42,47 @@ impl Plan {
         &self.segments[..self.count]
     }
 
+    /// The checked file range of the interpreter path, excluding its final NUL.
+    pub fn interpreter_range(&self) -> Option<Range<usize>> {
+        self.interp.clone()
+    }
+
     pub fn interpreter<'a>(&self, data: &'a [u8]) -> Result<Option<&'a [u8]>, Error> {
-        self.interp
-            .map(|(off, len)| bytes(data, off, len))
+        self.interpreter_range()
+            .map(|range| data.get(range).ok_or(Error::Truncated))
             .transpose()
     }
 }
 
+fn checked_range(file_len: usize, at: usize, len: usize) -> Result<Range<usize>, Error> {
+    let end = at.checked_add(len).ok_or(Error::Overflow)?;
+    if end > file_len {
+        return Err(Error::Truncated);
+    }
+    Ok(at..end)
+}
+
+struct Reader<'a> {
+    len: usize,
+    read: &'a mut dyn FnMut(usize, &mut [u8]) -> Result<(), Error>,
+}
+
+impl Reader<'_> {
+    fn range(&self, at: usize, len: usize) -> Result<Range<usize>, Error> {
+        checked_range(self.len, at, len)
+    }
+
+    fn read_at(&mut self, at: usize, dest: &mut [u8]) -> Result<(), Error> {
+        self.range(at, dest.len())?;
+        if !dest.is_empty() {
+            (self.read)(at, dest)?;
+        }
+        Ok(())
+    }
+}
+
 fn bytes(data: &[u8], at: usize, len: usize) -> Result<&[u8], Error> {
-    data.get(at..at.checked_add(len).ok_or(Error::Overflow)?)
-        .ok_or(Error::Truncated)
+    Ok(&data[checked_range(data.len(), at, len)?])
 }
 fn u16le(d: &[u8], p: usize) -> Result<u16, Error> {
     let b = bytes(d, p, 2)?;
@@ -73,15 +106,43 @@ fn num(d: &[u8], p: usize) -> Result<usize, Error> {
 /// Static ET_EXEC must be ready to enter as mapped. Its own startup code
 /// can resolve indirect functions before calling main.
 pub fn parse(data: &[u8]) -> Result<Plan, Error> {
-    parse_image(data, false)
+    parse_slice(data, false)
 }
 
 /// Plan a self-relocating native ELF interpreter in its separate window.
 pub fn parse_interpreter(data: &[u8]) -> Result<Plan, Error> {
-    parse_image(data, true)
+    parse_slice(data, true)
 }
 
-fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
+fn parse_slice(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
+    parse_reader(data.len(), interpreter, |at, dest| {
+        dest.copy_from_slice(bytes(data, at, dest.len())?);
+        Ok(())
+    })
+}
+
+/// Plan an executable or interpreter using exact reads of its ELF metadata.
+/// The reader fills each buffer starting at the given byte offset. The file
+/// length and contents must be stable across reads.
+pub fn parse_reader(
+    file_len: usize,
+    interpreter: bool,
+    mut read: impl FnMut(usize, &mut [u8]) -> Result<(), Error>,
+) -> Result<Plan, Error> {
+    parse_image(
+        Reader {
+            len: file_len,
+            read: &mut read,
+        },
+        interpreter,
+    )
+}
+
+fn parse_image(mut file: Reader<'_>, interpreter: bool) -> Result<Plan, Error> {
+    let mut header = [0; 64];
+    // Decode short headers in the same order as complete headers.
+    let data = &mut header[..file.len.min(64)];
+    file.read_at(0, data)?;
     let ident = bytes(data, 0, 16)?;
     if &ident[..4] != b"\x7fELF" || ident[4] != 2 || ident[5] != 1 || ident[6] != 1 {
         return Err(Error::Invalid);
@@ -107,18 +168,22 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
         return Err(Error::Unsupported);
     }
     let phlen = phnum.checked_mul(56).ok_or(Error::Overflow)?;
-    let phend = phoff.checked_add(phlen).ok_or(Error::Overflow)?;
-    let headers = bytes(data, phoff, phlen)?;
+    let phend = file.range(phoff, phlen)?.end;
     // An ET_EXEC keeps its specified addresses even when an interpreter
     // performs relocation. Only an ET_EXEC without PT_INTERP is static.
-    let dynamic_image = base != 0
-        || headers
-            .as_chunks::<56>()
-            .0
-            .iter()
-            .any(|p| p[..4] == [3, 0, 0, 0]);
+    let mut dynamic_image = base != 0;
     if !dynamic_image {
-        check_static_sections(data)?;
+        let mut kind = [0; 4];
+        for p in (phoff..phend).step_by(56) {
+            file.read_at(p, &mut kind)?;
+            if kind == [3, 0, 0, 0] {
+                dynamic_image = true;
+                break;
+            }
+        }
+    }
+    if !dynamic_image {
+        check_static_sections(&mut file, data)?;
     }
     let mut plan = Plan {
         base,
@@ -135,57 +200,51 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
     let mut tls = None;
     let mut dynamic = None;
     let mut executable_entry = false;
-    for i in 0..phnum {
-        let p = phoff + i * 56;
-        let kind = u32le(data, p)?;
-        let flags = u32le(data, p + 4)?;
-        let offset = num(data, p + 8)?;
-        let va = num(data, p + 16)?;
+    let mut ph = [0; 56];
+    for p in (phoff..phend).step_by(56) {
+        file.read_at(p, &mut ph)?;
+        let kind = u32le(&ph, 0)?;
+        let flags = u32le(&ph, 4)?;
+        let offset = num(&ph, 8)?;
+        let va = num(&ph, 16)?;
         // The PT_LOAD geometry check takes the unrelocated header address.
         let va = if kind == 1 { va } else { biased(base, va)? };
-        let filesz = num(data, p + 32)?;
-        let memsz = num(data, p + 40)?;
-        let align = num(data, p + 48)?;
+        let filesz = num(&ph, 32)?;
+        let memsz = num(&ph, 40)?;
+        let align = num(&ph, 48)?;
         match kind {
             0 => {}
             2 if dynamic_image => {
                 if filesz < 16 || filesz > memsz || filesz % 16 != 0 {
                     return Err(Error::Invalid);
                 }
-                bytes(data, offset, filesz)?;
+                file.range(offset, filesz)?;
                 if dynamic.replace((offset, va, filesz, memsz)).is_some() {
                     return Err(Error::Conflict);
                 }
             }
             3 if dynamic_image && !interpreter => {
-                if !(2..=PATH_MAX).contains(&filesz) {
-                    return Err(Error::Invalid);
-                }
-                let name = bytes(data, offset, filesz)?;
-                let len = filesz - 1;
-                if name[0] != b'/' || name[len] != 0 || name[..len].contains(&0) {
-                    return Err(Error::Invalid);
-                }
-                if plan.interp.replace((offset, len)).is_some() {
+                let path = check_interpreter_path(&mut file, offset, filesz)?;
+                if plan.interp.replace(path).is_some() {
                     return Err(Error::Conflict);
                 }
             }
             // Notes and GNU EH_FRAME, RELRO, PROPERTY and SFRAME carry
             // metadata. Only PT_LOAD creates mappings.
             4 | 0x6474e550 | 0x6474e552..=0x6474e554 => {
-                bytes(data, offset, filesz)?;
+                file.range(offset, filesz)?;
             }
             6 => {
                 if declared_phdr.replace((offset, va, filesz, memsz)).is_some() {
                     return Err(Error::Conflict);
                 }
-                bytes(data, offset, filesz)?;
+                file.range(offset, filesz)?;
             }
             7 => {
                 if filesz > memsz || (align > 1 && !align.is_power_of_two()) {
                     return Err(Error::Invalid);
                 }
-                bytes(data, offset, filesz)?;
+                file.range(offset, filesz)?;
                 if tls.replace((offset, va, filesz, memsz)).is_some() {
                     return Err(Error::Conflict);
                 }
@@ -206,7 +265,7 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
                         memsz,
                         align,
                     },
-                    data.len(),
+                    file.len,
                 )?;
                 check_fit(plan.segments(), segment)?;
                 if phoff >= offset && phend <= segment.file_end {
@@ -278,14 +337,41 @@ fn parse_image(data: &[u8], interpreter: bool) -> Result<Plan, Error> {
     Ok(plan)
 }
 
-fn check_static_sections(data: &[u8]) -> Result<(), Error> {
+fn check_interpreter_path(
+    file: &mut Reader<'_>,
+    offset: usize,
+    size: usize,
+) -> Result<Range<usize>, Error> {
+    if !(2..=PATH_MAX).contains(&size) {
+        return Err(Error::Invalid);
+    }
+    let range = file.range(offset, size)?;
+    let mut buf = [0; 128];
+    for at in range.clone().step_by(buf.len()) {
+        let remaining = range.end - at;
+        let len = remaining.min(buf.len());
+        let chunk = &mut buf[..len];
+        file.read_at(at, chunk)?;
+        let last = len == remaining;
+        let content_len = len - usize::from(last);
+        if (at == offset && chunk[0] != b'/')
+            || (last && chunk[content_len] != 0)
+            || chunk[..content_len].contains(&0)
+        {
+            return Err(Error::Invalid);
+        }
+    }
+    Ok(offset..range.end - 1)
+}
+
+fn check_static_sections(file: &mut Reader<'_>, data: &[u8]) -> Result<(), Error> {
     // A static ET_EXEC must omit PT_DYNAMIC. Static glibc can still have a
     // RELA table of symbol-free IRELATIVE records for its own IFUNC startup.
     // Only the process reads the resolver and destination addresses. The
     // kernel neither calls a resolver nor modifies any loaded segment.
     const IRELATIVE: u64 = if cfg!(keruba_x86) { 37 } else { 1032 };
     const RELA: usize = 24;
-    let mut budget = data.len();
+    let mut budget = file.len;
     let shoff = num(data, 40)?;
     let shentsize = u16le(data, 58)? as usize;
     let shnum = u16le(data, 60)? as usize;
@@ -295,23 +381,26 @@ fn check_static_sections(data: &[u8]) -> Result<(), Error> {
     if shoff == 0 || shnum == 0 || shentsize != 64 {
         return Err(Error::Unsupported);
     }
-    bytes(data, shoff, shnum.checked_mul(64).ok_or(Error::Overflow)?)?;
-    for i in 0..shnum {
-        let off = shoff + i * 64;
-        let kind = u32le(data, off + 4)?;
-        let flags = u64le(data, off + 8)?;
-        let size = num(data, off + 32)?;
+    let sections = file.range(shoff, shnum.checked_mul(64).ok_or(Error::Overflow)?)?;
+    let mut sh = [0; 64];
+    for off in sections.step_by(sh.len()) {
+        file.read_at(off, &mut sh)?;
+        let kind = u32le(&sh, 4)?;
+        let flags = u64le(&sh, 8)?;
+        let size = num(&sh, 32)?;
         if !matches!(kind, 4 | 9 | 19) || flags & 2 == 0 || size == 0 {
             continue;
         }
-        if kind != 4 || num(data, off + 56)? != RELA || !size.is_multiple_of(RELA) {
+        if kind != 4 || num(&sh, 56)? != RELA || !size.is_multiple_of(RELA) {
             return Err(Error::Unsupported);
         }
         // Bound the total scan even if section headers refer to the same bytes.
         budget = budget.checked_sub(size).ok_or(Error::Unsupported)?;
-        let table = bytes(data, num(data, off + 24)?, size)?;
-        for record in table.chunks_exact(RELA) {
-            if u64le(record, 8)? != IRELATIVE {
+        let table = file.range(num(&sh, 24)?, size)?;
+        let mut kind = [0; 8];
+        for record in table.step_by(RELA) {
+            file.read_at(record + 8, &mut kind)?;
+            if u64::from_le_bytes(kind) != IRELATIVE {
                 return Err(Error::Unsupported);
             }
         }
@@ -656,6 +745,74 @@ mod tests {
             parse_interpreter(&program),
             Err(Error::Unsupported)
         ));
+    }
+
+    #[test]
+    fn reader_reads_only_metadata_for_a_large_executable() {
+        let mut v = pie();
+        let file_len = 80 << 20;
+        w64(&mut v, 96, file_len as u64);
+        w64(&mut v, 104, file_len as u64);
+        let mut reads = Vec::new();
+        let plan = parse_reader(file_len, false, |at, dest| {
+            reads.push((at, dest.len()));
+            dest.copy_from_slice(&v[at..at + dest.len()]);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            reads,
+            [
+                (0, 64),
+                (64, 56),
+                (120, 56),
+                (176, 56),
+                (0x220, INTERP_PATH.len() + 1)
+            ]
+        );
+        assert_eq!(plan.entry, PIE_BASE + 0x300);
+        assert_eq!(plan.segments()[0].file_end, file_len);
+        assert_eq!(
+            plan.interpreter_range(),
+            Some(0x220..0x220 + INTERP_PATH.len())
+        );
+        assert_eq!(plan.interpreter(&v), Ok(Some(INTERP_PATH)));
+        assert_eq!(plan.interpreter(&v[..0x220]), Err(Error::Truncated));
+    }
+
+    #[test]
+    fn reader_checks_the_full_interpreter_path_and_excludes_its_nul() {
+        let mut v = pie();
+        let start = v.len() + 17;
+        let end = start + PATH_MAX;
+        v.resize(end, b'x');
+        w64(&mut v, 184, start as u64);
+        w64(&mut v, 208, PATH_MAX as u64);
+        v[start] = b'/';
+        v[end - 1] = 0;
+        assert_eq!(parse(&v).unwrap().interpreter_range(), Some(start..end - 1));
+        assert!(matches!(parse(&v[..end - 1]), Err(Error::Truncated)));
+        for at in [start + 1, start + 128, end - 2] {
+            v[at] = 0;
+            assert!(matches!(parse(&v), Err(Error::Invalid)));
+            v[at] = b'x';
+        }
+    }
+
+    #[test]
+    fn reader_propagates_read_errors() {
+        let v = shared_object();
+        let mut reads = Vec::new();
+        let result = parse_reader(v.len(), true, |at, dest| {
+            reads.push(at);
+            if at == 120 {
+                return Err(Error::Truncated);
+            }
+            dest.copy_from_slice(&v[at..at + dest.len()]);
+            Ok(())
+        });
+        assert_eq!(reads, [0, 64, 120]);
+        assert!(matches!(result, Err(Error::Truncated)));
     }
 
     #[test]

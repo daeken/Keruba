@@ -301,20 +301,11 @@ impl Kernel<'_> {
         if self.fs.stat(file)?.mode & vfs::S_IFMT == vfs::S_IFLNK {
             return Err(40);
         }
-        #[cfg(feature = "disk")]
-        self.disk.cache(&mut self.fs, file)?;
-        #[cfg(keruba_file_alias)]
-        self.memory.flush_shared(&mut self.fs, file, 0..usize::MAX);
+        let mut script_inaccessible = false;
         if dirfd != AT_FDCWD && !path[..len].starts_with(b"/") {
             // Linux exposes a dirfd-relative executable as /dev/fd/N[/name].
             // A script interpreter cannot re-open an already closed dirfd.
-            let mut prefix = [0; 2];
-            if self.files.getfd(self.fds(), dirfd)? & FD_CLOEXEC != 0
-                && self.fs.read_at(file, 0, &mut prefix) == Ok(2)
-                && prefix == *b"#!"
-            {
-                return Err(2);
-            }
+            script_inaccessible = self.files.getfd(self.fds(), dirfd)? & FD_CLOEXEC != 0;
             let mut digits = [0; 10];
             let mut offset = digits.len();
             let mut number = dirfd as u32;
@@ -357,6 +348,7 @@ impl Kernel<'_> {
                 file: entry.ok_or(13)?,
                 path: &path[..len],
                 empty_path,
+                script_inaccessible,
                 stack_limit,
             },
             cwd,

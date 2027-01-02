@@ -215,14 +215,82 @@ type Executable<'a> = keruba_linux::vfs::FileBytes<'a>;
 #[cfg(not(keruba_dynamic_ram))]
 type Executable<'a> = &'a [u8];
 
-fn executable<'a>(fs: &'a Vfs<'_>, node: Node) -> Result<Executable<'a>> {
+#[cfg(keruba_dynamic_disk)]
+mod stream;
+
+#[cfg(feature = "disk")]
+fn prepare(disk: &mut crate::disk::Disk<'_>, fs: &mut Vfs<'_>, node: Node) -> Result<()> {
+    #[cfg(keruba_dynamic_disk)]
+    if fs.ext4_unloaded(node) && !fs.ext4_fits(node, None) {
+        // An unloaded file with shared aliases can have newer bytes in
+        // memory. Keep the same ETXTBSY decision as cache_ext4_file.
+        #[cfg(keruba_file_alias)]
+        if fs.has_shared_pages(node) {
+            return Err(26);
+        }
+        return Ok(());
+    }
+    disk.cache(fs, node)
+}
+
+fn read_prefix(
+    fs: &Vfs<'_>,
+    #[cfg(keruba_dynamic_disk)] disk: &mut crate::disk::Disk<'_>,
+    node: Node,
+    out: &mut [u8],
+) -> Result<usize> {
+    #[cfg(keruba_dynamic_disk)]
+    if fs.ext4_unloaded(node) {
+        return fs.read_ext4_range(node, disk.media, 0, out);
+    }
+    fs.read_at(node, 0, out).map_err(|_| 13)
+}
+
+enum Input<'a> {
+    Resident(Executable<'a>),
+    #[cfg(keruba_dynamic_disk)]
+    Disk(stream::File<'a>),
+}
+
+fn executable<'a>(fs: &'a Vfs<'_>, node: Node) -> Result<Input<'a>> {
     fs.access(node, 1)?;
+    #[cfg(keruba_dynamic_disk)]
+    if fs.ext4_unloaded(node) {
+        return Ok(Input::Disk(stream::File { fs, node }));
+    }
     #[cfg(keruba_dynamic_ram)]
     return fs
         .file_bytes(node)
+        .map(Input::Resident)
         .map_err(|error| if error == 28 { 12 } else { 13 });
     #[cfg(not(keruba_dynamic_ram))]
-    fs.regular(node).map_err(|_| 13)
+    fs.regular(node).map(Input::Resident).map_err(|_| 13)
+}
+
+impl Input<'_> {
+    fn plan(
+        &self,
+        fs: &Vfs<'_>,
+        #[cfg(keruba_dynamic_disk)] disk: &mut crate::disk::Disk<'_>,
+        interpreter: bool,
+    ) -> Result<(elf::Plan, Option<Node>)> {
+        let data = match self {
+            Self::Resident(bytes) => bytes.as_ref(),
+            #[cfg(keruba_dynamic_disk)]
+            Self::Disk(file) => return file.plan(disk, interpreter),
+        };
+        if interpreter {
+            let plan = elf::parse_interpreter(data).map_err(|_| ELIBBAD)?;
+            return Ok((plan, None));
+        }
+        let plan = elf::parse(data).map_err(|_| ENOEXEC)?;
+        let node = plan
+            .interpreter(data)
+            .map_err(|_| ENOEXEC)?
+            .map(|name| fs.lookup(ROOT, name, true))
+            .transpose()?;
+        Ok((plan, node))
+    }
 }
 
 fn map_segments(
@@ -230,7 +298,8 @@ fn map_segments(
     space: &mut Space,
     _node: Node,
     plan: &elf::Plan,
-    data: &[u8],
+    input: &Input<'_>,
+    #[cfg(keruba_dynamic_disk)] disk: &mut crate::disk::Disk<'_>,
 ) -> Result<()> {
     for seg in plan.segments() {
         let perm = if seg.execute {
@@ -245,10 +314,21 @@ fn map_segments(
         // Linux maps from the file page boundary. The planner checked
         // congruence and both ends.
         let start = seg.offset - (seg.va - first);
-        let init = if seg.filesz == 0 {
-            &[][..]
+        let backed = if seg.filesz == 0 {
+            0
         } else {
-            &data[start..seg.offset + seg.filesz]
+            seg.offset + seg.filesz - start
+        };
+        let init = match input {
+            Input::Resident(bytes) if backed != 0 => &bytes[start..start + backed],
+            Input::Resident(_) => &[][..],
+            #[cfg(keruba_dynamic_disk)]
+            Input::Disk(file) => {
+                file.segment(disk, start, backed, first..end, |range, data| {
+                    mem.map(space, range.start, range.end, perm, data)
+                })?;
+                continue;
+            }
         };
         #[cfg(all(keruba_runtime, feature = "server-root"))]
         if perm == Perm::Execute && !init.is_empty() {
@@ -298,6 +378,7 @@ pub fn load(
             file,
             path,
             empty_path: false,
+            script_inaccessible: false,
             stack_limit: crate::system::StackLimit::INITIAL,
         },
         cwd,
@@ -312,6 +393,7 @@ pub struct Program<'a> {
     // Empty-path exec uses the file's directory entry for comm, while
     // AT_EXECFN and a script's interpreter argument keep /dev/fd/N.
     pub empty_path: bool,
+    pub script_inaccessible: bool,
     pub stack_limit: crate::system::StackLimit,
 }
 
@@ -328,15 +410,27 @@ pub fn load_node(
         mut file,
         path,
         empty_path,
+        script_inaccessible,
         stack_limit,
     } = program;
     #[cfg(feature = "disk")]
-    disk.cache(fs, file.node())?;
+    prepare(disk, fs, file.node())?;
+    #[cfg(keruba_file_alias)]
+    mem.flush_shared(fs, file.node(), 0..usize::MAX);
     fs.access(file.node(), 1)?;
     let mut prefix = [0; 256];
-    let read = fs.read_at(file.node(), 0, &mut prefix).map_err(|_| 13)?;
+    let read = read_prefix(
+        fs,
+        #[cfg(keruba_dynamic_disk)]
+        disk,
+        file.node(),
+        &mut prefix,
+    )?;
     let rewritten;
     let args = if prefix[..read].starts_with(b"#!") {
+        if script_inaccessible {
+            return Err(2);
+        }
         let line = &prefix[2..read];
         let end = line.iter().position(|b| *b == b'\n').ok_or(ENOEXEC)?;
         let line = line[..end].trim_ascii();
@@ -352,7 +446,7 @@ pub fn load_node(
         let (_, interpreter) = fs.lookup_named(cwd, interp, true)?;
         file = interpreter.ok_or(13)?;
         #[cfg(feature = "disk")]
-        disk.cache(fs, file.node())?;
+        prepare(disk, fs, file.node())?;
         #[cfg(keruba_file_alias)]
         mem.flush_shared(fs, file.node(), 0..usize::MAX);
         &rewritten
@@ -360,18 +454,18 @@ pub fn load_node(
         args
     };
     let data = executable(fs, file.node())?;
-    let plan = elf::parse(data.as_ref()).map_err(|_| ENOEXEC)?;
-    let interpreter = plan
-        .interpreter(data.as_ref())
-        .map_err(|_| ENOEXEC)?
-        .map(|name| fs.lookup(ROOT, name, true))
-        .transpose()?;
+    let (plan, interpreter) = data.plan(
+        fs,
+        #[cfg(keruba_dynamic_disk)]
+        disk,
+        false,
+    )?;
     let interpreter = if let Some(node) = interpreter {
         #[cfg(feature = "disk")]
         {
-            // Keep the main ELF resident while loading the interpreter.
+            // Pin any resident main ELF while loading its interpreter.
             fs.retain(file.node())?;
-            let cached = disk.cache(fs, node);
+            let cached = prepare(disk, fs, node);
             fs.release(file.node())
                 .expect("staged executable reference");
             cached?;
@@ -379,11 +473,13 @@ pub fn load_node(
         #[cfg(keruba_file_alias)]
         mem.flush_shared(fs, node, 0..usize::MAX);
         let data = executable(fs, node)?;
-        Some((
-            node,
-            elf::parse_interpreter(data.as_ref()).map_err(|_| ELIBBAD)?,
-            data,
-        ))
+        let (plan, _) = data.plan(
+            fs,
+            #[cfg(keruba_dynamic_disk)]
+            disk,
+            true,
+        )?;
+        Some((node, plan, data))
     } else {
         None
     };
@@ -400,9 +496,25 @@ pub fn load_node(
     let stack = crate::exec_stack::plan(sp, stack_limit.bytes()).ok_or(E2BIG)?;
     let mut space = mem.space()?;
     let populate = (|| {
-        map_segments(mem, &mut space, file.node(), &plan, data.as_ref())?;
+        map_segments(
+            mem,
+            &mut space,
+            file.node(),
+            &plan,
+            &data,
+            #[cfg(keruba_dynamic_disk)]
+            disk,
+        )?;
         if let Some((node, interp, data)) = &interpreter {
-            map_segments(mem, &mut space, *node, interp, data.as_ref())?;
+            map_segments(
+                mem,
+                &mut space,
+                *node,
+                interp,
+                data,
+                #[cfg(keruba_dynamic_disk)]
+                disk,
+            )?;
         }
         if stack.bottom < stack.copy_at {
             mem.map(&mut space, stack.bottom, stack.copy_at, Perm::Write, &[])?;
