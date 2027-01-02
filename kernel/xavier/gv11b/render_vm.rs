@@ -288,6 +288,27 @@ impl<'a> RenderVm<'a> {
         Ok(())
     }
 
+    /// Exactly one client-owned T194 syncpoint. Only the GPU can write
+    /// this alias. CPU register mappings and the full shim stay read-only.
+    /// The kernel retains the ID until both roots withdraw this entry.
+    pub fn map_sync_rw(&mut self, va: u64, id: u32) -> Result<(), Error> {
+        if matches!(id, 0 | 10 | 26 | 27 | 704..) {
+            return Err(Error::DmaAddress);
+        }
+        let dma = 0x6000_0000 + u64::from(id) * PAGE_BYTES as u64;
+        if self.dma.contains(&dma) {
+            return Err(Error::TableAlias);
+        }
+        check_range(va, 1)?;
+        self.check_empty(va, 1)?;
+        let leaf = self.ensure_leaf(va);
+        let entry = &mut self.tables[leaf].0[pte_slot(va)];
+        self.slots[leaf].present += u16::from(*entry == 0);
+        const SYSTEM_NCOH_VOLATILE: u64 = (3 << 1) | (1 << 3);
+        *entry = ((dma >> 4) | VALID | SYSTEM_NCOH_VOLATILE).to_le();
+        Ok(())
+    }
+
     /// Install hardware sparse entries without attaching any data backing.
     /// Re-reserving sparse entries is allowed. A valid mapping is an error.
     pub fn reserve_sparse(&mut self, va: u64, pages: usize) -> Result<(), Error> {
@@ -550,6 +571,37 @@ mod tests {
         with_pool(5, |vm| {
             assert_eq!(vm.map_sync_ro(base), Err(Error::Exhausted));
             assert_eq!(vm.entry(base), Ok(Entry::Hole(Hole::Fault)));
+        });
+    }
+
+    #[test]
+    fn a_channel_only_maps_its_own_syncpoint_for_writes() {
+        let base = 0x1f_0000_0000;
+        with_pool(12, |vm| {
+            vm.map_sync_ro(base).unwrap();
+            let private = base + 0x40_0000;
+            for id in [0, 10, 26, 27, 704, u32::MAX] {
+                assert_eq!(vm.map_sync_rw(private, id), Err(Error::DmaAddress));
+            }
+            for id in [1, 703] {
+                let offset = PAGE * u64::from(id);
+                let addr = private + offset;
+                assert!(vm.map_sync_rw(base + offset, id).is_err());
+                vm.map_sync_rw(addr, id).unwrap();
+                let leaf = vm.path(addr).unwrap()[LEVELS];
+                assert_eq!(
+                    u64::from_le(vm.tables[leaf].0[pte_slot(addr)]),
+                    ((0x6000_0000 + offset) >> 4) | 0x0f
+                );
+                assert!(matches!(
+                    vm.entry(base + offset),
+                    Ok(Entry::Mapped {
+                        access: Access::ReadOnly,
+                        ..
+                    })
+                ));
+                assert_eq!(vm.entry(addr + PAGE), Ok(Entry::Hole(Hole::Fault)));
+            }
         });
     }
 

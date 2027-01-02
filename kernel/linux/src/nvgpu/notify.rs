@@ -95,6 +95,16 @@ impl Notifications {
         mask
     }
 
+    // Pending waits belong to this particular counter lease. Do not let
+    // an unrelated channel satisfy them after reallocation.
+    pub(super) fn retire_counter(&mut self, id: u32) {
+        for w in &mut self.watches {
+            if w.point.id == id && w.posted == 0 {
+                w.posted = POLLERR;
+            }
+        }
+    }
+
     pub(super) fn release(&mut self, ofd: usize) {
         self.watches.retain(|w| w.ofd != ofd);
     }

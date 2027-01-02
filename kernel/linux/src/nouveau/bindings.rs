@@ -112,6 +112,9 @@ pub struct Span<'a, T> {
 pub struct Bindings<T> {
     mapped: Vec<Binding<T>>,
     sparse: Vec<Range>,
+    // Driver-owned syncpoint aliases live outside all BO ranges. A
+    // replacement binding plan must preserve them across VM rebuilds.
+    syncpoints: Vec<u32>,
 }
 
 impl<T> Default for Bindings<T> {
@@ -125,7 +128,17 @@ impl<T> Bindings<T> {
         Self {
             mapped: Vec::new(),
             sparse: Vec::new(),
+            syncpoints: Vec::new(),
         }
+    }
+
+    pub fn syncpoints(&self) -> &[u32] {
+        &self.syncpoints
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub(crate) fn syncpoints_mut(&mut self) -> &mut Vec<u32> {
+        &mut self.syncpoints
     }
 
     /// Disjoint memory-backed ranges, sorted by increasing VA.
@@ -201,6 +214,7 @@ impl<T: Clone> Bindings<T> {
         let mut planned = Self {
             mapped: copy_vec(&self.mapped)?,
             sparse: copy_vec(&self.sparse)?,
+            syncpoints: copy_vec(&self.syncpoints)?,
         };
         // A released sparse region keeps blocking new maps over its extent
         // for the remainder of this VM_BIND batch.

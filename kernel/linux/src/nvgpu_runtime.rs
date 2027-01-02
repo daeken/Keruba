@@ -63,6 +63,24 @@ impl Kernel<'_> {
         {
             return;
         }
+        if call.num == 98 && call.args[1] & 0x7f == 0 {
+            let group = self.task().group;
+            let threads = self
+                .tasks
+                .iter()
+                .filter(|t| t.active() && t.group == group)
+                .count();
+            let expected = match call.args[2] as u32 {
+                0 => "zero",
+                1 => "one",
+                2 => "two",
+                _ => "other",
+            };
+            self.uart.write_args(format_args!(
+                "Keruba nvgpu wait threads={threads} expected={expected} timed={}\n",
+                call.args[3] != 0
+            ));
+        }
         let detail = match call.num {
             222 => call.args[1],       // mapping length
             98 => call.args[1] & 0xff, // futex operation
@@ -369,6 +387,19 @@ impl Kernel<'_> {
                 let token = driver.setup_user(ch, spec, userd, gpfifo, self)?;
                 channel::encode_user_setup_bind(data, token)?;
             }
+            Operation::GetUserSyncpoint => {
+                let point = driver.user_counter(
+                    ch,
+                    |id| self.graphics.syncpoint(id),
+                    |owner, ranges| self.graphics.install(&self.memory, owner, ranges),
+                )?;
+                let va = nvgpu::queues::Syncpoint::address(point.id);
+                self.uart.write_args(format_args!(
+                    "Keruba nvgpu user syncpoint id={} maximum={}\n",
+                    point.id, point.max
+                ));
+                channel::encode_user_syncpoint(data, Some(va), point.id, point.max)?;
+            }
             Operation::AllocObjectContext {
                 class,
                 gfxp: false,
@@ -452,9 +483,8 @@ impl Kernel<'_> {
         let mut installed = None;
         let reply = match host::decode(request, data)? {
             Operation::Read { id } => Reply::Value(self.graphics.syncpoint(id)?),
-            // A hardware sample alone cannot tell us the highest issued
-            // threshold. Keep control of all unallocated IDs with the host.
-            Operation::ReadMax { .. } | Operation::Increment { .. } => return Err(95),
+            Operation::ReadMax { id } => Reply::Value(driver.read_max(id)?),
+            Operation::Increment { .. } => return Err(95),
             Operation::CreatePoll => {
                 let limit = self.process().nofile;
                 let fds = &mut self.tables[self.tasks[self.current].fd_table];
@@ -601,9 +631,13 @@ impl Kernel<'_> {
                 };
                 // R32 clock queries share the clock-controls bit. Changing
                 // the board clock policy remains unsupported. The syncpoint
-                // address is read-only. Notify writes use a per-controller
+                // aperture stays read-only. Each channel can request a
+                // private writable alias. Notify writes use a per-controller
                 // coherent page and mediated hardware submission.
-                let count = keruba_linux::xavier::storage_map::gpu::SYNCPOINTS;
+                const _: () = assert!(
+                    nvgpu::queues::COUNTERS == keruba_linux::xavier::storage_map::gpu::SYNCPOINTS
+                );
+                let count = nvgpu::queues::COUNTERS;
                 caps.host.syncpoints = count;
                 caps.host.syncpoints_limit = count;
                 caps.host.hardware_syncpoints = count;
@@ -615,6 +649,7 @@ impl Kernel<'_> {
                     | (1 << 20)
                     | (1 << 23)
                     | (1 << 26)
+                    | (1 << 28)
                     | (1 << 30);
                 if endpoint == Endpoint::Gpu && request == discovery::CLK_GET_INFO {
                     caps.clock_state_hz = self.graphics.clock_state()?;

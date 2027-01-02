@@ -83,6 +83,7 @@ pub struct Driver {
     channels: Vec<queues::Channel>,
     controls: Vec<(usize, alloc::rc::Rc<usize>)>,
     next_token: u32,
+    counters: Vec<queues::Counter>,
     reap: bool,
     retiring: [u64; MAX_OFD.div_ceil(64)],
 }
@@ -96,6 +97,7 @@ impl Driver {
             channels: Vec::new(),
             controls: Vec::new(),
             next_token: 1,
+            counters: Vec::new(),
             reap: false,
             retiring: [0; MAX_OFD.div_ceil(64)],
         }
@@ -148,6 +150,7 @@ impl Driver {
         }
         if let Some(i) = self.channels.iter().position(|ch| ch.ofd == ofd) {
             let ch = self.channels.swap_remove(i);
+            self.close_counter(ofd);
             self.reap = true;
             return [ch.space, ch.group];
         }

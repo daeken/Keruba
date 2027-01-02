@@ -3,6 +3,9 @@
 //! descriptor numbers or tables. The GPU sees only checked kernel entries.
 
 use super::alloc::{rc::Rc, vec::Vec};
+mod points;
+pub(super) use points::Counter;
+pub use points::{COUNTERS, Syncpoint};
 mod user;
 use super::{Anonymous, Driver, channel, hardware_owner};
 use crate::{

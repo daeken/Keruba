@@ -42,9 +42,6 @@ impl Kernel<'_> {
     // All render opens use the same dispatcher. Retire hardware before
     // releasing BOs whose last mapping disappeared during close or exec.
     pub(crate) fn service_render(&mut self) {
-        if self.memory.free_cpus() == (1 << self.cpus) - 1 {
-            self.service_user_queues();
-        }
         let mut reap = self.files.prime.take_reap();
         if let Some(driver) = &mut self.files.nvgpu {
             driver
@@ -55,6 +52,11 @@ impl Kernel<'_> {
                 self.graphics.retire(owner);
                 reap = true;
             }
+            driver
+                .reap_counters(|owner, ranges| self.graphics.install(&self.memory, owner, ranges));
+        }
+        if self.memory.free_cpus() == (1 << self.cpus) - 1 {
+            self.service_user_queues();
         }
         if let Some(node) = &mut self.files.render {
             while let Some(ofd) = node.take_retirement() {

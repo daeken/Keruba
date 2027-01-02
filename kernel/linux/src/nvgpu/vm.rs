@@ -40,6 +40,28 @@ impl Vm {
         &self.ranges
     }
 
+    pub(super) fn map_counter(
+        &mut self,
+        id: u32,
+        install: impl FnOnce(&Ranges) -> Result<()>,
+    ) -> Result<()> {
+        let ids = self.ranges.syncpoints_mut();
+        if ids.contains(&id) {
+            return Err(17);
+        }
+        ids.try_reserve(1).map_err(|_| 12)?;
+        ids.push(id);
+        if let Err(e) = install(&self.ranges) {
+            self.ranges.syncpoints_mut().pop();
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub(super) fn drop_counter(&mut self, id: u32) {
+        self.ranges.syncpoints_mut().retain(|point| *point != id);
+    }
+
     pub fn control(
         &mut self,
         request: u32,

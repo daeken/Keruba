@@ -63,6 +63,10 @@ fn errno(err: Error) -> i32 {
 fn populate(vm: &mut RenderVm<'_>, mem: &Memory, ranges: &Ranges, tegra: bool) -> Result<()> {
     if tegra {
         vm.map_sync_ro(XAVIER_SYNC_RO.base).map_err(errno)?;
+        for &id in ranges.syncpoints() {
+            let va = keruba_linux::nvgpu::queues::Syncpoint::address(id);
+            vm.map_sync_rw(va, id).map_err(errno)?;
+        }
     }
     for r in ranges.sparse_ranges() {
         if r.addr + r.bytes > USER_END {
@@ -515,7 +519,7 @@ impl Hardware {
         self.0.borrow_mut().retire(ofd)
     }
 
-    pub(crate) fn install(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<()> {
+    pub(crate) fn install(&self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<()> {
         self.0.borrow_mut().install(mem, ofd, ranges)
     }
 
