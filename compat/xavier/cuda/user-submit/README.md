@@ -24,6 +24,7 @@ Build from the checkout root with the published Jetson Linux headers. Use gcc on
     ./user-submit --schedule
     ./user-submit --schedule --wfi
     ./user-submit --legacy
+    ./user-submit --compute-setup
 
 With `--power-cycle`, the driver must also advertise deterministic options and deterministic fast submission. After setting up its own channel, the probe allows and then disallows railgating with one channel descriptor per SET_DETERMINISTIC_OPTS request. Both requests must report one processed channel before the probe submits its single HOST release. This checks the channel's power policy permissions. Physical power state is outside the measurement. [R32 option flags and argument layout](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L834-L866) · [R32 policy implementation](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_ctrl.c#L1555-L1661)
 
@@ -139,3 +140,21 @@ Expected success after cleanup
     legacy_fence op=wait-get flags=0x37 count=1 result=pass
     legacy_phases no_fence=pass raw_syncpoint=pass
     PASS legacy=alloc-gpfifo-ex submit=raw guarded_releases=3 host_fences=2
+
+## GV11B compute class setup
+
+`--compute-setup` allocates a C3C0 compute object on a new GR channel and binds it to subchannel 1 with `SET_OBJECT`. It submits five fixed software method requests on that subchannel, one per GPFIFO entry.
+
+| Submission | Class method | Data |
+| --- | --- | --- |
+| 1 | `SET_SKEDCHECK` (0x23c) | 1, disable |
+| 2 | `SET_SKEDCHECK` | 2, enable |
+| 3 | `SET_SKEDCHECK` | 0, default |
+| 4 | `SET_SHADER_CUT_COLLECTOR` (0x250) | 1, enable |
+| 5 | `SET_SHADER_CUT_COLLECTOR` | 0, disable |
+
+R32's GV11B compute handler handles both methods. For `SET_SKEDCHECK` it changes the setting for values 1 and 2. Its default branch preserves the current value. Each request ends with a distinct C36F HOST release with WFI into the probe's guarded report page. The next request begins only after the matching payload, expected GP_GET and every report guard have been checked. Each submission has a five-second polling deadline. Passing establishes queue progress across the five method requests. Internal register state is outside the measurement. [R32 method definitions](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gv11b/gr_gv11b.h#L72-L81) · [GV11B handlers and C3C0 dispatch](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gv11b/gr_gv11b.c#L1265-L1340)
+
+Expected success after cleanup
+
+    PASS compute_setup=c3c0 skedcheck=3 cut_collector=2 host_releases=5 guards=unchanged

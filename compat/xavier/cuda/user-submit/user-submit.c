@@ -1285,6 +1285,56 @@ static bool legacy_probe(void)
     return ok;
 }
 
+static bool compute_setup(void)
+{
+    // Fixed GV11B C3C0 software methods from NVIDIA's gr_gv11b.h.
+    const uint32_t skedcheck = 0x023c, cut_collector = 0x0250;
+    const struct {
+        const char *name;
+        uint32_t method, data;
+    } steps[] = {
+        {"skedcheck-disable", skedcheck, 1},
+        {"skedcheck-enable", skedcheck, 2},
+        {"skedcheck-default", skedcheck, 0},
+        {"cut-collector-enable", cut_collector, 1},
+        {"cut-collector-disable", cut_collector, 0},
+    };
+    struct probe p = empty_probe;
+    uint64_t flags;
+    uint32_t token;
+    bool ok = open_space(&p, false, &flags) && open_tsg(&p, &p.tsg) && bind_channel(&p) &&
+              open_nvmap(&p) && activate_queue(&p, flags, &token);
+    if (ok)
+        memset(p.job.cpu, 0xa5, p.job.bytes);
+    const uint32_t compute_subchannel = 1u << 13;
+    for (uint32_t slot = 0; ok && slot < sizeof(steps) / sizeof(steps[0]); ++slot) {
+        printf("compute_setup step=%s data=%" PRIu32 "\n", steps[slot].name, steps[slot].data);
+        if (!queue_at(&p, slot)) {
+            ok = false;
+            break;
+        }
+        uint32_t packet[4 + SEM_WORDS];
+        size_t words = 0;
+        if (slot == 0) {
+            packet[words++] = increment(0, 1) | compute_subchannel; // SET_OBJECT
+            packet[words++] = VOLTA_COMPUTE_A;
+        }
+        packet[words++] = increment(steps[slot].method, 1) | compute_subchannel;
+        packet[words++] = steps[slot].data;
+        uint32_t payload = UINT32_C(0x63c00001) + slot;
+        semaphore(packet + words, p.job_va + PAGE_BYTES + REPORT_WORD * 4,
+                  payload, 1u | (1u << 20)); // C36F HOST release with WFI
+        words += SEM_WORDS;
+        memcpy(p.job.cpu, packet, words * sizeof(*packet));
+        ok = publish_one(&p, token, slot, words) &&
+             wait_for_release(&p, packet, words, slot + 1, payload);
+    }
+    ok = cleanup(&p, ok);
+    if (ok)
+        puts("PASS compute_setup=c3c0 skedcheck=3 cut_collector=2 host_releases=5 guards=unchanged");
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     bool power_cycle = argc == 2 && strcmp(argv[1], "--power-cycle") == 0;
@@ -1299,10 +1349,11 @@ int main(int argc, char **argv)
     bool wfi = argc == 3 && strcmp(argv[1], "--schedule") == 0 && strcmp(argv[2], "--wfi") == 0;
     bool schedule_mode = wfi || (argc == 2 && strcmp(argv[1], "--schedule") == 0);
     bool legacy_mode = argc == 2 && strcmp(argv[1], "--legacy") == 0;
+    bool compute_mode = argc == 2 && strcmp(argv[1], "--compute-setup") == 0;
     if (argc != 1 && !power_cycle && !platform_atomic && !cached && !watchdog && !multi_mode &&
-        !event_mode && !awaken_mode && !copy_mode && !schedule_mode && !legacy_mode) {
+        !event_mode && !awaken_mode && !copy_mode && !schedule_mode && !legacy_mode && !compute_mode) {
         const char *usage = "usage: user-submit [--power-cycle | --platform-atomic | --cached | "
-                            "--watchdog | --multi | --tsg-events | --awaken | --copy [--mixed] | --schedule [--wfi] | --legacy]\n";
+                            "--watchdog | --multi | --tsg-events | --awaken | --copy [--mixed] | --schedule [--wfi] | --legacy | --compute-setup]\n";
         if (argc == 2 && strcmp(argv[1], "--help") == 0) {
             fputs(usage, stdout);
             return EXIT_SUCCESS;
@@ -1311,6 +1362,8 @@ int main(int argc, char **argv)
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (compute_mode)
+        return compute_setup() ? EXIT_SUCCESS : EXIT_FAILURE;
     if (legacy_mode)
         return legacy_probe() ? EXIT_SUCCESS : EXIT_FAILURE;
     if (schedule_mode)
