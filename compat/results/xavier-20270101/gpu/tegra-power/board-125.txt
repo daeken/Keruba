@@ -1,0 +1,34 @@
+boot 125
+kernel 82db82d8
+tree 2ae7d9fa03b46e480da890437bfacfcc51a27e4e
+original probe 787103d3
+power probe 87047274
+user sha256 10ed0b76a35e9c531d34e99065f58ca12486927ede9a68de7dbc665a54a8e071
+power sha256 b33b9a9b6edfaae42f24edfb1e55cb70e5eadd46573ae1f9d348930306ab92d5
+compute sha256 43e982d4f09f5db334eead15e7432b990e5d87adba9072da0b8021b3dcbfd94f
+modes sha256 6b62d1265701a2ebeef8bfca9399b342cf25caa31d58b919b2cee7c20429fff9
+cuda-info sha256 1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634
+cuda-vector sha256 1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634
+
+[matched original queue receipt]
+running=./user-submit122b
+setup=pass entries=64 deterministic=yes
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
+
+[matched power-policy queue receipt]
+running=./user-submit125 --power-cycle
+setup=pass entries=64 deterministic=yes
+power_policy=pass allow_channels=1 disallow_channels=1
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
+
+[supporting receipts]
+dispatch groups=3 local_size=128 elements=257
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+PASS as=kernel-managed sparse=automatic pages=4 remap=pass free_with_mappings=pass reuse=pass
+PASS as=userspace-managed sparse=fixed pages=4 remap=pass free_with_mappings=pass reuse=pass
+cuda info: mmap succeeded, futex wait with one active thread, timed out (exit 143)
+cuda vector: mmap succeeded, futex wait with one active thread, timed out (exit 143)

@@ -1,0 +1,46 @@
+boot 124
+kernel c44d668d
+address-space probe 5451f3ae
+tree f5a1b27937414366e65720c19d531df33fa66bc7
+modes-serial sha256 1ca1393ed2da0ae8531f1a04794f01e8b0d3b67a33bdcccd93b4ce763aaedbff
+compute-serial sha256 849344a8c8c6453b6a27d9f3ab737255716dfacc188fa42acf41b2288ac5c411
+sync-serial sha256 3fc37cff506f3f8744272b5673ecc2fc88677a849c185173ab81ebee9ca3d529
+cuda-status-serial sha256 1b1dee69eef06e836a5a3a7217c5bfad79de6e4573bc2780be0f1d0014f13abb
+linux-modes sha256 6b62d1265701a2ebeef8bfca9399b342cf25caa31d58b919b2cee7c20429fff9
+keruba-modes sha256 6b62d1265701a2ebeef8bfca9399b342cf25caa31d58b919b2cee7c20429fff9
+keruba-compute sha256 43e982d4f09f5db334eead15e7432b990e5d87adba9072da0b8021b3dcbfd94f
+keruba-syncpoint sha256 d49ac055bbac2098a7f3102d61975425e09b271aff2c19a3cc116706021b3add
+keruba-info-status sha256 1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634
+keruba-vector-status sha256 1e98c12f57381ed2723d140211bd8f5fa978a14723c8695cf87d456669ede634
+
+[matched address-space receipt]
+mode=default
+advertised user_managed=1 sparse=1
+PASS as=kernel-managed fixed_map=remapped reservation=allocated-before-map
+PASS as=userspace-managed fixed_map=remapped reservation=allocated-after-maps
+PASS as=kernel-managed sparse=automatic pages=4 remap=pass free_with_mappings=pass reuse=pass
+PASS as=userspace-managed sparse=fixed pages=4 remap=pass free_with_mappings=pass reuse=pass
+PASS address-space modes
+exit=0
+mode=managed
+advertised user_managed=1 sparse=1
+PASS as=kernel-managed fixed_map=remapped reservation=allocated-before-map
+PASS as=userspace-managed fixed_map=remapped reservation=allocated-after-maps
+PASS address-space modes
+exit=0
+mode=sparse
+advertised user_managed=1 sparse=1
+PASS as=kernel-managed sparse=automatic pages=4 remap=pass free_with_mappings=pass reuse=pass
+PASS address-space modes
+exit=0
+
+[supporting receipts]
+dispatch groups=3 local_size=128 elements=257
+NVK_COMPUTE_HARDWARE PASS vector_add=257 block=128 groups=3 guard_words=2
+surviving-fd user_max=0 read_max=0 current=0
+PASS user-sync submit=unrequested
+WAITEX threshold=1 value=1
+surviving-fd user_max=0 read_max=0 current=1
+PASS user-sync submit=one-release
+cuda info: timed out, exit=143
+cuda vector: timed out, exit=143
