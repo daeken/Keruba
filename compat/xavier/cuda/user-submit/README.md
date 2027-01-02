@@ -23,6 +23,7 @@ Build from the checkout root with the published Jetson Linux headers. Use gcc on
     ./user-submit --copy --mixed
     ./user-submit --schedule
     ./user-submit --schedule --wfi
+    ./user-submit --legacy
 
 With `--power-cycle`, the driver must also advertise deterministic options and deterministic fast submission. After setting up its own channel, the probe allows and then disallows railgating with one channel descriptor per SET_DETERMINISTIC_OPTS request. Both requests must report one processed channel before the probe submits its single HOST release. This checks the channel's power policy permissions. Physical power state is outside the measurement. [R32 option flags and argument layout](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L834-L866) · [R32 policy implementation](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_ctrl.c#L1555-L1661)
 
@@ -121,3 +122,20 @@ At each accepted setting the probe submits a distinct guarded HOST release on th
 Expected success after cleanup
 
     PASS schedule=timeslice readback=pass boundaries=pass host_releases=3 guards=unchanged
+
+## Legacy kernel-managed queue and host syncpoints
+
+`--legacy` allocates a 64-entry ordinary channel queue with R32 `ALLOC_GPFIFO_EX`, binds a C3C0 compute object, and submits through `SUBMIT_GPFIFO`. The driver owns USERD and the ring. Three immutable six-word C36F HOST release packets live in the first page of a private I/O-coherent fixed mapping. They write distinct payloads to one guarded word in the second page. All buffers stay mapped through channel close, since every request explicitly skips buffer refcounting. [R32 legacy allocation](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_channel.c#L1175-L1199) · [GPFIFO level and length](https://github.com/NVIDIA/open-gpu-doc/blob/master/classes/host/clc36f.h#L267-L278) · [R32 submission flags](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L1574-L1602)
+
+The first two requests each contain one GPFIFO entry with flags `0x34`. The first sets the hardware subroutine-level bit (bit 9), and the second uses main level. The probe waits up to five seconds for each distinct HOST payload and validates all other report-page words. It prints a separate result for each level. The HOST release command itself explicitly requests WFI.
+
+On the same channel, a zero-entry request with flags `0x36` asks for a raw syncpoint fence. The probe calls `NVHOST_IOCTL_CTRL_SYNCPT_WAITEX` with a five-second timeout on the returned threshold, then `NVHOST_IOCTL_CTRL_SYNCPT_READ` on that ID, requiring both results to have reached the threshold using 32-bit wraparound comparison. A final `0x37` request waits on that already reached fence, submits the third release and requests another raw fence. If the returned ID is unchanged, its threshold must advance. The second wait/read and final guarded report must each succeed. The output records the actual phase outcomes independently. [R32 submission and raw-fence return](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_channel.c#L800-L873)
+
+Expected success after cleanup
+
+    legacy_no_fence level=subroutine flags=0x34 count=1 result=pass
+    legacy_no_fence level=main flags=0x34 count=1 result=pass
+    legacy_fence op=get flags=0x36 count=0 result=pass
+    legacy_fence op=wait-get flags=0x37 count=1 result=pass
+    legacy_phases no_fence=pass raw_syncpoint=pass
+    PASS legacy=alloc-gpfifo-ex submit=raw guarded_releases=3 host_fences=2

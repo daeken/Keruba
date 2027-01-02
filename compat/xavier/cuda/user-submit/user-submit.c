@@ -17,6 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <linux/nvgpu.h>
+#include <linux/nvhost_ioctl.h>
 #include <linux/nvmap.h>
 
 #if !defined(__aarch64__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
@@ -92,7 +93,7 @@ struct buffer {
 
 struct probe {
     int ctrl, as, tsg, channel, nvmap;
-    bool bound, mapped, platform_atomic, cached, awaken, copy_engine;
+    bool bound, mapped, platform_atomic, cached, awaken, copy_engine, legacy;
     uint64_t job_va;
     void *doorbell;
     struct buffer userd, ring, job;
@@ -178,8 +179,9 @@ static bool open_space(struct probe *p, bool power_cycle, uint64_t *flags)
     if (!CALL(p->ctrl, NVGPU_GPU_IOCTL_GET_CHARACTERISTICS, &query))
         return false;
     if (gpu.arch != NVGPU_GPU_ARCH_GV110 || gpu.impl != NVGPU_GPU_IMPL_GV11B ||
-        gpu.compute_class != VOLTA_COMPUTE_A || !(gpu.flags & NVGPU_GPU_FLAGS_SUPPORT_USERMODE_SUBMIT)) {
-        fprintf(stderr, "FAIL driver does not advertise GV11B Volta userspace submission\n");
+        gpu.compute_class != VOLTA_COMPUTE_A || (!p->legacy && !(gpu.flags & NVGPU_GPU_FLAGS_SUPPORT_USERMODE_SUBMIT))) {
+        fputs(p->legacy ? "FAIL legacy mode requires GV11B Volta compute\n" :
+                          "FAIL driver does not advertise GV11B Volta userspace submission\n", stderr);
         return false;
     }
     if (p->awaken && gpu.threed_class != VOLTA_3D_A) {
@@ -1119,6 +1121,170 @@ static bool schedule_probe(bool request_wfi)
     return ok;
 }
 
+enum {
+    LEGACY_RAW = NVGPU_SUBMIT_GPFIFO_FLAGS_HW_FORMAT | NVGPU_SUBMIT_GPFIFO_FLAGS_SUPPRESS_WFI |
+                 NVGPU_SUBMIT_GPFIFO_FLAGS_SKIP_BUFFER_REFCOUNTING,
+    LEGACY_GET = LEGACY_RAW | NVGPU_SUBMIT_GPFIFO_FLAGS_FENCE_GET,
+    LEGACY_WAIT_GET = LEGACY_GET | NVGPU_SUBMIT_GPFIFO_FLAGS_FENCE_WAIT,
+    LEGACY_PACKET_BYTES = 64,
+};
+_Static_assert(LEGACY_RAW == 0x34 && LEGACY_GET == 0x36 && LEGACY_WAIT_GET == 0x37,
+               "R32 native raw fence flags");
+_Static_assert(sizeof(struct nvgpu_alloc_gpfifo_ex_args) == 32 &&
+               sizeof(struct nvgpu_submit_gpfifo_args) == 24, "R32 legacy channel ioctls");
+static const uint32_t legacy_payload[] = {0x83a15427u, 0x14bf95a3u, 0x4a7c316bu};
+
+static bool legacy_setup(struct probe *p)
+{
+    uint64_t flags;
+    if (!open_space(p, false, &flags) || !open_tsg(p, &p->tsg) || !bind_channel(p))
+        return false;
+    if (!(flags & NVGPU_GPU_FLAGS_SUPPORT_IO_COHERENCE)) {
+        fputs("FAIL legacy coherent mapping unavailable\n", stderr);
+        return false;
+    }
+    struct nvgpu_alloc_gpfifo_ex_args queue = {.num_entries = QUEUE_ENTRIES};
+    struct nvgpu_alloc_obj_ctx_args object = {.class_num = VOLTA_COMPUTE_A};
+    if (!CALL(p->channel, NVGPU_IOCTL_CHANNEL_ALLOC_GPFIFO_EX, &queue) ||
+        !CALL(p->channel, NVGPU_IOCTL_CHANNEL_ALLOC_OBJ_CTX, &object) || !open_nvmap(p) ||
+        !alloc_buffer(p, &p->job, JOB_BYTES) || !map_job(p, flags))
+        return false;
+    // Publish all three streams once. Their addresses, contents and backing
+    // remain live until after channel close, including on a failed submission.
+    memset(p->job.cpu, 0xa5, JOB_BYTES);
+    uint64_t report = p->job_va + PAGE_BYTES + REPORT_WORD * 4;
+    for (size_t i = 0; i < sizeof(legacy_payload) / sizeof(legacy_payload[0]); ++i) {
+        uint32_t *command = (uint32_t *)p->job.cpu + i * LEGACY_PACKET_BYTES / 4;
+        semaphore(command, report, legacy_payload[i], 1u | (1u << 20));
+    }
+    return cache_region(p, &p->job, 0, JOB_BYTES, NVMAP_CACHE_OP_WB_INV);
+}
+
+static bool legacy_submit(const struct probe *p, int packet, uint32_t flags, struct nvgpu_fence *fence)
+{
+    struct nvgpu_gpfifo entry = {0};
+    struct nvgpu_submit_gpfifo_args args = {.flags = flags, .fence = *fence};
+    if (packet >= 0) {
+        uint64_t va = p->job_va + (unsigned)packet * LEGACY_PACKET_BYTES;
+        entry.entry0 = (uint32_t)va;
+        entry.entry1 = (uint32_t)(va >> 32) | ((unsigned)SEM_WORDS << 10);
+        if (packet == 0)
+            entry.entry1 |= 1u << 9; // C36F GP_ENTRY1_LEVEL_SUBROUTINE
+        args.gpfifo = (uintptr_t)&entry;
+        args.num_entries = 1;
+    }
+    if (!CALL(p->channel, NVGPU_IOCTL_CHANNEL_SUBMIT_GPFIFO, &args))
+        return false;
+    if (flags & NVGPU_SUBMIT_GPFIFO_FLAGS_FENCE_GET)
+        *fence = args.fence;
+    return true;
+}
+
+static bool legacy_report(const struct probe *p, uint32_t value)
+{
+    const volatile uint32_t *report = (const uint32_t *)p->job.cpu + PAGE_BYTES / 4;
+    int64_t start = monotonic_ms();
+    if (start < 0)
+        return false;
+    for (;;) {
+        if (!cache_region(p, &p->job, PAGE_BYTES, PAGE_BYTES, NVMAP_CACHE_OP_INV))
+            return false;
+        if (report[REPORT_WORD] == value)
+            break;
+        int64_t now = monotonic_ms();
+        if (now < 0 || now - start >= TIMEOUT_MS) {
+            fputs("FAIL legacy HOST release not observed before timeout\n", stderr);
+            return false;
+        }
+        const struct timespec nap = {.tv_nsec = 1000000};
+        (void)nanosleep(&nap, NULL);
+    }
+    for (size_t i = 0; i < PAGE_BYTES / sizeof(*report); ++i) {
+        if (i != REPORT_WORD && report[i] != guard) {
+            fprintf(stderr, "FAIL legacy report guard word %zu\n", i);
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool legacy_no_fence(const struct probe *p)
+{
+    bool ok = true;
+    for (int i = 0; i < 2; ++i) {
+        struct nvgpu_fence unused = {0};
+        bool done = legacy_submit(p, i, LEGACY_RAW, &unused) && legacy_report(p, legacy_payload[i]);
+        printf("legacy_no_fence level=%s flags=0x34 count=1 result=%s\n",
+               i == 0 ? "subroutine" : "main", done ? "pass" : "fail");
+        if (!done)
+            ok = false;
+    }
+    return ok;
+}
+
+static bool host_reached(int host, struct nvgpu_fence f)
+{
+    if (f.id == 0 || f.id == NVHOST_INVALID_SYNCPOINT) {
+        fputs("FAIL legacy GET did not return a usable host syncpoint ID\n", stderr);
+        return false;
+    }
+    struct nvhost_ctrl_syncpt_waitex_args wait = {.id = f.id, .thresh = f.value, .timeout = TIMEOUT_MS};
+    struct nvhost_ctrl_syncpt_read_args readback = {.id = f.id};
+    if (!CALL(host, NVHOST_IOCTL_CTRL_SYNCPT_WAITEX, &wait) ||
+        !CALL(host, NVHOST_IOCTL_CTRL_SYNCPT_READ, &readback))
+        return false;
+    // Host1x thresholds are 32-bit modular counters; other work can advance them.
+    if ((uint32_t)(wait.value - f.value) > INT32_MAX || (uint32_t)(readback.value - f.value) > INT32_MAX) {
+        fputs("FAIL legacy fence not reached in WAITEX and READ\n", stderr);
+        return false;
+    }
+    return true;
+}
+
+static bool legacy_fences(const struct probe *p, int host)
+{
+    struct nvgpu_fence fence = {.id = NVHOST_INVALID_SYNCPOINT};
+    bool ok = legacy_submit(p, -1, LEGACY_GET, &fence) && host_reached(host, fence);
+    printf("legacy_fence op=get flags=0x36 count=0 result=%s\n", ok ? "pass" : "fail");
+    if (!ok) {
+        puts("legacy_fence op=wait-get result=skipped reason=prerequisite");
+        return false;
+    }
+    struct nvgpu_fence previous = fence;
+    ok = legacy_submit(p, 2, LEGACY_WAIT_GET, &fence);
+    if (ok && fence.id == previous.id &&
+        (fence.value == previous.value || (uint32_t)(fence.value - previous.value) > INT32_MAX)) {
+        fputs("FAIL legacy WAIT+GET returned a non-advancing threshold on the same syncpoint\n", stderr);
+        ok = false;
+    }
+    ok = ok && host_reached(host, fence) && legacy_report(p, legacy_payload[2]);
+    printf("legacy_fence op=wait-get flags=0x37 count=1 result=%s\n", ok ? "pass" : "fail");
+    return ok;
+}
+
+static bool legacy_probe(void)
+{
+    struct probe p = empty_probe;
+    p.legacy = true;
+    bool ok = legacy_setup(&p);
+    if (ok) {
+        bool releases = legacy_no_fence(&p);
+        int host = open("/dev/nvhost-ctrl", O_RDONLY | O_CLOEXEC);
+        bool fences = false;
+        if (host < 0)
+            perror("open /dev/nvhost-ctrl");
+        else
+            fences = legacy_fences(&p, host);
+        printf("legacy_phases no_fence=%s raw_syncpoint=%s\n", releases ? "pass" : "fail",
+               fences ? "pass" : "fail");
+        ok = close_fd(&host) && releases && fences;
+    }
+    ok = cleanup(&p, ok);
+    if (ok)
+        puts("PASS legacy=alloc-gpfifo-ex submit=raw guarded_releases=3 host_fences=2");
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     bool power_cycle = argc == 2 && strcmp(argv[1], "--power-cycle") == 0;
@@ -1132,10 +1298,11 @@ int main(int argc, char **argv)
     bool copy_mode = mixed || (argc == 2 && strcmp(argv[1], "--copy") == 0);
     bool wfi = argc == 3 && strcmp(argv[1], "--schedule") == 0 && strcmp(argv[2], "--wfi") == 0;
     bool schedule_mode = wfi || (argc == 2 && strcmp(argv[1], "--schedule") == 0);
+    bool legacy_mode = argc == 2 && strcmp(argv[1], "--legacy") == 0;
     if (argc != 1 && !power_cycle && !platform_atomic && !cached && !watchdog && !multi_mode &&
-        !event_mode && !awaken_mode && !copy_mode && !schedule_mode) {
+        !event_mode && !awaken_mode && !copy_mode && !schedule_mode && !legacy_mode) {
         const char *usage = "usage: user-submit [--power-cycle | --platform-atomic | --cached | "
-                            "--watchdog | --multi | --tsg-events | --awaken | --copy [--mixed] | --schedule [--wfi]]\n";
+                            "--watchdog | --multi | --tsg-events | --awaken | --copy [--mixed] | --schedule [--wfi] | --legacy]\n";
         if (argc == 2 && strcmp(argv[1], "--help") == 0) {
             fputs(usage, stdout);
             return EXIT_SUCCESS;
@@ -1144,6 +1311,8 @@ int main(int argc, char **argv)
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (legacy_mode)
+        return legacy_probe() ? EXIT_SUCCESS : EXIT_FAILURE;
     if (schedule_mode)
         return schedule_probe(wfi) ? EXIT_SUCCESS : EXIT_FAILURE;
     if (copy_mode)
