@@ -159,6 +159,22 @@ for NVK. The [lighthouse test](compat/results/xavier-20270101/gpu/zink/README.md
 ran twice, and all 24,576 pixels matched the reference both times.
 This was an offscreen test.
 
+**Wayland reached the physical HDMI port.** First we [tested Weston and
+a separate client](compat/results/xavier-20270101/gpu/wayland/README.md)
+with hardware rendering on one side of the connection at a time. Then
+Weston 14 composited a moving test pattern on the GPU. A small
+[Weston module](compat/xavier/weston-hdmi/README.md) read the finished
+frames back through the CPU and sent them to the display. The Xavier
+[captured the result over HDMI](compat/results/xavier-20270101/gpu/wayland-hdmi/README.md)
+and restored the original screen. The first run showed where we needed
+more work on fence descriptors and sharing the GPU between processes.
+
+**CUDA is an open target.** On this board, NVIDIA’s Linux driver ran
+[our CUDA vector test](compat/results/xavier-20270101/gpu/cuda/README.md)
+and got all 257 answers right. The same libraries loaded under Keruba,
+where the first attempt stopped at `cuInit`. The CUDA driver expects
+Tegra device interfaces that Mesa’s Vulkan driver doesn’t use.
+
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP
 response](compat/results/xavier-20270101/ethernet/README.md).

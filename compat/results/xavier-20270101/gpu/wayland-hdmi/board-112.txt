@@ -1,0 +1,86 @@
+boot 112
+kernel 980cf77
+tree 755e00dcf555052c1e77dca0c6a1633b1fa3bc1b
+first-serial.rx sha256 bce1a82f009f26d9302b85859696b1ec86b172e182566e6c92a9e908a8b0c3a9
+d1-112.log sha256 ddb0f9ad8010a116331c8b5001c8e2570e5c6db0a4a89664e23224741b3bb5ef
+bridge-112.log sha256 0b13c3ec1f2535ab0934e79a15552d014c38c0a32da936e26dc035c0b51fcfe2
+bridgeegl-112.log sha256 39b2ccc036df5cb5d33084efd772dadd1e4d3ace909b69b0b5b0f6cb75e10719
+firstshm-112.y4m sha256 af4bda1673adfc4c0403582c4695d77b9c89bc8460db9f731b4131b54dcdc5c1
+firstshm-112.png sha256 768a2ea211ee63b5e1edc4d4faa2db89924f4380816342b7b99bc8cdb7d6f369
+preview rgb24 sha256 a1d8621ee118888c2a3d6d7078dfee818b65baee53ff9847d66196dfefc16f25
+
+[serial]
+Keruba HDMI 1920x1080p60 RGB
+Keruba DRM /dev/dri/card0 HDMI-A-1 1920x1080 XR24 GV11B CE2
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  initial.y4m
+e39a1ba4475811e7405b749c8aa55b0b88db4027d84d1bce40e3e6fcf16ad96d  zink2616.tgz
+eae5cecbf55e6408f53489a37772614c1a45e5a2a3811c18e886eb81a2a3ce63  weston-gbm.tgz
+drmexit=1
+76542e9c5687b7ba6a20423928efa3cf8bc10e7c5c5a875bca61db37d4328c96  weston-hdmi-arm64.tgz
+e06f9b83b4f3e93755a239f42ca065edf26613e6116ba481a700d0846cd36422  /opt/weston-hdmi/weston-hdmi.so
+dd if=/dev/video0 bs=3110400 count=1) >firstshm.y4m
+Keruba HDMI frame=3 slot=1 I420 bytes=3110400 bound_us=5424
+client=0
+simple-shm exiting
+af4bda1673adfc4c0403582c4695d77b9c89bc8460db9f731b4131b54dcdc5c1  firstshm.y4m
+Keruba render ofd=34 ioctl=0xc0586442 result=Err(16)
+Keruba render ofd=33 ioctl=0xc0586442 result=Err(16)
+rc=134
+Aborted
+0
+alive=0
+weston-exit=0
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  post-bridge.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+
+[d1-112.log]
+[08:27:29.237] Command line: /opt/weston/bin/weston --no-config --backend=drm --renderer=gl --shell=kiosk-shell.so --drm-device=card0 --continue-without-input --idle-time=0 --socket=wayland-0
+[08:27:29.288] [libseat/libseat.c:62] Seat opened with backend 'seatd'
+[08:27:29.289] libseat: session control granted
+[08:27:29.301] using /dev/dri/card0
+[08:27:29.301] DRM: does not support atomic modesetting
+[08:27:29.302] DRM: does not support GBM modifiers
+[08:27:33.449] warning: Disabling render GPU timeline and explicit synchronization due to missing EGL_ANDROID_native_fence_sync extension
+[08:27:34.298] GL renderer: llvmpipe (LLVM 19.1.7, 128 bits)
+[08:27:34.384] udev: failed to create the udev monitor
+[08:27:34.385] failed to create input devices
+[08:27:34.395] fatal: failed to create compositor backend
+
+[bridge-112.log]
+[08:27:40.261] weston 14.0.2
+[08:27:40.262] Command line: /opt/weston/bin/weston --no-config --backend=headless --renderer=gl --shell=kiosk-shell.so --width=640 --height=480 --idle-time=0 --socket=wayland-0 --width=1920 --height=1080 --modules=/opt/weston-hdmi/weston-hdmi.so
+[08:27:42.512] Using rendering device: /dev/dri/renderD128
+[08:27:42.718] failed to initialize allocator
+[08:27:42.719] EGL version: 1.5
+[08:27:43.061] GL version: OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1
+[08:27:43.064] GL renderer: zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+[08:27:43.243] Using GL renderer
+[08:27:43.279] Output 'headless' enabled with head(s) headless
+[08:27:43.344] Loading module '/opt/weston-hdmi/weston-hdmi.so'
+[08:27:43.506] weston-hdmi mode=GV11B_HDMI renderer="zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))"
+[08:27:43.566] weston-hdmi capture_buffer=1920x1080 FourCC=0x34325241 bytes=8294400 seals=0x7
+MESA: error: ZINK: vkGetSemaphoreFdKHR failed (VK_ERROR_UNKNOWN)
+[08:27:44.556] weston-hdmi captured=1 changed=1 presented=1 rgb_fnv1a64=122a73791dee9325
+[08:27:53.825] weston-hdmi captured=2 changed=2 presented=2 rgb_fnv1a64=1c6a90e25db365d5
+[08:27:54.221] weston-hdmi captured=3 changed=3 presented=3 rgb_fnv1a64=e662f5355424a7dc
+[08:27:54.511] weston-hdmi captured=4 changed=4 presented=4 rgb_fnv1a64=412cacb1698c932e
+[08:27:54.794] weston-hdmi captured=5 changed=5 presented=5 rgb_fnv1a64=16be1862bfaf3a7f
+[08:27:55.124] weston-hdmi captured=6 changed=6 presented=6 rgb_fnv1a64=efd54a55855a4c5e
+[08:27:55.375] weston-hdmi captured=7 changed=7 presented=7 rgb_fnv1a64=9879c794a94cb92d
+[08:27:55.653] weston-hdmi captured=8 changed=8 presented=8 rgb_fnv1a64=abe9edeb7165a7aa
+[08:28:35.775] caught signal 15
+[08:28:35.902] weston-hdmi summary captures=26 changed=25 presented=25 restore=ok
+
+[bridge totals]
+semaphore_fd_errors=26
+
+[bridgeegl-112.log]
+[ 169493.050] {Default Queue}  -> wl_shm#7.create_pool(new id wl_shm_pool#8, fd 5, 4096)
+[ 169498.111] {Default Queue}  -> wl_shm_pool#8.resize(8832)
+[ 169501.321] {Default Queue}  -> wl_shm_pool#8.resize(18624)
+[ 169506.242] {Default Queue}  -> wl_shm_pool#8.resize(38272)
+MESA: error: ZINK: vkEnumeratePhysicalDevices failed (VK_ERROR_INITIALIZATION_FAILED)
+MESA: error: ZINK: vkEnumeratePhysicalDevices failed (VK_ERROR_INITIALIZATION_FAILED)
+libEGL debug: EGL user error 0x3001 (EGL_NOT_INITIALIZED) in eglInitialize
+weston-simple-egl: ../clients/simple-egl.c:232: init_egl: Assertion `ret == EGL_TRUE' failed.
+Aborted
