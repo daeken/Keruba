@@ -392,6 +392,22 @@ echo "$BUNDLE  once.tar" | sha256sum -c - && tar xf once.tar
 nc -n -w 5 "$PEER" 18458 <host.pub && ./ssh-once "$BOARD" "$PEER"
 ```
 
+The optional `--pty` peer mode requests an interactive shell. Mount
+`devpts` first with `mount -t devpts devpts /dev/pts`. The peer waits
+for each prompt and checks terminal resizing, the PTY name, the shell's
+parent, Alpine, the mounted filesystem, the marker and exit status 23.
+Run a command on the serial console afterwards to check its job control.
+
+For a binary round trip, put [root_peer.py](../../compat/xavier/root_peer.py)
+beside the peer program. Use `--transfer save` once on a fresh test root.
+This writes 2,097,289 bytes to a temporary file under `/var/lib`, calls
+`fsync`, renames the file to `xavier-ssh.bin`, syncs it and returns it
+over the channel. The peer checks all bytes. Use `--transfer read-back`
+after a reboot to check the saved file without writing another copy.
+Each run needs a fresh client key. Repeat the bundle exchange with
+a new temporary tar name after removing the previous launcher and
+`authorized_keys` from the RAM directory.
+
 Check the client transcript and exit status on both machines. Return
 to `/` and unmount `/run` before shutting down. No SSH key belongs on
 the persistent root disk.

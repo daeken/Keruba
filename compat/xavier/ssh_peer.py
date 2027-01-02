@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import select
 import socket
 import subprocess
 import tarfile
@@ -79,6 +80,69 @@ def exchange(args, data):
     return host
 
 
+def round_trip(command, mode):
+    from root_peer import payload
+
+    expected = payload()
+    path = '/var/lib/xavier-ssh.bin'
+    remote = f'set -eu\nf={path}\n'
+    if mode == 'save':
+        remote += """umask 077
+[ ! -e "$f" ]
+p=$(mktemp /var/lib/ssh-payload.XXXXXX)
+cat >"$p"
+fsync "$p"
+mv "$p" "$f"
+sync
+"""
+    remote += 'cat "$f"\n'
+    result = subprocess.run([*command, remote], input=expected if mode == 'save' else b'',
+                            stdout=subprocess.PIPE, timeout=100, check=True)
+    if result.stdout != expected:
+        raise ValueError(f'unexpected SSH payload ({len(result.stdout)} bytes)')
+    print(f'SSH {mode} verified {len(expected)} bytes sha256={hashlib.sha256(expected).hexdigest()}')
+
+
+def terminal(command):
+    prompt = b'keruba-ssh$ '
+    steps = [b'stty rows 32 cols 96; stty size', b'tty', b'uname -a', b'cat /etc/alpine-release',
+             b'whoami', b'cat /proc/$PPID/comm', b'cat /sys/devices/system/cpu/online',
+             b"grep ' / ext4 ' /proc/mounts", b'cat /var/lib/xavier-ext4-marker', b'exit 23']
+    command.append("PS1='keruba-ssh$ ' TERM=dumb HISTFILE=/dev/null exec /bin/sh -i")
+    transcript = bytearray()
+    phase = cursor = 0
+    deadline = time.monotonic() + 40
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          env={**os.environ, 'TERM': 'dumb'}) as proc:
+        try:
+            while True:
+                if not select.select([proc.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+                    raise TimeoutError(f'terminal step {phase}')
+                data = os.read(proc.stdout.fileno(), 4096)
+                if not data:
+                    break
+                transcript.extend(data)
+                if len(transcript) > 16384:
+                    raise ValueError('unexpectedly long terminal output')
+                if phase < len(steps) and prompt in transcript[cursor:]:
+                    proc.stdin.write(steps[phase] + b'\n')
+                    proc.stdin.flush()
+                    cursor = len(transcript)
+                    phase += 1
+            status = proc.wait(timeout=max(0, deadline - time.monotonic()))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            print(transcript.decode('ascii', errors='replace').replace('\r\n', '\n'), end='')
+    lines = transcript.splitlines()
+    required = [b'32 96', b'3.25.1', b'root', b'dropbear', b'0-3', b'keruba-xavier-ext4-persistence-v1']
+    if (status != 23 or phase != len(steps) or not all(value in lines for value in required)
+            or not any(re.fullmatch(rb'/dev/pts/\d+', value) for value in lines)
+            or b'-keruba ' not in transcript or b' / ext4 rw,' not in transcript):
+        raise ValueError(f'interactive shell differed (step {phase}, exit {status})')
+    print('Interactive SSH verified, exit status 23')
+
+
 def run(args, work):
     client, known = work / 'client', work / 'known_hosts'
     subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'keruba-test',
@@ -93,12 +157,16 @@ def run(args, work):
                f'UserKnownHostsFile={known}', 'GlobalKnownHostsFile=/dev/null',
                'VerifyHostKeyDNS=no', 'UpdateHostKeys=no', 'ClearAllForwardings=yes',
                'ForwardAgent=no', 'ConnectionAttempts=1', 'ConnectTimeout=12']
-    command = ['ssh', '-T', '-F', '/dev/null', '-b', args.host, '-p', str(PORT), '-i', client]
+    command = ['ssh', '-tt' if args.pty else '-T', '-F', '/dev/null', '-b', args.host, '-p', str(PORT), '-i', client]
     command.extend('-o' + option for option in options)
-    command.extend(['root@' + args.board, REMOTE])
+    command.append('root@' + args.board)
     # The serial operator chains the inetd launcher after sending the public key.
     time.sleep(1)
-    result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    if args.pty:
+        return terminal(command)
+    if args.transfer:
+        return round_trip(command, args.transfer)
+    result = subprocess.run([*command, REMOTE], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             timeout=50, check=True)
     out = result.stdout
     if not all(s in out for s in [b'-keruba ', b'aarch64', b'uid=0', b'3.25.1\n', b'0-3\n',
@@ -115,6 +183,10 @@ def main():
     parser.add_argument('board', type=ipaddress.IPv4Address)
     parser.add_argument('host_digest', help='SHA-256 of host.pub from the serial console')
     parser.add_argument('launcher', type=Path, help='AArch64 ssh-once executable')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--pty', action='store_true', help='run an interactive Alpine terminal')
+    mode.add_argument('--transfer', choices=('save', 'read-back'),
+                        help='save a new NVMe payload over SSH or verify it after reboot')
     args = parser.parse_args()
     if (args.host == args.board or not re.fullmatch(r'[0-9a-f]{64}', args.host_digest)
             or not all(1 <= ip.packed[0] < 224 for ip in (args.host, args.board))):
