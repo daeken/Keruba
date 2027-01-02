@@ -30,7 +30,11 @@ CBoot loads the kernel from eMMC, with no initrd. The kernel mounts
 inside a guarded, contiguous file on the NVMe drive. Alpine downloaded
 2,097,289 bytes over Ethernet and synced the file. After a reboot into
 Ubuntu and a second Keruba boot, the Mac Studio got every byte back.
-Ubuntu verified both guard pages and ran `e2fsck` after each boot.
+[The physical boot record](compat/results/xavier-20270101/nvme-root/README.md)
+includes the first refusal and both successful runs. Ubuntu checked
+the guards and ran `e2fsck` after each success. We also
+[proved the bounds of each 4 KiB request](verification/xavier-root-window/README.md)
+in the same Rust code that translates disk addresses.
 The rest of the SSD and all of eMMC remain outside Keruba’s write path.
 
 **The Xavier also has wired networking.** Keruba negotiated a

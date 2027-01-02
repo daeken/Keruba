@@ -1,0 +1,40 @@
+[refusal]
+Keruba boot refused firmware memory map
+Studio capture: 0 Ethernet frames
+
+[boot]
+Keruba: guarded NVMe ext4 root mounted read-write (16,384 blocks)
+Keruba: Ethernet negotiated 1000 Mb/s full duplex and started DHCPv4
+Alpine Linux 3.25.1 / aarch64 (ext4 root), marker written and synced
+Kernel release: 6.12.121-keruba
+HTTP GET payload verified and committed with fsync, rename and sync: 2097289 bytes
+Payload SHA-256: fe83e4c3752d1e229f8b91aac63922ffb9cbdae6a6d8082c941cc95264f5c12b
+Keruba: NVMe shutdown completed (2619 reads, 1110 writes, 27 flushes)
+Keruba: Ethernet shutdown completed with zero controller drops or TX errors
+Keruba power down
+Studio: HTTP peer sent 2097289 bytes with expected payload SHA-256
+Ubuntu: raw inner-region SHA-256 9a4ba3b2b384aab6e250a66266234647b583462d3102d31505f93688ccd731a0
+Ubuntu: guard SHA-256 2a7755bd3296ede09ec66631a761a3736d34e2eaae0c4f626d1ec25097dd3ad1
+Ubuntu: e2fsck completed passes 1–5 (537/4096 files, 3951/16384 blocks)
+Ubuntu: debugfs verified the persistence marker and payload digest
+
+[persistence]
+Keruba: guarded NVMe ext4 root mounted read-write (16,384 blocks)
+Keruba: Ethernet negotiated 1000 Mb/s full duplex and started DHCPv4
+Alpine Linux 3.25.1 / aarch64 (ext4 root), marker persisted
+Kernel release: 6.12.121-keruba
+Persisted payload sent back and verified by the peer: 2097289 bytes
+Created hard and symbolic links, verified a copy with mode 0640, and wrote a sparse file
+Payload SHA-256: fe83e4c3752d1e229f8b91aac63922ffb9cbdae6a6d8082c941cc95264f5c12b
+Keruba: NVMe shutdown completed (3122 reads, 1076 writes, 16 flushes)
+Keruba: Ethernet shutdown completed with zero controller drops or TX errors
+Keruba power down
+Studio: peer verified 2097289 returned bytes and payload SHA-256
+Ubuntu: raw inner-region SHA-256 73fce4549ab9e37fc14e4bc13eaf98b56a07546610cf4886334dec2c782c4d36
+Ubuntu: guard SHA-256 2a7755bd3296ede09ec66631a761a3736d34e2eaae0c4f626d1ec25097dd3ad1
+Ubuntu: e2fsck completed passes 1–5 (541/4096 files, 4466/16384 blocks)
+Ubuntu: debugfs verified the persistence marker and payload digest
+Ubuntu: hardlink shares the payload inode, which has two links
+Ubuntu: symbolic link points to the hardlink, and the copy has mode 0640
+Ubuntu: sparse file has 8388611 logical bytes and 4,096 allocated bytes
+Ubuntu: sparse SHA-256 ae3fc7299aabdf4dc50037363487917b3651979aa50e06536fa19263de6ba2b4
