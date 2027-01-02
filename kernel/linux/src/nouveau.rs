@@ -349,7 +349,11 @@ impl Render {
             .iter_mut()
             .find(|c| c.ofd == call.ofd)
             .ok_or(9)?;
-        if c.device.vm().is_none() {
+        // PRIME imports belong to the open file, even if it never creates
+        // a GPU address space. wlroots opens a separate render file just
+        // to import and close proposed DMA-BUFs. CLOSE still looks up the
+        // handle in this file's table and drops only that reference.
+        if call.request != gem::CLOSE && c.device.vm().is_none() {
             return Err(22);
         }
         // Both a failed NEW reply and a CLOSE may drop the last strong pin.
@@ -502,6 +506,79 @@ mod tests {
             available: 16 << 20,
             retry: None,
         }
+    }
+
+    #[test]
+    fn prime_only_file_releases_imports_without_creating_a_gpu_vm() {
+        struct ReleaseOnly(usize);
+        impl gem::Backend for ReleaseOnly {
+            type Object = Rc<usize>;
+            fn allocate(&mut self, _: gem::Allocation) -> Result<gem::Backing<Self::Object>> {
+                unreachable!()
+            }
+            fn release(&mut self, _: Self::Object) {
+                self.0 += 1;
+            }
+            fn cpu_prepare(&mut self, _: &Self::Object, _: bool, _: u64) -> Result<bool> {
+                unreachable!()
+            }
+            fn cpu_finish(&mut self, _: &Self::Object) -> Result<()> {
+                unreachable!()
+            }
+        }
+        let mut node = Render::new(crate::vfs::ROOT, 0xa1);
+        let mut hw = ReleaseOnly(0);
+        node.open(17, 2).unwrap();
+        node.open(18, 2).unwrap();
+        let pages = crate::fd::prime::Buffer {
+            layout: gem::Allocation::linear_kms(4096).unwrap(),
+            pages: Rc::new(4),
+        };
+        let other = node.import(18, pages.clone()).unwrap();
+        for i in 0..256 {
+            let handle = node.import(17, pages.clone()).unwrap();
+            assert_eq!(node.import(17, pages.clone()), Ok(handle));
+            assert_eq!(Rc::strong_count(&pages.pages), 3);
+            let mut close = [0u8; 8];
+            close[..4].copy_from_slice(&handle.to_le_bytes());
+            node.gem(
+                call(17, gem::CLOSE),
+                &mut close,
+                &mut hw,
+                |_, _| unreachable!(),
+            )
+            .unwrap();
+            assert!(node.take_reap());
+            assert_eq!(
+                node.gem(
+                    call(17, gem::CLOSE),
+                    &mut close,
+                    &mut hw,
+                    |_, _| unreachable!()
+                ),
+                Err(22)
+            );
+            assert_eq!(hw.0, i + 1);
+            assert_eq!(Rc::strong_count(&pages.pages), 2);
+            assert!(Rc::ptr_eq(
+                &node.export(18, other).unwrap().pages,
+                &pages.pages
+            ));
+        }
+        assert_eq!(
+            node.gem(
+                call(17, gem::NEW),
+                &mut [0; 48],
+                &mut hw,
+                |_, _| unreachable!()
+            ),
+            Err(22)
+        );
+        node.release(17);
+        node.release(18);
+        assert_eq!(Rc::strong_count(&pages.pages), 1);
+        assert_eq!(node.take_retirement(), None);
+        assert!(node.idle());
     }
 
     #[test]
