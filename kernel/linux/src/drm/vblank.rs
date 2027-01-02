@@ -33,13 +33,18 @@ impl Wait {
 pub(super) enum Event {
     Ready([u8; 32]),
     Future(Wait, u64),
+    Flip {
+        cookie: u64,
+        sequence: u32,
+        completed_ns: u64,
+    },
 }
 
 impl Event {
-    fn vblank(sample: Sample, cookie: u64) -> Self {
+    fn vblank(sample: Sample, cookie: u64) -> [u8; 32] {
         let mut bytes = abi::flip_event(cookie, sample.sequence, sample.ns);
         bytes[..4].copy_from_slice(&1u32.to_le_bytes()); // DRM_EVENT_VBLANK
-        Self::Ready(bytes)
+        bytes
     }
 }
 
@@ -96,7 +101,7 @@ impl Device {
             let cookie = u64::from_le_bytes(data[8..16].try_into().unwrap());
             let ready = wait.passed(sample);
             self.event.set(Some(if ready {
-                Event::vblank(sample, cookie)
+                Event::Ready(Event::vblank(sample, cookie))
             } else {
                 Event::Future(wait, cookie)
             }));
@@ -122,20 +127,38 @@ impl Device {
     /// Poll and read share one frozen observation. Never consume a pending
     /// event on a short read, an unsuccessful copyout or a readiness check.
     pub fn poll_event(&self) -> Result<Option<[u8; 32]>> {
-        let Some(mut event) = self.event.get() else {
-            return Ok(None);
-        };
-        if let Event::Future(wait, cookie) = event {
-            let sample = self.display.vblank()?;
-            if !wait.passed(sample) {
-                return Ok(None);
+        let ready = match self.event.get() {
+            None => return Ok(None),
+            Some(Event::Ready(bytes)) => return Ok(Some(bytes)),
+            Some(Event::Future(wait, cookie)) => {
+                let sample = self.display.vblank()?;
+                if !wait.passed(sample) {
+                    return Ok(None);
+                }
+                Event::vblank(sample, cookie)
             }
-            event = Event::vblank(sample, cookie);
-            self.event.set(Some(event));
-        }
-        match event {
-            Event::Ready(bytes) => Ok(Some(bytes)),
-            Event::Future(..) => unreachable!(),
-        }
+            Some(Event::Flip {
+                cookie,
+                sequence,
+                completed_ns,
+            }) => {
+                // A compositor can query WAIT_VBLANK immediately after a
+                // flip event. Mixing the end of a copy with the previous
+                // retrace would make its presentation clock run backwards.
+                // Use one observed CRTC timeline for both event types.
+                let sample = match self.display.vblank() {
+                    Ok(sample) if sample.ns < completed_ns => return Ok(None),
+                    Ok(sample) => sample,
+                    Err(95) => Sample {
+                        sequence,
+                        ns: completed_ns,
+                    },
+                    Err(e) => return Err(e),
+                };
+                abi::flip_event(cookie, sample.sequence, sample.ns)
+            }
+        };
+        self.event.set(Some(Event::Ready(ready)));
+        Ok(Some(ready))
     }
 }

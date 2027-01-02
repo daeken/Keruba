@@ -211,6 +211,43 @@ fn flip_reads_then_presents_and_keeps_the_event_until_consumed() {
 }
 
 #[test]
+fn flip_and_immediate_vblank_query_share_the_head_clock_across_wrap() {
+    let mut ram = vec![0; FRAME_BYTES + PAGE];
+    let (mut fs, _, mut card, log) = fixture(&mut ram);
+    card.open(0, 2).unwrap();
+    let frame = framebuffer(&mut card, &mut fs);
+    let edge = |sequence, ns| log.borrow_mut().vblank = Some(vblank::Sample { sequence, ns });
+    edge(u32::MAX, 2_140_000_000);
+    let flip = Action::PageFlip {
+        fb: frame.id,
+        event: Some(0xabcd),
+    };
+    card.apply(&mut fs, flip, &mut [], read_backing, || 2_151_123_456)
+        .unwrap();
+    assert_eq!(card.poll_event(), Ok(None));
+    assert_eq!(
+        card.apply(&mut fs, flip, &mut [], read_backing, || unreachable!()),
+        Err(EBUSY)
+    );
+    edge(0, 2_156_789_123);
+    card.service(2_156_789_300);
+    let event = card.event().unwrap();
+    assert_eq!(event, abi::flip_event(0xabcd, 0, 2_156_789_123));
+    let mut query = [0u8; 24];
+    query[0] = 1;
+    assert_eq!(card.wait_vblank(&mut query, None, 2_157_000_000), Ok(None));
+    assert_eq!(word(&query, 4), word(&event, 24));
+    assert_eq!(wide(&query, 8), u64::from(word(&event, 16)));
+    assert_eq!(wide(&query, 16), u64::from(word(&event, 20)));
+    edge(1, 2_173_456_789);
+    assert_eq!(card.event(), Some(event));
+    card.consume();
+    assert_eq!(card.event(), None);
+    card.release(0, &mut fs).unwrap();
+    fs.assert_drained();
+}
+
+#[test]
 fn a_failed_present_preserves_the_active_frame_and_sequence() {
     let mut ram = vec![0; 2 * FRAME_BYTES + PAGE];
     let (mut fs, _, mut card, log) = fixture(&mut ram);

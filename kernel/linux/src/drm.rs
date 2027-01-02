@@ -62,8 +62,9 @@ pub fn snapshot_pages(
 }
 
 /// Called synchronously while the dispatcher holds the card exclusively.
-/// A successful present includes GPU completion. A copy does not latch on
-/// vblank, so these timestamps describe completion, not physical retrace.
+/// A successful present includes GPU completion. The copy itself is not
+/// latched to vblank. Report it on a subsequent observed refresh when
+/// the head supplies a clock, and use copy completion on untimed heads.
 pub trait Scanout {
     fn present(&mut self, read: &mut ReadFrame<'_>, gamma: &Gamma) -> Result<()>;
     fn restore(&mut self);
@@ -199,7 +200,10 @@ impl Device {
             self.next_sample = now.saturating_add(1_000_000_000);
             self.display.maintain(now);
         }
-        if matches!(self.event.get(), Some(vblank::Event::Future(..))) {
+        if matches!(
+            self.event.get(),
+            Some(vblank::Event::Future(..) | vblank::Event::Flip { .. })
+        ) {
             let _ = self.poll_event();
         }
     }
@@ -317,11 +321,11 @@ impl Device {
                 self.present(fs, fb, read)?;
                 self.sequence = self.sequence.wrapping_add(1);
                 if let Some(cookie) = event {
-                    self.event.set(Some(vblank::Event::Ready(abi::flip_event(
+                    self.event.set(Some(vblank::Event::Flip {
                         cookie,
-                        self.sequence,
-                        now(),
-                    ))));
+                        sequence: self.sequence,
+                        completed_ns: now(),
+                    }));
                 }
             }
             Action::CreateDumb { width, height, bpp } => {
