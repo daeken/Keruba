@@ -115,15 +115,9 @@ use gv11b::{
 use keruba_linux::nouveau::{PUSHES, submit::Push};
 use keruba_linux::nvgpu::events::Observed;
 use keruba_linux::nvgpu::queues::{
-    ContextBank, GraphicsGroup, LANES, OWNERS, Runlist, Schedule, Transfer, lane_slot,
+    ContextBank, GraphicsGroup, LANES, Reservation, Runlist, Schedule, Transfer,
 };
-const _: () = assert!(PAIRS * 2 == OWNERS * LANES as usize);
-
-// Keep both original renderer slots available to independent processes.
-// Additional physical pairs are provisioned only for active Tegra queues.
-fn pairs(owner: usize) -> impl Iterator<Item = usize> {
-    (owner..PAIRS).step_by(OWNERS)
-}
+const _: () = assert!(PAIRS * 2 == keruba_linux::nvgpu::queues::CHANNELS as usize);
 
 // The invalidate register requires a low root. Subordinate tables use the
 // full GV11B DMA address width and stay pinned in their client-owned Vecs.
@@ -230,7 +224,7 @@ struct Running {
     power: Blitter,
     graphics: Option<Renderer>,
     clients: [Option<Active>; PAIRS],
-    groups: [ContextBank; OWNERS],
+    groups: [ContextBank; PAIRS],
 }
 
 impl Running {
@@ -287,11 +281,11 @@ impl Running {
     // never pauses the renderer or touches the image.
     fn group_context(
         &mut self,
-        owner: usize,
+        owner: Reservation,
         lane: u32,
         group: Option<&GraphicsGroup>,
     ) -> Result<()> {
-        let bank = self.groups.get_mut(owner).ok_or(5)?;
+        let bank = self.groups.get_mut(owner.primary()).ok_or(5)?;
         let gr = self.graphics.as_mut().ok_or(5)?;
         // R32 fifo_gv11b.c:gv11b_fifo_init_ramfc_eng_method_buffer
         // assigns one method buffer per runqueue in the TSG. Our lanes
@@ -306,7 +300,7 @@ impl Running {
             unsafe {
                 match operation {
                     Transfer::Save(from, out) => {
-                        let (slot, idx) = lane_slot(owner, from)?;
+                        let (slot, idx) = owner.lane(from)?;
                         let (image, method) = out.split_at_mut(main);
                         image.copy_from_slice(gr.saved_main(slot, idx).map_err(gr_error)?);
                         method.copy_from_slice(&*super::Arena::gr_method_page(
@@ -315,7 +309,7 @@ impl Running {
                         ));
                     }
                     Transfer::Restore(to, saved) => {
-                        let (slot, idx) = lane_slot(owner, to)?;
+                        let (slot, idx) = owner.lane(to)?;
                         let (image, method) = saved.split_at(main);
                         (*super::Arena::gr_method_page(&raw mut super::DMA, 2 * slot + idx))
                             .copy_from_slice(method);
@@ -396,7 +390,7 @@ struct Engines {
     running: Option<Running>,
     // Occupied without a live Active means this OFD lost its device. Keep
     // that error sticky until its own close, even if CE2 is restarted.
-    owners: [Option<usize>; OWNERS],
+    owners: [Option<Reservation>; PAIRS],
     #[cfg(feature = "xavier-kms")]
     frames: Option<Vec<u64>>,
 }
@@ -428,19 +422,22 @@ impl Engines {
         self.running.take().is_none_or(Running::stop)
     }
 
-    fn slot(&self, ofd: usize) -> Option<usize> {
-        self.owners.iter().position(|owner| *owner == Some(ofd))
+    fn reservation(&self, ofd: usize) -> Option<Reservation> {
+        Reservation::find(&self.owners, ofd)
     }
 
     fn retire(&mut self, ofd: usize) {
-        let Some(slot) = self.slot(ofd) else {
+        let Some(owner) = self.reservation(ofd) else {
             return;
         };
+        let slot = owner.primary();
         if let Some(running) = &mut self.running
             && running.clients[slot].is_some()
         {
             running.groups[slot] = ContextBank::default();
-            if pairs(slot).any(|i| running.clients[i].is_some() && running.detach(i).is_err())
+            if owner
+                .pairs()
+                .any(|i| running.clients[i].is_some() && running.detach(i).is_err())
                 || running.clients.iter().all(Option::is_none)
             {
                 self.stop();
@@ -456,14 +453,14 @@ impl Engines {
 
     fn install(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<()> {
         stage_render(mem, ranges, ofd >= keruba_linux::fd::MAX_OFD)?;
-        if let Some(slot) = self.slot(ofd) {
+        if let Some(owner) = self.reservation(ofd) {
             let running = self.running.as_mut().ok_or(5)?;
-            if running.clients[slot].is_none() {
+            if running.clients[owner.primary()].is_none() {
                 return Err(5);
             }
             // Every populated root must observe VM_BIND and syncpoint
             // changes before old backing or a counter can be recycled.
-            for i in pairs(slot) {
+            for i in owner.pairs() {
                 if running.clients[i].is_some() && running.remap(i, mem, ranges).is_err() {
                     return self.fail();
                 }
@@ -472,40 +469,38 @@ impl Engines {
         Ok(())
     }
 
-    fn activate(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<usize> {
-        let existing = self.slot(ofd);
-        if let Some(slot) = existing
-            && self
-                .running
-                .as_ref()
-                .is_none_or(|r| r.clients[slot].is_none())
-        {
-            return Err(5);
-        }
-        let slot = if let Some(slot) = existing {
-            slot
-        } else {
-            let slot = self.owners.iter().position(Option::is_none).ok_or(16)?;
-            let client = Active::new(slot, ofd >= keruba_linux::fd::MAX_OFD)?;
-            self.power()?.clients[slot] = Some(client);
-            self.owners[slot] = Some(ofd);
+    fn activate(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<Reservation> {
+        if let Some(owner) = self.reservation(ofd) {
             if self
                 .running
-                .as_mut()
-                .ok_or(5)?
-                .attach(slot, mem, ranges)
-                .is_err()
+                .as_ref()
+                .is_none_or(|r| r.clients[owner.primary()].is_none())
             {
-                self.stop();
                 return Err(5);
             }
-            driver_log(format_args!(
-                "Keruba render opened ofd={ofd} slot={slot} mapped={}\n",
-                ranges.bindings().len()
-            ));
-            slot
-        };
-        Ok(slot)
+            return Ok(owner);
+        }
+
+        let tegra = ofd >= keruba_linux::fd::MAX_OFD;
+        let owner = Reservation::choose(&self.owners, ofd, tegra)?;
+        let slot = owner.primary();
+        let client = Active::new(slot, tegra)?;
+        self.power()?.clients[slot] = Some(client);
+        self.owners[slot] = Some(owner);
+        if self
+            .running
+            .as_mut()
+            .ok_or(5)?
+            .attach(slot, mem, ranges)
+            .is_err()
+        {
+            return self.fail();
+        }
+        driver_log(format_args!(
+            "Keruba render opened ofd={ofd} slot={slot} mapped={}\n",
+            ranges.bindings().len()
+        ));
+        Ok(owner)
     }
 
     fn activate_lane(
@@ -514,13 +509,13 @@ impl Engines {
         ofd: usize,
         channel: u32,
         ranges: &Ranges,
-    ) -> Result<(usize, usize)> {
+    ) -> Result<(Reservation, usize, usize)> {
         let tegra = ofd >= keruba_linux::fd::MAX_OFD;
         if !(1..=if tegra { LANES } else { 2 }).contains(&channel) {
             return Err(22);
         }
         let owner = self.activate(mem, ofd, ranges)?;
-        let (slot, idx) = lane_slot(owner, channel)?;
+        let (slot, idx) = owner.lane(channel)?;
         let running = self.running.as_mut().ok_or(5)?;
         if running.clients[slot].is_none() {
             // Allocate the pair before disturbing any active runlist.
@@ -531,7 +526,7 @@ impl Engines {
                 return Err(5);
             }
         }
-        Ok((slot, idx))
+        Ok((owner, slot, idx))
     }
 
     fn execute(
@@ -557,10 +552,10 @@ impl Engines {
             *entry =
                 gr_push::exec_entry(p.va, p.bytes, u32::from(p.no_prefetch)).map_err(|_| 22)?;
         }
-        let (slot, idx) = self.activate_lane(mem, ofd, channel, ranges)?;
+        let (owner, slot, idx) = self.activate_lane(mem, ofd, channel, ranges)?;
         let running = self.running.as_mut().ok_or(5)?;
         if let Some(group) = group
-            && let Err(error) = running.group_context(slot % OWNERS, channel, Some(group))
+            && let Err(error) = running.group_context(owner, channel, Some(group))
         {
             // ENOMEM is possible only during first-use reservation, before
             // transfer. A failed pause or transfer still poisons the device.
@@ -652,7 +647,7 @@ impl Hardware {
     pub(crate) fn new() -> Self {
         Self(Rc::new(RefCell::new(Engines {
             running: None,
-            owners: [None; OWNERS],
+            owners: [None; PAIRS],
             #[cfg(feature = "xavier-kms")]
             frames: None,
         })))
@@ -713,10 +708,10 @@ impl Hardware {
         if pin {
             return engines.activate(mem, ofd, ranges).map(|_| ());
         }
-        if let Some(slot) = engines.slot(ofd)
+        if let Some(owner) = engines.reservation(ofd)
             && let Some(running) = engines.running.as_ref()
-            && running.clients[slot].is_some()
-            && pairs(slot).all(|i| {
+            && running.clients[owner.primary()].is_some()
+            && owner.pairs().all(|i| {
                 running.clients[i]
                     .as_ref()
                     .is_none_or(|active| active.completions == 0)
@@ -743,13 +738,14 @@ impl Hardware {
 
     pub(crate) fn reset_lane(&self, mem: &Memory, ofd: usize, lane: u32, ranges: &Ranges) {
         let mut engines = self.0.borrow_mut();
-        let Some(owner) = engines.slot(ofd) else {
+        let Some(owner) = engines.reservation(ofd) else {
             return;
         };
         let Some(running) = engines.running.as_mut() else {
             return;
         };
-        if lane_slot(owner, lane)
+        if owner
+            .lane(lane)
             .and_then(|(slot, idx)| {
                 running.group_context(owner, lane, None)?;
                 running.reset_lane(slot, idx, mem, ranges)

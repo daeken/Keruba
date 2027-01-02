@@ -15,7 +15,7 @@ const BAR2_METHOD_VA: u32 = 0x10000;
 const METHOD_PAGES: usize = 4;
 #[cfg(any(test, keruba_gv11b_gr))]
 pub const GR_METHOD_VA: u32 = BAR2_METHOD_VA + (METHOD_PAGES as u32) * 4096;
-// Two VM owners. Each may use three pairs of serialized GR queues.
+// Six pairs shared by Nouveau (one per VM) and Tegra (three per VM).
 pub const GR_STREAMS: usize = 12;
 const BAR2_PAGES: usize = METHOD_PAGES + GR_STREAMS * cfg!(any(test, keruba_gv11b_gr)) as usize;
 const RING_VA: u32 = 0x10_0000;

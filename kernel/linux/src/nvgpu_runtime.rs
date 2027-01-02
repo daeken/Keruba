@@ -767,7 +767,7 @@ impl Kernel<'_> {
                 // Limit the update to this renderer's total queue capacity.
                 let mut done = 0u32;
                 let mut result = Ok(());
-                if opts.count() > nvgpu::queues::LANES * nvgpu::queues::OWNERS as u32 {
+                if opts.count() > nvgpu::queues::CHANNELS {
                     result = Err(22);
                 } else {
                     for i in 0..opts.count() {

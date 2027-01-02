@@ -18,21 +18,15 @@ use crate::{
 };
 pub use user::{NOTIFY, UserIo};
 
-/// Six logical queues share one address space. Two owners can coexist,
-/// with bounded, serialized batches on GR or the dedicated CE2 runlist.
-pub const LANES: u32 = 6;
-pub const OWNERS: usize = 2;
-const _: () = assert!(LANES <= u8::BITS && LANES.is_multiple_of(2));
+mod pairs;
+pub use pairs::Reservation;
 
-/// Pairs zero and one are the two original Nouveau owners. Extra
-/// pairs extend each owner's queues without taking the other slot.
-pub fn lane_slot(owner: usize, lane: u32) -> Result<(usize, usize)> {
-    if owner >= OWNERS || !(1..=LANES).contains(&lane) {
-        return Err(22);
-    }
-    let index = (lane - 1) as usize;
-    Ok((owner + index / 2 * OWNERS, index % 2))
-}
+/// Each Tegra address space can use six logical queues, with bounded,
+/// serialized batches on GR or the dedicated CE2 runlist.
+pub const LANES: u32 = 6;
+/// Total pinned channels across all VMs, checked against the hardware arena.
+pub const CHANNELS: u32 = 12;
+const _: () = assert!(LANES <= u8::BITS && LANES.is_multiple_of(2));
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Runlist {
@@ -590,26 +584,6 @@ mod tests {
             }
         );
         assert_eq!(d.channel(8).unwrap().watchdog, Watchdog::INITIAL);
-    }
-
-    #[test]
-    fn physical_roots_are_disjoint_and_first_pair_order_is_stable() {
-        let mut seen = 0u32;
-        for owner in 0..OWNERS {
-            for lane in 1..=LANES {
-                let (pair, index) = lane_slot(owner, lane).unwrap();
-                if lane <= 2 {
-                    assert_eq!((pair, index), (owner, lane as usize - 1));
-                }
-                let bit = 1 << (2 * pair + index);
-                assert_eq!(seen & bit, 0);
-                seen |= bit;
-            }
-        }
-        assert_eq!(seen, (1 << (OWNERS as u32 * LANES)) - 1);
-        assert_eq!(lane_slot(0, 0), Err(22));
-        assert_eq!(lane_slot(0, LANES + 1), Err(22));
-        assert_eq!(lane_slot(OWNERS, 1), Err(22));
     }
 
     #[test]
