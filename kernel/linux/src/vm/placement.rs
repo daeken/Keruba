@@ -3,6 +3,9 @@
 use super::{MAP32_START, PAGE, START};
 use core::ops::Range;
 
+mod step;
+const _: () = assert!(PAGE == step::PAGE);
+
 #[derive(Clone, Copy)]
 pub(super) struct Search {
     normal: usize,
@@ -17,9 +20,9 @@ impl Search {
 
     pub(super) fn reopen(&mut self, start: usize) {
         if start >= START {
-            self.normal = self.normal.min(start);
+            self.normal = step::reopen(self.normal, start);
         } else if start >= MAP32_START {
-            self.low = self.low.min(start);
+            self.low = step::reopen(self.low, start);
         }
     }
 
@@ -49,18 +52,13 @@ fn first_fit(
     mut mapped: impl FnMut(usize) -> bool,
 ) -> Option<usize> {
     let mut candidate = *prefix;
-    let last = end.checked_sub(bytes)?;
-    while candidate <= last {
-        let conflict = (candidate..candidate + bytes)
-            .step_by(PAGE)
-            .find(|&va| mapped(va));
+    let last = step::last_start(end, bytes)?;
+    while let Some(end) = step::probe_end(candidate, last, bytes) {
+        let conflict = (candidate..end).step_by(PAGE).find(|&va| mapped(va));
         let Some(va) = conflict else {
             return Some(candidate);
         };
-        candidate = va + PAGE;
-        if va == *prefix {
-            *prefix = candidate;
-        }
+        candidate = step::advance(prefix, va);
     }
     None
 }
@@ -87,6 +85,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn skips_to_the_aligned_limit_without_hiding_a_shorter_hole() {
+        let end = usize::MAX & !(PAGE - 1);
+        let hole = end - 2 * PAGE;
+        let hit = end - PAGE;
+        let mut prefix = hole;
+        let mut probed = [0; 2];
+        let mut count = 0;
+        assert_eq!(
+            first_fit(&mut prefix, end, 2 * PAGE, |va| {
+                probed[count] = va;
+                count += 1;
+                va == hit
+            }),
+            None
+        );
+        assert_eq!(probed, [hole, hit]);
+        assert_eq!(prefix, hole);
+        assert_eq!(
+            first_fit(&mut prefix, end, PAGE, |va| va == hit),
+            Some(hole)
+        );
+
+        prefix = hit;
+        assert_eq!(first_fit(&mut prefix, end, PAGE, |_| true), None);
+        assert_eq!(prefix, end);
+        assert_eq!(first_fit(&mut prefix, PAGE, 2 * PAGE, |_| panic!()), None);
     }
 
     #[test]

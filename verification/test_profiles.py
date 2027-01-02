@@ -25,7 +25,7 @@ class ProfileTests(unittest.TestCase):
         self.assertIn('Builds and call sites', verify.report(INVENTORY))
 
     def test_thread_and_host_scopes_do_not_depend_on_disk_or_network(self):
-        core = {'M4-HEAP-RANGE', 'M4-EXEC-STACK', 'M4-FUTEX-WAIT', 'M4-FUTEX-WAKE', 'M4-FUTEX-REQUEUE',
+        core = {'M4-MMAP-PLACEMENT', 'M4-HEAP-RANGE', 'M4-EXEC-STACK', 'M4-FUTEX-WAIT', 'M4-FUTEX-WAKE', 'M4-FUTEX-REQUEUE',
                 'M4-CPU-TIMERS', 'M4-FUTEX-ARGUMENTS', 'M4-CLEAR-TID', 'M4-ROBUST-OWNER', 'M4-ROBUST-LIST', 'M4-SHARED-EXEC',
                 'M4-FILE-COPY', 'M4-FORK-CANCEL', 'M4-PRIVATE-FILES', 'M4-THREAD-MEMBERS', 'M4-THREAD-DETACH', 'M4-RESOURCE-LIFETIME', 'M4-MAILBOX-OWNERSHIP',
                 'M4-EXECUTION-RESERVATIONS', 'M4-WORKER-RETURN',
@@ -38,6 +38,7 @@ class ProfileTests(unittest.TestCase):
                     self.assertTrue(names.isdisjoint({'M2A-HOST-TRANSITIONS', 'M2B-WINDOW-TRANSITIONS',
                                                       'M2B-PLANNER-GEOMETRY', 'M6-NET-WIRE-ARP-REPLY'}))
                     self.assertEqual('M4-NET-PROFILE' in names, net or root == 'bootstrap')
+                    self.assertEqual('M4-UNIX-SEND' in names, net or root == 'bootstrap')
                     self.assertEqual('M4-DATAGRAM-BATCH' in names, root == 'bootstrap')
                     self.assertEqual('M4-VIRTQUEUE-CURSOR' in names, net or root != 'initramfs')
                     self.assertEqual('M4-JOURNAL-ORDER' in names, root != 'initramfs')

@@ -177,10 +177,12 @@ hardware behavior. The [userspace image contract](linux-initramfs.md)
 identifies where linked tests and assumptions take over.
 
 Run the [Unix socket send proof](../verification/unix-send/README.md)
-separately with the Xavier network dependencies cached. It checks the
-same admission and ring offset calculations used by local sockets on
-both architectures. The linked bootstrap schedule above predates that
-test. Its published counts stay tied to those builds.
+and the [mmap placement proof](../verification/mmap-placement/README.md)
+separately with the network dependencies cached. They check the live
+queue and first-fit calculations on both architectures. The placement
+proof also checks why a search can skip an occupied page and still find
+the earliest available range. The published bootstrap runs predate
+both tests and retain their original counts.
 
 The offline XFS v5 superblock decoder in
 [`crates/xfs-geometry`](../crates/xfs-geometry/README.md) is host-tested only:

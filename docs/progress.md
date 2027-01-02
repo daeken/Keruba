@@ -1412,13 +1412,20 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **55 verified claims,
+The [inventory](../verification/inventory.json) has **57 verified claims,
 six conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model. Both CPUs depend on faithful timer, frame
 and page-table observations.
 
+- [Memory placement](../verification/mmap-placement/README.md) checks
+  how a first-fit search skips occupied pages without losing small holes.
+  The caller must report the occupied pages correctly and rewind the
+  search before a mapping disappears.
+- [Local socket sends](../verification/unix-send/README.md) check which
+  bytes fit in the queue and where they go when it wraps. The proof
+  stops before the copy and the wakeup of a waiting reader.
 - [UDP batches](../verification/datagram-batch/README.md) compute both
   addresses for each Linux message with checked arithmetic. The loop
   stops at the first failed operation and returns exactly the number

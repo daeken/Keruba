@@ -1389,6 +1389,38 @@
       ]
     },
     {
+      "id": "M4-MMAP-PLACEMENT",
+      "profiles": ["linux"],
+      "call_sites": [
+        {"path": "kernel/linux/src/vm/placement.rs", "anchor": "let last = step::last_start(end, bytes)?"},
+        {"path": "kernel/linux/src/vm/placement.rs", "anchor": "candidate = step::advance(prefix, va)"},
+        {"path": "kernel/linux/src/vm/placement.rs", "anchor": "self.normal = step::reopen(self.normal, start)"}
+      ],
+      "use": "Both architectures search a page-aligned arena when mmap needs a free range. The caller provides a stable map, complete probes, a genuinely occupied prefix and timely invalidation. The page tables, loop implementation and explicit hint policy are outside this proof.",
+      "scope": "kernel/linux/src/vm/placement/step.rs and verification/mmap-placement/proof.rs, first-fit arithmetic and search invariants",
+      "status": "verified",
+      "claim": "For a nonempty aligned request, each occupied hit rules out the skipped starts for this request. Advancing across the first occupied page preserves the occupied prefix for future requests. A free probe is the first fit given those exclusions, and exhaustion excludes any fit. Rewinding to the earliest possible change preserves the prefix.",
+      "check": "python3 -B verification/mmap-placement/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
+      "id": "M4-UNIX-SEND",
+      "profiles": ["network"],
+      "call_sites": [
+        {"path": "kernel/linux/src/unix.rs", "anchor": "let Some(plan) = send_plan(SendRequest {"}
+      ],
+      "use": "Local sockets on both architectures use the queue planner before copying a send. The caller supplies the queue depth, limit and record availability. Actual copying, receiving, rights, wakeups and caller synchronization are outside this proof.",
+      "scope": "kernel/linux/src/unix/send.rs and verification/unix-send/proof.rs, send admission and ring slices",
+      "status": "verified",
+      "claim": "Packets require a whole record. A blocking stream write within the configured limit needs room for the full write. Where a partial stream send is permitted, the planner admits the available prefix. Accepted slices are in bounds, cover exactly the admitted bytes and preserve the queued interval across wrap.",
+      "check": "python3 -B verification/unix-send/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-DATAGRAM-BATCH",
       "profiles": ["bootstrap"],
       "call_sites": [
