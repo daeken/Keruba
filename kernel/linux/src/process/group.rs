@@ -5,7 +5,7 @@ use crate::{Kernel, TASKS, Task, procfs};
 use core::ops::{Index, IndexMut};
 use keruba_linux::vfs::{DirectoryEntry, Node, ROOT};
 
-const _: () = assert!(TASKS <= u32::BITS as usize);
+const _: () = assert!(TASKS <= u64::BITS as usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct GroupId {

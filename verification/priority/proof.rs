@@ -33,10 +33,12 @@ peer_debit_source!(step);
 
 verus! {
 
-#[cfg(not(server_root))]
+#[cfg(not(any(server_root, xavier_root)))]
 const TASKS: usize = 16;
-#[cfg(server_root)]
+#[cfg(all(server_root, not(xavier_root)))]
 const TASKS: usize = 32;
+#[cfg(xavier_root)]
+const TASKS: usize = 64;
 
 enum State {
     Free,

@@ -21,7 +21,9 @@ ACTIVE = TICKETS + LEGACY_CPUS * TICKET_WIDTH
 RING = ACTIVE + 32 * WIDTH
 LEGACY_WORDS = RING + WIDTH * CAPACITY
 LENGTH = LEGACY_WORDS * 8
-XAVIER_LENGTH = (LEGACY_WORDS + (XAVIER_CPUS - LEGACY_CPUS) * TICKET_WIDTH) * 8
+EXTRA_ACTIVE = LEGACY_WORDS + (XAVIER_CPUS - LEGACY_CPUS) * TICKET_WIDTH
+XAVIER_LENGTH = EXTRA_ACTIVE * 8
+XAVIER64_LENGTH = (EXTRA_ACTIVE + 32 * WIDTH) * 8
 MASK = (1 << 64) - 1
 PHASES = {1: 'running', 2: 'stopping', 3: 'powered-off', 4: 'shutdown-error'}
 EVENTS = ('', 'dispatch', 'wait', 'return', 'resume', 'interrupted', 'restart', 'cancel', 'retry')
@@ -93,11 +95,11 @@ def load_layout(image):
     return data
 
 
-def unpack_event(row, max_cpus):
+def unpack_event(row, max_cpus, slots):
     (seq, call, kind, slot, tid, principal, cpu, native, op, category, errno, retries,
      last, start, service, attempt) = row
     require(0 < kind < len(EVENTS) and category < len(CATEGORIES)
-            and cpu < max_cpus and slot < 32 and seq > 0 and call > 0, 'invalid event')
+            and cpu < max_cpus and slot < slots and seq > 0 and call > 0, 'invalid event')
     return dict(sequence=seq, call=call, phase=EVENTS[kind], slot=slot, tid=tid,
                 principal=principal, cpu=cpu, native=native, operation=SPECIAL.get(op, op),
                 category=CATEGORIES[category], errno=errno, retries=retries,
@@ -108,11 +110,12 @@ def unpack_event(row, max_cpus):
 
 def decode(raw):
     size = len(raw)
-    require(size in (LENGTH, XAVIER_LENGTH) and raw[:8] == MAGIC, 'missing diagnostic record')
-    max_cpus = XAVIER_CPUS if size == XAVIER_LENGTH else LEGACY_CPUS
+    require(size in (LENGTH, XAVIER_LENGTH, XAVIER64_LENGTH) and raw[:8] == MAGIC, 'missing diagnostic record')
+    max_cpus = LEGACY_CPUS if size == LENGTH else XAVIER_CPUS
+    capacities = (64,) if size == XAVIER64_LENGTH else (16, 32)
     words = struct.unpack(f'<{size // 8}Q', raw)
     state, cpus, slots, seq = words[1:5]
-    require(state in PHASES and 1 <= cpus <= max_cpus and slots in (16, 32),
+    require(state in PHASES and 1 <= cpus <= max_cpus and slots in capacities,
             'invalid diagnostic header')
     report = dict(schema='keruba-diagnostics/1', state='panic' if words[63] else PHASES[state],
                   cpus=cpus, slots=slots, counters={v: words[k] for k, v in COUNTERS.items()},
@@ -146,9 +149,9 @@ def decode(raw):
         if words[37] == n+1:
             report['devices'][op]['active_since_ns'] = words[38]
     for slot in range(slots):
-        base = ACTIVE + slot * WIDTH
+        base = ACTIVE + slot * WIDTH if slot < 32 else EXTRA_ACTIVE + (slot - 32) * WIDTH
         if words[base]:
-            event = unpack_event(words[base:base+WIDTH], max_cpus)
+            event = unpack_event(words[base:base+WIDTH], max_cpus, slots)
             require(event['slot'] == slot, 'misplaced active call')
             report['active'].append(event)
     for expected in range(max(1, seq-CAPACITY+1), seq+1):
@@ -159,7 +162,7 @@ def decode(raw):
                     'missing or disordered diagnostic event')
             report['incomplete'].append(expected)
             continue
-        report['history'].append(unpack_event(words[base:base+WIDTH], max_cpus))
+        report['history'].append(unpack_event(words[base:base+WIDTH], max_cpus, slots))
     return report
 
 

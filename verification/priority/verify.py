@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the production weighted proposal and debit at both task limits."""
+"""Verify the production weighted proposal and debit at each task limit."""
 
 from pathlib import Path
 import sys
@@ -48,3 +48,9 @@ if __name__ == "__main__":
            extra_filters=(workers + "a_niced_sibling", workers + "refusing_a_weighted_turn"))
     verify(SOURCE, PROOF, MUTATIONS, priority, 7, cfg="server_root",
            profile=("--features", "image,server-root", "--bin", "keruba-linux"))
+    xavier = MUTATIONS + (
+        (SOURCE, "ignore credit earned in the upper 32 slots", "let next = if ready[i] {",
+         "let next = if ready[i] && i < 32 {"),
+    )
+    verify(SOURCE, PROOF, xavier, priority, 7, cfg=("keruba_xavier", "xavier_root"),
+           profile=("--features", "xavier-root,paired", "--bin", "keruba-linux"))

@@ -25,12 +25,19 @@ def main():
     inputs = {path: (ROOT / path).read_text() for path in (SOURCE, PROOF)}
     with tempfile.TemporaryDirectory(prefix="keruba-pi-donation-") as directory:
         scratch = Path(directory)
-        for capacity, cfg in ((16, []), (32, ["--cfg", "server_root"])):
+        for capacity, cfg in ((16, []), (32, ["--cfg", "server_root"]),
+                              (64, ["--cfg", "xavier_root"])):
             print(f"Checking {capacity} slots", flush=True)
             proof = [verus, "--no-cheating", "--crate-type=lib", "--triggers-mode", "silent",
                      *cfg, str(PROOF)]
             subprocess.run(proof, cwd=ROOT, env=env, timeout=verus_timeout(env), check=True)
-            check_mutations(proof, env, scratch, inputs, MUTATIONS)
+            mutations = MUTATIONS
+            if capacity == 64:
+                mutations += (
+                    (SOURCE, "omit donors in the upper 32 slots", "while (i < TASKS)",
+                     "while (i < TASKS && i < 32)"),
+                )
+            check_mutations(proof, env, scratch, inputs, mutations)
             binary = scratch / "native"
             subprocess.run(["rustc", "--edition=2024", "--test", *cfg, str(NATIVE),
                             "-o", str(binary)], cwd=ROOT, env=env, timeout=45, check=True)

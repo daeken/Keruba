@@ -168,7 +168,7 @@ const DEVICE: u64 = 0x405 | PXN | UXN;
 const SCRATCH: usize = layout::RAM.end;
 #[cfg(any(feature = "xavier-hdmi-test", feature = "xavier-kms"))]
 const SCANOUT: usize = SCRATCH + BLOCK;
-pub const SPACES: usize = crate::TASKS + 8;
+pub const SPACES: usize = super::ARM_TABLE_SLOTS;
 pub const REGIONS: usize = if cfg!(keruba_runtime) {
     super::USER_LIMIT / BLOCK
 } else if cfg!(feature = "bootstrap") {

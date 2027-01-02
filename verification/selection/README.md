@@ -20,7 +20,7 @@ proof use the same [CPU capacity](../../kernel/linux/src/cpu_capacity.rs).
 The runner verifies every production combination of CPU capacity and task
 table size. The standard and server-root profiles use four CPUs with 16
 and 32 task slots respectively. The Xavier initramfs and Xavier disk root
-profiles use eight CPUs with 16 and 32 task slots respectively.
+profiles use eight CPUs with 16 and 64 task slots respectively.
 
 ## What is verified
 
@@ -45,7 +45,7 @@ regardless of user affinity.
 - Every eligible slot other than the winner gets strictly closer to
   the next cursor, counting forward around the ring. The proof composes
   this result across a table length of arbitrary decisions with connected
-  cursors (16 or 32 depending on the build).
+  cursors (16, 32 or 64 depending on the build).
   A slot eligible throughout must win at least once. Other slots, masks,
   pending calls and blocked sets may change between decisions.
   The bound needs only the decrease in distance proved for each scan.
@@ -125,11 +125,14 @@ timers and permission faults with the real handlers.
 
 For each profile the runner requires 65 changes to the executable
 code to produce contract failures. Both Xavier profiles also reject a
-placement scan limited to CPUs 0–3. [Host tests](../../kernel/linux/src/selection_tests.rs)
+placement scan limited to CPUs 0–3. The Xavier disk-root profile also
+rejects a selection scan that stops after 32 visits. [Host tests](../../kernel/linux/src/selection_tests.rs)
 use the full task and context types. They compare the winner at every
 cursor against a rotated bit mask. The 16-slot tests cover all 65,536
 ready sets. The 32-slot tests put each of those patterns in the low half,
-the high half, both halves and a mirrored pair of halves. They also
+the high half, both halves and a mirrored pair of halves. The 64-slot
+tests place each pattern in each quarter, repeat it in the first
+two quarters, and mirror it across the full table. The hosted tests also
 check every pair of affinity and free masks at the configured CPU capacity
 with and without a peer, and distinguish
 retry from EL0 entry. A changing set of competitors exercises the tight

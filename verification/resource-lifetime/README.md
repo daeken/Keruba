@@ -42,7 +42,7 @@ infers ownership from the PID, process membership, or the presence of
 saved registers. A worker can still own its VM while its registers are
 on another CPU. A suspended `vfork` parent still owns its keys.
 
-For both table sizes the query succeeds exactly when the task index is
+For each table size the query succeeds exactly when the task index is
 in range, its key is live, and every key for that slot agrees with the
 entry's count and generation. The returned count lies between one and
 the table size. It exceeds one exactly when **another task holds the
@@ -101,7 +101,7 @@ flags and references to the same open files.
 
 The [publication step](../../kernel/linux/src/resources/files.rs)
 and the [record lock owner binding](../../kernel/linux/src/fd/record_owner.rs)
-are checked at 16 and 32 slots. Publication requires a local caller with
+are checked at 16, 32 and 64 slots. Publication requires a local caller with
 a shared, accurately counted table, a prepared copy without a lock owner
 and a fresh next generation with no task still naming that slot. Refusal
 preserves both inputs, the task array and the pool. Success consumes the
@@ -128,7 +128,7 @@ the actual membership word, saved context, VM key, file-table key and
 both pools to [`detach`](../../kernel/linux/src/resources/detach.rs).
 Sibling retirement during exec and final shutdown use the same step.
 
-The proof covers both the 16- and 32-entry pools. It checks the whole
+The proof covers the 16-, 32- and 64-entry pools. It checks the whole
 operation, including both array indices. The kernel and verifier expand
 the same membership removal, generation checks, releases, vacant key
 and payload transfers. The verifier uses `PhantomData<T>` for the type

@@ -147,7 +147,8 @@ if __name__ == "__main__":
                           "scheduler::worker_tests::shared_exec_",
                           "process::tests::anonymous::clear_tid_", "system::local::tests::"))
     # The entry theorems are generic over the slot count. The composition
-    # indexes the actual fixed-size pools, so exercise both table widths.
-    verify(SOURCE, PROOF, table_mutations, check, 10, cfg="server_root",
-           profile=("--features", "image,server-root", "--bin", "keruba-linux"),
-           extra_sources=extras)
+    # indexes the actual fixed-size pools, so exercise every table width.
+    for cfg, feature in (("server_root", "server-root"), ("xavier_root", "xavier-root")):
+        verify(SOURCE, PROOF, table_mutations, check, 10, cfg=cfg,
+               profile=("--features", f"image,{feature}", "--bin", "keruba-linux"),
+               extra_sources=extras)

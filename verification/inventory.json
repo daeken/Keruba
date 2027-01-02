@@ -876,7 +876,7 @@
         {"path": "kernel/linux/src/priority.rs", "anchor": "crate::futex::pi::inherited(tasks)"}
       ],
       "use": "For a scheduling proposal, a blocked PI waiter can lend its CPU weight to the current owner, including through a chain of blocked owners.",
-      "scope": "kernel/linux/src/futex/pi/donation.rs, effective nice values from a supplied array of base nice values and owner slots at task limits 16 and 32",
+      "scope": "kernel/linux/src/futex/pi/donation.rs, effective nice values from a supplied array of base nice values and owner slots at task limits 16, 32 and 64",
       "status": "verified",
       "claim": "For each destination, the scan terminates and returns the minimum base nice over all slots with a directed path to it, including itself. Cycles are allowed and out-of-range destinations are ignored. The claim assumes the supplied owner graph. It excludes task identity, waiter state, lock handoff, scheduling and restoration of base values.",
       "check": "python3 -B verification/pi-donation/verify.py",
@@ -892,7 +892,7 @@
         {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "priority::commit_winner("}
       ],
       "use": "A live niced task enables weighted selection. Each proposal uses the effective nice values after lending scheduling weight along active PI mutex dependencies. A second turn reuses the first turn's updated balances and commits only on admission. Server and optional paired images can use the second turn.",
-      "scope": "kernel/linux/src/priority/weights.rs, eligibility, credit updates and one winner debit on the 16- and 32-slot task tables",
+      "scope": "kernel/linux/src/priority/weights.rs, eligibility, credit updates and one winner debit on the 16-, 32- and 64-slot task tables",
       "status": "verified",
       "claim": "Only eligible slots earn 20 minus nice. All and only slots with the highest resulting eligible balance remain eligible. An accepted slot pays the sum of eligible weights once, with separate saturation on earning and charging. A masked or out-of-range slot cannot commit any balances. The transition preserves every other projected task field and conserves the sum of balances when no clipping is necessary. The proof starts from current task observations and a proposed slot. It excludes the syscall that sets nice, the calculation and restoration of PI donations, dispatcher ordering and long-run CPU-time fairness.",
       "check": "python3 -B verification/priority/verify.py",
@@ -907,10 +907,10 @@
         {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "selection::pick_peer("},
         {"path": "kernel/linux/src/scheduler/return_pair.rs", "anchor": "if pending_return("}
       ],
-      "use": "The scheduler picks among eligible slots after priority filtering. The proof covers 16- and 32-task tables with eight CPUs on Xavier and four CPUs on other builds. Selection bounds count choices. Paired entry checks the next choice and the second trap.",
+      "use": "The scheduler picks among eligible slots after priority filtering. The proof covers 16- and 64-task tables with eight CPUs on Xavier and 16- and 32-task tables with four CPUs on other builds. Selection bounds count choices. Paired entry checks the next choice and the second trap.",
       "scope": "kernel/linux/src/selection.rs and recipient.rs, selection and revalidation over the projected task fields, blocked flags, cursor and free masks",
       "status": "verified",
-      "claim": "Selection returns the first eligible slot in cyclic order and advances one past it, or preserves the cursor when no slot is eligible. Over one table length of decisions (16 or 32) using each previous result's cursor, every continuously eligible slot wins. The winner carries the selected slot identity from the same snapshot. Placement requires a matching live identity, a local context and no pending call. It applies the local peer preference and first permitted free worker policy to the later affinity and free mask. On an unchanged view a selected nonretry slot has a placement when the free mask is confined to the configured CPUs. In paired mode the second choice must be the next cyclic winner. It requires distinct slots, matching group and VM identifiers, current saved continuations, no pending calls, one allowed free worker and one allowed local CPU, and no unmasked signal in the supplied peer observations. For two eligible siblings either allowed split between CPU 0 and a worker is sufficient at the placement step. The first thread gets the worker when both arrangements fit. Refusal preserves the input cursor. The second trap passes only on exact identity after the first service turn. The bound counts decisions, without any time or whole-scheduler progress claim.",
+      "claim": "Selection returns the first eligible slot in cyclic order and advances one past it, or preserves the cursor when no slot is eligible. Over one table length of decisions (16, 32 or 64) using each previous result's cursor, every continuously eligible slot wins. The winner carries the selected slot identity from the same snapshot. Placement requires a matching live identity, a local context and no pending call. It applies the local peer preference and first permitted free worker policy to the later affinity and free mask. On an unchanged view a selected nonretry slot has a placement when the free mask is confined to the configured CPUs. In paired mode the second choice must be the next cyclic winner. It requires distinct slots, matching group and VM identifiers, current saved continuations, no pending calls, one allowed free worker and one allowed local CPU, and no unmasked signal in the supplied peer observations. For two eligible siblings either allowed split between CPU 0 and a worker is sufficient at the placement step. The first thread gets the worker when both arrangements fit. Refusal preserves the input cursor. The second trap passes only on exact identity after the first service turn. The bound counts decisions, without any time or whole-scheduler progress claim.",
       "check": "python3 -B verification/selection/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },
@@ -976,7 +976,7 @@
         {"path": "kernel/linux/src/fd/record_owner.rs", "anchor": "self.record_owner = Some(key);"}
       ],
       "use": "A caller leaving a shared descriptor table receives a fresh table and a new POSIX record lock owner while all peers keep the old table.",
-      "scope": "kernel/linux/src/resources/files.rs, the linked lock owner binding, prepared table, pool and projected tasks at 16 and 32 entries",
+      "scope": "kernel/linux/src/resources/files.rs, the linked lock owner binding, prepared table, pool and projected tasks at 16, 32 and 64 entries",
       "status": "verified",
       "claim": "Given a valid pool, publication accepts exactly a prepared unbound copy, a local caller with an accurately counted shared key and an unowned vacant slot at its next generation. Failure preserves all inputs. Success binds that generation once and gives just the caller the prepared table, preserving the VM, local context, projected peers, unrelated entries and prior consistent owner counts. The old generation keeps its payload with one fewer reference. Preparing the copy, open file reference changes, record lock operations and deciding when to split are outside the proof.",
       "check": "python3 -B verification/resource-lifetime/verify.py",
@@ -992,7 +992,7 @@
         {"path": "kernel/linux/src/resources/exec.rs", "anchor": "spaces.entries[slot].release(generation)"}
       ],
       "use": "When another task keeps the old VM after sibling retirement, exec moves only the caller to the new image and leaves the other owners on the old root.",
-      "scope": "kernel/linux/src/resources/exec.rs, the two VM slots, prepared image and projected task array at 16 and 32 entries",
+      "scope": "kernel/linux/src/resources/exec.rs, the two VM slots, prepared image and projected task array at 16, 32 and 64 entries",
       "status": "verified",
       "claim": "With a valid pool, the operation succeeds exactly for a supplied image, an in-range task with local registers and an accurately counted shared key, and an unowned vacant destination with its next generation. Failure leaves the inputs unchanged. Success transfers the prepared registers and VM to just that owner, preserves its file key, leaves the old slot live with one fewer owner and preserves all previously consistent owner counts and generations. All unrelated entries and projected peer tasks are unchanged. Image construction, payload bindings, sibling retirement and scheduling remain separate.",
       "check": "python3 -B verification/resource-lifetime/verify.py",
@@ -1007,7 +1007,7 @@
         {"path": "kernel/linux/src/resources/detach.rs", "anchor": "spaces.entries[mm.slot].release(mm.generation)"}
       ],
       "use": "Thread exit, sibling retirement at exec and shutdown use one dispatcher step to remove the local context and both table references. The caller checks that the bound root is resident first.",
-      "scope": "kernel/linux/src/resources/detach.rs, retirement of a supplied member with two valid 16- or 32-entry pools",
+      "scope": "kernel/linux/src/resources/detach.rs, retirement of a supplied member with two valid pools of 16, 32 or 64 entries",
       "status": "verified",
       "claim": "Detach succeeds exactly with an in-range member, a local context and two live generation-matched keys. Refusal preserves every input. Success removes the context, clears both keys, removes only the named membership bit, preserves unrelated entries, and decreases both selected reference counts once. Each payload is returned intact exactly on its own last reference. Group cleanup is requested exactly when membership becomes empty. The caller supplies the task fields, membership and live root. Wakeups, object disposal, MMU effects and dispatcher serialization are outside the claim.",
       "check": "python3 -B verification/resource-lifetime/verify.py",
@@ -1027,7 +1027,7 @@
         {"path": "kernel/linux/src/process/group.rs", "anchor": "process.members.matches(&active)"}
       ],
       "use": "Publication, exit and exec update the live slots. Exec and group exit check the supplied membership, cancel group waits and retire the other members. Shutdown compares the same word against a fresh projection.",
-      "scope": "kernel/linux/src/process/members.rs, membership updates and comparison against a supplied live task slice of at most 32 slots",
+      "scope": "kernel/linux/src/process/members.rs, membership updates and comparison against a supplied live task slice of at most 64 slots",
       "status": "verified",
       "claim": "A fresh process starts with one owner. Joining or withdrawing one slot preserves every other owner. The last live thread is precisely the one whose withdrawal leaves the word empty. Moving a sole survivor to the original leader slot preserves exact ownership. The scan accepts exactly matching projections, rejecting stray high bits and oversized slices. The linked walk rejects an inconsistent projection or inactive caller before calling either adapter. Success requests cancellation exactly once per active slot before any retirement. It requests retirement once per active sibling with the precise nonempty remaining word. The survivor can then take the leader slot. Correct task projection, adapter effects and serialization are assumed.",
       "check": "python3 -B verification/thread-members/verify.py",
@@ -1069,7 +1069,7 @@
         {"path": "kernel/linux/src/futex/arguments.rs", "anchor": "Ok(wake(tasks, key, mask, count, now))"}
       ],
       "use": "CPU 0 selects matching waiters in queue order. The proof uses the observed table and resolved key.",
-      "scope": "kernel/linux/src/futex/selection.rs, expiry sweep and wake loop on the 16 or 32 slot task table",
+      "scope": "kernel/linux/src/futex/selection.rs, expiry sweep and wake loop on task tables with 16, 32 or 64 slots",
       "status": "verified",
       "claim": "At one supplied time expire all overdue pending waits. Wake exactly the smaller of the decoded limit and the number of unfinished waits matching the identity and overlapping mask. Modify only those results, each once, in sequence order with the first slot breaking ties.",
       "check": "python3 -B verification/futex-wake/verify.py",

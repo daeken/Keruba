@@ -7,19 +7,16 @@ fn with_tasks(test: impl FnOnce(&mut [Task; TASKS])) {
     // Keep the full signal queues and saved contexts out of the small
     // default host test-thread stack, including during teardown.
     let mut tasks: Vec<Task> = (0..TASKS).map(|_| Task::empty()).collect();
-    let mut roots = Vec::new();
+    // All contexts can belong to one threaded process. Give each its own
+    // principal without requiring a page table per task.
+    let space = m.space().unwrap();
     for t in &mut tasks {
-        let space = m.space().unwrap();
         t.state = State::Live;
-        let (context, space) = m.bind(space, Registers::default()).split();
-        roots.push(space);
-        t.context = Some(context);
+        t.context = Some(m.thread(&space, Registers::default()).unwrap());
         t.affinity = 1;
     }
     test(tasks.as_mut_slice().try_into().unwrap());
-    for space in roots {
-        m.destroy(space);
-    }
+    m.destroy(space);
     m.assert_drained();
 }
 
@@ -31,9 +28,15 @@ const RETRY: Call = Call {
 #[test]
 fn readiness_masks_and_every_cursor_select_the_first_in_rotation() {
     with_tasks(|tasks| {
-        // Duplicate the low half for a 16-slot rotation. On the wider
-        // profile also test each half on its own and mixed bits across it.
-        let check = |ready: u32| {
+        // Repeat each shorter pattern across the oracle word so rotation
+        // wraps at the end of the actual task table.
+        let check = |pattern: u64| {
+            let ready = match TASKS {
+                16 => pattern * 0x0001_0001_0001_0001,
+                32 => pattern | pattern << 32,
+                64 => pattern,
+                _ => unreachable!(),
+            };
             let blocked = core::array::from_fn(|i| ready & (1 << i) == 0);
             for start in 0..TASKS {
                 let expected = if ready == 0 {
@@ -46,12 +49,13 @@ fn readiness_masks_and_every_cursor_select_the_first_in_rotation() {
                 assert_eq!(select(tasks, &blocked, start, 1), expected);
             }
         };
-        for bits in 0..=u32::from(u16::MAX) {
-            check(bits | bits << 16);
-            if TASKS == 32 {
-                check(bits);
-                check(bits << 16);
-                check(bits | bits.reverse_bits());
+        for bits in 0..=u64::from(u16::MAX) {
+            for base in (0..TASKS).step_by(16) {
+                check(bits << base);
+            }
+            if TASKS >= 32 {
+                check(bits | bits << 16);
+                check(bits | (bits.reverse_bits() >> (64 - TASKS)));
             }
         }
     });

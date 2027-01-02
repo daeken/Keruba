@@ -62,6 +62,9 @@ fn main() {
             "Xavier requires the AArch64 initrd profile or xavier-root"
         );
         println!("cargo:rustc-cfg=keruba_xavier");
+        if root && guest {
+            println!("cargo:rustc-link-arg-bin=keruba-linux=--defsym=__xavier_root=1");
+        }
     }
     if x86 {
         println!("cargo:rustc-cfg=keruba_x86");

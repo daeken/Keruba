@@ -28,9 +28,11 @@ impl Default for CommandLine {
     }
 }
 
-// A single Cargo/rustc build and Git's HTTP and pack workers can exceed
-// the small image's 16 slots together. Reuse the 32-slot scheduler model.
-pub const TASKS: usize = if cfg!(any(feature = "server-root", feature = "xavier-root")) {
+// Graphics processes run several workers each on the eight-core board.
+// The scheduler counts every thread even when they share a single mm.
+pub const TASKS: usize = if cfg!(feature = "xavier-root") {
+    64
+} else if cfg!(feature = "server-root") {
     32
 } else {
     16

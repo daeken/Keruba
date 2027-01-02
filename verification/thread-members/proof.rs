@@ -51,12 +51,12 @@ verus! {
 
 impl Members {
     spec fn owns(self, slot: usize) -> bool {
-        self.bits & (1u32 << slot) != 0
+        self.bits & (1u64 << slot) != 0
     }
 
     spec fn accounts_for(self, active: Seq<bool>) -> bool {
-        active.len() <= 32 &&
-        forall |n: usize| n < 32 ==> #[trigger] self.owns(n)
+        active.len() <= 64 &&
+        forall |n: usize| n < 64 ==> #[trigger] self.owns(n)
             == (n < active.len() && active[n as int])
     }
 }
@@ -98,29 +98,29 @@ spec fn fresh<O: SiblingOps>(ops: &O, active: Seq<bool>) -> bool {
 
 // The equations below relate the executable word to the identity of
 // every member, not only to the population count.
-proof fn install_bit(word: u32, slot: usize, n: usize)
-    requires slot < 32, n < 32,
+proof fn install_bit(word: u64, slot: usize, n: usize)
+    requires slot < 64, n < 64,
     ensures
-        ((word | (1u32 << slot)) & (1u32 << n) != 0)
-            == (n == slot || word & (1u32 << n) != 0),
-        ((1u32 << slot) & (1u32 << n) != 0) == (n == slot),
+        ((word | (1u64 << slot)) & (1u64 << n) != 0)
+            == (n == slot || word & (1u64 << n) != 0),
+        ((1u64 << slot) & (1u64 << n) != 0) == (n == slot),
 {
-    assert(((word | (1u32 << slot)) & (1u32 << n) != 0)
-            == (n == slot || word & (1u32 << n) != 0)) by (bit_vector)
-        requires slot < 32, n < 32;
-    assert(((1u32 << slot) & (1u32 << n) != 0) == (n == slot)) by (bit_vector)
-        requires slot < 32, n < 32;
+    assert(((word | (1u64 << slot)) & (1u64 << n) != 0)
+            == (n == slot || word & (1u64 << n) != 0)) by (bit_vector)
+        requires slot < 64, n < 64;
+    assert(((1u64 << slot) & (1u64 << n) != 0) == (n == slot)) by (bit_vector)
+        requires slot < 64, n < 64;
 }
 
-proof fn remove_bit(word: u32, slot: usize, n: usize)
-    requires slot < 32, n < 32,
+proof fn remove_bit(word: u64, slot: usize, n: usize)
+    requires slot < 64, n < 64,
     ensures
-        ((word & !(1u32 << slot)) & (1u32 << n) != 0)
-            == (n != slot && word & (1u32 << n) != 0),
+        ((word & !(1u64 << slot)) & (1u64 << n) != 0)
+            == (n != slot && word & (1u64 << n) != 0),
 {
-    assert(((word & !(1u32 << slot)) & (1u32 << n) != 0)
-            == (n != slot && word & (1u32 << n) != 0)) by (bit_vector)
-        requires slot < 32, n < 32;
+    assert(((word & !(1u64 << slot)) & (1u64 << n) != 0)
+            == (n != slot && word & (1u64 << n) != 0)) by (bit_vector)
+        requires slot < 64, n < 64;
 }
 
 fn publish(members: Members, slot: usize, Ghost(active): Ghost<Seq<bool>>) -> (out: Members)
@@ -129,11 +129,11 @@ fn publish(members: Members, slot: usize, Ghost(active): Ghost<Seq<bool>>) -> (o
     ensures
         out.accounts_for(active.update(slot as int, true)),
         out.owns(slot),
-        forall |n: usize| n < 32 && n != slot ==> #[trigger] out.owns(n) == members.owns(n),
+        forall |n: usize| n < 64 && n != slot ==> #[trigger] out.owns(n) == members.owns(n),
 {
     let out = members.join(slot).unwrap();
     proof {
-        assert forall |n: usize| n < 32 implies
+        assert forall |n: usize| n < 64 implies
             #[trigger] out.owns(n) == (n == slot || members.owns(n)) by {
             install_bit(members.bits, slot, n);
         }
@@ -144,13 +144,13 @@ fn publish(members: Members, slot: usize, Ghost(active): Ghost<Seq<bool>>) -> (o
 proof fn checked_removal(before: Members, after: Members, active: Seq<bool>, slot: usize)
     requires
         before.accounts_for(active), slot < active.len(), active[slot as int],
-        after.bits == (before.bits & !(1u32 << slot)),
+        after.bits == (before.bits & !(1u64 << slot)),
     ensures
         after.accounts_for(active.update(slot as int, false)),
-        forall |n: usize| n < 32 ==> #[trigger] after.owns(n)
+        forall |n: usize| n < 64 ==> #[trigger] after.owns(n)
             == (n != slot && before.owns(n)),
 {
-    assert forall |n: usize| n < 32 implies #[trigger] after.owns(n)
+    assert forall |n: usize| n < 64 implies #[trigger] after.owns(n)
         == (n != slot && before.owns(n)) by {
         remove_bit(before.bits, slot, n);
     }
@@ -162,7 +162,7 @@ fn withdraw(members: Members, slot: usize, Ghost(active): Ghost<Seq<bool>>) -> (
     ensures
         out.accounts_for(active.update(slot as int, false)),
         !out.owns(slot),
-        forall |n: usize| n < 32 && n != slot ==> #[trigger] out.owns(n) == members.owns(n),
+        forall |n: usize| n < 64 && n != slot ==> #[trigger] out.owns(n) == members.owns(n),
 {
     let out = members.retire(slot).unwrap();
     proof { checked_removal(members, out, active, slot); }
@@ -171,46 +171,46 @@ fn withdraw(members: Members, slot: usize, Ghost(active): Ghost<Seq<bool>>) -> (
 
 // Agreement on all positions is sufficient for the zero and singleton
 // fast paths used by exit. Grow the compared prefix by one position.
-proof fn prefix(a: u32, b: u32, n: usize)
+proof fn prefix(a: u64, b: u64, n: usize)
     requires
-        n < 32,
-        forall |i: usize| i <= n ==> (a & #[trigger] (1u32 << i) != 0) == (b & (1u32 << i) != 0),
+        n < 64,
+        forall |i: usize| i <= n ==> (a & #[trigger] (1u64 << i) != 0) == (b & (1u64 << i) != 0),
     ensures
-        (a & (0xffff_ffffu32 >> ((31 - n) as usize))) ==
-        (b & (0xffff_ffffu32 >> ((31 - n) as usize))),
+        (a & (u64::MAX >> ((63 - n) as usize))) ==
+        (b & (u64::MAX >> ((63 - n) as usize))),
     decreases n,
 {
-    assert((a & (1u32 << n) != 0) == (b & (1u32 << n) != 0));
+    assert((a & (1u64 << n) != 0) == (b & (1u64 << n) != 0));
     if n == 0 {
-        assert((a & 1u32) == (b & 1u32)) by (bit_vector)
-            requires (a & (1u32 << 0usize) != 0) == (b & (1u32 << 0usize) != 0);
-        assert((0xffff_ffffu32 >> 31usize) == 1u32) by (bit_vector);
+        assert((a & 1u64) == (b & 1u64)) by (bit_vector)
+            requires (a & (1u64 << 0usize) != 0) == (b & (1u64 << 0usize) != 0);
+        assert((u64::MAX >> 63usize) == 1u64) by (bit_vector);
     } else {
         prefix(a, b, (n - 1) as usize);
-        let shift = (31 - n) as usize;
-        let previous = (32 - n) as usize;
-        assert((a & (0xffff_ffffu32 >> shift)) == (b & (0xffff_ffffu32 >> shift)))
+        let shift = (63 - n) as usize;
+        let previous = (64 - n) as usize;
+        assert((a & (u64::MAX >> shift)) == (b & (u64::MAX >> shift)))
             by (bit_vector)
             requires
-                0 < n, n < 32, shift == 31usize - n, previous == 32usize - n,
-                (a & (0xffff_ffffu32 >> previous)) == (b & (0xffff_ffffu32 >> previous)),
-                (a & (1u32 << n) != 0) == (b & (1u32 << n) != 0);
+                0 < n, n < 64, shift == 63usize - n, previous == 64usize - n,
+                (a & (u64::MAX >> previous)) == (b & (u64::MAX >> previous)),
+                (a & (1u64 << n) != 0) == (b & (1u64 << n) != 0);
     }
 }
 
 proof fn extensional(a: Members, b: Members)
-    requires forall |i: usize| i < 32 ==> #[trigger] a.owns(i) == b.owns(i),
+    requires forall |i: usize| i < 64 ==> #[trigger] a.owns(i) == b.owns(i),
     ensures a.bits == b.bits,
 {
     let x = a.bits;
     let y = b.bits;
-    assert forall |i: usize| i <= 31 implies
-        (x & #[trigger] (1u32 << i) != 0) == (y & (1u32 << i) != 0) by {
+    assert forall |i: usize| i <= 63 implies
+        (x & #[trigger] (1u64 << i) != 0) == (y & (1u64 << i) != 0) by {
         assert(a.owns(i) == b.owns(i));
     }
-    prefix(x, y, 31);
-    assert(x & (0xffff_ffffu32 >> 0usize) == x) by (bit_vector);
-    assert(y & (0xffff_ffffu32 >> 0usize) == y) by (bit_vector);
+    prefix(x, y, 63);
+    assert(x & (u64::MAX >> 0usize) == x) by (bit_vector);
+    assert(y & (u64::MAX >> 0usize) == y) by (bit_vector);
 }
 
 spec fn only(active: Seq<bool>, slot: usize) -> bool {
@@ -220,14 +220,14 @@ spec fn only(active: Seq<bool>, slot: usize) -> bool {
 
 proof fn singleton(m: Members, slot: usize, active: Seq<bool>)
     requires m.accounts_for(active), slot < active.len(),
-    ensures (m.bits == (1u32 << slot)) == only(active, slot),
+    ensures (m.bits == (1u64 << slot)) == only(active, slot),
 {
-    let one = Members { bits: 1u32 << slot };
-    assert forall |i: usize| i < 32 implies #[trigger] one.owns(i) == (i == slot) by {
+    let one = Members { bits: 1u64 << slot };
+    assert forall |i: usize| i < 64 implies #[trigger] one.owns(i) == (i == slot) by {
         install_bit(0, slot, i);
     }
     if only(active, slot) {
-        assert forall |n: usize| n < 32 implies
+        assert forall |n: usize| n < 64 implies
             #[trigger] m.owns(n) == one.owns(n) by {
             if n < active.len() {
                 assert(active[n as int] == (n == slot));
@@ -258,11 +258,11 @@ fn leave(members: Members, slot: usize, Ghost(active): Ghost<Seq<bool>>) -> (out
     proof {
         singleton(members, slot, active);
         let zero = Members { bits: 0 };
-        assert forall |i: usize| i < 32 implies !#[trigger] zero.owns(i) by {
-            assert((0u32 & (1u32 << i)) == 0u32) by (bit_vector);
+        assert forall |i: usize| i < 64 implies !#[trigger] zero.owns(i) by {
+            assert((0u64 & (1u64 << i)) == 0u64) by (bit_vector);
         }
         if sole {
-            assert forall |n: usize| n < 32 implies
+            assert forall |n: usize| n < 64 implies
                 #[trigger] remaining.owns(n) == zero.owns(n) by {
                 if n < active.len() {
                     assert(active[n as int] == (n == slot));
@@ -303,7 +303,7 @@ fn exec_survivor(members: Members, survivor: usize, leader: usize, Ghost(active)
         if out.is_some() {
             let next = out.unwrap();
             let updated = active.update(survivor as int, false).update(leader as int, true);
-            assert forall |n: usize| n < 32 implies
+            assert forall |n: usize| n < 64 implies
                 #[trigger] next.owns(n) == (n < updated.len() && updated[n as int]) by {
                 install_bit(0, leader, n);
                 if n < active.len() {
@@ -319,16 +319,16 @@ fn exec_survivor(members: Members, survivor: usize, leader: usize, Ghost(active)
 // same slot starts with no members carried over from the prior process.
 fn first_member(leader: usize, Ghost(active): Ghost<Seq<bool>>) -> (out: Members)
     requires
-        active.len() <= 32, leader < active.len(),
+        active.len() <= 64, leader < active.len(),
         forall |n: usize| n < active.len() ==> !#[trigger] active[n as int],
     ensures
         out.accounts_for(active.update(leader as int, true)),
-        out.owns(leader), out.bits == (1u32 << leader),
+        out.owns(leader), out.bits == (1u64 << leader),
 {
     let vacant = Members::vacant();
     proof {
-        assert forall |i: usize| i < 32 implies !#[trigger] vacant.owns(i) by {
-            assert((0u32 & (1u32 << i)) == 0u32) by (bit_vector);
+        assert forall |i: usize| i < 64 implies !#[trigger] vacant.owns(i) by {
+            assert((0u64 & (1u64 << i)) == 0u64) by (bit_vector);
         }
         assert(vacant.accounts_for(active));
     }
@@ -348,8 +348,8 @@ fn collapse<O: SiblingOps>(ops: &mut O, members: Members, survivor: usize,
         fresh(old(ops), active@), members.accounts_for(active@),
         survivor < active.len(), leader < active.len(), active@[survivor as int],
     ensures
-        out.owns(leader), out.bits == (1u32 << leader),
-        forall |n: usize| n < 32 ==> #[trigger] out.owns(n) == (n == leader),
+        out.owns(leader), out.bits == (1u64 << leader),
+        forall |n: usize| n < 64 ==> #[trigger] out.owns(n) == (n == leader),
         final(ops).canceled() == active@, only(final(ops).remaining(), survivor),
 {
     let live = members.retire_others(ops, active, survivor).unwrap();
@@ -359,7 +359,7 @@ fn collapse<O: SiblingOps>(ops: &mut O, members: Members, survivor: usize,
         let moved = owners.update(survivor as int, false).update(leader as int, true);
         assert(only(moved, leader));
         singleton(out, leader, moved);
-        assert forall |n: usize| n < 32 implies #[trigger] out.owns(n) == (n == leader) by {
+        assert forall |n: usize| n < 64 implies #[trigger] out.owns(n) == (n == leader) by {
             install_bit(0, leader, n);
         }
     }

@@ -435,8 +435,10 @@ and the work that followed the December review.
 
 **Use a private VM with trusted programs and disposable disks.** Everything
 runs as root. The standard machines have 512 MiB of RAM. Processes and
-threads share a pool of 16 task slots by default. The Server and Xavier
-disk-root builds have 32 slots. CPU 0 handles system calls and devices.
+threads share a pool of 16 task slots by default. Server builds have 32
+slots. The Xavier disk-root build has 64 slots and 40 page-table roots.
+Threads in the same process share one root. CPU 0 handles system calls
+and devices.
 Processes with separate address spaces can run in parallel.
 On Server, CPU 0 and a second CPU can now [run two threads from
 one process together](docs/smp.md#paired-user-entry) by default.

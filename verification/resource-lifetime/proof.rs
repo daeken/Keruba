@@ -150,10 +150,12 @@ mod checked {
 
     verus! {
 
-    #[cfg(not(server_root))]
+    #[cfg(not(any(server_root, xavier_root)))]
     const TASKS: usize = 16;
-    #[cfg(server_root)]
+    #[cfg(all(server_root, not(xavier_root)))]
     const TASKS: usize = 32;
+    #[cfg(xavier_root)]
+    const TASKS: usize = 64;
 
     // The runtime marker is fn() -> T, which has no value in the key.
     // Only PhantomData<T> is needed to separate payload types here.
@@ -189,7 +191,7 @@ mod checked {
 
     impl Members {
         spec fn owns(self, slot: usize) -> bool {
-            self.bits & (1u32 << slot) != 0
+            self.bits & (1u64 << slot) != 0
         }
     }
 

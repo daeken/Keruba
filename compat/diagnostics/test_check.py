@@ -87,6 +87,27 @@ class Diagnostics(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'ticket'):
             TEST['validate'](report, 'blocked-read', 4)
 
+    def test_xavier_64_tasks_append_after_the_eighth_cpu_ticket(self):
+        words = blocked()
+        words.extend([0] * (4 * 8 + 32 * WIDTH))
+        words[2:4] = [8, 64]
+        end = DIAG['EXTRA_ACTIVE']
+        words[end-8:end] = [123, 63, 7, 3, 99, 0, 0, 1]
+        for slot in (31, 32, 63):
+            start = ACTIVE + slot * WIDTH if slot < 32 else end + (slot - 32) * WIDTH
+            words[start:start+WIDTH] = event(2, 2)
+            words[start+3] = slot
+        words[RING+3] = 63
+        report = DIAG['decode'](raw(words))
+        self.assertEqual([e['slot'] for e in report['active']], [0, 31, 32, 63])
+        self.assertEqual(report['history'][0]['slot'], 63)
+        self.assertEqual(report['tickets'][0]['epoch'], 123)
+        with self.assertRaisesRegex(ValueError, 'invalid diagnostic header'):
+            DIAG['decode'](raw(words[:end]))
+        words[RING+3] = 64
+        with self.assertRaisesRegex(ValueError, 'invalid event'):
+            DIAG['decode'](raw(words))
+
     def test_xavier_extra_tickets_preserve_active_calls_and_history(self):
         words = blocked()
         legacy_words = len(words)

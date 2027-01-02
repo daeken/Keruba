@@ -43,7 +43,7 @@ weight_schema!(data);
 weight_source!(step, scan, facts);
 #[cfg(any(test, feature = "paired"))]
 peer_debit_source!(step);
-const _: () = assert!(matches!(TASKS, 16 | 32));
+const _: () = assert!(matches!(TASKS, 16 | 32 | 64));
 
 impl Priority {
     pub const NORMAL: Self = Self {

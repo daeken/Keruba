@@ -80,8 +80,10 @@ verus! {
 
 #[cfg(not(any(server_root, xavier_root)))]
 const TASKS: usize = 16;
-#[cfg(any(server_root, xavier_root))]
+#[cfg(all(server_root, not(xavier_root)))]
 const TASKS: usize = 32;
+#[cfg(xavier_root)]
+const TASKS: usize = 64;
 const MAX_CPUS: usize = capacity::CPUS;
 
 #[derive(PartialEq, Eq)]

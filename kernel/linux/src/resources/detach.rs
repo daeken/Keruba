@@ -51,7 +51,7 @@ macro_rules! detach_source {
                         },
                         Some(released) => {
                             &&& final(context).is_none()
-                            &&& final(members).bits == (old(members).bits & !(1u32 << slot))
+                            &&& final(members).bits == (old(members).bits & !(1u64 << slot))
                             &&& released.last_thread == (final(members).bits == 0)
                             &&& final(mm).vacant() && final(fds).vacant()
                             &&& old(spaces).withdrew(*old(mm), *final(spaces), released.vm)

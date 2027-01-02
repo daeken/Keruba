@@ -179,7 +179,8 @@ registers and check that a later wake finds no remaining waiter.
 
 CPU 0 samples the clock once per wake. The kernel and Verus expand the
 same expiry sweep, eligibility checks, bounded scan, result publication
-and wake loop. The scan uses the 16 default or 32 Server task slots.
+and wake loop. The default, server-root and Xavier disk-root profiles
+use 16, 32 and 64 task slots respectively.
 [Wake caller](../../kernel/linux/src/futex.rs),
 [shared source](../../kernel/linux/src/futex/selection.rs).
 
@@ -341,10 +342,11 @@ Run from the repository root with the [pinned Verus and Rust tools](../../docs/v
 VERUS=/absolute/path/to/verus CARGO_BUILD_JOBS=2 python3 -B verification/futex-wake/verify.py
 ```
 
-The runner checks both task limits. For each limit it requires 245
-deliberate code changes to violate the contracts. It then runs the
-native futex and signal tests. The default suite exercises enrollment and
-wake through the kernel, including timeout, masked FIFO, retry and
-thread-exit wake. Both
-profiles exercise the production step on the real task array and check
-the counter and time boundaries, cancellation and completion precedence.
+The runner checks all three task limits. At each limit it requires 245
+deliberate source changes to violate the contracts. The 64-slot case
+also rejects a selection scan that ignores slots 32–63. It runs the
+hosted futex tests at each capacity. The default suite additionally
+exercises enrollment and wake through the kernel, including timeout,
+masked FIFO, retry and thread-exit wake. The hosted tests use the real
+task array and check counter and time boundaries, cancellation and
+completion precedence.

@@ -55,7 +55,10 @@ SECTIONS {
     .stack (NOLOAD) : {
         . += 4096;
         __stack_bottom = .;
-        . += SIZEOF(.server) ? 0x2800000 : 0x800000;
+        /* The 64-task Xavier root with KMS and capture needs over 8 MiB
+           for start() alone. Keep room for active syscall frames while
+           retaining the guard and both low-image assertions below. */
+        . += SIZEOF(.server) ? 0x2800000 : (DEFINED(__xavier_root) ? 0xc00000 : 0x800000);
         __stack_top = .;
         /* Guard plus 128 KiB per secondary. No secondary uses the boot stack. */
         __secondary_stacks = .;

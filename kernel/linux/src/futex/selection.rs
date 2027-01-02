@@ -172,7 +172,7 @@ macro_rules! native_facts {
 use super::{AGAIN, Clock, Identity, Wait, expire};
 use crate::{TASKS, Task};
 
-const _: () = assert!(matches!(TASKS, 16 | 32));
+const _: () = assert!(matches!(TASKS, 16 | 32 | 64));
 wake_source!(native_step, native_scan, native_facts);
 transfer_source!(native_step, native_scan, native_facts);
 

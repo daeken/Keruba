@@ -15,7 +15,7 @@ mod cycle_tests;
 #[path = "exchange.rs"]
 mod exchange;
 
-pub const SPACES: usize = crate::TASKS + 8;
+pub const SPACES: usize = super::ARM_TABLE_SLOTS;
 pub const REGIONS: usize = 32;
 pub const FRAMES: usize = 512;
 pub(super) struct Withdrawal(Effect);

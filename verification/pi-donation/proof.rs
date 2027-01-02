@@ -28,10 +28,12 @@ donation_source!(verified_function, verified_scan, verified_facts);
 
 verus! {
 
-#[cfg(not(server_root))]
+#[cfg(not(any(server_root, xavier_root)))]
 const TASKS: usize = 16;
-#[cfg(server_root)]
+#[cfg(all(server_root, not(xavier_root)))]
 const TASKS: usize = 32;
+#[cfg(xavier_root)]
+const TASKS: usize = 64;
 
 type Edges = Seq<Option<usize>>;
 

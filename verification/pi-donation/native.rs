@@ -2,10 +2,12 @@
 #[path = "../../kernel/linux/src/futex/pi/donation.rs"]
 mod donation;
 
-#[cfg(not(server_root))]
+#[cfg(not(any(server_root, xavier_root)))]
 const TASKS: usize = 16;
-#[cfg(server_root)]
+#[cfg(all(server_root, not(xavier_root)))]
 const TASKS: usize = 32;
+#[cfg(xavier_root)]
+const TASKS: usize = 64;
 
 fn oracle(base: [i8; TASKS], edges: [Option<usize>; TASKS]) -> [i8; TASKS] {
     let mut values = base;

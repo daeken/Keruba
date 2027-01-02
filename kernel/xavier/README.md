@@ -1175,7 +1175,16 @@ downloads. QEMU supplies only a VirtIO disk. Both boots still require
 eight CPU identities, the expected sysfs range, twenty concurrent
 children, a persistent marker and a complete shutdown. The linked
 [scheduler checks](../../verification/selection/README.md) use this
-profile for the eight-CPU, 32-slot configuration.
+profile for the eight-CPU, 64-slot configuration.
+
+The disk-root build has **64 task slots** for processes and threads.
+Weston, the terminal and Mesa each start several workers. Together
+with two EGL windows they could leave too few of the original 32
+slots to launch a CUDA client. The [pthread test](../../compat/xavier/threads/README.md)
+checks creation, wake and reuse against the task directories in procfs.
+The kernel still has 40 sets of page tables in its low image window.
+Threads can share a set. A new process or an exec that needs another
+set can run out of them before all 64 task slots are occupied.
 
 For a manual SSH exercise, the optional `--dropbear-dir DIR` on
 `alpine_ext4.py` installs only the two pinned AArch64 executables

@@ -22,13 +22,27 @@ const TICKET_WIDTH: usize = 8;
 const LEGACY_CPUS: usize = 4;
 const ACTIVE: usize = TICKETS + LEGACY_CPUS * TICKET_WIDTH;
 const WIDTH: usize = 16;
-const RING: usize = ACTIVE + 32 * WIDTH;
+const LEGACY_SLOTS: usize = 32;
+const RING: usize = ACTIVE + LEGACY_SLOTS * WIDTH;
 const CAPACITY: usize = 1024;
 const LEGACY_WORDS: usize = RING + CAPACITY * WIDTH;
 // Append Xavier's extra worker tickets after the ring to preserve every
 // existing offset and the original size of non-Xavier records.
-const WORDS: usize = LEGACY_WORDS + memory::MAX_CPUS.saturating_sub(LEGACY_CPUS) * TICKET_WIDTH;
-const _: () = assert!(TASKS <= 32);
+const EXTRA_ACTIVE: usize =
+    LEGACY_WORDS + memory::MAX_CPUS.saturating_sub(LEGACY_CPUS) * TICKET_WIDTH;
+const WORDS: usize = EXTRA_ACTIVE + TASKS.saturating_sub(LEGACY_SLOTS) * WIDTH;
+const _: () = assert!(TASKS <= 64);
+
+// Extend the record after the extra CPU tickets. Older captures use the
+// same ring and ticket offsets, including eight-core 32-task captures.
+fn active(slot: usize) -> usize {
+    assert!(slot < TASKS);
+    if slot < LEGACY_SLOTS {
+        ACTIVE + WIDTH * slot
+    } else {
+        EXTRA_ACTIVE + WIDTH * (slot - LEGACY_SLOTS)
+    }
+}
 
 const BEGIN: u64 = 1;
 const WAIT: u64 = 2;
@@ -88,7 +102,7 @@ impl Record {
         self.0[4].store(event[0], Ordering::Release);
     }
     fn slot(&self, slot: usize) -> Event {
-        core::array::from_fn(|n| self.get(ACTIVE + slot * WIDTH + n))
+        core::array::from_fn(|n| self.get(active(slot) + n))
     }
     fn pool(&self, pool: usize, used: usize, capacity: usize) {
         let at = POOLS + pool * 3;
@@ -226,7 +240,7 @@ pub(super) fn begin(k: &Kernel<'_>, call: Call, fresh: bool) -> u64 {
         row[15] = now;
     }
     RECORD.set(16, row[1]);
-    RECORD.publish(ACTIVE + slot * WIDTH, &row);
+    RECORD.publish(active(slot), &row);
     now
 }
 
@@ -280,7 +294,7 @@ pub(super) fn finish(k: &Kernel<'_>, slot: usize, result: Result<usize, i32>, st
             RECORD.add(8, 1);
             RECORD.event(&mut row);
         }
-        RECORD.publish(ACTIVE + slot * WIDTH, &row);
+        RECORD.publish(active(slot), &row);
     } else {
         RECORD.add(7, 1);
         row[2] = if result == Err(RESUME) {
@@ -301,7 +315,7 @@ pub(super) fn finish(k: &Kernel<'_>, slot: usize, result: Result<usize, i32>, st
             }
         }
         RECORD.event(&mut row);
-        RECORD.set(ACTIVE + slot * WIDTH, 0);
+        RECORD.set(active(slot), 0);
     }
     sample(k, row[8]);
 }
@@ -318,7 +332,7 @@ fn end_wait(slot: usize, kind: u64, errno: i32) {
     row[12] = memory::nanos();
     row[15] = 0;
     RECORD.event(&mut row);
-    RECORD.set(ACTIVE + slot * WIDTH, 0);
+    RECORD.set(active(slot), 0);
     RECORD.add(if kind == CANCELED { 11 } else { 10 }, 1);
 }
 pub(super) fn canceled(slot: usize) {
@@ -424,6 +438,23 @@ pub(super) fn device_end(op: usize, bytes: usize, start: u64, result: Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn active_rows_cannot_overlap_tickets_or_history() {
+        let r = Record::new();
+        for slot in 0..TASKS {
+            r.publish(active(slot), &[1 + slot as u64; WIDTH]);
+        }
+        for cpu in 0..memory::MAX_CPUS {
+            r.publish(ticket(cpu), &[100; TICKET_WIDTH]);
+        }
+        for word in RING..LEGACY_WORDS {
+            r.set(word, 101);
+        }
+        for slot in 0..TASKS {
+            assert_eq!(r.slot(slot), [1 + slot as u64; WIDTH]);
+        }
+    }
+
     #[test]
     fn initial_occupancy_survives_later_samples_and_leaves_tickets_intact() {
         let r = Record::new();

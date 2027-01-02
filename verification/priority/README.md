@@ -14,7 +14,8 @@ takes those effective values as inputs.
 
 The dispatcher and [proof](proof.rs) compile the same
 [proposal and debit](../../kernel/linux/src/priority/weights.rs).
-Both the 16-slot and the 32-slot builds check these properties.
+The runner checks these properties with 16 slots on the default
+profile, 32 on server-root, and 64 on the eight-CPU Xavier disk-root profile.
 
 * A slot needs a live thread, a saved context and a clear blocked bit.
   A pending syscall can run on the dispatcher. Other threads need a free
@@ -58,7 +59,8 @@ outside this result. A syscall can use much less time than a timer turn.
 Run `python3 -B verification/priority/verify.py` with the
 [pinned tools](../../docs/verification.md). Each profile checks the
 original functions and requires contract failures for edits to the
-readiness mask, clipping, maximum, commit and cost. Hosted tests compare
+readiness mask, clipping, maximum, commit and cost. The 64-slot case
+also rejects dropping credits earned in slots 32–63. Hosted tests compare
 the arithmetic with Rust's saturating operations at both limits and
 exercise tied winners, refusals and unequal weights. The RAM profile
 also exercises the dispatcher's paired path.

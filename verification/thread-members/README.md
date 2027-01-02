@@ -8,7 +8,7 @@ occupied instead.
 
 Both guests use the [same membership word](../../kernel/linux/src/process/members.rs).
 One bit represents one live task slot in the group. A build-time assertion
-limits the task table to 32 slots. The word belongs to one process lifetime.
+limits the task table to 64 slots. The word belongs to one process lifetime.
 The [process table](../../kernel/linux/src/process/group.rs) supplies the
 slot and PID that identify the group.
 
@@ -26,8 +26,8 @@ promoting a survivor and comparing against a slice of live slots.
 - Promotion succeeds only for the sole survivor and a valid destination.
   Moving it to its own slot preserves the word. Moving to another slot
   clears the old one and leaves only the destination occupied.
-- The comparison loop checks all 32 bits. A set bit beyond the end of the
-  supplied slice is a mismatch. Slices longer than 32 are rejected.
+- The comparison loop checks all 64 bits. A set bit beyond the end of the
+  supplied slice is a mismatch. Slices longer than 64 are rejected.
 
 ## Retiring siblings
 
@@ -85,5 +85,5 @@ python3 -B verification/thread-members/verify.py
 
 The runner checks the original code and requires a contract failure for
 each of 29 single changes to the implementation. It then runs the hosted
-process tests, including every ordered pair of slots, same-count mismatches
+process tests, including every ordered pair of 64 slots, smaller task tables, same-count mismatches
 and a worker replacing a departed leader while another group stays live.

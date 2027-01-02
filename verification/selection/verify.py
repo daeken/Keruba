@@ -114,6 +114,10 @@ if __name__ == "__main__":
     )
     verify(SOURCE, PROOF, xavier, tests, 18, cfg="keruba_xavier", extra_sources=SOURCES,
            profile=("--features", "xavier", "--bin", "keruba-linux"), extra_filters=paired)
-    verify(SOURCE, PROOF, xavier, tests, 8, cfg=("keruba_xavier", "xavier_root"),
+    xavier_root = xavier + (
+        (SOURCE, "omit the upper 32 task slots", "while [visited < TASKS]",
+         "while [visited < TASKS && visited < 32]"),
+    )
+    verify(SOURCE, PROOF, xavier_root, tests, 8, cfg=("keruba_xavier", "xavier_root"),
            profile=("--features", "xavier-root,paired", "--bin", "keruba-linux"),
            extra_sources=SOURCES, extra_filters=(every_worker,))

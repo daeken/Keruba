@@ -132,6 +132,17 @@ pub use platform::realtime_seconds;
 #[cfg(test)]
 pub(crate) use platform::with_timed_pair;
 use platform::{FRAMES, Mmu, REGIONS, SPACES, Withdrawal};
+
+// UserTables includes physically contiguous low and high directories. On
+// Xavier these live in the 64 MiB linked image window. Keep the original
+// forty roots, including temporary roots needed for exec. A CLONE_VM
+// worker needs a principal and task slot, but no new hardware tables.
+#[cfg(any(test, not(keruba_x86)))]
+const ARM_TABLE_SLOTS: usize = if cfg!(feature = "xavier-root") {
+    40
+} else {
+    crate::TASKS + 8
+};
 #[cfg(keruba_gv11b_gr)]
 pub(crate) use platform::{Hardware, render_barrier, render_kind, render_revision};
 #[cfg(any(test, keruba_x86, keruba_xavier))]

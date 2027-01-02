@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify futex wait, wake, requeue and exit decisions in both profiles."""
+"""Verify futex wait, wake, requeue and exit decisions across task-table sizes."""
 from pathlib import Path
 import sys
 
@@ -327,3 +327,10 @@ if __name__ == '__main__':
     verify(SOURCE, PROOF, MUTATIONS, 'futex::', 30, cfg='server_root', extra_sources=sources,
            extra_filters=('blocking::tests::',),
            profile=('--features', 'image,server-root', '--bin', 'keruba-linux'))
+    xavier = MUTATIONS + (
+        (SOURCE, 'omit eligible waiters in the upper 32 slots', 'while [slot < TASKS]',
+         'while [slot < TASKS && slot < 32]'),
+    )
+    verify(SOURCE, PROOF, xavier, 'futex::', 30, cfg=('keruba_xavier', 'xavier_root'),
+           extra_sources=sources, extra_filters=('blocking::tests::',),
+           profile=('--features', 'xavier-root,paired', '--bin', 'keruba-linux'))
