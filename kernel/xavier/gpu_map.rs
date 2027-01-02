@@ -3,6 +3,7 @@
 use super::{Board, Visitor, board, cells, spans};
 
 pub const BASE: usize = 0x1700_0000;
+pub const PAGES: [usize; 3] = [BASE, BASE + 0x2000, BASE + 0x22000];
 pub const FUSE_CLOCK: u16 = 40;
 pub const GPC_CLOCK: u16 = 41;
 pub const POWER_CLOCK: u16 = 42;

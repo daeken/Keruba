@@ -30,6 +30,19 @@ pub(super) unsafe fn probe(uart: &Uart, hz: u64) {
                 uart.write_args(format_args!("Keruba GPU clock={id} hz={hz}\n"))
             }
             Event::Boot(word) => uart.write_args(format_args!("Keruba GPU BOOT0={word:#010x}\n")),
+            Event::Top(enable, [gpc, tpc, fbp, ce]) => uart.write_args(format_args!(
+                "Keruba GPU MC={enable:#010x} TOP gpc={gpc} tpc/gpc={tpc} fbp={fbp} ce={ce}\n"
+            )),
+            Event::Record(i, value) => uart.write_args(format_args!("Keruba GPU TOP[{i}]={value:#010x}\n")),
+            Event::Pbdma(map) => uart.write_args(format_args!("Keruba GPU PBDMA={map:#x?}\n")),
+            Event::Engine(e) => uart.write_args(format_args!(
+                "Keruba GPU kind={:#x} instance={} engine={} runlist={} intr={} reset={} base={:#x} fault={:?}\n",
+                e.kind, e.instance, e.id, e.runlist, e.intr, e.reset, e.base, e.fault
+            )),
+            Event::Route(r) => uart.write_args(format_args!(
+                "Keruba GPU GR runlist={} async CE{} runlist={}\n",
+                r.graphics.runlist, r.copy.instance, r.copy.runlist
+            )),
             Event::Released(s) => uart.write_args(format_args!("Keruba GPU released {s:?}\n")),
         }
         uart.sync();

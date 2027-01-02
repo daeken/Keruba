@@ -16,8 +16,7 @@ const EQOS_DMA: usize = EQOS + PAGE;
 #[cfg(feature = "xavier-ethernet")]
 const EQOS_PADS: usize = EQOS + 8 * PAGE;
 
-const BASE: [usize;
-    19 + 6 * cfg!(feature = "xavier-ethernet") as usize + cfg!(feature = "xavier-gpu") as usize] = [
+const BASE: [usize; 19 + 6 * cfg!(feature = "xavier-ethernet") as usize] = [
     0x03c0_0000,
     0x03c9_0000, // HSP dimensions and BPMP doorbell
     0x4004_e000,
@@ -49,22 +48,27 @@ const BASE: [usize;
     #[cfg(feature = "xavier-ethernet")]
     super::storage_map::rng1::BASE,
     super::rtc::BASE, // seconds latch and milliseconds only
-    #[cfg(feature = "xavier-gpu")]
-    super::storage_map::gpu::BASE,
 ];
+#[cfg(feature = "xavier-capture")]
+const CAPTURE: &[usize] = &super::storage_map::c5::PAGES;
 #[cfg(not(feature = "xavier-capture"))]
-pub const PAGES: [usize; BASE.len()] = BASE;
-#[cfg(feature = "xavier-capture")]
-use super::storage_map::c5;
-#[cfg(feature = "xavier-capture")]
-pub const PAGES: [usize; BASE.len() + c5::PAGES.len()] = {
-    let mut result = [0; BASE.len() + c5::PAGES.len()];
+const CAPTURE: &[usize] = &[];
+#[cfg(feature = "xavier-gpu")]
+const GPU: &[usize] = &super::storage_map::gpu::PAGES;
+#[cfg(not(feature = "xavier-gpu"))]
+const GPU: &[usize] = &[];
+
+const COUNT: usize = BASE.len() + CAPTURE.len() + GPU.len();
+pub const PAGES: [usize; COUNT] = {
+    let mut result = [0; COUNT];
     let mut i = 0;
-    while i < result.len() {
+    while i < COUNT {
         result[i] = if i < BASE.len() {
             BASE[i]
+        } else if i < BASE.len() + CAPTURE.len() {
+            CAPTURE[i - BASE.len()]
         } else {
-            c5::PAGES[i - BASE.len()]
+            GPU[i - BASE.len() - CAPTURE.len()]
         };
         i += 1;
     }
@@ -103,6 +107,11 @@ mod tests {
             #[cfg(not(feature = "xavier-gpu"))]
             0x1700_0000,
             0x1700_1000,
+            #[cfg(not(feature = "xavier-gpu"))]
+            0x1700_2000,
+            #[cfg(not(feature = "xavier-gpu"))]
+            0x1702_2000,
+            0x1702_3000,
             0x1800_0000,
             0x0382_0000,
             0x1f_4000_1000,

@@ -3,12 +3,16 @@
 use super::bpmp::{self, Channel, GPU_POWER, Io};
 use super::storage_map::gpu::{BASE, FUSE_CLOCK, GPC_CLOCK, POWER_CLOCK};
 
+#[path = "gv11b/top.rs"]
+mod top;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Firmware(bpmp::Error),
     Domain(u32),
     Clock(u16, u64),
     Identity(u32),
+    Topology(top::Invalid),
     Restore,
 }
 impl From<bpmp::Error> for Error {
@@ -49,6 +53,11 @@ pub enum Event {
     Power(u32),
     Clock(u16, u64),
     Boot(u32),
+    Top(u32, [u32; 4]),
+    Record(usize, u32),
+    Pbdma([u32; 3]),
+    Engine(top::Engine),
+    Route(top::Route),
     Released(State),
 }
 
@@ -82,6 +91,10 @@ impl Votes {
                 }
             }
             if !initial.clocks[i] {
+                // Avoid briefly enabling a zero-rate GPC clock after CBoot.
+                if id == GPC_CLOCK {
+                    fw.gpu_minimum(hw, id)?;
+                }
                 fw.gpu_clock(hw, id, true)?;
                 self.clocks[i] = true;
             }
@@ -136,6 +149,8 @@ pub fn identify(hw: &mut impl Io, fw: &mut Channel, mut report: impl FnMut(Event
         if (boot >> 20) & 0x1ff != 0x15b {
             return Err(Error::Identity(boot));
         }
+        let route = top::read(hw, &mut report).map_err(Error::Topology)?;
+        report(Event::Route(route));
         Ok(boot)
     });
     let after = votes.release(hw, fw)?;

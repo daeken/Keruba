@@ -31,15 +31,15 @@ const _: () = {
 #[cfg(feature = "xavier-capture")]
 #[path = "xavier/capture.rs"]
 mod capture;
-#[cfg(feature = "xavier-gpu")]
-#[path = "xavier/gpu.rs"]
-mod gpu;
 #[cfg(feature = "xavier-ethernet")]
 #[path = "xavier/entropy.rs"]
 mod entropy;
 #[cfg(feature = "xavier-ethernet")]
 #[path = "xavier/ethernet.rs"]
 mod ethernet;
+#[cfg(feature = "xavier-gpu")]
+#[path = "xavier/gpu.rs"]
+mod gpu;
 #[cfg(feature = "xavier-storage")]
 #[path = "xavier/ports.rs"]
 mod ports;
@@ -446,7 +446,7 @@ impl Tables {
                     assert_eq!(self.worker_gic.get(SLOT + slot), 0);
                     let word = pa as u64 | DEVICE | 3;
                     #[cfg(feature = "xavier-gpu")]
-                    let word = if pa == keruba_linux::xavier::storage_map::gpu::BASE {
+                    let word = if keruba_linux::xavier::storage_map::gpu::PAGES.contains(&pa) {
                         word | RO
                     } else {
                         word
