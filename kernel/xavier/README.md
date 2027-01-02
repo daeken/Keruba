@@ -122,6 +122,17 @@ to the kernel's graphics context and queue. Use this development image
 only with trusted local graphics clients. It accepts raw GPU command
 streams and provides no isolation guarantee for untrusted workloads.
 
+Two channels can share one address space. This lets NVK keep a transfer
+queue and a graphics queue open together. Keruba runs one submission at
+a time and waits for a hardware report before signaling completion.
+Switching channels retires the previous runlist and restores the selected
+graphics context. The `--switch` test draws on channels 2, 1, then 2.
+The last draw omits the surface, scissor and color methods, so the result
+depends on the GPU restoring the saved state. All three readbacks passed
+on the Xavier. The first NVK queue setup reached the engine and reported
+a front-end controller error. After teardown, another render job and the
+HDMI display test both worked on the same boot.
+
 ## Linux display interface
 
 Build with `scripts/xavier_root.py --gpu --kms --cpus 8`. Include

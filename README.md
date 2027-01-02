@@ -124,8 +124,13 @@ uses fixed-function hardware.
 **Mesa now recognizes the Xavier GPU.** On the real board, Debian's
 Vulkan driver [found GV11B, picked a graphics queue and allocated its
 first buffers](compat/results/xavier-20270101/gpu/render-node/README.md)
-through Keruba's new `/dev/dri/renderD128`. The first run stopped when
-Mesa requested a second channel. The next test is a [small checkerboard
+through Keruba's new `/dev/dri/renderD128`. A [Linux program](compat/xavier/render/README.md)
+then drew two rectangles on the 3D engine. It [switched channels and drew
+again](compat/results/xavier-20270101/gpu/exec/README.md) using the first
+channel’s saved color and bounds.
+All five readbacks matched, including the untouched memory on both sides.
+Mesa now submits its first graphics queue setup. That submission stopped
+inside the graphics controller. The next test is a [small checkerboard
 triangle](compat/xavier/nvk/README.md) with both shaders running on Volta.
 
 **The Xavier also has wired networking.** Keruba negotiated a

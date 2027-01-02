@@ -1,0 +1,80 @@
+tree 5cb53bd7892cdd6592984e181ad94c77def7d5a5
+first-serial.bin sha256 853d0e7b73009628ef016b4379a28bfa5a619d396a4b977f5d683c1f66c4747c
+first-userspace-gr.bin sha256 0b4363e9ebad4467ebaa2d80bbb81a1647138477b80ad18d9ed920d355ec2949
+first-channel-switch.bin sha256 6fa950cf1a6b1d7eeb070e50b67b938c6a72f5a2ec2c77308c7c5aec4a0618f4
+Keruba DRM /dev/dri/renderD128 nouveau GV11B
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  initial.y4m
+4305f185b8fa21e11ee50380b2fe5c7e34ec59b57a100a92dafc92f9117ecd86  nvk-runtime.tgz
+6b55c699dd4d1f129564a0cd348783124616526c2a0373646157091a3f66bd71  nvk/bin/nvk-triangle
+7575936546ec226ee7eda9718628ba59e190c789fd0c068942ee9a09add2b8c3  render107
+render-check nouveau 1.3.1 chipset=0x15b
+render-check discovery PASS channel=1 classes=5
+render-check buffers PASS shared aliases, offset pages and close lifetime
+render-check command VA=0x112345000 color VA=0x4034679000
+Keruba render ofd=7 ioctl=0xc02064c3 result=Err(62)
+Keruba render EXEC channel=1 pushes=1 first=0x112345000/208
+Keruba render EXEC done=1 channel=1 token=0x38151bc1
+Keruba render ofd=7 ioctl=0xc0286452 result=Ok(0)
+Keruba render ofd=7 ioctl=0xc02064c3 result=Ok(0)
+render-check draw 1 PASS changed=1702 untouched=2394 guards=ok
+Keruba render ofd=7 ioctl=0xc02064c3 result=Err(62)
+Keruba render EXEC channel=1 pushes=1 first=0x112345000/208
+Keruba render EXEC done=2 channel=1 token=0x702a3782
+Keruba render ofd=7 ioctl=0xc0286452 result=Ok(0)
+Keruba render ofd=7 ioctl=0xc02064c3 result=Ok(0)
+render-check draw 2 PASS changed=2214 untouched=1882 guards=ok
+render-check PASS
+driver-exit=0
+Keruba render EXEC channel=2 pushes=1 first=0x3ffffc4000/7436
+Keruba GR GR EXEC FIFO/GR/channel/engine fault=[0, 80000, 16000003, 90013001]
+Keruba GR GR EXEC PBDMA0/PBDMA1 interrupts=[0, 0, 0, 0]
+Keruba GR GR EXEC MMU/instance/runlist/preempt=[0, a0083278, 2, 0]
+Keruba render EXEC failed Execute(Fault)
+Keruba render ofd=9 ioctl=0xc0286452 result=Err(5)
+nvk-status=2
+mode=NVIDIA_NVK_HARDWARE
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 api=1.3.305 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1" driver_version_raw=104857607
+selected=0 graphics_queue_family=0
+vkCreateDevice(gpu->physical, &info, NULL, &gpu->dev) failed (VkResult -4)
+e9ad03c41d56e85a55d563510b1d6e9834c1600c50deca729f7224953fed5179  context107
+render-check nouveau 1.3.1 chipset=0x15b
+render-check command VA=0x112345000 color VA=0x4034679000
+Keruba render ofd=7 ioctl=0xc02064c3 result=Err(62)
+Keruba render EXEC channel=2 pushes=1 first=0x112345000/208
+Keruba render EXEC done=1 channel=2 token=0x16e1daf9
+Keruba render ofd=7 ioctl=0xc0286452 result=Ok(0)
+Keruba render ofd=7 ioctl=0xc02064c3 result=Ok(0)
+render-check draw 1 PASS changed=1702 untouched=2394 guards=ok
+Keruba render ofd=7 ioctl=0xc02064c3 result=Err(62)
+Keruba render EXEC channel=1 pushes=1 first=0x112345000/208
+Keruba render EXEC done=2 channel=1 token=0x96e1daf9
+Keruba render ofd=7 ioctl=0xc0286452 result=Ok(0)
+Keruba render ofd=7 ioctl=0xc02064c3 result=Ok(0)
+render-check draw 2 PASS changed=2214 untouched=1882 guards=ok
+Keruba render ofd=7 ioctl=0xc02064c3 result=Err(62)
+Keruba render EXEC channel=2 pushes=1 first=0x112345000/32
+Keruba render EXEC done=3 channel=2 token=0x2dc3b5f2
+Keruba render ofd=7 ioctl=0xc0286452 result=Ok(0)
+Keruba render ofd=7 ioctl=0xc02064c3 result=Ok(0)
+render-check draw 3 PASS changed=2214 untouched=1882 guards=ok
+render-check PASS
+switch=0
+Keruba render EXEC channel=2 pushes=1 first=0x3ffffc4000/7436
+Keruba GR GR EXEC FIFO/GR/channel/engine fault=[0, 80000, 16000003, 90013001]
+Keruba GR GR EXEC PBDMA0/PBDMA1 interrupts=[0, 0, 0, 0]
+Keruba GR GR EXEC MMU/instance/runlist/preempt=[0, a0083278, 2, 0]
+Keruba render EXEC failed Execute(Fault)
+Keruba render ofd=11 ioctl=0xc0286452 result=Err(5)
+result=2
+mode=NVIDIA_NVK_HARDWARE
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 api=1.3.305 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1" driver_version_raw=104857607
+selected=0 graphics_queue_family=0
+vkCreateDevice(gpu->physical, &info, NULL, &gpu->dev) failed (VkResult -4)
+modetest=0
+Keruba DRM first blit checked_bytes=8294400 wrong_u64=0
+setting mode 1920x1080-59.94Hz on connectors 3, crtc 1
+50ca1d0fdffd3e62b55ff451ef8e5edec5500059e85b17252e76b72c5cd3d9dc  bars.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  after.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
