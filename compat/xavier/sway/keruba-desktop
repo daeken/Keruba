@@ -7,7 +7,10 @@ share=/usr/local/share/keruba-desktop
 export XDG_RUNTIME_DIR=/opt/xdg
 fail() { printf 'keruba-desktop: %s\n' "$*" >&2; exit 1; }
 usage() {
-    echo 'usage: keruba-desktop [prepare | check | start | demo [--cuda] [--capture] | weston [--check]]'
+    echo 'usage: keruba-desktop [prepare | check | start | console | demo [--cuda] [--capture] | weston [--check]]'
+    if [ -x "$share/keruba-seat" ]; then
+        echo 'console uses the serial keyboard. Ctrl-] then ? for help or x to quit.'
+    fi
 }
 
 ensure_dir() {
@@ -214,7 +217,7 @@ action=${1-start}
 cuda=0 capture=0
 case "$action" in
     help|-h|--help) [ "$#" -eq 0 ] || { usage >&2; exit 2; }; usage; exit 0 ;;
-    prepare|check|start) [ "$#" -eq 0 ] || { usage >&2; exit 2; } ;;
+    prepare|check|start|console) [ "$#" -eq 0 ] || { usage >&2; exit 2; } ;;
     weston)
         case "$#" in
             0) ;;
@@ -233,6 +236,10 @@ case "$action" in
         ;;
     *) usage >&2; exit 2 ;;
 esac
+if [ "$action" = console ]; then
+    [ -x "$share/keruba-seat" ] || fail 'build the image with --seat for serial input'
+    verify keruba-seat coldplug.sh || fail 'console verification failed'
+fi
 if [ "$action" = prepare ]; then
     if [ -e "$share/cuda.tgz" ] || [ -L "$share/cuda.tgz" ]; then cuda=1; fi
     if [ -e "$share/hdmi-clip" ] || [ -L "$share/hdmi-clip" ]; then capture=1; fi
@@ -242,6 +249,7 @@ case "$action" in
     prepare) echo "Keruba desktop prepared in /opt" ;;
     check) exec /opt/sway/start-desktop --check ;;
     start) exec /opt/sway/start-desktop ;;
+    console) exec "$share/keruba-seat" "$share/coldplug.sh" ;;
     demo) demo "$@" ;;
     weston) export WAYLAND_DISPLAY=wayland-0; exec /opt/weston/start-desktop "$@" ;;
 esac

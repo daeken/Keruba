@@ -93,6 +93,9 @@ def stage(args, work):
         shutil.copyfile(getattr(args, key), target)
         check_kit(target, key)
     shutil.copyfile(HERE.parent / "wayland-demos/run.sh", work / "run-demos")
+    if args.seat:
+        shutil.copyfile(args.seat, work / "keruba-seat")
+        shutil.copyfile(HERE.parent / "input/coldplug.sh", work / "coldplug.sh")
     if args.hdmi_clip:
         shutil.copyfile(args.hdmi_clip, work / "hdmi-clip")
     if args.cuda_lib:
@@ -143,13 +146,14 @@ def populate(args, work, files):
         'if [ -t 0 ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then\n'
         f"    echo 'Try {demo} on Xavier. See keruba-desktop --help.'\n"
         "fi\n", encoding="ascii")
+    programs = {ENTRY, DEST + "/keruba-seat"}
     lines = ["mkdir " + DEST]
     for dest, source in sources.items():
         # debugfs 1.45 writes a literal basename in its current directory.
         parent, basename = posixpath.split(dest)
         lines.extend([f"cd {parent}", f"write {source.name} {basename}",
                       f"set_inode_field {dest} uid 0", f"set_inode_field {dest} gid 0",
-                      f"set_inode_field {dest} mode " + ("0100755" if dest == ENTRY else "0100644")])
+                      f"set_inode_field {dest} mode " + ("0100755" if dest in programs else "0100644")])
     (work / "commands").write_text("\n".join(lines) + "\n", encoding="ascii")
     run("debugfs", "-w", "-f", "commands", image.name)
     # debugfs can exit successfully even if an individual command failed.
@@ -158,6 +162,9 @@ def populate(args, work, files):
         require(sha256(read(dest)).hexdigest() == digest(source), f"incomplete image file {dest}")
     require(b"/100755/0/0/keruba-desktop/" in run("debugfs", "-R", "ls -p /usr/local/bin", image.name),
             "launcher missing or not executable")
+    if args.seat:
+        require(b"/100755/0/0/keruba-seat/" in run("debugfs", "-R", "ls -p " + DEST, image.name),
+                "console missing or not executable")
     return image
 
 
@@ -179,6 +186,7 @@ def main():
     parser.add_argument("output", type=Path, help="new private image file")
     for name in KITS:
         parser.add_argument("--" + name, type=Path, required=True, metavar="KIT.tgz")
+    parser.add_argument("--seat", type=Path, help="optional static arm64 keruba-seat for local tty input")
     parser.add_argument("--hdmi-clip", type=Path, help="optional arm64 HDMI recorder")
     parser.add_argument("--cuda-lib", type=Path, help="local R32.6.1 NVIDIA library directory")
     parser.add_argument("--tide", type=Path, help="arm64 Tide DMA-BUF executable")

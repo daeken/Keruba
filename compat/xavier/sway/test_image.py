@@ -39,7 +39,7 @@ class ImageTests(unittest.TestCase):
             kits[key] = self.root / f"{key}.tar.gz"
             packed(kits[key], [f"opt/{component}/{f}" for f in files])
         self.args = argparse.Namespace(base=self.root / "base", output=self.root / "new root",
-                                       cuda_lib=None, ptx=None, tide=None, hdmi_clip=None, **kits)
+                                       cuda_lib=None, ptx=None, tide=None, hdmi_clip=None, seat=None, **kits)
         self.temp = self.root / "stage"
         self.temp.mkdir()
 
@@ -91,6 +91,8 @@ class ImageTests(unittest.TestCase):
         for directory in ("etc/profile.d", "usr/local/share", "usr/local/bin"):
             (root / directory).mkdir(parents=True)
         (root / "usr/local/share/xavier-ext4-marker").write_bytes(b"keruba-xavier-ext4-persistence-v1\n")
+        self.args.seat = self.root / "test seat"
+        self.args.seat.write_bytes(b"console fixture")
         base, out = self.args.base, self.args.output
         with base.open("xb") as empty:
             empty.truncate(64 * image.MIB)
@@ -105,6 +107,10 @@ class ImageTests(unittest.TestCase):
         self.assertIn(b"keruba-desktop demo", profile)
         self.assertNotIn(b"--cuda", profile)
         self.assertNotIn(b"--capture", profile)
+        for name, data in (("keruba-seat", b"console fixture"),
+                           ("coldplug.sh", (image.HERE.parent / "input/coldplug.sh").read_bytes())):
+            got = subprocess.check_output(["debugfs", "-R", f"cat {image.DEST}/{name}", out])
+            self.assertEqual(got, data)
         with self.assertRaisesRegex(ValueError, "output exists"):
             image.create(self.args)
         self.assertEqual(image.digest(out), expected)

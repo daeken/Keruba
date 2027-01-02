@@ -1,4 +1,46 @@
-# Xavier uinput and evdev fixture
+# Xavier input
+
+## Serial keyboard and pointer
+
+[keruba-seat.c](keruba-seat.c) connects a local serial tty to a single
+Sway session. Build a static executable on arm64 Linux with the Linux
+input headers. A cross compiler targeting arm64 Linux also works.
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -static keruba-seat.c -o keruba-seat
+```
+
+Pass `--seat /path/to/keruba-seat` to the [desktop image builder](../sway/image.py).
+It adds the matching [coldplug script](coldplug.md). The command
+[`keruba-desktop console`](../sway/README.md#control-sway-over-serial)
+checks both files, stages the desktop and runs the helper on the
+foreground tty. Start with an unused seat and no other compositor.
+
+The helper registers the same two devices as the fixture below. It
+publishes their properties, starts Sway with `--require-input` and
+waits for the terminal before changing the tty to raw mode. Each key
+press, release and modifier change ends with a separate `SYN_REPORT`.
+The helper spaces key actions by 20 ms to limit queue pressure. It
+supports basic US keyboard input and discrete pointer movements.
+It does not provide Unicode composition, mouse dragging or a physical
+USB driver.
+
+Use Ctrl+] then x to finish. Normal exit restores the tty, stops the
+session and removes both device records. A forced kill can interrupt
+cleanup. The HDMI shortcut reads a single I420 frame from `/dev/video0`
+and saves an uncompressed YUV4MPEG2 file under the guest's volatile
+`/opt`. It works independently of the optional timed recorder.
+
+Run these tests on Linux without opening any input devices.
+
+```sh
+for t in test-seat-keys test-seat-events; do
+    cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic "$t.c" -o "/tmp/$t" && "/tmp/$t"
+done
+sh coldplug-test.sh
+```
+
+## Input fixture
 
 Build with stock Linux input headers. Run the default test only in the disposable guest with its compositor stopped. The caller needs the guest's existing access to `/dev/uinput` and the new `/dev/input` nodes.
 

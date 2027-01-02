@@ -30,7 +30,8 @@ left about 10 MiB free on the root filesystem. Use RAM for large files.
 | --- | --- |
 | `keruba-desktop check` | Check Sway, the GPU, the display, IPC and a terminal, then quit. |
 | `keruba-desktop demo` | Run Vulkan and OpenGL ES. Add `--cuda` to include Tide or `--capture` for HDMI recording. |
-| `keruba-desktop` | Start an interactive Sway session in the foreground. |
+| `keruba-desktop` | Start Sway in the foreground. |
+| `keruba-desktop console` | [Type into Sway from the serial port](#control-sway-over-serial). |
 | `keruba-desktop weston --check` | Check Weston and its terminal. Omit `--check` to keep it running. |
 | `keruba-desktop prepare` | Stage everything installed in the image without starting a compositor. |
 
@@ -38,6 +39,42 @@ For a serial-only session, try `check` or `demo` first. The foreground
 sessions can start with an empty seat. Physical USB input is still
 untested. The [lower-level commands](#start-a-session) also work after
 `prepare`. Type `exit` at the original Alpine prompt for a clean shutdown.
+
+### Control Sway over serial
+
+Run `keruba-desktop console` at the Alpine prompt. Watch HDMI. Once
+the serial port says `Keruba console ready`, ordinary typing goes to
+the focused window. The console translates US ASCII, common navigation
+keys and control characters into keyboard events. To operate Sway,
+press **Ctrl+]**, release it, then press one key.
+
+| Second key | Action |
+| --- | --- |
+| Enter | Open another terminal. |
+| Arrow key | Focus the next window in that direction. |
+| h or v | Split horizontally or vertically for the next window. |
+| f or q | Toggle fullscreen or close the focused window. |
+| i, j, k, l | Move the pointer up, left, down or right. |
+| Space or r | Click the left or right button. |
+| p | Save a 1080p HDMI still in `/opt` if the capture card is active. |
+| ? | Show the controls on serial. |
+| Ctrl+] | Send a literal Ctrl+] to the application. |
+| x | Close this session and return to the serial shell. |
+
+If the serial client reserves Ctrl+], change its escape key first.
+When starting with an empty seat, this mode supplies the keyboard
+and pointer before Sway opens. It requires the [input helper](../input/README.md#serial-keyboard-and-pointer)
+in the image. It has no USB or network dependency.
+
+Try a GPU client from the graphical terminal. Use `/opt` for temporary
+files. Press Ctrl+] then p while the program runs to save a still.
+Copy it out before leaving Alpine.
+
+```sh
+export TMPDIR=/opt
+/opt/wayland-demos/run vkcube --c 240
+/opt/wayland-demos/run glmark -b jellyfish:duration=30
+```
 
 ### Build the image
 
@@ -56,6 +93,7 @@ python3 -B compat/xavier/sway/image.py alpine.ext4 desktop.ext4 \
     --demos "$ARM_DEMOS/wayland-demos-arm64.tgz"
 ```
 
+Add `--seat "$BIN/keruba-seat"` for serial control.
 For the capture and CUDA options, add these arguments to the build.
 The recorder is independent of the three CUDA arguments, which must
 be supplied together.

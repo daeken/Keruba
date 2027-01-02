@@ -202,6 +202,21 @@ class Desktop(unittest.TestCase):
         self.run_desktop("demo", "--cuda", status=1)
         self.run_desktop("demo", "--bogus", status=2)
 
+    def test_console_requires_both_verified_inputs(self):
+        self.run_desktop("console", status=1)
+        self.executable("share/keruba-seat", '#!/bin/sh\nprintf "seat %s %s\\n" "$XDG_RUNTIME_DIR" "$1"\n')
+        coldplug = self.share / "coldplug.sh"
+        coldplug.write_text("fixture")
+        self.write_manifest()
+        coldplug.write_text("changed")
+        self.run_desktop("console", status=1)
+        self.assertFalse((self.root / "opt/sway").exists())
+        coldplug.write_text("fixture")
+        out, _ = self.run_desktop("console")
+        self.assertIn(f"seat {self.root}/opt/xdg {coldplug}", out)
+        self.assertFalse((self.root / "opt/cuda").exists())
+        self.run_desktop("console", "extra", status=2)
+
     def test_demo_arguments_and_failure_cleanup(self):
         out, _ = self.run_desktop("demo", "--cuda", "--capture")
         self.assertIn("Showcase --cuda --capture", out)
