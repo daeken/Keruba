@@ -48,6 +48,20 @@ impl Conversion {
         Self { channels }
     }
 
+    /// When the three packed lanes describe one byte transfer function,
+    /// the KMS driver can evaluate them with a shared SIMD lookup table.
+    pub fn shared_curve(&self) -> Option<[u8; ENTRIES]> {
+        let [red, green, blue] = &self.channels;
+        let mut curve = [0; ENTRIES];
+        for (i, byte) in curve.iter_mut().enumerate() {
+            if green[i] != red[i] << 8 || blue[i] != red[i] << 16 {
+                return None;
+            }
+            *byte = red[i] as u8;
+        }
+        Some(curve)
+    }
+
     /// Convert an aligned upload page with the same byte ordering as convert.
     pub fn apply_page(&self, page: &mut FramePage) {
         self.apply(&mut page.0);
@@ -129,6 +143,29 @@ mod tests {
             conversion.apply(&mut []);
             conversion.apply(&mut partial);
             assert_eq!(partial, [0x73, 0xe9, 0xa5]);
+        }
+    }
+
+    #[test]
+    fn shared_lookup_requires_the_same_effective_curve_in_all_lanes() {
+        let uniform = core::array::from_fn(|channel| {
+            core::array::from_fn(|i| u16::from_be_bytes([255 - i as u8, channel as u8]))
+        });
+        let color = Conversion::from_gamma(&Gamma::from_ramps(uniform));
+        assert_eq!(
+            color.shared_curve(),
+            Some(core::array::from_fn(|i| LINEAR[255 - i]))
+        );
+        for lane in 0..3 {
+            for i in 0..ENTRIES {
+                let mut ramps = uniform;
+                ramps[lane][i] = if i < 128 { 0 } else { 0xffff };
+                assert!(
+                    Conversion::from_gamma(&Gamma::from_ramps(ramps))
+                        .shared_curve()
+                        .is_none()
+                );
+            }
         }
     }
 

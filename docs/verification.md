@@ -43,7 +43,9 @@ when the Tegra driver can retire a fence or advance its recorded
 submission count, including when the counter wraps.
 The [KMS color proof](../verification/xavier-color/README.md) checks
 how one input pixel and the three color ramps produce the four bytes
-sent to the inherited display. The [NvMap range proof](../verification/nvmap-registration/README.md)
+sent to the inherited display. A separate model covers bank selection
+and channel routing for a shared curve. AArch64 tests exercise the
+actual NEON instructions. The [NvMap range proof](../verification/nvmap-registration/README.md)
 checks which length takes priority and that every requested byte fits
 inside the minimum page span without address overflow. Page pinning
 and GPU writes have separate hardware tests. The [GV11B lane

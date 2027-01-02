@@ -26,7 +26,27 @@ transfer curve. [Rust tests](../../kernel/linux/src/drm/rgb.rs)
 compare the fused conversion with a two-pass reference, including
 unaligned slices, partial tails and aligned upload pages.
 
+## Shared color curve on AArch64
+
+If all three packed lanes use the same effective transfer curve, the
+driver [converts 16 pixels at a time](../../kernel/linux/src/xavier/kms/neon.rs).
+A lookup uses four 64-byte banks. The first lookup returns zero for
+indices beyond its bank. The next three subtract 64 with byte wraparound
+and keep the previous result on a miss. Exactly one bank supplies the
+byte. Independent ramps use the original scalar path.
+
+The [bank model](banks.rs) proves the lookup for every byte and any
+256-byte table. It also proves that routing B, G, R and padding to the
+output gives the expected red, green, blue and opaque alpha. It assumes
+the table contents and bank order. It does not execute or verify the
+assembly. [AArch64 tests](neon_tests.rs) run the actual instructions
+on all 256 values in every lane with guard bytes. They also compare
+full pages to the scalar routine. On the first eligible frame of each
+boot the driver compares both conversions before sending the result
+to the copy engine. Any mismatch selects the scalar path.
+
 From the checkout root with the [pinned tools](../../docs/verification.md),
 run `python3 -B verification/xavier-color/verify.py`. It uses
-`--no-cheating` and checks 13 Verus obligations, six altered
-implementations that must fail verification, and six native tests.
+`--no-cheating` and checks 13 obligations for the scalar code and two
+for the bank model. Twelve negative cases must fail verification. The
+runner also executes seven portable tests and two more on AArch64.

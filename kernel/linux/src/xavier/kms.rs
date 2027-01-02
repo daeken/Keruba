@@ -71,7 +71,18 @@ impl super::Mmu {
     }
 }
 
+#[path = "kms/neon.rs"]
+mod neon;
+
+#[derive(Clone, Copy, PartialEq)]
+enum ColorPath {
+    Compare,
+    Vector,
+    Scalar,
+}
+
 struct Display {
+    color_path: ColorPath,
     original: Vec<u64>,
     upload: Vec<FramePage>,
     #[cfg(not(keruba_gv11b_gr))]
@@ -248,6 +259,7 @@ pub(crate) fn install_drm(
         graphics.attach_display(frames)?;
     }
     let display = Box::new(Display {
+        color_path: ColorPath::Compare,
         original,
         upload,
         #[cfg(not(keruba_gv11b_gr))]
@@ -298,6 +310,46 @@ impl Display {
         unsafe { asm!("dsb sy", options(nostack)) };
     }
 
+    fn convert(&mut self, gamma: &drm::gamma::Gamma) {
+        let color = drm::rgb::Conversion::from_gamma(gamma);
+        if self.color_path != ColorPath::Scalar
+            && let Some(curve) = color.shared_curve()
+        {
+            let lut = neon::Table(curve);
+            if self.color_path == ColorPath::Vector {
+                for page in &mut self.upload {
+                    lut.apply(&mut page.0);
+                }
+                return;
+            }
+            // Compare the complete first eligible frame before presenting.
+            // Use the reference result on any mismatch, now and thereafter.
+            let mut wrong_pages = 0;
+            for page in &mut self.upload {
+                let mut expected = page.clone();
+                color.apply_page(&mut expected);
+                lut.apply(&mut page.0);
+                if page.0 != expected.0 {
+                    wrong_pages += 1;
+                    *page = expected;
+                }
+            }
+            self.color_path = if wrong_pages == 0 {
+                ColorPath::Vector
+            } else {
+                ColorPath::Scalar
+            };
+            runtime::driver_log(format_args!(
+                "Keruba DRM NEON checked_bytes={BYTES} wrong_pages={wrong_pages}\n"
+            ));
+        } else {
+            // Independent CRTC ramps always use the three scalar tables.
+            for page in &mut self.upload {
+                color.apply_page(page);
+            }
+        }
+    }
+
     fn compare(&self) -> usize {
         let mut wrong = 0;
         for (page, bytes) in self.upload.iter().enumerate() {
@@ -339,10 +391,7 @@ impl Scanout for Display {
         }
         let start = super::nanos();
         read(&mut self.upload)?;
-        let color = drm::rgb::Conversion::from_gamma(gamma);
-        for page in &mut self.upload {
-            color.apply_page(page);
-        }
+        self.convert(gamma);
         let staged = super::nanos();
         #[cfg(not(keruba_gv11b_gr))]
         if self.stream.is_none() {

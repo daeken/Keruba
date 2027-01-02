@@ -1498,12 +1498,14 @@
         {"path": "kernel/linux/src/drm/rgb.rs", "anchor": "math::packed_entry(&LINEAR, ramps[channel][index], channel)"},
         {"path": "kernel/linux/src/drm/rgb.rs", "anchor": "math::pixel_word(&self.channels, xrgb).to_le_bytes()"},
         {"path": "kernel/linux/src/xavier/kms.rs", "anchor": "let color = drm::rgb::Conversion::from_gamma(gamma)"},
-        {"path": "kernel/linux/src/xavier/kms.rs", "anchor": "color.apply_page(page)"}
+        {"path": "kernel/linux/src/xavier/kms.rs", "anchor": "color.apply_page(page)"},
+        {"path": "kernel/linux/src/xavier/kms.rs", "anchor": "Some(curve) = color.shared_curve()"},
+        {"path": "kernel/linux/src/xavier/kms/neon.rs", "anchor": "pub(super) fn apply(&self, page: &mut [u8; 4096])"}
       ],
-      "use": "On KMS builds, the display driver applies each color ramp and the inherited display transfer table while turning XRGB pixels into opaque RGBA.",
-      "scope": "kernel/linux/src/drm/rgb_math.rs and verification/xavier-color/proof.rs, per-entry and per-pixel arithmetic on the optional KMS path",
+      "use": "KMS converts XRGB to opaque RGBA. A shared curve permits NEON lookup. The proof covers the scalar arithmetic and a model of the lookup, with native tests for the assembly.",
+      "scope": "kernel/linux/src/drm/rgb_math.rs and verification/xavier-color/proof.rs and verification/xavier-color/banks.rs, scalar color arithmetic and an abstract four-bank lookup for KMS",
       "status": "verified",
-      "claim": "Each packed entry uses the high byte of a 16-bit ramp sample and occupies its selected byte. Given tables built by this rule, any 32-bit input yields the same RGB values as applying the three ramps and transfer table in order, with alpha 255. Iteration, Rust byte conversions and the physical display transfer curve remain outside the proof.",
+      "claim": "Each packed entry uses the high byte of a 16-bit ramp sample and occupies its selected byte. Given tables built by this rule, any 32-bit input yields the same RGB values as applying the three ramps and transfer table in order, with alpha 255. For a shared 256-byte curve, the four-bank model proves byte lookup and RGB routing with opaque alpha. Iteration, Rust byte conversions, assembly execution and the physical display transfer curve remain outside the proof.",
       "check": "python3 -B verification/xavier-color/verify.py",
       "depends_on": [
         "TOOL-VERUS"
