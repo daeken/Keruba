@@ -14,7 +14,7 @@ import sys
 import tarfile
 import tempfile
 
-from xavier_linux import (ARGS, OUT, ROOT, build_images, check, check_platform, linux_shell,
+from xavier_linux import (ARGS, OUT, ROOT, build_images, check, check_platform, header, linux_shell,
                           linux_smp, rehearsal)
 
 SOURCE = ROOT / 'compat/alpine'
@@ -521,6 +521,32 @@ def smoke_shared(qemu, folder, linux, mib, *, ram_mib=None, ethernet=False):
     print(f'{tag} verified {mib} MiB through fork, mprotect, shared futex and reuse')
 
 
+def smoke_program(qemu, image, program, entry):
+    """Run exactly the standalone musl executable that will go to the board."""
+    with tempfile.TemporaryDirectory(prefix='keruba-xavier-probe-') as name:
+        folder = Path(name)
+        kernel = image.read_bytes()
+        header(kernel)
+        (folder / 'Image').write_bytes(kernel)
+        initrd = folder / 'probe.cpio'
+        initrd.write_bytes(REF.pack_newc([REF.Entry('init', stat.S_IFREG | 0o755, entry.data)]))
+        command = rehearsal(qemu, folder, 4, initrd, 'probe', ARGS + ' keruba.cpus=4', ethernet=True)
+        raw = subprocess.check_output(command, timeout=90)
+        print('Image', sha256(kernel).hexdigest(), flush=True)
+        sys.stdout.buffer.write(raw)
+        check_platform(raw, 4, physical=False, dynamic=True)
+        lines = raw.splitlines()
+        for marker in (b'Keruba init wait status 0', b'Keruba SMP outstanding_at_stop=0',
+                       b'Keruba power down'):
+            check(lines.count(marker) == 1, f'missing or repeated {marker!r}')
+        if program == 'cpu-timing':
+            for phase in (b'mode=', b'heartbeat ', b'burner '):
+                check(sum(line.startswith(b'CPU-TIMING ' + phase) for line in lines) == 1,
+                      f'missing CPU timing phase {phase!r}')
+        else:
+            check(lines.count(program.encode() + b': PASS') == 1, f'{program} test failed')
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--archive', type=Path, default=ARCHIVE)
@@ -530,7 +556,13 @@ def main():
     cli.add_argument('--qemu', default='qemu-system-aarch64')
     cli.add_argument('--smoke', action='store_true')
     cli.add_argument('--linux', type=Path)
+    cli.add_argument('--probe-image', type=Path, metavar='IMAGE',
+                     help='also run the standalone test on an existing Ethernet Image in QEMU')
     standalone = cli.add_mutually_exclusive_group()
+    standalone.add_argument('--mmap-placement', type=Path, metavar='OUTPUT',
+                            help='build the standalone mmap placement and timing test')
+    standalone.add_argument('--cpu-timing', type=Path, metavar='OUTPUT',
+                            help='build the standalone CPU and scheduling latency test')
     standalone.add_argument('--stream-copy', type=Path, metavar='OUTPUT',
                             help='build the standalone pipe and local socket transfer test')
     standalone.add_argument('--ssh-launcher', type=Path, metavar='OUTPUT',
@@ -545,16 +577,22 @@ def main():
     cli.add_argument('--shared', type=int, metavar='MIB',
                      help='also check anonymous MAP_SHARED, fork and futex wake (at least 3 MiB)')
     args = cli.parse_args()
-    output = args.ssh_launcher or args.stream_copy
-    if output:
+    programs = {'ssh-once': args.ssh_launcher, 'stream-copy': args.stream_copy,
+                'cpu-timing': args.cpu_timing, 'mmap-placement': args.mmap_placement}
+    selected = [(name, dest) for name, dest in programs.items() if dest is not None]
+    if args.probe_image and (not selected or args.ssh_launcher):
+        cli.error('--probe-image needs --stream-copy, --cpu-timing or --mmap-placement')
+    if selected:
+        (program, output), = selected
         if any([args.smoke, args.linux, args.ethernet, args.storage, args.ram_mib,
                 args.capacity, args.shared, args.packages]):
             cli.error('standalone tests are a separate build')
-        program = 'ssh-once' if args.ssh_launcher else 'stream-copy'
         with tempfile.TemporaryDirectory(prefix='keruba-' + program + '-') as temp:
             entry, = board_probes(Path(temp), args.headers, args.clang, standalone=program)
         with output.open('xb') as out:
             out.write(entry.data)
+        if args.probe_image:
+            smoke_program(args.qemu, args.probe_image, program, entry)
         return
     if args.ethernet:
         args.storage = True

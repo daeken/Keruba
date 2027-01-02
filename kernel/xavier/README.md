@@ -368,6 +368,49 @@ The [send proof](../../verification/unix-send/README.md) checks when a
 write can commit and how it wraps in the ring. The queue tests check
 that a retry leaves the queued data and file descriptors untouched.
 
+### Timing the allocator and scheduler
+
+The [placement test](../../compat/xavier/mmap-placement.c) allocates 256
+single pages with no hint, first on their own and then following 64 MiB
+of reserved or writable memory. It frees alternate pages, requests those
+addresses again, checks zero fill and verifies the live pages. Only the
+allocation and initial data checks are included in `allocate_ns`.
+
+Use an existing Ethernet Image to run each program as PID 1 on four
+virtual CPUs. The same option works with `--stream-copy`. Each output
+file must be new. Omit `--probe-image` to build a test without booting it.
+
+```sh
+image=target/xavier/ethernet-alpine/Image
+python3 -B scripts/xavier_alpine.py --mmap-placement mmap-placement --probe-image "$image"
+python3 -B scripts/xavier_alpine.py --cpu-timing cpu-timing --probe-image "$image"
+chmod +x mmap-placement cpu-timing
+```
+
+The [three pairs of QEMU runs](../../compat/results/xavier-20270101/native-build/placement/README.md)
+show how much time the old search spent scanning an occupied prefix.
+The [proof](../../verification/mmap-placement/README.md) checks when
+it is safe to skip those pages.
+
+Copy the two AArch64 binaries to Linux or Keruba on the board to compare
+the same work. The [timing program](../../compat/xavier/cpu-timing.c)
+counts a fixed sequence of integer operations while a second process
+wakes on a 20 ms schedule. Pinning the worker to CPU 1 and the timer
+to CPU 0 separates the compute and wakeup measurements.
+
+```sh
+./mmap-placement
+./cpu-timing -s 5
+./cpu-timing -s 5 -c 1 -t 0 -S
+./cpu-timing -s 10 -t 0 -H
+```
+
+`-S` adds a sleeping thread to the worker process. `-H` measures only
+the timer, which can run alongside a build. Compare thread CPU time with
+wall time and look at the count and lateness of missed wakeups. The
+checksum is comparable only for identical step counts. Performance
+varies with clock speed and other work on the host.
+
 ### Build Keruba under Alpine on the Xavier
 
 The [first physical build](../../compat/results/xavier-20270101/native-build/README.md)

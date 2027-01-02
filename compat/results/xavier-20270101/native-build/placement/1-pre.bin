@@ -1,0 +1,28 @@
+
+Keruba / QEMU virt / Xavier layout
+Keruba EL2 -> EL1  MIDR 0x410fd083  counter 62500000 Hz
+Keruba MMU on / 40-bit PA / boot CPU
+Keruba GICv2 / physical timer PPI 30 acknowledged
+Keruba arm64 / FDT 0x91000000
+Keruba RAM total=2147483648 reserved=35549184 metadata=71303168 managed=2040631296 ranges=5 first=0x93009000
+Keruba initrd 0x93000000..0x93009000, 498201 frames
+Keruba MMU A=15 B=16 reissued=15 stale=denied zero=4096
+Keruba EL0 /init entry=0x2113a0 sp=0x3feffe80
+Keruba CPU 0 affinity=0x0 timer=30
+Keruba CPU 1 affinity=0x1 timer=30
+Keruba CPU 2 affinity=0x2 timer=30
+Keruba CPU 3 affinity=0x3 timer=30
+Keruba SMP online=4
+mmap-placement: empty count=256 prefix=0 setup_ns=273008 allocate_ns=24526992 reuse_cleanup_ns=15787008
+mmap-placement: reserved count=256 prefix=67108864 setup_ns=7072000 allocate_ns=903023008 reuse_cleanup_ns=20194992
+mmap-placement: resident count=256 prefix=67108864 setup_ns=67938000 allocate_ns=2699908992 reuse_cleanup_ns=122972000
+mmap-placement: PASS
+Keruba init wait status 0
+Keruba SMP outstanding_at_stop=0
+Keruba SMP cpu=0 runs=2333 timer=0
+Keruba SMP cpu=1 runs=0 timer=0
+Keruba SMP cpu=2 runs=0 timer=0
+Keruba SMP cpu=3 runs=0 timer=0
+Keruba SMP parked=3 migrations=0 overlap_ns=0
+Keruba MMU drained=17683 frame=158 old=291 new=35379 zero=4096
+Keruba power down
