@@ -8,7 +8,8 @@ use super::{gr_boot, gr_device, gr_image, gr_methods, gr_platform, gr_tables, hu
 use core::sync::atomic::{AtomicBool, Ordering};
 
 const GR: u32 = 1 << 12;
-const GRAPHICS: u32 = GR | (1 << 27) | (1 << 28); // PGRAPH, BLG, PERFMON
+const GR_COPY: u32 = (1 << 6) | (1 << 7); // LCE0 and LCE1 share runlist 0.
+const GRAPHICS: u32 = GR | GR_COPY | (1 << 27) | (1 << 28); // PGRAPH, BLG, PERFMON
 const ENGINE: usize = BASE + 0x10a3c0;
 const PMU: usize = BASE + 0x10a000;
 const FECS: usize = BASE + 0x409000;
@@ -33,6 +34,7 @@ pub enum Error {
     Controllers(gr_boot::Error),
     Device(gr_device::Error),
     Platform(gr_platform::Error),
+    Draw(super::gr_draw::Error),
     Interrupt(u32),
     Image(gr_image::Error),
     Method(gr_methods::Error),
@@ -249,7 +251,7 @@ fn golden(
     Ok(p)
 }
 
-fn inspect(hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error> {
+fn inspect(hw: &mut impl Io, seed: u32, report: &mut impl FnMut(Event)) -> Result<(), Error> {
     let cfg = capacity(hw, PMU)?;
     let fecs = capacity(hw, FECS)?;
     let gpccs = capacity(hw, GPCCS)?;
@@ -354,11 +356,19 @@ fn inspect(hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error
             ],
         ));
     }
-    let _prepared = saved?;
+    let prepared = saved?;
+    // SAFETY: Single boot owner, synchronized context, no outstanding GR
+    // work. STORAGE remains pinned even on a failed channel teardown.
+    unsafe {
+        super::gr_draw::draw(hw, &raw mut STORAGE, &prepared, seed, |name, values| {
+            report(Event::Graphics(name, values))
+        })
+    }
+    .map_err(Error::Draw)?;
     Ok(())
 }
 
-pub fn run(hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error> {
+pub fn run(hw: &mut impl Io, seed: u32, report: &mut impl FnMut(Event)) -> Result<(), Error> {
     if CLAIMED.swap(true, Ordering::AcqRel) {
         return Err(Error::Owned);
     }
@@ -368,7 +378,7 @@ pub fn run(hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error
         "start MC/PMU engine",
         [before, engine, 0, 0],
     ));
-    if before & GRAPHICS != 0 || engine > 1 {
+    if before & GRAPHICS != 0 || engine > 1 || !top::graphics_group(hw) {
         return Err(Error::Owned);
     }
     let first = (|| {
@@ -380,10 +390,10 @@ pub fn run(hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error
             "enabled MC/PMU engine",
             [enabled, hw.read(ENGINE), 0, 0],
         ));
-        if enabled & GR == 0 {
+        if enabled & (GR | GR_COPY) != GR | GR_COPY {
             return Err(Error::Enable);
         }
-        inspect(hw, report)
+        inspect(hw, seed, report)
     })();
     let reset = set(hw, ENGINE, 1);
     let after = set(hw, top::ENABLE, before);

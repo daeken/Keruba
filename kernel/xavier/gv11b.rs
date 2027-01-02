@@ -10,7 +10,7 @@ mod acr;
 pub mod arena;
 #[path = "gv11b/channel.rs"]
 mod channel;
-#[cfg(test)]
+#[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/clear3d.rs"]
 mod clear3d;
 #[path = "gv11b/copy.rs"]
@@ -36,6 +36,9 @@ mod gr_channel;
 #[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_device.rs"]
 mod gr_device;
+#[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gv11b/gr_draw.rs"]
+mod gr_draw;
 #[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_image.rs"]
 mod gr_image;
@@ -325,7 +328,7 @@ pub fn execute(
     let issued = s.issue(hw, job.memory, &mut report);
     #[cfg(keruba_gv11b_gr)]
     if job.inventory && issued.is_ok() {
-        let result = graphics::run(hw, &mut report);
+        let result = graphics::run(hw, job.token, &mut report);
         let restore_failed = result == Err(graphics::Error::Restore);
         report(Event::GraphicsResult(result));
         if restore_failed {

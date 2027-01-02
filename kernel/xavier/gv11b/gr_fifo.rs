@@ -252,6 +252,11 @@ impl Queue {
         Ok(())
     }
 
+    /// True while this attempt still owns DMA backing, including after a failed stop.
+    pub fn retains_backing(&self) -> bool {
+        self.state != State::Idle
+    }
+
     /// Sample GR state and both PBDMAs without acknowledging faults.
     pub fn snapshot(&self, hw: &mut impl Io) -> Snapshot {
         Snapshot {

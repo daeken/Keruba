@@ -100,6 +100,31 @@ fn decode(words: &[u32], mut emit: impl FnMut(Engine)) -> Result<Route, Invalid>
     Ok(Route { graphics, copy })
 }
 
+/// The two logical copy engines sharing the GR runlist must come out
+/// of reset before RAMFC advertises GR+CE. Verify the fixed silicon route
+/// before using the corresponding constant MC bits. Do not construct a
+/// reset mask from untrusted TOP data.
+#[cfg(any(test, keruba_gv11b_gr))]
+fn matches_gr_group(words: &[u32]) -> bool {
+    let mut seen = 0u8;
+    let group = decode(words, |e| {
+        seen |= match (e.kind, e.instance, e.id, e.runlist, e.reset, e.base) {
+            (GRAPHICS, 0, 0, 0, 12, 0x400000) => 1,
+            (LOGICAL_COPY, 0, 2, 0, 6, 0x104000) => 2,
+            (LOGICAL_COPY, 1, 3, 0, 7, 0x104000) => 4,
+            (LOGICAL_COPY, 2, 1, 1, 21, 0x104000) => 8,
+            _ => 16,
+        };
+    });
+    group.is_ok() && seen == 15
+}
+
+#[cfg(any(test, keruba_gv11b_gr))]
+pub fn graphics_group(hw: &mut impl Io) -> bool {
+    let words: [u32; 64] = core::array::from_fn(|i| hw.read(RECORDS + 4 * i));
+    matches_gr_group(&words) && pbdma(hw) == [1, 1, 2] && hw.read(BASE + 0x204) & 7 == 7
+}
+
 pub fn pbdma(hw: &mut impl Io) -> [u32; 3] {
     core::array::from_fn(|i| hw.read(BASE + 0x2390 + i * 4))
 }
@@ -135,6 +160,13 @@ mod tests {
             0x8006183e, 0x80000003, 0x00400205, 0x88028c3e, 0x8000004f, 0x0010407d, 0x8c030e3e,
             0x8000004f, 0x04104085, 0x8423aa3e, 0x8000004f, 0x0810408d,
         ]);
+        assert!(matches_gr_group(&words));
+        for pos in [0, 3, 6, 9] {
+            let mut altered = words;
+            altered[pos] ^= 0x200;
+            assert!(!matches_gr_group(&altered));
+        }
+        assert!(!matches_gr_group(&words[3..]));
         let mut engines = 0;
         let route = decode(&words, |_| engines += 1).unwrap();
         assert_eq!(engines, 4);
