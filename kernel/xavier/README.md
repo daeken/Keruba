@@ -14,7 +14,7 @@ different images. The table describes what we have run on the kit.
 | eMMC | SDMMC4 reads the 31.3 GB user area, both GPT copies and [42 partition entries](../../compat/results/xavier-20270101/alpine-drives/README.md). Alpine mounted a 64 MiB ext4 root read-write | Writes are confined to a [guarded file](#alpine-on-a-guarded-emmc-extent) on APP. No boot partition or power-loss testing. |
 | Ethernet | [Gigabit EQOS](../../compat/results/xavier-20270101/ethernet/README.md), Marvell PHY, DHCPv4, DNS, ping, TCP, UDP, HTTPS and [SSH](../../compat/results/xavier-20270101/ethernet/ssh/README.md) | One polled queue per direction. No Wi-Fi or Bluetooth driver. |
 | Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1, Tegra RTC and [MAX20024 wall time](#wall-time) | Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
-| HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) captured the boot screen and delivered live 1080p frames to Alpine through `/dev/video0` | One fixed RGB input. No V4L2 streaming queue, hot-plug support or HDMI audio. |
+| HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) captured the boot screen and Keruba’s moving test card at 1080p through `/dev/video0` | One fixed RGB input. No V4L2 streaming queue, hot-plug support or HDMI audio. |
 | Video and peripherals | Serial is the working user interface | Native display output, GPU, cameras, audio, accelerator and general expansion bus drivers remain open. |
 
 ## HDMI input
@@ -107,6 +107,45 @@ describe the slot and firmware interface. The [MZ0380 protocol notes](https://gi
 and [MST3367 timing measurements](https://github.com/Wolffyx/hd60pro-linux-driver/blob/a7bd99c7070f00cfc602f911e268f4793d9211dc/src/mz0380-mst3367-signal.c)
 document the card commands and counters. Keruba uses the existing EDID
 and the card’s onboard firmware. It writes neither.
+
+### Check a moving picture
+
+The [loopback test](../linux/src/xavier/loopback.rs) is opt-in.
+The regular capture build only reads the card. To build a test image
+for this kit and the dedicated Alpine filesystem, use
+
+```sh
+python3 -B scripts/xavier_root.py --capture --hdmi-loopback --cpus 8 --smoke alpine.ext4
+```
+
+Use `target/xavier/root-loopback/Image` in a separate guarded-root
+entry. Keep the literal `${cbootargs}` before `root=/dev/vda` in
+`APPEND` so CBoot supplies the active framebuffer. The [first
+attempt](../../compat/results/xavier-20270101/hdmi/loopback/README.md)
+omitted this and Keruba refused to draw. On the next boot, the same
+Image checked the reservation, scanout geometry and splash pixels
+before saving the original picture. The test writes only the active
+1920 × 1080 pixels. CBoot still controls the display mode.
+
+The [chart](../linux/src/xavier/loopback/chart.rs) shows eight colors,
+sixteen gray levels and a moving light that advances four times a
+second. During the two-minute test, run the [clip client](../../compat/xavier/hdmi-clip.c)
+on Alpine with at least 200 MiB free in a RAM filesystem. Build it
+in the same AArch64 environment as `hdmi-read`.
+
+```sh
+cc -O2 -std=c11 -static -o hdmi-clip compat/xavier/hdmi-clip.c
+# On the board, with /opt on tmpfs
+./hdmi-clip /opt/loop.y4m
+```
+
+The client takes 64 samples at a target of eight per second and
+keeps them in memory until sampling ends. The first two recordings
+each saw every position. Two jumps in the first and one in the
+second show where sampling stalled. On timeout or shutdown Keruba
+restores the original framebuffer and checks every word. On the
+board, a fresh HDMI capture after timeout also matched
+`/dev/hdmi-boot.y4m` byte for byte.
 
 ## First serial probe
 

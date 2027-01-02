@@ -66,8 +66,16 @@ the PCIe slot](kernel/xavier/README.md#hdmi-input), locked to
 in RAM. Alpine sent it over Ethernet. All 3,110,472 bytes matched on
 the board and both Macs. A [Linux V4L2 client](compat/xavier/hdmi-read.c)
 then read **3,600 live frames in 71.929 seconds** from `/dev/video0`.
-That’s about 50 frames per second on this test. The scene stayed
-still and Keruba’s console still uses serial.
+That first run averaged 50.05 frames per second on a still picture.
+
+**We’ve seen Keruba change the screen through the real cable.**
+Keruba painted a [two-minute test card](compat/results/xavier-20270101/hdmi/loopback/README.md)
+in the framebuffer CBoot left running. Two recordings caught the
+moving light in all 16 positions, with some skipped steps. When
+Keruba put the original pixels back, a fresh HDMI capture matched
+the boot picture byte for byte. The console still uses serial.
+
+![Keruba test card captured by Alpine through the HD60 Pro](compat/results/xavier-20270101/hdmi/loopback/first-pattern.png)
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP

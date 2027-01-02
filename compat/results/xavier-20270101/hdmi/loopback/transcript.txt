@@ -1,0 +1,25 @@
+Keruba loopback test refused unexpected CBoot framebuffer
+
+Keruba MAX20024 RTC 1798863706 UTC seconds
+Keruba loopback original light=29892 dark=2432 mismatch=0 read_us=276447
+Keruba loopback 1920x1080 RGB bars step_ms=250 duration_s=120 paint_us=4973
+b79f3d41e6e2577ff030dd7af5b8baa5a6a5c4031a38da0db12861a1743b7cc1  first-pattern.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+Sat Jan  2 04:21:53 UTC 2027
+Sat Jan  2 04:21:59 UTC 2027
+a5007a911d26ef7e029cd09835162b9cb99ab1157526828797154c0988a51e02  hdmi-clip
+clip frames=64 bytes=199066049
+77923f03e48e2e76492e7f99b769cbfe86cec1b6009517c98ca35844458e8e6c  loop.y4m
+3190840 loop.y4m.gz
+1bde071903f8428b012e22692685574aa6a5d95d2066a16b5e9b6824a4e9693a  loop.y4m.gz
+clip=0
+clip frames=64 bytes=199066049
+ef5d270418fd441cd34f1e7991fd3afa92817642d169cbf0b53fb2aa90bdf536  second.y4m
+3190362 second.y4m.gz
+0b7c2e92fba100364acabed61d5825adee9875d3971e1da311ebde770c45d9b9  second.y4m.gz
+repeat=0
+Keruba loopback changes=479 original restored=true
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  restored.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+Sat Jan  2 04:24:07 UTC 2027
+restored_cmp=0
