@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "window.h"
 #include "xdg-shell-client-protocol.h"
+#include "viewporter-client-protocol.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -33,6 +34,10 @@ struct client {
     struct wl_compositor *compositor;
     struct wl_shm *shm;
     struct xdg_wm_base *wm;
+    struct wp_viewporter *viewporter;
+    struct wp_viewport *viewport;
+    uint32_t viewporter_name;
+    bool layout_dirty;
     struct wl_surface *surface;
     struct xdg_surface *shell_surface;
     struct xdg_toplevel *toplevel;
@@ -202,6 +207,10 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
         c->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
         if (c->shm)
             wl_shm_add_listener(c->shm, &shm_listener, c);
+    } else if (!strcmp(interface, wp_viewporter_interface.name) && !c->viewporter) {
+        c->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
+        c->viewporter_name = name;
+        c->layout_dirty = true;
     } else if (!strcmp(interface, xdg_wm_base_interface.name) && !c->wm) {
         c->wm = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
         if (c->wm)
@@ -211,9 +220,17 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
 
 static void global_remove(void *data, struct wl_registry *registry, uint32_t name)
 {
-    (void)data;
+    struct client *c = data;
     (void)registry;
-    (void)name;
+    if (c->viewporter && name == c->viewporter_name) {
+        if (c->viewport) {
+            wp_viewport_destroy(c->viewport);
+            c->viewport = NULL;
+        }
+        wp_viewporter_destroy(c->viewporter);
+        c->viewporter = NULL;
+        c->layout_dirty = true;
+    }
 }
 
 static const struct wl_registry_listener registry_listener = {.global = global, .global_remove = global_remove};
@@ -235,6 +252,7 @@ static void surface_configure(void *data, struct xdg_surface *surface, uint32_t 
     c->width = c->pending_width > 0 ? c->pending_width : RGBA_WIDTH;
     c->height = c->pending_height > 0 ? c->pending_height : RGBA_HEIGHT;
     c->configured = true;
+    c->layout_dirty = true;
 }
 
 static const struct xdg_surface_listener surface_listener = {.configure = surface_configure};
@@ -293,16 +311,40 @@ static void destroy_buffer(struct frame_buffer *slot)
     *slot = (struct frame_buffer){0};
 }
 
+/* Viewport state and the matching buffer attachment take effect on the same
+ * commit. Destroying a viewport clears its pending destination on commit. */
+static int update_layout(struct client *c)
+{
+    if (!c->layout_dirty)
+        return 0;
+    if (c->viewporter && c->width > 0 && c->height > 0 &&
+        (int64_t)c->width * RGBA_HEIGHT == (int64_t)c->height * RGBA_WIDTH) {
+        if (!c->viewport) {
+            c->viewport = wp_viewporter_get_viewport(c->viewporter, c->surface);
+            if (!c->viewport)
+                return -1;
+        }
+        wp_viewport_set_destination(c->viewport, c->width, c->height);
+    } else if (c->viewport) {
+        wp_viewport_destroy(c->viewport);
+        c->viewport = NULL;
+    }
+    c->layout_dirty = false;
+    return 0;
+}
+
 static int resize_buffer(struct client *c, struct frame_buffer *slot)
 {
     if (slot->busy)
         return fail(EBUSY);
-    if (slot->width == c->width && slot->height == c->height)
-        return 0;
-    int64_t stride = (int64_t)c->width * 4;
-    if (c->width <= 0 || c->height <= 0 || stride > INT32_MAX || c->height > INT32_MAX / stride)
+    int32_t width = c->viewport ? RGBA_WIDTH : c->width;
+    int32_t height = c->viewport ? RGBA_HEIGHT : c->height;
+    int64_t stride = (int64_t)width * 4;
+    if (width <= 0 || height <= 0 || stride > INT32_MAX || height > INT32_MAX / stride)
         return fail(EOVERFLOW);
-    int32_t bytes = (int32_t)(stride * c->height);
+    if (slot->width == width && slot->height == height)
+        return 0;
+    int32_t bytes = (int32_t)(stride * height);
     destroy_buffer(slot);
     int fd = memfd_create("orbital-dawn-wl-shm", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (fd < 0)
@@ -318,8 +360,8 @@ static int resize_buffer(struct client *c, struct frame_buffer *slot)
     slot->pixels = pixels;
     slot->bytes = bytes;
     slot->stride = (int32_t)stride;
-    slot->width = c->width;
-    slot->height = c->height;
+    slot->width = width;
+    slot->height = height;
     slot->owner = c;
     pool = wl_shm_create_pool(c->shm, fd, bytes);
     if (!pool)
@@ -371,7 +413,7 @@ static int connect_window(struct client *c, const char *title, const char *app_i
     xdg_toplevel_set_title(c->toplevel, title);
     xdg_toplevel_set_app_id(c->toplevel, app_id);
     wl_surface_commit(c->surface);
-    if (wait_for(c, FIRST_CONFIGURE) < 0)
+    if (wait_for(c, FIRST_CONFIGURE) < 0 || update_layout(c) < 0)
         return -1;
     printf("wayland_xdg_shell=configured width=%d height=%d\n", c->width, c->height);
     for (unsigned i = 0; i < BUFFERS; ++i) {
@@ -381,9 +423,29 @@ static int connect_window(struct client *c, const char *title, const char *app_i
     return 0;
 }
 
+static inline uint32_t xrgb(const uint8_t *p)
+{
+    return UINT32_C(0xff000000) | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+}
+
+static void paint_native(uint32_t *restrict out, const uint8_t *restrict rgba, size_t stride)
+{
+    for (unsigned y = 0; y < RGBA_HEIGHT; ++y) {
+        const uint8_t *p = rgba;
+        for (unsigned x = 0; x < RGBA_WIDTH; ++x, p += 4)
+            *out++ = xrgb(p);
+        if (y + 1 < RGBA_HEIGHT)
+            rgba += stride;
+    }
+}
+
 static void paint(struct frame_buffer *slot, const uint8_t *rgba, size_t stride)
 {
     const uint32_t width = (uint32_t)slot->width, height = (uint32_t)slot->height;
+    if (width == RGBA_WIDTH && height == RGBA_HEIGHT) {
+        paint_native(slot->pixels, rgba, stride);
+        return;
+    }
     uint32_t draw_width = width, draw_height = height;
     if ((uint64_t)width * RGBA_HEIGHT < (uint64_t)height * RGBA_WIDTH)
         draw_height = (uint32_t)((uint64_t)width * RGBA_HEIGHT / RGBA_WIDTH);
@@ -396,14 +458,15 @@ static void paint(struct frame_buffer *slot, const uint8_t *rgba, size_t stride)
         memset(slot->pixels, 0, (size_t)slot->bytes);
     const uint64_t step_x = ((uint64_t)RGBA_WIDTH << 32) / draw_width;
     const uint64_t step_y = ((uint64_t)RGBA_HEIGHT << 32) / draw_height;
-    for (uint32_t y = 0; y < draw_height; ++y) {
-        size_t source_y = (size_t)(((2 * y + UINT64_C(1)) * step_y / 2) >> 32);
+    uint64_t sample_y = step_y / 2;
+    for (uint32_t y = 0; y < draw_height; ++y, sample_y += step_y) {
+        size_t source_y = (size_t)(sample_y >> 32);
         const uint8_t *row = rgba + source_y * stride;
         uint32_t *out = slot->pixels + (size_t)(top + y) * width + left;
         uint64_t sample_x = step_x / 2;
         for (uint32_t x = 0; x < draw_width; ++x, sample_x += step_x) {
             const uint8_t *p = row + 4 * (sample_x >> 32);
-            out[x] = UINT32_C(0xff000000) | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+            out[x] = xrgb(p);
         }
     }
 }
@@ -413,7 +476,7 @@ bool window_present(const uint8_t *rgba, unsigned width, unsigned height, size_t
     struct client *c = &session;
     if (c->closed || interrupted)
         return false;
-    if (width != RGBA_WIDTH || height != RGBA_HEIGHT || stride < STRIDE ||
+    if (!rgba || width != RGBA_WIDTH || height != RGBA_HEIGHT || stride < STRIDE ||
         height - 1 > (SIZE_MAX - STRIDE) / stride) {
         fputs("Invalid RGBA8 frame geometry\n", stderr);
         return false;
@@ -428,7 +491,7 @@ bool window_present(const uint8_t *rgba, unsigned width, unsigned height, size_t
     if (c->buffers[index].busy)
         index = (index + 1) % BUFFERS;
     struct frame_buffer *slot = &c->buffers[index];
-    if (resize_buffer(c, slot) < 0) {
+    if (update_layout(c) < 0 || resize_buffer(c, slot) < 0) {
         report_error(c, "Resize Wayland shared buffer");
         return false;
     }
@@ -439,11 +502,11 @@ bool window_present(const uint8_t *rgba, unsigned width, unsigned height, size_t
         return false;
     }
     wl_surface_attach(c->surface, slot->buffer, 0, 0);
-    xdg_surface_set_window_geometry(c->shell_surface, 0, 0, slot->width, slot->height);
+    xdg_surface_set_window_geometry(c->shell_surface, 0, 0, c->width, c->height);
     if (wl_surface_get_version(c->surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION)
         wl_surface_damage_buffer(c->surface, 0, 0, slot->width, slot->height);
     else
-        wl_surface_damage(c->surface, 0, 0, slot->width, slot->height);
+        wl_surface_damage(c->surface, 0, 0, c->width, c->height);
     wl_surface_commit(c->surface);
     slot->busy = true;
     if (++c->busy > c->busy_peak)
@@ -544,6 +607,8 @@ static void disconnect_window(void)
         destroy_buffer(&c->buffers[i]);
     if (c->toplevel) xdg_toplevel_destroy(c->toplevel);
     if (c->shell_surface) xdg_surface_destroy(c->shell_surface);
+    if (c->viewport) wp_viewport_destroy(c->viewport);
+    if (c->viewporter) wp_viewporter_destroy(c->viewporter);
     if (c->surface) wl_surface_destroy(c->surface);
     if (c->wm) xdg_wm_base_destroy(c->wm);
     if (c->shm) wl_shm_destroy(c->shm);

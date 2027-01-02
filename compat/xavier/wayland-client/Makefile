@@ -4,15 +4,17 @@ TIDE ?= ../cuda/tide
 GLSLC ?= glslc
 PKG_CONFIG ?= pkg-config
 WAYLAND_SCANNER ?= wayland-scanner
-XDG_SHELL ?= $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+PROTOCOLS_DIR ?= $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
+VIEWPORTER ?= $(PROTOCOLS_DIR)/stable/viewporter/viewporter.xml
+XDG_SHELL ?= $(PROTOCOLS_DIR)/stable/xdg-shell/xdg-shell.xml
 CFLAGS ?= -O2 -Wall -Wextra -Wpedantic
 WAYLAND_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags wayland-client)
 WAYLAND_LIBS ?= $(shell $(PKG_CONFIG) --libs wayland-client)
 LDLIBS ?= -lvulkan -lm
 
 SHADERS = $(OUT)/sky-vert.inc $(OUT)/sky-frag.inc $(OUT)/mesh-vert.inc $(OUT)/mesh-frag.inc
-PROTOCOL_H = $(OUT)/xdg-shell-client-protocol.h
-PROTOCOL_C = $(OUT)/xdg-shell-protocol.c
+PROTOCOL_H = $(OUT)/xdg-shell-client-protocol.h $(OUT)/viewporter-client-protocol.h
+PROTOCOL_C = $(OUT)/xdg-shell-protocol.c $(OUT)/viewporter-protocol.c
 ORBIT_SRC = $(ORBIT)/orbit.c $(ORBIT)/scene.c
 ORBIT_HEADERS = $(ORBIT)/orbit.h $(ORBIT)/scene.h
 
@@ -27,20 +29,23 @@ $(OUT)/%-vert.inc: $(ORBIT)/%.vert | $(OUT)
 $(OUT)/%-frag.inc: $(ORBIT)/%.frag | $(OUT)
 	$(GLSLC) --target-env=vulkan1.0 -Os -mfmt=c "$<" -o "$@"
 
-$(PROTOCOL_H): $(XDG_SHELL) | $(OUT)
+$(OUT)/xdg-shell-client-protocol.h $(OUT)/xdg-shell-protocol.c: $(XDG_SHELL)
+$(OUT)/viewporter-client-protocol.h $(OUT)/viewporter-protocol.c: $(VIEWPORTER)
+
+$(PROTOCOL_H): | $(OUT)
 	$(WAYLAND_SCANNER) client-header "$<" "$@"
 
-$(PROTOCOL_C): $(XDG_SHELL) | $(OUT)
+$(PROTOCOL_C): | $(OUT)
 	$(WAYLAND_SCANNER) private-code "$<" "$@"
 
 $(OUT)/nvk-orbit-wayland: client.c window.c window.h $(ORBIT_SRC) $(ORBIT_HEADERS) $(SHADERS) $(PROTOCOL_H) $(PROTOCOL_C)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WAYLAND_CFLAGS) -std=c11 -I"$(OUT)" -I"$(ORBIT)" \
-		client.c window.c $(ORBIT_SRC) "$(PROTOCOL_C)" $(LDFLAGS) $(LDLIBS) $(WAYLAND_LIBS) -o "$@"
+		client.c window.c $(ORBIT_SRC) $(PROTOCOL_C) $(LDFLAGS) $(LDLIBS) $(WAYLAND_LIBS) -o "$@"
 
 tide: $(OUT)/tide-wayland
 
 $(OUT)/tide-wayland: window.c window.h $(TIDE)/tide.c $(PROTOCOL_H) $(PROTOCOL_C)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WAYLAND_CFLAGS) -std=c11 -DTIDE_WAYLAND -I"$(OUT)" -I. \
-		window.c "$(TIDE)/tide.c" "$(PROTOCOL_C)" $(LDFLAGS) -ldl $(WAYLAND_LIBS) -o "$@"
+		window.c "$(TIDE)/tide.c" $(PROTOCOL_C) $(LDFLAGS) -ldl $(WAYLAND_LIBS) -o "$@"
 
 .PHONY: all tide

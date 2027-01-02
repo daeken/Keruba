@@ -1,12 +1,20 @@
-# Orbital Dawn on Wayland
+# Orbital Dawn and Tide on Wayland
 
 `nvk-orbit-wayland` opens a standard xdg-shell window and presents the 960 × 540 Orbital Dawn scene rendered by Mesa NVK. The client turns each completed Vulkan RGBA8 readback into a native-endian XRGB8888 `wl_shm` buffer. It renders the scene on the GPU and uses shared memory for presentation. The compositor chooses its own rendering backend.
+
+[Tide](../cuda/tide/README.md) shares this presentation code. Build
+its CUDA host with `make tide` and point it at the PTX file and the
+board's driver library. Both programs submit 960 × 540 buffers to the
+compositor when it offers `wp_viewporter` and the configured window is
+16∶9. The compositor scales to the requested size. For other shapes or
+without that protocol the client fits the picture into a window-sized
+buffer and adds black bars where necessary.
 
 The window acknowledges its initial xdg-shell configure before attaching a buffer. Each of the two buffers uses a size-sealed memfd and becomes available for writes again after its `wl_buffer.release` event. The window follows the compositor's configured dimensions while preserving the scene's aspect ratio. Frame callbacks pace commits and the test waits for the final callback before holding or exiting.
 
 ## Build
 
-Use a C11 compiler, Make, pkg-config, `libvulkan-dev`, `glslc`, `libwayland-dev`, `libwayland-bin` and `wayland-protocols`. The build compiles the original Orbital Dawn sources and shaders, and generates bindings from the installed stable xdg-shell specification. The arm64 test bundle uses Debian trixie Wayland 1.23.1-3 and wayland-protocols 1.44-1.
+Use a C11 compiler, Make, pkg-config, `libvulkan-dev`, `glslc`, `libwayland-dev`, `libwayland-bin` and `wayland-protocols`. The build compiles the original Orbital Dawn sources and shaders, and generates bindings from the installed stable xdg-shell and viewporter specifications. The arm64 test bundle uses Debian trixie Wayland 1.23.1-3 and wayland-protocols 1.44-1.
 
 ```sh
 make
@@ -36,7 +44,7 @@ export XDG_RUNTIME_DIR=/opt/xdg WAYLAND_DISPLAY=wayland-0
 ORBIT_VULKAN=26 /opt/wl-client/run --rgba-stdin --frames 3 --hold-ms 3000 < frames.rgba
 ```
 
-Each frame consists of 540 top-to-bottom rows of 960 pixels in R, G, B, A byte order with no padding or header. The client ignores alpha, scales to the configured window and presents through the same callback-paced XRGB8888 buffers. It makes no Vulkan calls in this mode. It reads exactly the requested frames and starts the hold after the final callback, even if the producer keeps the pipe open. Early EOF reports the frame number and byte count and exits with failure. The final summary includes commits, callbacks and buffer releases. The producer can use Xavier's own C library while the client runs with the bundled Debian loader.
+Each frame consists of 540 top-to-bottom rows of 960 pixels in R, G, B, A byte order with no padding or header. The client ignores alpha and presents through the same callback-paced XRGB8888 buffers. It makes no Vulkan calls in this mode. It reads exactly the requested frames and starts the hold after the final callback, even if the producer keeps the pipe open. Early EOF reports the frame number and byte count and exits with failure. The final summary includes commits, callbacks and buffer releases. The producer can use Xavier's own C library while the client runs with the bundled Debian loader.
 
 ## Shared pool resize check
 
