@@ -577,7 +577,16 @@ unsafe fn enable_mmu(base: u64) {
     #[cfg(keruba_runtime)]
     assert!(dynamic::supports_ram());
     let tcr = 0xb5903519u64 | if cfg!(keruba_runtime) { 2u64 << 32 } else { 0 };
-    sctlr = (sctlr & !0x0700001a) | 0x81005;
+    // M, C, I and WXN on every CPU. Xavier has eight homogeneous Carmel
+    // cores, so EL0 can use CTR_EL0 directly. Mesa's AArch64 cache_ops
+    // reads the writeback granule and uses DC CVAC/CIVAC on mapped buffers
+    // when the GPU memory type requires explicit flushes. UCT and UCI are
+    // the corresponding Linux arm64 SCTLR_EL1 settings. All address
+    // translations still use the caller's EL0 permissions.
+    const UCT: u64 = 1 << 15;
+    const UCI: u64 = 1 << 26;
+    const REQUIRED: u64 = 0x81005 | if cfg!(keruba_xavier) { UCT | UCI } else { 0 };
+    sctlr = (sctlr & !0x0700001a) | REQUIRED;
     // SAFETY: initial entry, no prior translation or cached data. The
     // executable, live stack and all table pages have identity mappings.
     unsafe {
@@ -592,7 +601,7 @@ unsafe fn enable_mmu(base: u64) {
     let ctl: u64;
     let root: u64;
     unsafe { asm!("mrs {}, sctlr_el1","mrs {}, ttbr0_el1",out(reg) ctl, out(reg) root) };
-    assert_eq!(ctl & 0x81005, 0x81005);
+    assert_eq!(ctl & REQUIRED, REQUIRED);
     assert_eq!(root, base);
 }
 

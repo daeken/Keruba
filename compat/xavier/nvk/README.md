@@ -23,6 +23,16 @@ make OUT=build-arm64 CC=aarch64-linux-gnu-gcc
 
 The host `glslc` generates two C include files from the original GLSL and targets Vulkan 1.0 SPIR-V. The C compiler embeds both shaders in the executable. `GLSLC`, `CPPFLAGS` and `LDFLAGS` can select another host shader compiler or point at a separate target sysroot. On the target, the executable needs the arm64 Vulkan loader, Mesa NVK ICD and its runtime dependencies, and access to the GPU render node. `--ppm PATH` is optional and writes a 64 × 64 binary RGB PPM from the mapped readback image.
 
+## Memory types
+
+The probe prints each Vulkan memory heap and its memory types before
+creating the logical device. Compare the `local` flag on both. On
+Xavier Mesa 25.0.7 reports one local heap and a single host-visible
+memory type without the device-local property. The triangle prefers
+device-local image storage and can also use that shared memory type.
+See [the first physical results](../../results/xavier-20270101/gpu/nvk/README.md)
+for the original output before these extra diagnostics.
+
 ## Expected result
 
 The vertex shader generates one triangle. The fragment shader shades alternating eight-pixel warm and cool squares using the fragment coordinate. Vulkan clears an RGBA8 attachment, draws the triangle, and copies the image to a host-visible buffer. The program waits up to ten seconds on the submission fence before it reads pixels.

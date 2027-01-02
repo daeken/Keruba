@@ -109,13 +109,28 @@ static void select_gpu(struct gpu *gpu, VkInstance instance, bool reference) {
     free(devices);
     if (!gpu->physical) fail(reference ? "REFERENCE_ONLY: no compatible Mesa llvmpipe CPU device"
                                       : "HARDWARE: no compatible NVIDIA GPU with Mesa NVK");
+    vkGetPhysicalDeviceMemoryProperties(gpu->physical, &gpu->memory);
+    for (uint32_t i = 0; i < gpu->memory.memoryHeapCount; ++i) {
+        const VkMemoryHeap *heap = &gpu->memory.memoryHeaps[i];
+        printf("heap=%u bytes=%" PRIu64 " flags=%#x local=%u\n", i, heap->size,
+               heap->flags, !!(heap->flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT));
+    }
+    for (uint32_t i = 0; i < gpu->memory.memoryTypeCount; ++i) {
+        const VkMemoryType *type = &gpu->memory.memoryTypes[i];
+        const VkMemoryPropertyFlags flags = type->propertyFlags;
+        printf("memory_type=%u heap=%u flags=%#x local=%u visible=%u coherent=%u cached=%u\n",
+               i, type->heapIndex, flags,
+               !!(flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
+               !!(flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT),
+               !!(flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
+               !!(flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT));
+    }
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo q = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = gpu->family,
                                  .queueCount = 1, .pQueuePriorities = &priority};
     VkDeviceCreateInfo info = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &q};
     VK(vkCreateDevice(gpu->physical, &info, NULL, &gpu->dev));
     vkGetDeviceQueue(gpu->dev, gpu->family, 0, &gpu->queue);
-    vkGetPhysicalDeviceMemoryProperties(gpu->physical, &gpu->memory);
 }
 
 static VkDeviceMemory allocate(struct gpu *gpu, VkMemoryRequirements req,

@@ -38,3 +38,21 @@ This example assumes the executable is at `/opt/render-check`.
 [Physical boot 106](../../results/xavier-20270101/gpu/render-node/README.md)
 passed the three standalone checks. The default run reached `NOUVEAU_EXEC`,
 which returned `EOPNOTSUPP` before the first clear.
+
+## AArch64 cache operations
+
+Mesa 26.1.6 on Tegra uses the CPU cache geometry when it sets up Vulkan
+and can explicitly synchronize noncoherent buffers. [cache-ops.c](cache-ops.c)
+exercises the same AArch64 instructions on one page of the calling process.
+Run both modes independently. The first reads the cache type register.
+The second cleans, then cleans and invalidates, then checks all 4,096 bytes.
+The 64-byte step in this test targets Xavier's Carmel cores.
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Werror cache-ops.c -o cache-ops
+./cache-ops geometry
+./cache-ops sync
+```
+
+[Linux arm64 SCTLR settings](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/sysreg.h#L825-L830) ·
+[Mesa AArch64 cache operations](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.1.6/src/util/cache_ops_aarch64.c)
