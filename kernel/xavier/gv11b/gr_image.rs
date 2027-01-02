@@ -6,7 +6,7 @@
 use super::{arena, gr_buffers, gr_channel, gr_topology, gr_vm, render_vm, vm};
 use core::mem::offset_of;
 
-const CAPACITY: usize = 0x40000;
+pub(super) const CAPACITY: usize = 0x40000;
 const MAGIC: u32 = 0x600d_c0de;
 const PAGE: usize = vm::PAGE_SIZE;
 const WORDS: usize = PAGE / 4;

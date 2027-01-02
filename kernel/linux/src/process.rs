@@ -496,7 +496,7 @@ impl Kernel<'_> {
         self.tables.assert_drained();
         self.files.assert_drained();
         #[cfg(keruba_gv11b_gr)]
-        self.memory.reap_gpu_pages();
+        self.service_render();
 
         // Workers live below their leader's task directory. Include departed
         // leaders and unreaped zombies, which still reserve a PID and proc names.

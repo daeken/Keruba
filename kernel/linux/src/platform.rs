@@ -41,7 +41,7 @@ mod ethernet;
 #[path = "xavier/gpu.rs"]
 mod gpu;
 #[cfg(keruba_gv11b_gr)]
-pub(crate) use gpu::{render_barrier, render_kind, render_revision, stage_render};
+pub(crate) use gpu::{Hardware, render_barrier, render_kind, render_revision};
 #[cfg(feature = "xavier-kms")]
 #[path = "xavier/kms.rs"]
 mod kms;

@@ -132,11 +132,11 @@ pub use platform::realtime_seconds;
 #[cfg(test)]
 pub(crate) use platform::with_timed_pair;
 use platform::{FRAMES, Mmu, REGIONS, SPACES, Withdrawal};
+#[cfg(keruba_gv11b_gr)]
+pub(crate) use platform::{Hardware, render_barrier, render_kind, render_revision};
 #[cfg(any(test, keruba_x86, keruba_xavier))]
 pub use platform::{Tick, Uart};
 pub use platform::{counter_hz, nanos, poweroff};
-#[cfg(keruba_gv11b_gr)]
-pub(crate) use platform::{render_barrier, render_kind, render_revision, stage_render};
 use range::LIMIT;
 pub(crate) const USER_LIMIT: usize = LIMIT;
 #[cfg(any(feature = "bootstrap", keruba_runtime))]

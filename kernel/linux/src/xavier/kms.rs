@@ -250,6 +250,10 @@ impl Scanout for Display {
     }
 
     fn present(&mut self, read: &mut ReadFrame<'_>, gamma: &drm::gamma::Gamma) -> Result<()> {
+        #[cfg(keruba_gv11b_gr)]
+        if self.stream.is_none() && gpu::in_use() {
+            return Err(16);
+        }
         if self.retired {
             return Err(EIO);
         }

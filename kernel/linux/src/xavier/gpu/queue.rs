@@ -5,6 +5,8 @@ use super::{Bus, DMA, Volatile, bpmp, fence_seed, gv11b, storage_window};
 use keruba_linux::xavier::loopback::BASE;
 
 pub(crate) struct Blitter {
+    #[cfg(keruba_gv11b_gr)]
+    _lease: super::Lease,
     fw: bpmp::Channel,
     session: gv11b::Session,
     seed: u32,
@@ -56,6 +58,8 @@ impl Blitter {
     /// The caller owns the GPU and validated scanout, pins every frame
     /// with stable coherent mappings until stop, and serializes all calls.
     pub(crate) unsafe fn start(pages: &[u64]) -> Option<Self> {
+        #[cfg(keruba_gv11b_gr)]
+        let lease = super::Lease::acquire()?;
         let mut hw = bus();
         let mut fw = bpmp::Channel::open(&mut hw).ok()?;
         let ptr = &raw mut DMA;
@@ -80,6 +84,8 @@ impl Blitter {
             "Keruba GPU CE2 stream open words={words} seed={seed:#010x}\n"
         ));
         Some(Self {
+            #[cfg(keruba_gv11b_gr)]
+            _lease: lease,
             fw,
             session,
             seed,

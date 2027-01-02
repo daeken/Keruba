@@ -40,6 +40,9 @@ mod gr_device;
 #[path = "gv11b/gr_draw.rs"]
 mod gr_draw;
 #[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gv11b/gr_exec.rs"]
+mod gr_exec;
+#[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_image.rs"]
 mod gr_image;
 #[cfg(any(test, keruba_gv11b_gr))]
@@ -51,9 +54,6 @@ mod gr_platform;
 #[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_push.rs"]
 pub mod gr_push;
-#[cfg(any(test, keruba_gv11b_gr))]
-#[path = "gv11b/render_vm.rs"]
-pub mod render_vm;
 #[cfg(any(test, keruba_gv11b_firmware))]
 #[path = "gv11b/gr_tables.rs"]
 pub mod gr_tables;
@@ -65,7 +65,7 @@ mod gr_topology;
 mod gr_vm;
 #[cfg(keruba_gv11b_gr)]
 #[path = "gv11b/graphics.rs"]
-mod graphics;
+pub mod graphics;
 #[path = "gv11b/hub.rs"]
 mod hub;
 #[cfg(any(test, keruba_gv11b_firmware))]
@@ -76,6 +76,9 @@ pub mod paint;
 #[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/pmu.rs"]
 mod pmu;
+#[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gv11b/render_vm.rs"]
+pub mod render_vm;
 #[path = "gv11b/reservation.rs"]
 mod reservation;
 #[path = "gv11b/submit.rs"]

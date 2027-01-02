@@ -1,10 +1,12 @@
-//! First, independent GR session on the Xavier. Owned only by the initial
-//! hardware inventory on CPU 0, with CE2 idle and the domain still powered.
+//! CPU0 owns GR from power-up through final release. Boot uses a single
+//! test surface. The render path retains independent contexts for Mesa's
+//! uploads and rendering and schedules one hardware runlist at a time.
 //! Related R32.6.1 nvgpu paths: gk20a/gr_gk20a.c:gk20a_init_gr_prepare,
 //! common/mc/mc_gm20b.c:gm20b_mc_reset, gp106/pmu_gp106.c:gp106_pmu_engine_reset.
 use super::super::storage_map::gpu;
 use super::{BASE, Event, Io, acr, firmware, gr_topology, netlist, reservation, top};
 use super::{gr_boot, gr_device, gr_image, gr_methods, gr_platform, gr_tables, hub};
+use super::{gr_exec, render_vm::RenderVm};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 const GR: u32 = 1 << 12;
@@ -16,6 +18,7 @@ const FECS: usize = BASE + 0x409000;
 const GPCCS: usize = BASE + 0x41a000;
 
 static mut STORAGE: gr_image::Storage = gr_image::Storage::ZERO;
+static mut SECOND: gr_image::Storage = gr_image::Storage::ZERO;
 static mut WORK: acr::Workspace = acr::Workspace::ZERO;
 static CLAIMED: AtomicBool = AtomicBool::new(false);
 
@@ -35,6 +38,7 @@ pub enum Error {
     Device(gr_device::Error),
     Platform(gr_platform::Error),
     Draw(super::gr_draw::Error),
+    Execute(gr_exec::Error),
     Interrupt(u32),
     Image(gr_image::Error),
     Method(gr_methods::Error),
@@ -167,21 +171,22 @@ fn golden(
     net: &netlist::Netlist<'_>,
     topology: &gr_topology::Topology,
     bytes: u32,
+    vm: Option<&mut RenderVm<'_>>,
     report: &mut impl FnMut(Event),
 ) -> Result<gr_image::Prepared, Error> {
     let storage = &raw mut STORAGE;
     // SAFETY: CPU0 owns this pinned allocation. No controller has been
     // given this PDB or RAMIN. prepare returns a value with no references.
+    let dma = storage.addr() as u64;
+    let pce = hw.read(BASE + 0x104028);
     let p = unsafe {
-        (*storage).prepare(
-            storage.addr() as u64,
-            bytes as usize,
-            topology,
-            hw.read(BASE + 0x104028),
-        )
+        match vm {
+            Some(vm) => (*storage).prepare_render(dma, bytes as usize, topology, pce, vm),
+            None => (*storage).prepare(dma, bytes as usize, topology, pce),
+        }
     }
     .map_err(Error::Image)?;
-    let root = p.layout.root_dma as u32;
+    let root = u32::try_from(p.layout.root_dma).map_err(|_| Error::Image(gr_image::Error::Dma))?;
     report(Event::Graphics(
         "channel PDB/instance/runlist/VEID header",
         [
@@ -251,7 +256,11 @@ fn golden(
     Ok(p)
 }
 
-fn inspect(hw: &mut impl Io, seed: u32, report: &mut impl FnMut(Event)) -> Result<(), Error> {
+fn inspect(
+    hw: &mut impl Io,
+    vm: Option<&mut RenderVm<'_>>,
+    report: &mut impl FnMut(Event),
+) -> Result<(gr_image::Prepared, gr_topology::Topology), Error> {
     let cfg = capacity(hw, PMU)?;
     let fecs = capacity(hw, FECS)?;
     let gpccs = capacity(hw, GPCCS)?;
@@ -295,7 +304,7 @@ fn inspect(hw: &mut impl Io, seed: u32, report: &mut impl FnMut(Event)) -> Resul
     };
     let bounds = reservation::measure(hw).ok_or(Error::Reservation)?;
     let work = &raw mut WORK;
-    // SAFETY: run is one-shot, no DMA reference to WORK is published
+    // SAFETY: the previous power cycle has ended. No DMA reference to WORK is published
     // before prepare returns, and the returned descriptor borrows only BL.
     let input = unsafe {
         (*work).prepare(
@@ -340,7 +349,7 @@ fn inspect(hw: &mut impl Io, seed: u32, report: &mut impl FnMut(Event)) -> Resul
         state(hw),
     ));
     ready?;
-    let saved = golden(hw, &net, &topology, sizes.golden_bytes, report);
+    let saved = golden(hw, &net, &topology, sizes.golden_bytes, vm, report);
     report(Event::Graphics(
         "context intr/exception/status/engine",
         state(hw),
@@ -356,19 +365,15 @@ fn inspect(hw: &mut impl Io, seed: u32, report: &mut impl FnMut(Event)) -> Resul
             ],
         ));
     }
-    let prepared = saved?;
-    // SAFETY: Single boot owner, synchronized context, no outstanding GR
-    // work. STORAGE remains pinned even on a failed channel teardown.
-    unsafe {
-        super::gr_draw::draw(hw, &raw mut STORAGE, &prepared, seed, |name, values| {
-            report(Event::Graphics(name, values))
-        })
-    }
-    .map_err(Error::Draw)?;
-    Ok(())
+    Ok((saved?, topology))
 }
 
-pub fn run(hw: &mut impl Io, seed: u32, report: &mut impl FnMut(Event)) -> Result<(), Error> {
+struct Reset {
+    before: u32,
+    engine: u32,
+}
+
+fn enable(hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<Reset, Error> {
     if CLAIMED.swap(true, Ordering::AcqRel) {
         return Err(Error::Owned);
     }
@@ -393,17 +398,215 @@ pub fn run(hw: &mut impl Io, seed: u32, report: &mut impl FnMut(Event)) -> Resul
         if enabled & (GR | GR_COPY) != GR | GR_COPY {
             return Err(Error::Enable);
         }
-        inspect(hw, seed, report)
+        Ok(())
     })();
-    let reset = set(hw, ENGINE, 1);
-    let after = set(hw, top::ENABLE, before);
-    let restored = set(hw, ENGINE, engine);
-    report(Event::Graphics(
-        "restored MC/PMU engine",
-        [after, restored, 0, 0],
-    ));
-    if reset != 1 || after != before || restored != engine {
-        return Err(Error::Restore);
+    let reset = Reset { before, engine };
+    if let Err(error) = first {
+        reset.restore(hw, report)?;
+        return Err(error);
     }
-    first
+    Ok(reset)
+}
+
+impl Reset {
+    fn restore(self, hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error> {
+        let Reset { before, engine } = self;
+        let reset = set(hw, ENGINE, 1);
+        let after = set(hw, top::ENABLE, before);
+        let restored = set(hw, ENGINE, engine);
+        report(Event::Graphics(
+            "restored MC/PMU engine",
+            [after, restored, 0, 0],
+        ));
+        if reset != 1 || after != before || restored != engine {
+            return Err(Error::Restore);
+        }
+        CLAIMED.store(false, Ordering::Release);
+        Ok(())
+    }
+}
+
+pub fn run(hw: &mut impl Io, seed: u32, report: &mut impl FnMut(Event)) -> Result<(), Error> {
+    let reset = enable(hw, report)?;
+    let result = inspect(hw, None, report).and_then(|(prepared, _)| {
+        // SAFETY: CPU0 is the sole owner and all context transfers retired.
+        unsafe {
+            super::gr_draw::draw(hw, &raw mut STORAGE, &prepared, seed, |name, values| {
+                report(Event::Graphics(name, values))
+            })
+        }
+        .map_err(Error::Draw)
+    });
+    reset.restore(hw, report)?;
+    result
+}
+
+/// Both logical channels use GR runlist 0. They own distinct RAMIN, USERD,
+/// FECS context and PDB pages. The same CHID is reused only after preemption,
+/// withdrawal and unbind have completed. CE2 stays bound on runlist 1.
+#[must_use = "retire GR and release its power domain before reusing any backing"]
+pub struct Renderer {
+    reset: Reset,
+    streams: [gr_exec::Stream; 2],
+    roots: [u32; 2],
+    bytes: usize,
+    current: Option<usize>,
+}
+
+fn storage(index: usize) -> *mut gr_image::Storage {
+    match index {
+        0 => &raw mut STORAGE,
+        1 => &raw mut SECOND,
+        _ => unreachable!(),
+    }
+}
+
+impl Renderer {
+    /// # Safety
+    /// Exclusive CPU0/GR ownership, both VMs in pinned coherent allocations,
+    /// upper halves vacant, previous power cycle confirmed off. Keep all DMA
+    /// backing until close AND domain release, even on a failed open.
+    pub unsafe fn open(
+        hw: &mut impl Io,
+        first: &mut RenderVm<'_>,
+        second: &mut RenderVm<'_>,
+        seed: u32,
+        report: &mut impl FnMut(Event),
+    ) -> Result<Self, Error> {
+        let reset = enable(hw, report)?;
+        let start = (|| {
+            let (a, topology) = inspect(hw, Some(first), report)?;
+            let bytes = a.layout.context.image_bytes;
+            let dst = storage(1);
+            // SAFETY: the initial FECS save and L2 writes have completed.
+            // Neither of these channels has been placed on a runlist. Only
+            // the canonical image prefix is copied. Both use the same VAs
+            // for the private allocations, backed by disjoint physical RAM.
+            let b = unsafe {
+                let prepared = (*dst)
+                    .prepare_render(
+                        dst.addr() as u64,
+                        bytes,
+                        &topology,
+                        hw.read(BASE + 0x104028),
+                        second,
+                    )
+                    .map_err(Error::Image)?;
+                core::ptr::copy_nonoverlapping(
+                    (&raw const (*storage(0)).memory.golden).cast::<u8>(),
+                    (&raw mut (*dst).memory.golden).cast::<u8>(),
+                    bytes,
+                );
+                (*dst).install(&prepared).map_err(Error::Image)?;
+                prepared
+            };
+            let roots = [a.layout.root_dma, b.layout.root_dma];
+            if roots[0] == roots[1] || roots.iter().any(|&root| root > u32::MAX as u64) {
+                return Err(Error::Image(gr_image::Error::Dma));
+            }
+            let roots = roots.map(|v| v as u32);
+            hw.barrier();
+            hub::graphics_root(hw, roots[1]).map_err(Error::Coherence)?;
+            report(Event::Graphics(
+                "render roots and instances",
+                [roots[0], roots[1], a.instance(), b.instance()],
+            ));
+            let streams = [
+                gr_exec::Stream::new(&a, seed).map_err(Error::Execute)?,
+                gr_exec::Stream::new(&b, seed ^ 0x8000_0000).map_err(Error::Execute)?,
+            ];
+            Ok((streams, roots, bytes))
+        })();
+        match start {
+            Ok((streams, roots, bytes)) => Ok(Self {
+                reset,
+                streams,
+                roots,
+                bytes,
+                current: None,
+            }),
+            Err(e) => {
+                reset.restore(hw, report)?;
+                Err(e)
+            }
+        }
+    }
+
+    pub fn pause(&mut self, hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error> {
+        if let Some(i) = self.current {
+            self.streams[i]
+                .stop(hw, |k, v| report(Event::Graphics(k, v)))
+                .map_err(Error::Execute)?;
+            self.current = None;
+        }
+        Ok(())
+    }
+
+    /// Reinstall the fixed upper half of both roots after a quiescent VM
+    /// update. Refuse to resume until both invalidations are acknowledged.
+    pub fn remap<'a>(
+        &self,
+        hw: &mut impl Io,
+        first: &mut RenderVm<'a>,
+        second: &mut RenderVm<'a>,
+    ) -> Result<(), Error> {
+        if self.current.is_some() {
+            return Err(Error::Owned);
+        }
+        for (i, vm) in [first, second].into_iter().enumerate() {
+            if vm.root_dma() != self.roots[i] as u64 {
+                return Err(Error::Image(gr_image::Error::Dma));
+            }
+            super::gr_vm::FirstGr::<{ gr_image::CAPACITY }>::map_render(
+                storage(i).addr() as u64,
+                self.bytes,
+                vm,
+            )
+            .map_err(|e| Error::Image(gr_image::Error::Mapping(e)))?;
+        }
+        hw.barrier();
+        for root in self.roots {
+            hub::graphics_root(hw, root).map_err(Error::Coherence)?;
+        }
+        Ok(())
+    }
+
+    /// # Safety
+    /// Each descriptor references a pinned command span in the current VM.
+    /// Only the trusted, single-owner client may supply raw method streams.
+    pub unsafe fn execute(
+        &mut self,
+        hw: &mut impl Io,
+        index: usize,
+        entries: &[[u32; 2]],
+        report: &mut impl FnMut(Event),
+    ) -> Result<u32, Error> {
+        if index >= self.streams.len() {
+            return Err(Error::Owned);
+        }
+        if self.current != Some(index) {
+            self.pause(hw, report)?;
+            hw.barrier();
+            hub::graphics_root(hw, self.roots[index]).map_err(Error::Coherence)?;
+            self.current = Some(index);
+            // SAFETY: previous queue retired. The private pages belong to
+            // this stream until the enclosing session powers down.
+            unsafe { self.streams[index].bind(hw, |k, v| report(Event::Graphics(k, v))) }
+                .map_err(Error::Execute)?;
+        }
+        // SAFETY: validated spans held by the open description. The queue
+        // is bound to this storage and the CPU serializes all publications.
+        unsafe {
+            self.streams[index].issue(hw, storage(index), entries, |k, v| {
+                report(Event::Graphics(k, v))
+            })
+        }
+        .map_err(Error::Execute)
+    }
+
+    pub fn close(mut self, hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error> {
+        let stopped = self.pause(hw, report);
+        self.reset.restore(hw, report)?;
+        stopped
+    }
 }

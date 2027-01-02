@@ -29,7 +29,13 @@ pub type Ranges = bindings::Bindings<Rc<usize>>;
 /// and visibility of GPU output to all coherent CPU mappings.
 pub trait Queue: UserMemory {
     fn install(&mut self, ofd: usize, ranges: &Ranges) -> Result<()>;
-    fn execute(&mut self, ofd: usize, ranges: &Ranges, pushes: &[submit::Push]) -> Result<()>;
+    fn execute(
+        &mut self,
+        ofd: usize,
+        channel: u32,
+        ranges: &Ranges,
+        pushes: &[submit::Push],
+    ) -> Result<()>;
 }
 
 pub fn sizes(request: u32) -> Result<(usize, usize)> {
@@ -124,7 +130,11 @@ fn config(revision: u8, available: u64) -> device::Config<'static> {
 /// can use the same CHID only once its previous owner has released it.
 #[derive(Default)]
 struct Slot {
-    busy: bool,
+    live: u8,
+    // A closed lane can retain a saved context until its peer exits.
+    // Never assign a stale context to a fresh channel.
+    used: u8,
+    retire: bool,
 }
 
 const GR: Channel = Channel {
@@ -135,7 +145,7 @@ const GR: Channel = Channel {
 
 impl Slot {
     fn owned(&self, channel: Channel) -> Result<()> {
-        if self.busy && channel == GR {
+        if (1..=2).contains(&channel.id) && self.live & (1 << (channel.id - 1)) != 0 {
             Ok(())
         } else {
             Err(2)
@@ -145,7 +155,7 @@ impl Slot {
 
 impl Channels for Slot {
     fn allocate(&mut self, request: ChannelRequest) -> Result<Channel> {
-        if self.busy {
+        if self.used == 3 {
             return Err(16);
         }
         if request.engine != Engine::Graphics
@@ -157,13 +167,22 @@ impl Channels for Slot {
         {
             return Err(22);
         }
-        self.busy = true;
-        Ok(GR)
+        let index = self.used.trailing_ones();
+        self.used |= 1 << index;
+        self.live |= 1 << index;
+        Ok(Channel {
+            id: index as u16 + 1,
+            ..GR
+        })
     }
 
     fn free(&mut self, channel: Channel) -> Result<()> {
         self.owned(channel)?;
-        self.busy = false;
+        self.live &= !(1 << (channel.id - 1));
+        if self.live == 0 {
+            self.used = 0;
+            self.retire = true;
+        }
         Ok(())
     }
 
@@ -224,7 +243,7 @@ impl Render {
     }
 
     pub fn idle(&self) -> bool {
-        self.clients.is_empty() && !self.channel.busy
+        self.clients.is_empty() && self.channel.live == 0
     }
 
     pub fn open(&mut self, ofd: usize, mode: u32) -> Result<()> {
@@ -261,6 +280,10 @@ impl Render {
             self.clients.swap_remove(i);
             self.reap = true;
         }
+    }
+
+    pub fn take_retirement(&mut self) -> bool {
+        core::mem::take(&mut self.channel.retire)
     }
 
     pub fn take_reap(&mut self) -> bool {
@@ -321,7 +344,7 @@ impl Render {
             }
             submit::EXEC => {
                 let job = submit::parse_exec(data, vm, PUSHES as usize, queue)?;
-                if c.device.channel().map(|v| v.id as u32) != Some(job.channel) {
+                if !c.device.has_channel(job.channel) {
                     return Err(2);
                 }
                 c.sync.check_signals(&job.signals)?;
@@ -333,7 +356,7 @@ impl Render {
                         if span.kind == 0 { Ok(()) } else { Err(22) }
                     })?;
                 }
-                queue.execute(c.ofd, &c.bindings, &job.pushes)?;
+                queue.execute(c.ofd, job.channel, &c.bindings, &job.pushes)?;
                 c.sync.signal_completed(&job.signals)?;
             }
             _ => return Err(25),
@@ -356,6 +379,10 @@ impl Render {
             .iter_mut()
             .find(|c| c.ofd == call.ofd)
             .ok_or(9)?;
+        // Both hardware contexts must belong to the same address space.
+        if req == device::CHANNEL_ALLOC && self.channel.live != 0 && c.device.channel().is_none() {
+            return Err(16);
+        }
         match req {
             VERSION => version(data, user)?,
             GET_CAP => {
@@ -449,6 +476,8 @@ mod tests {
         let mut alloc =
             |r: &mut Render, fd| r.ioctl(call(fd, device::CHANNEL_ALLOC), &mut [0; 88], &mut user);
         alloc(&mut node, 3).unwrap();
+        alloc(&mut node, 3).unwrap();
+        assert_eq!(alloc(&mut node, 3), Err(16));
         assert_eq!(alloc(&mut node, 4), Err(16));
         node.release(3);
         alloc(&mut node, 4).unwrap();

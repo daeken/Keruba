@@ -39,12 +39,27 @@ impl Kernel<'_> {
             .map(Some)
     }
 
+    // All render opens use the same dispatcher. Retire hardware before
+    // releasing BOs whose last mapping disappeared during close or exec.
+    pub(crate) fn service_render(&mut self) {
+        if let Some(node) = &mut self.files.render {
+            if node.take_retirement() {
+                self.graphics.retire();
+            }
+            if node.take_reap() {
+                self.memory.reap_gpu_pages();
+            }
+        }
+    }
+
     pub(crate) fn render_ioctl(&mut self, ofd: usize, request: u32, arg: usize) -> Result<usize> {
         // The dispatcher holds the CPU0 lock. Temporarily separate the endpoint
         // from the kernel so nested array copies can use the current VM.
+        self.service_render();
         let mut node = self.files.render.take().ok_or(19)?;
         let result = self.dispatch_render(&mut node, ofd, request, arg);
         self.files.render = Some(node);
+        self.service_render();
         if result != Err(crate::RETRY) {
             self.uart.write_args(format_args!(
                 "Keruba render ofd={ofd} ioctl={request:#010x} result={result:?}\n"
@@ -140,20 +155,18 @@ impl gem::Backend for Kernel<'_> {
 }
 
 impl Queue for Kernel<'_> {
-    fn install(&mut self, _ofd: usize, ranges: &Ranges) -> Result<()> {
-        memory::stage_render(&self.memory, ranges)
+    fn install(&mut self, ofd: usize, ranges: &Ranges) -> Result<()> {
+        self.graphics.install(&self.memory, ofd, ranges)
     }
 
-    fn execute(&mut self, _ofd: usize, _ranges: &Ranges, pushes: &[submit::Push]) -> Result<()> {
-        if pushes.is_empty() {
-            return Ok(());
-        }
-        self.uart.write_args(format_args!(
-            "Keruba render {} pushes first={:#x}/{}\n",
-            pushes.len(),
-            pushes[0].va,
-            pushes[0].bytes
-        ));
-        Err(95)
+    fn execute(
+        &mut self,
+        ofd: usize,
+        channel: u32,
+        ranges: &Ranges,
+        pushes: &[submit::Push],
+    ) -> Result<()> {
+        self.graphics
+            .execute(&self.memory, ofd, channel, ranges, pushes)
     }
 }

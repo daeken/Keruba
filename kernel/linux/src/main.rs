@@ -165,6 +165,8 @@ impl Task {
 
 struct Kernel<'a> {
     memory: Memory,
+    #[cfg(keruba_gv11b_gr)]
+    graphics: memory::Hardware,
     cpus: usize,
     stats: scheduler::Stats,
     audit: bool,
@@ -475,6 +477,8 @@ fn start(boot: memory::Boot) -> ! {
         cpus: boot.cpus,
         stats: scheduler::Stats::new(memory::nanos()),
         memory: mem,
+        #[cfg(keruba_gv11b_gr)]
+        graphics: memory::Hardware::new(),
         audit: boot.audit,
         #[cfg(feature = "disk")]
         disk,

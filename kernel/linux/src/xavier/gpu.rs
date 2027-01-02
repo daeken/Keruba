@@ -149,7 +149,38 @@ pub(crate) fn render_revision() -> Option<u8> {
 #[path = "gpu/render.rs"]
 mod render;
 #[cfg(keruba_gv11b_gr)]
-pub(crate) use render::{render_barrier, render_kind, stage_render};
+pub(crate) use render::{Hardware, render_barrier, render_kind};
+
+// Serial CPU0 dispatcher. KMS and GR currently share the same CE2
+// arena and power domain. Acquire before touching either DMA allocation.
+#[cfg(keruba_gv11b_gr)]
+static IN_USE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[cfg(keruba_gv11b_gr)]
+struct Lease;
+
+#[cfg(keruba_gv11b_gr)]
+impl Lease {
+    fn acquire() -> Option<Self> {
+        if IN_USE.swap(true, core::sync::atomic::Ordering::AcqRel) {
+            None
+        } else {
+            Some(Self)
+        }
+    }
+}
+
+#[cfg(keruba_gv11b_gr)]
+impl Drop for Lease {
+    fn drop(&mut self) {
+        IN_USE.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(keruba_gv11b_gr)]
+pub(super) fn in_use() -> bool {
+    IN_USE.load(core::sync::atomic::Ordering::Acquire)
+}
 
 fn fence_seed() -> u32 {
     let cycles: u64;

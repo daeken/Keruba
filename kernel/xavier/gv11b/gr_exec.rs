@@ -1,0 +1,562 @@
+//! Serialized trusted submissions on CHID 1, GR runlist 0 and VEID 0.
+//! Each batch occupies 1..127 descriptors out of the 128-slot ring. Its
+//! last descriptor points to a private HOST WFI release (see `gr_push`).
+//! Only one batch may be outstanding, so the kernel can reuse one command
+//! segment and one coherent report word after confirmed completion.
+//!
+//! The caller owns the runlist, pins storage and all submitted mappings,
+//! publishes VM changes and handles teardown. This code does not inspect
+//! user method streams. The issuer must prevent access to kernel storage
+//! by other clients, including writes by the submitted commands.
+
+use super::{Io, channel, fifo, gr_image, gr_push, hub};
+use core::ptr::addr_of_mut;
+
+const RING: usize = channel::GPFIFO_ENTRIES;
+const _: () = assert!(RING == 128);
+pub const MAX_USER_PUSHES: usize = RING - 2;
+const POLL_US: u32 = 10;
+const POLLS: u32 = super::gr_channel::XAVIER_WATCHDOG_MS * 1000 / POLL_US;
+
+type Result<T> = core::result::Result<T, Error>;
+type Log<'a> = dyn FnMut(&'static str, [u32; 4]) + 'a;
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum Error {
+    State,
+    Count,
+    Entry,
+    TokenExhausted,
+    Progress([u32; 3]),
+    Timeout([u32; 3]),
+    Fault,
+    Queue(fifo::Error),
+    Sync(hub::Error),
+    Packet(gr_push::Error),
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum State {
+    Ready,
+    Active,
+    NeedsStop,
+    Retired,
+}
+
+#[must_use = "retire the queue and synchronize before releasing its backing"]
+pub struct Stream {
+    queue: fifo::gr::Queue,
+    state: State,
+    index: usize,
+    serial: u32,
+    multiplier: u32,
+    tail_entry: [u32; 2],
+    report_va: u64,
+}
+
+impl Stream {
+    pub fn new(p: &gr_image::Prepared, seed: u32) -> Result<Self> {
+        let tail_entry = gr_push::kernel_entry(p.layout.command_va, gr_push::FENCE_BYTES)
+            .map_err(Error::Packet)?;
+        gr_push::completion(p.layout.fence_va, 0).map_err(Error::Packet)?;
+        Ok(Self {
+            queue: fifo::gr::Queue::new(p.ramin, p.runlist).map_err(Error::Queue)?,
+            state: State::Ready,
+            index: 0,
+            serial: 0,
+            // Odd multiplication permutes 32-bit integers and preserves zero.
+            // Refuse overflow of serial rather than reuse a token.
+            multiplier: seed | 1,
+            tail_entry,
+            report_va: p.layout.fence_va,
+        })
+    }
+
+    /// # Safety
+    /// The caller exclusively owns the shared runlist registers and CHID/TSG
+    /// 1. The installed context, page tables, USERD/report and RAMIN/runlist
+    /// identified in new() are published and pinned. FECS CURRENT_CTX is
+    /// released. USERD/report must be zero before first bind. When rebinding
+    /// after a clean stop, preserve the saved channel and all progress words.
+    /// Retain backing on error until safe retirement.
+    pub unsafe fn bind(
+        &mut self,
+        hw: &mut impl Io,
+        mut log: impl FnMut(&'static str, [u32; 4]),
+    ) -> Result<()> {
+        if self.state != State::Ready {
+            return Err(Error::State);
+        }
+        self.state = State::NeedsStop;
+        if let Err(error) = self.queue.bind(hw) {
+            // A preflight rejection never acquired hardware ownership.
+            if !self.queue.retains_backing() {
+                self.state = State::Retired;
+            }
+            return Err(Error::Queue(error));
+        }
+        self.check_faults(hw, &mut log)?;
+        self.state = State::Active;
+        Ok(())
+    }
+
+    /// # Safety
+    /// `storage` points to the exact pinned coherent Storage used by new and
+    /// bind, with no Rust references to GPU-accessible bytes. The caller
+    /// serializes all submit/bind/stop calls and VM updates. The entry slice
+    /// is CPU-owned. Each entry comes from exec_entry, addresses a published, readable pushbuffer and
+    /// may execute only trusted commands. Keep every mapping and dependency
+    /// pinned through completion or successful retirement on error.
+    pub unsafe fn issue(
+        &mut self,
+        hw: &mut impl Io,
+        storage: *mut gr_image::Storage,
+        entries: &[[u32; 2]],
+        mut log: impl FnMut(&'static str, [u32; 4]),
+    ) -> Result<u32> {
+        if self.state != State::Active {
+            return Err(Error::State);
+        }
+        self.state = State::NeedsStop;
+        if entries.len() > MAX_USER_PUSHES {
+            return Err(Error::Count);
+        }
+        if !entries.iter().all(|&entry| valid_entry(entry)) {
+            return Err(Error::Entry);
+        }
+        let next_serial = self.serial.checked_add(1).ok_or(Error::TokenExhausted)?;
+        let token = next_serial.wrapping_mul(self.multiplier);
+        let previous = self.serial.wrapping_mul(self.multiplier);
+        let next = (self.index + entries.len() + 1) % RING;
+        let tail = gr_push::completion(self.report_va, token).map_err(Error::Packet)?;
+
+        // SAFETY: Derive only raw pointers from the bound allocation. The GPU
+        // owns GET and report after publication; the sole CPU writer owns PUT.
+        let (ring, command, report, get, put) = unsafe {
+            let userd = addr_of_mut!((*storage).userd).cast::<u32>();
+            (
+                addr_of_mut!((*storage).memory.gpfifo).cast::<u32>(),
+                addr_of_mut!((*storage).memory.command).cast::<u32>(),
+                addr_of_mut!((*storage).memory.fence).cast::<u32>(),
+                userd.add(channel::USERD_GP_GET),
+                userd.add(channel::USERD_GP_PUT),
+            )
+        };
+        let sample = || unsafe {
+            [
+                get.read_volatile(),
+                put.read_volatile(),
+                report.read_volatile(),
+            ]
+            .map(u32::from_le)
+        };
+        hw.barrier();
+        let before = sample();
+        if before != [self.index as u32, self.index as u32, previous] {
+            return Err(Error::Progress(before));
+        }
+        self.check_faults(hw, &mut log)?;
+        // SAFETY: At an empty ring the following <=127 descriptors are free.
+        // The preceding WFI report and GET agree before we reuse the tail.
+        unsafe {
+            for (i, word) in tail.into_iter().enumerate() {
+                command.add(i).write_volatile(word);
+            }
+            for (i, &[lo, hi]) in entries
+                .iter()
+                .chain(core::iter::once(&self.tail_entry))
+                .enumerate()
+            {
+                let slot = 2 * ((self.index + i) % RING);
+                ring.add(slot).write_volatile(lo);
+                ring.add(slot + 1).write_volatile(hi);
+            }
+            hw.barrier();
+            put.write_volatile((next as u32).to_le());
+        }
+        hw.barrier();
+        self.queue.ring(hw).map_err(Error::Queue)?;
+        hw.barrier();
+        let mut last = before;
+        for poll in 0..=POLLS {
+            last = sample();
+            if observed(self.index, next, previous, token, last)? {
+                hw.barrier();
+                self.check_faults(hw, &mut log)?;
+                hub::synchronize_graphics(hw).map_err(Error::Sync)?;
+                self.check_faults(hw, &mut log)?;
+                self.index = next;
+                self.serial = next_serial;
+                self.state = State::Active;
+                return Ok(token);
+            }
+            if poll % 32 == 0 {
+                self.check_faults(hw, &mut log)?;
+            }
+            if poll != POLLS {
+                hw.delay_us(POLL_US);
+            }
+        }
+        log(
+            "GR EXEC timeout GET/PUT/report/token",
+            [last[0], last[1], last[2], token],
+        );
+        Err(Error::Timeout(last))
+    }
+
+    /// Retire a bound queue or a partial bind. Retry on error with the same
+    /// stream and all backing still pinned. A clean stop after healthy work
+    /// allows rebind with the same RAMIN/PDB and cursor. A failed stream can
+    /// only be retired. Caller serializes shared PFIFO ownership.
+    pub fn stop(
+        &mut self,
+        hw: &mut impl Io,
+        mut log: impl FnMut(&'static str, [u32; 4]),
+    ) -> Result<()> {
+        if matches!(self.state, State::Ready | State::Retired) {
+            return Ok(());
+        }
+        let rebindable = self.state == State::Active;
+        self.state = State::NeedsStop;
+        if let Err(error) = self.queue.stop(hw) {
+            let status = self.queue.snapshot(hw);
+            log(
+                "GR stop channel/engine/runlist/preempt",
+                [
+                    status.channel,
+                    status.engine_status,
+                    status.runlist_status,
+                    status.preempt,
+                ],
+            );
+            return Err(Error::Queue(error));
+        }
+        hub::synchronize_graphics(hw).map_err(Error::Sync)?;
+        self.state = if rebindable {
+            State::Ready
+        } else {
+            State::Retired
+        };
+        Ok(())
+    }
+
+    fn check_faults(&self, hw: &mut impl Io, log: &mut Log<'_>) -> Result<()> {
+        let s = self.queue.snapshot(hw);
+        if s.fifo_intr != 0
+            || s.gr_intr != 0
+            || s.channel & (3 << 22) != 0
+            || s.engine_status & (1 << 30) != 0
+            || s.mmu_fault & 0xc000_0000 != 0
+            || s.pbdma.iter().any(|e| e.intr != [0, 0])
+        {
+            log(
+                "GR EXEC FIFO/GR/channel/engine fault",
+                [s.fifo_intr, s.gr_intr, s.channel, s.engine_status],
+            );
+            log(
+                "GR EXEC PBDMA0/PBDMA1 interrupts",
+                [
+                    s.pbdma[0].intr[0],
+                    s.pbdma[0].intr[1],
+                    s.pbdma[1].intr[0],
+                    s.pbdma[1].intr[1],
+                ],
+            );
+            log(
+                "GR EXEC MMU/instance/runlist/preempt",
+                [s.mmu_fault, s.instance, s.runlist_status, s.preempt],
+            );
+            return Err(Error::Fault);
+        }
+        hub::clean(hw).map_err(Error::Sync)
+    }
+}
+
+// Re-encoding also rejects privileged, conditional and main-level entries.
+// VM ownership and the contents of these pushes are the dispatcher's concern.
+fn valid_entry(entry: [u32; 2]) -> bool {
+    let [lo, hi] = entry.map(u32::from_le);
+    let va = (u64::from(hi & 0xff) << 32) | u64::from(lo);
+    let bytes = ((hi >> 10) & 0x1f_ffff) * 4;
+    gr_push::exec_entry(va, bytes, hi >> 31) == Ok(entry)
+}
+
+fn observed(
+    start: usize,
+    next: usize,
+    previous: u32,
+    token: u32,
+    sample: [u32; 3],
+) -> Result<bool> {
+    let [get, put, report] = sample;
+    // Intermediate GET values are legal for a batch that spans many entries.
+    if get as usize >= RING
+        || (get as usize + RING - start) % RING > (next + RING - start) % RING
+        || put != next as u32
+        || (report != previous && report != token)
+    {
+        return Err(Error::Progress(sample));
+    }
+    Ok(get == put && report == token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{BASE, gr_topology};
+    use super::*;
+    use std::collections::BTreeMap;
+
+    // Model only the queue ownership handshakes, L2 acknowledgements and the
+    // two independent DMA writebacks. No commands or device I/O are executed.
+    struct Mock {
+        regs: BTreeMap<usize, u32>,
+        storage: *mut gr_image::Storage,
+        pending_report: Option<u32>,
+        fault_on_release: bool,
+        flushes: usize,
+    }
+
+    impl Mock {
+        fn new(storage: *mut gr_image::Storage) -> Self {
+            Self {
+                regs: [(0x2390, 1), (0x2394, 1), (0x2398, 2)].into(),
+                storage,
+                pending_report: None,
+                fault_on_release: false,
+                flushes: 0,
+            }
+        }
+    }
+
+    impl Io for Mock {
+        fn read(&mut self, pa: usize) -> u32 {
+            self.regs.get(&(pa - BASE)).copied().unwrap_or(0)
+        }
+        fn write(&mut self, pa: usize, value: u32) {
+            match pa - BASE {
+                0x80000c => {
+                    self.regs.insert(0x80000c, u32::from(value == 1 << 10));
+                }
+                0x2274 => {
+                    self.regs.insert(0x2280, self.regs[&0x2270]);
+                    self.regs.insert(0x2284, value);
+                }
+                0x2634 => {
+                    self.regs.insert(0x2634, 0);
+                }
+                0x810090 => unsafe {
+                    assert_eq!(value, 1);
+                    let userd = addr_of_mut!((*self.storage).userd).cast::<u32>();
+                    let put = userd.add(channel::USERD_GP_PUT).read_volatile();
+                    userd.add(channel::USERD_GP_GET).write_volatile(put);
+                    let command = addr_of_mut!((*self.storage).memory.command).cast::<u32>();
+                    self.pending_report = Some(command.add(3).read_volatile());
+                },
+                0x70000 | 0x70010 | 0x70004 => {
+                    assert_eq!(value, 1);
+                    self.flushes += 1;
+                }
+                offset => {
+                    self.regs.insert(offset, value);
+                }
+            }
+        }
+        fn barrier(&mut self) {}
+        fn delay_us(&mut self, _: u32) {
+            if let Some(report) = self.pending_report.take() {
+                unsafe {
+                    addr_of_mut!((*self.storage).memory.fence)
+                        .cast::<u32>()
+                        .write_volatile(report);
+                }
+                if self.fault_on_release {
+                    self.regs.insert(0x400100, 0x10);
+                }
+            }
+        }
+    }
+
+    fn setup(dma: u64) -> (Box<gr_image::Storage>, gr_image::Prepared) {
+        let mut bytes = Box::<gr_image::Storage>::new_uninit();
+        // SAFETY: Storage is entirely integer arrays. Initialize in place.
+        let mut s = unsafe {
+            bytes.as_mut_ptr().write_bytes(0, 1);
+            bytes.assume_init()
+        };
+        let top = gr_topology::Topology::from_registers(0x40004, [5, 10], 2).unwrap();
+        let p = s.prepare(dma, 0x37d00, &top, 1).unwrap();
+        (s, p)
+    }
+
+    #[test]
+    fn maximum_batch_wraps_across_stop_rebind_then_completes_empty_batch() {
+        let (mut s, p) = setup(0x9000_0000);
+        let ptr = &raw mut *s;
+        let mut hw = Mock::new(ptr);
+        let mut stream = Stream::new(&p, u32::MAX).unwrap();
+        let user = gr_push::exec_entry(0x61_0000_0040, 72, gr_push::NO_PREFETCH).unwrap();
+        let kernel = gr_push::kernel_entry(p.layout.command_va, gr_push::FENCE_BYTES).unwrap();
+        unsafe {
+            stream.bind(&mut hw, |_, _| {}).unwrap();
+            assert_eq!(
+                stream.issue(&mut hw, ptr, &[user; MAX_USER_PUSHES], |_, _| {}),
+                Ok(u32::MAX)
+            );
+        }
+        assert_eq!(hw.flushes, 4);
+        stream.stop(&mut hw, |_, _| {}).unwrap();
+        // No model DMA occurs between calls. Use only the original raw
+        // pointer here, since the next bind reuses the pinned allocation.
+        let ring = unsafe { addr_of_mut!((*ptr).memory.gpfifo).cast::<[u32; 2]>() };
+        unsafe {
+            assert_eq!(ring.add(125).read_volatile(), user);
+            assert_eq!(ring.add(126).read_volatile(), kernel);
+            assert_eq!(ring.add(127).read_volatile(), [0, 0]);
+            stream.bind(&mut hw, |_, _| {}).unwrap();
+            assert_eq!(
+                stream.issue(&mut hw, ptr, &[user, user], |_, _| {}),
+                Ok(u32::MAX - 1)
+            );
+            assert_eq!(ring.add(127).read_volatile(), user);
+            assert_eq!(ring.read_volatile(), user);
+            assert_eq!(ring.add(1).read_volatile(), kernel);
+            assert_eq!(stream.issue(&mut hw, ptr, &[], |_, _| {}), Ok(u32::MAX - 2));
+        }
+        stream.stop(&mut hw, |_, _| {}).unwrap();
+        assert_eq!(s.userd[channel::USERD_GP_GET], 3u32.to_le());
+        assert_eq!(s.userd[channel::USERD_GP_PUT], 3u32.to_le());
+        assert_eq!(s.memory.gpfifo[4..6], kernel);
+        assert_eq!(s.memory.fence[0], (u32::MAX - 2).to_le());
+        assert_eq!(hw.flushes, 4 * 5);
+    }
+
+    #[test]
+    fn interrupt_even_alongside_a_valid_report_poisons_rebind() {
+        let (mut s, p) = setup(0x9000_0000);
+        let ptr = &raw mut *s;
+        let mut hw = Mock::new(ptr);
+        let mut stream = Stream::new(&p, 2).unwrap();
+        hw.fault_on_release = true;
+        unsafe {
+            stream.bind(&mut hw, |_, _| {}).unwrap();
+            assert_eq!(
+                stream.issue(&mut hw, ptr, &[], |_, _| {}),
+                Err(Error::Fault)
+            );
+            assert_eq!(
+                stream.issue(&mut hw, ptr, &[], |_, _| {}),
+                Err(Error::State)
+            );
+        }
+        assert_eq!(hw.flushes, 0);
+        stream.stop(&mut hw, |_, _| {}).unwrap();
+        hw.regs.remove(&0x400100);
+        assert_eq!(
+            unsafe { stream.bind(&mut hw, |_, _| {}) },
+            Err(Error::State)
+        );
+    }
+
+    #[test]
+    fn two_virtual_queues_preserve_independent_progress_on_one_chid() {
+        let (mut a, ap) = setup(0x9000_0000);
+        let (mut b, bp) = setup(0x9800_0000);
+        let pa = &raw mut *a;
+        let pb = &raw mut *b;
+        let mut qa = Stream::new(&ap, 11).unwrap();
+        let mut qb = Stream::new(&bp, 17).unwrap();
+        let mut hw = Mock::new(pa);
+        for (first, token) in [(true, 11), (false, 17), (true, 22)] {
+            let (queue, addr) = if first { (&mut qa, pa) } else { (&mut qb, pb) };
+            hw.storage = addr;
+            unsafe {
+                queue.bind(&mut hw, |_, _| {}).unwrap();
+                assert_eq!(queue.issue(&mut hw, addr, &[], |_, _| {}), Ok(token));
+            }
+            queue.stop(&mut hw, |_, _| {}).unwrap();
+        }
+        assert_eq!(a.userd[channel::USERD_GP_GET], 2u32.to_le());
+        assert_eq!(b.userd[channel::USERD_GP_GET], 1u32.to_le());
+        assert_eq!(a.memory.fence[0], 22u32.to_le());
+        assert_eq!(b.memory.fence[0], 17u32.to_le());
+    }
+
+    #[test]
+    fn observed_fence_with_failed_writeback_cannot_resume_after_teardown_retry() {
+        let (mut s, p) = setup(0x9000_0000);
+        let ptr = &raw mut *s;
+        let mut hw = Mock::new(ptr);
+        let mut stream = Stream::new(&p, 5).unwrap();
+        unsafe { stream.bind(&mut hw, |_, _| {}).unwrap() };
+        hw.regs.insert(0x70010, 1);
+        let failure = || Err(Error::Sync(hub::Error::Writeback));
+        assert_eq!(
+            unsafe { stream.issue(&mut hw, ptr, &[], |_, _| {}) },
+            failure()
+        );
+        assert_eq!(
+            stream.stop(&mut hw, |_, _| {}),
+            Err(Error::Sync(hub::Error::Writeback))
+        );
+        hw.regs.remove(&0x70010);
+        stream.stop(&mut hw, |_, _| {}).unwrap();
+        assert_eq!(
+            unsafe { stream.bind(&mut hw, |_, _| {}) },
+            Err(Error::State)
+        );
+    }
+
+    #[test]
+    fn bounded_batch_and_valid_descriptors_required_before_put() {
+        let (mut s, p) = setup(0x9000_0000);
+        let ptr = &raw mut *s;
+        let mut hw = Mock::new(ptr);
+        let user = gr_push::exec_entry(0xffff_fffffc, 4, 0).unwrap();
+        assert!(valid_entry(user));
+        for bad in [
+            [1, user[1]],
+            [0, 0],
+            [user[0], user[1] | 0x100u32.to_le()],
+            gr_push::kernel_entry(0x9000, 4).unwrap(),
+        ] {
+            assert!(!valid_entry(bad));
+        }
+        for (entries, error) in [
+            (&[user; RING - 1][..], Error::Count),
+            (&[[0, 0]][..], Error::Entry),
+        ] {
+            let mut stream = Stream::new(&p, 0).unwrap();
+            unsafe {
+                stream.bind(&mut hw, |_, _| {}).unwrap();
+                assert_eq!(stream.issue(&mut hw, ptr, entries, |_, _| {}), Err(error));
+            }
+            stream.stop(&mut hw, |_, _| {}).unwrap();
+        }
+        assert_eq!(s.userd[channel::USERD_GP_PUT], 0);
+        assert_eq!(s.memory.command[0], 0);
+    }
+
+    #[test]
+    fn progress_accepts_intermediate_get_but_requires_final_get_put_and_fresh_release() {
+        for get in [126, 127, 0, 1, 2] {
+            for report in [51, 53] {
+                assert_eq!(
+                    observed(126, 2, 51, 53, [get, 2, report]),
+                    Ok(get == 2 && report == 53)
+                );
+            }
+        }
+        for sample in [
+            [125, 2, 51],
+            [128, 2, 51],
+            [3, 2, 53],
+            [2, 1, 53],
+            [2, 2, 0],
+        ] {
+            assert_eq!(
+                observed(126, 2, 51, 53, sample),
+                Err(Error::Progress(sample))
+            );
+        }
+    }
+}

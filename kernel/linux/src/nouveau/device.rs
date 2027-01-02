@@ -9,12 +9,16 @@
 //! https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-25.0.7/src/nouveau/drm/nvif/ioctl.h
 //! https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-25.0.7/src/nouveau/winsys/nouveau_context.c
 
+extern crate alloc;
+
+use self::alloc::vec::Vec;
+
 const ENOENT: i32 = 2;
+const ENOMEM: i32 = 12;
 const EBUSY: i32 = 16;
 const EEXIST: i32 = 17;
 const EINVAL: i32 = 22;
 const ENOTTY: i32 = 25;
-const ENOSPC: i32 = 28;
 const ENOSYS: i32 = 38;
 
 const NVIF_NR: u32 = 0x47;
@@ -29,7 +33,6 @@ const INFO_DEVICE: usize = INFO_HEADER + 104;
 const PAGE: u64 = 4096;
 pub const VA_END: u64 = 1 << 40;
 pub const MAX: usize = CLASS_HEADER + u8::MAX as usize * CLASS_ROW;
-const OBJECT_SLOTS: usize = 17;
 
 pub const GETPARAM: u32 = ioctl_code(3, 0x40, 16);
 pub const CHANNEL_ALLOC: u32 = ioctl_code(3, 0x42, 88);
@@ -166,8 +169,9 @@ pub struct EngineObject {
     pub class: i32,
 }
 
-/// Backend operations commit atomically on success. free() retires the channel
-/// including any live child objects. A failed call retains its previous state.
+/// Backend operations commit atomically on success. allocate() returns an ID
+/// distinct from every live channel. free() retires the channel and its child
+/// objects. A failed call retains its previous state.
 pub trait Channels {
     fn allocate(&mut self, request: ChannelRequest) -> Result<Channel, i32>;
     fn free(&mut self, channel: Channel) -> Result<(), i32>;
@@ -184,14 +188,17 @@ enum Vm {
 #[derive(Clone, Copy)]
 enum Object {
     Device(u64),
-    Engine(EngineObject),
+    Engine {
+        channel: Channel,
+        object: EngineObject,
+    },
 }
 
 impl Object {
     fn id(self) -> u64 {
         match self {
             Self::Device(id) => id,
-            Self::Engine(object) => object.id,
+            Self::Engine { object, .. } => object.id,
         }
     }
 }
@@ -199,8 +206,8 @@ impl Object {
 /// Keep one instance per open file description, shared by duplicated FDs.
 pub struct Device {
     vm: Vm,
-    channel: Option<(Channel, Engine)>,
-    objects: [Option<Object>; OBJECT_SLOTS],
+    channels: Vec<(Channel, Engine)>,
+    objects: Vec<Object>,
 }
 
 impl Default for Device {
@@ -213,8 +220,8 @@ impl Device {
     pub const fn new() -> Self {
         Self {
             vm: Vm::Fresh,
-            channel: None,
-            objects: [None; OBJECT_SLOTS],
+            channels: Vec::new(),
+            objects: Vec::new(),
         }
     }
 
@@ -226,7 +233,11 @@ impl Device {
     }
 
     pub fn channel(&self) -> Option<Channel> {
-        self.channel.map(|(channel, _)| channel)
+        self.channels.first().map(|&(channel, _)| channel)
+    }
+
+    pub fn has_channel(&self, id: u32) -> bool {
+        self.channel_for(id.into()).is_some()
     }
 
     /// Call once a GEM creation or import succeeds, even if it is later closed.
@@ -236,10 +247,19 @@ impl Device {
         }
     }
 
-    /// Release hardware before dropping the open description.
+    /// Retire all channels independently and keep any failed retirements for
+    /// retry. The open description is reset once all channels have retired.
     pub fn close(&mut self, channels: &mut impl Channels) -> Result<(), i32> {
-        if let Some(channel) = self.channel() {
-            channels.free(channel)?;
+        let mut index = 0;
+        let mut first_error = None;
+        while index < self.channels.len() {
+            if let Err(err) = self.release_channel(index, channels) {
+                first_error.get_or_insert(err);
+                index += 1;
+            }
+        }
+        if let Some(err) = first_error {
+            return Err(err);
         }
         *self = Self::new();
         Ok(())
@@ -307,17 +327,20 @@ impl Device {
             (u32::MAX, _) => return Err(ENOSYS),
             _ => return Err(EINVAL),
         };
-        if self.channel.is_some() {
-            return Err(EBUSY);
-        }
         if config.classes(engine).is_empty() {
             return Err(ENOSYS);
         }
+        self.channels.try_reserve(1).map_err(|_| ENOMEM)?;
         let channel = channels.allocate(ChannelRequest {
             engine,
             vm: self.vm(),
         })?;
-        self.channel = Some((channel, engine));
+        // A duplicate violates the backend contract. Leave the original
+        // owner intact since freeing this ID could retire that channel.
+        if self.has_channel(channel.id.into()) {
+            return Err(EBUSY);
+        }
+        self.channels.push((channel, engine));
         if matches!(self.vm, Vm::Fresh) {
             self.vm = Vm::Legacy;
         }
@@ -331,26 +354,32 @@ impl Device {
 
     fn free_channel(&mut self, data: &[u8], channels: &mut impl Channels) -> Result<(), i32> {
         let id = u64::from(read32(data, 0));
-        let (channel, _) = self.channel_for(id).ok_or(ENOENT)?;
+        let index = self.channel_index(id).ok_or(ENOENT)?;
+        self.release_channel(index, channels)
+    }
+
+    fn release_channel(&mut self, index: usize, channels: &mut impl Channels) -> Result<(), i32> {
+        let (channel, _) = self.channels[index];
         channels.free(channel)?;
-        self.channel = None;
-        for entry in &mut self.objects {
-            if matches!(entry, Some(Object::Engine(_))) {
-                *entry = None;
-            }
-        }
+        self.channels.remove(index);
+        self.objects.retain(
+            |entry| !matches!(entry, Object::Engine { channel: owner, .. } if *owner == channel),
+        );
         Ok(())
     }
 
     fn object_index(&self, id: u64) -> Option<usize> {
-        self.objects
+        self.objects.iter().position(|object| object.id() == id)
+    }
+
+    fn channel_index(&self, id: u64) -> Option<usize> {
+        self.channels
             .iter()
-            .position(|entry| entry.is_some_and(|object| object.id() == id))
+            .position(|(channel, _)| id == u64::from(channel.id))
     }
 
     fn channel_for(&self, id: u64) -> Option<(Channel, Engine)> {
-        self.channel
-            .filter(|(channel, _)| id == u64::from(channel.id))
+        self.channel_index(id).map(|index| self.channels[index])
     }
 
     fn nvif(
@@ -413,14 +442,11 @@ impl Device {
             handle: read32(data, 48),
             class: read32(data, 52) as i32,
         };
+        // NEW.object is the open file's DEL lookup key. NEW.handle belongs
+        // to the channel, so other channels may use the same handle.
         if self.object_index(object.id).is_some() {
             return Err(EEXIST);
         }
-        let slot = self
-            .objects
-            .iter()
-            .position(Option::is_none)
-            .ok_or(ENOSPC)?;
 
         let entry = if root {
             if read64(data, 16) != 0
@@ -441,10 +467,13 @@ impl Device {
             {
                 return Err(EINVAL);
             }
-            channels.create_object(channel, object)?;
-            Object::Engine(object)
+            Object::Engine { channel, object }
         };
-        self.objects[slot] = Some(entry);
+        self.objects.try_reserve(1).map_err(|_| ENOMEM)?;
+        if let Object::Engine { channel, object } = entry {
+            channels.create_object(channel, object)?;
+        }
+        self.objects.push(entry);
         Ok(())
     }
 
@@ -453,10 +482,10 @@ impl Device {
             return Err(EINVAL);
         }
         if let Some(index) = self.object_index(read64(data, 16)) {
-            if let Some(Object::Engine(object)) = self.objects[index] {
-                channels.delete_object(self.channel().ok_or(ENOENT)?, object)?;
+            if let Object::Engine { channel, object } = self.objects[index] {
+                channels.delete_object(channel, object)?;
             }
-            self.objects[index] = None;
+            self.objects.swap_remove(index);
         }
         Ok(())
     }
@@ -471,7 +500,7 @@ impl Device {
             return Err(EINVAL);
         }
         let index = self.object_index(read64(data, 16)).ok_or(EINVAL)?;
-        if !matches!(self.objects[index], Some(Object::Device(_))) {
+        if !matches!(self.objects[index], Object::Device(_)) {
             return Err(EINVAL);
         }
 
@@ -562,11 +591,15 @@ mod tests {
         }
     }
 
-    const CHANNEL: Channel = Channel {
-        id: 0,
-        pushbuf_domains: 4,
-        notifier_handle: 7,
-    };
+    const fn channel(id: u16) -> Channel {
+        Channel {
+            id,
+            pushbuf_domains: 4,
+            notifier_handle: 7,
+        }
+    }
+
+    const CHANNEL: Channel = channel(0);
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Operation {
@@ -580,6 +613,7 @@ mod tests {
     struct Mock {
         operations: Vec<Operation>,
         fault: Option<i32>,
+        active: Vec<u16>,
     }
 
     impl Mock {
@@ -592,11 +626,18 @@ mod tests {
     impl Channels for Mock {
         fn allocate(&mut self, request: ChannelRequest) -> Result<Channel, i32> {
             self.record(Operation::Allocate(request))?;
-            Ok(CHANNEL)
+            let id = (0..=u16::MAX)
+                .find(|id| !self.active.contains(id))
+                .ok_or(ENOMEM)?;
+            self.active.push(id);
+            Ok(channel(id))
         }
 
         fn free(&mut self, channel: Channel) -> Result<(), i32> {
-            self.record(Operation::Free(channel))
+            self.record(Operation::Free(channel))?;
+            let index = self.active.iter().position(|&id| id == channel.id).unwrap();
+            self.active.swap_remove(index);
+            Ok(())
         }
 
         fn create_object(&mut self, channel: Channel, object: EngineObject) -> Result<(), i32> {
@@ -635,10 +676,14 @@ mod tests {
     }
 
     fn engine_new(object: EngineObject) -> [u8; NEW_OBJECT] {
+        engine_new_for(CHANNEL.id, object)
+    }
+
+    fn engine_new_for(id: u16, object: EngineObject) -> [u8; NEW_OBJECT] {
         let mut data = [0; NEW_OBJECT];
         data[1] = 2;
         data[7] = 0xff;
-        put64(&mut data, 8, CHANNEL.id.into());
+        put64(&mut data, 8, id.into());
         put64(&mut data, 32, object.token);
         put64(&mut data, 40, object.id);
         put32(&mut data, 48, object.handle);
@@ -888,10 +933,9 @@ mod tests {
         put32(&mut channel, 4, 0x30);
         dev.ioctl(CHANNEL_ALLOC, &mut channel, &cfg, &mut hw)
             .unwrap();
-        assert_eq!(
-            dev.ioctl(CHANNEL_ALLOC, &mut [0; 88], &cfg, &mut hw),
-            Err(EBUSY)
-        );
+        dev.ioctl(CHANNEL_ALLOC, &mut channel, &cfg, &mut hw)
+            .unwrap();
+        assert_eq!(read32(&channel, 8), 1);
         let mut classes = [0; CLASS_HEADER];
         classes[1] = 1;
         classes[7] = 0xff;
@@ -899,16 +943,157 @@ mod tests {
         dev.ioctl(request, &mut classes, &cfg, &mut hw).unwrap();
         assert_eq!(classes[25], 1);
         assert_eq!(dev.ioctl(request, &mut classes, &cfg, &mut hw), Err(EINVAL));
+        classes[25] = 0;
+        put64(&mut classes, 8, 1);
+        dev.ioctl(request, &mut classes, &cfg, &mut hw).unwrap();
+        assert_eq!(classes[25], 5);
         assert_eq!(
             dev.ioctl(ENGINE_NEW, &mut engine_new(OBJECT), &cfg, &mut hw),
             Err(EINVAL)
         );
         assert_eq!(
             hw.operations,
-            [Operation::Allocate(ChannelRequest {
-                engine: Engine::Copy,
-                vm: None
-            })]
+            [
+                Operation::Allocate(ChannelRequest {
+                    engine: Engine::Copy,
+                    vm: None,
+                }),
+                Operation::Allocate(ChannelRequest {
+                    engine: Engine::Graphics,
+                    vm: None,
+                }),
+            ]
+        );
+    }
+
+    #[test]
+    fn stock_copy_handles_and_nvif_object_ids_have_distinct_scopes() {
+        let mut dev = Device::new();
+        let mut hw = Mock::default();
+        let cfg = config();
+        let first = EngineObject {
+            id: 0x3000,
+            token: 0x3000,
+            handle: 0,
+            class: 0xc3b5,
+        };
+        let second = EngineObject {
+            id: 0x4000,
+            token: 0x4000,
+            ..first
+        };
+        dev.ioctl(
+            VM_INIT_WRITE,
+            &mut vm_request(1 << 39, 1 << 39),
+            &cfg,
+            &mut hw,
+        )
+        .unwrap();
+        let mut alloc = [0; 88];
+        for id in 0..2 {
+            dev.ioctl(CHANNEL_ALLOC, &mut alloc, &cfg, &mut hw).unwrap();
+            assert_eq!(read32(&alloc, 8), id);
+            assert!(dev.has_channel(id));
+            assert_eq!(
+                hw.operations.last(),
+                Some(&Operation::Allocate(ChannelRequest {
+                    engine: Engine::Graphics,
+                    vm: dev.vm(),
+                }))
+            );
+        }
+        assert_eq!(dev.channel(), Some(channel(0)));
+        dev.ioctl(ENGINE_NEW, &mut engine_new_for(0, first), &cfg, &mut hw)
+            .unwrap();
+        dev.ioctl(ENGINE_NEW, &mut engine_new_for(1, second), &cfg, &mut hw)
+            .unwrap();
+        assert_eq!(
+            dev.ioctl(ENGINE_NEW, &mut engine_new_for(1, first), &cfg, &mut hw),
+            Err(EEXIST)
+        );
+        assert_eq!(hw.operations[2], Operation::Create(channel(0), first));
+        assert_eq!(hw.operations[3], Operation::Create(channel(1), second));
+
+        // Mesa's root-route delete carries the object ID only. The stored
+        // parent determines which backend channel receives the deletion.
+        dev.ioctl(OBJECT_DELETE, &mut object_delete(second.id), &cfg, &mut hw)
+            .unwrap();
+        assert_eq!(hw.operations[4], Operation::Delete(channel(1), second));
+        dev.ioctl(ENGINE_NEW, &mut engine_new_for(1, second), &cfg, &mut hw)
+            .unwrap();
+        dev.ioctl(CHANNEL_FREE, &mut 0u32.to_le_bytes(), &cfg, &mut hw)
+            .unwrap();
+        assert!(!dev.has_channel(0) && dev.has_channel(1));
+        assert!(!dev.has_channel(u32::from(u16::MAX) + 2));
+        assert_eq!(dev.channel(), Some(channel(1)));
+        assert_eq!(hw.operations[6], Operation::Free(channel(0)));
+        dev.ioctl(OBJECT_DELETE, &mut object_delete(first.id), &cfg, &mut hw)
+            .unwrap();
+        assert_eq!(hw.operations.len(), 7);
+        dev.ioctl(OBJECT_DELETE, &mut object_delete(second.id), &cfg, &mut hw)
+            .unwrap();
+        assert_eq!(hw.operations[7], Operation::Delete(channel(1), second));
+
+        // The closed parent's ID can be used by another channel, and the
+        // backend can also allocate the old CHID again.
+        dev.ioctl(ENGINE_NEW, &mut engine_new_for(1, first), &cfg, &mut hw)
+            .unwrap();
+        dev.ioctl(CHANNEL_ALLOC, &mut alloc, &cfg, &mut hw).unwrap();
+        assert_eq!(read32(&alloc, 8), 0);
+        assert!(dev.has_channel(0));
+        assert_eq!(dev.channel(), Some(channel(1)));
+    }
+
+    #[test]
+    fn close_retires_each_channel_and_retries_only_failed_owners() {
+        let mut dev = Device::new();
+        let mut hw = Mock::default();
+        let cfg = config();
+        let mut vm = vm_request(1 << 39, 1 << 39);
+        dev.ioctl(VM_INIT_WRITE, &mut vm, &cfg, &mut hw).unwrap();
+        let token = 0xbeef;
+        dev.ioctl(DEVICE_NEW, &mut device_new(token), &cfg, &mut hw)
+            .unwrap();
+        for id in 0..3 {
+            dev.ioctl(CHANNEL_ALLOC, &mut [0; 88], &cfg, &mut hw)
+                .unwrap();
+            dev.ioctl(
+                ENGINE_NEW,
+                &mut engine_new_for(
+                    id,
+                    EngineObject {
+                        id: u64::from(id) + 1,
+                        ..OBJECT
+                    },
+                ),
+                &cfg,
+                &mut hw,
+            )
+            .unwrap();
+        }
+        hw.operations.clear();
+        hw.fault = Some(5);
+        assert_eq!(dev.close(&mut hw), Err(5));
+        assert_eq!(
+            hw.operations,
+            [0, 1, 2].map(|id| Operation::Free(channel(id)))
+        );
+        assert_eq!(hw.active, [0]);
+        assert!(dev.has_channel(0) && !dev.has_channel(1) && !dev.has_channel(2));
+        assert!(dev.vm().is_some());
+        dev.ioctl(DEVICE_INFO, &mut device_info(token), &cfg, &mut hw)
+            .unwrap();
+        dev.ioctl(OBJECT_DELETE, &mut object_delete(2), &cfg, &mut hw)
+            .unwrap();
+        assert_eq!(hw.operations.len(), 3);
+        dev.close(&mut hw).unwrap();
+        assert_eq!(hw.operations[3], Operation::Free(channel(0)));
+        assert!(hw.active.is_empty());
+        assert_eq!(dev.channel(), None);
+        assert_eq!(dev.vm(), None);
+        assert_eq!(
+            dev.ioctl(DEVICE_INFO, &mut device_info(token), &cfg, &mut hw),
+            Err(EINVAL)
         );
     }
 
