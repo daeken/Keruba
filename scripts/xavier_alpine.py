@@ -33,7 +33,7 @@ COMMANDS = (b'uname -a', b'cat /etc/alpine-release', b'nproc', b'id', b'parallel
             b'jq -M -n "6*7"', b'tree -L 1 /opt', b'exit')
 
 
-def entries(source, program, packages, *, arch='aarch64'):
+def entries(source, program, packages, *, arch='aarch64', ethernet=False):
     """Convert the pinned archive in memory. No member is extracted onto the host."""
     entry = REF.Entry
     items = []
@@ -46,10 +46,12 @@ def entries(source, program, packages, *, arch='aarch64'):
         elif member.isfile():
             kind, data = stat.S_IFREG, source.extractfile(member).read()
             if name == 'etc/inittab':
-                data = (b'::sysinit:/bin/mount -t proc proc /proc\n'
-                        b'::wait:/bin/sh /usr/local/bin/musl-thread-run\n'
-                        b'ttyAMA0::wait:-/bin/sh\n'
-                        b'::once:/bin/busybox poweroff -f\n')
+                data = b'::sysinit:/bin/mount -t proc proc /proc\n'
+                if ethernet:
+                    data += b'::sysinit:/bin/sh /usr/local/sbin/keruba-resolver\n'
+                data += (b'::wait:/bin/sh /usr/local/bin/musl-thread-run\n'
+                         b'ttyAMA0::wait:-/bin/sh\n'
+                         b'::once:/bin/busybox poweroff -f\n')
                 if arch == 'x86_64':
                     data = data.replace(b'ttyAMA0', b'ttyS0')
         else:
@@ -85,7 +87,7 @@ def entries(source, program, packages, *, arch='aarch64'):
     return items
 
 
-def board_probes(out, headers, clang, ethernet=False, *, ssh_once=False):
+def board_probes(out, headers, clang, ethernet=False, *, standalone=None):
     """Link the same static musl programs for the Linux control and the kit."""
     out.mkdir(parents=True, exist_ok=True)
     include = out / 'include'
@@ -110,11 +112,9 @@ def board_probes(out, headers, clang, ethernet=False, *, ssh_once=False):
         (out / 'libgcc.a').write_bytes(apk.extractfile(obj).read())
     compiler = BUILD['SMOKE']['executable'](clang)
     linker = BUILD['SMOKE']['linker_for'](BUILD['SMOKE']['executable']('rustc'))
-    programs = ['storage-read']
+    programs = [standalone] if standalone else ['storage-read']
     if ethernet:
         programs.append('ethernet')
-    if ssh_once:
-        programs.append('ssh-once')
     for name in programs:
         source = ROOT / 'compat/xavier' / (name + '.c')
         obj = out / (name + '.o')
@@ -141,12 +141,15 @@ def archive(path, headers, packages, clang, *, capacity=False, shared=False, arc
         loader = source.extractfile('.' + loader_path).read()
         probe = BUILD['compile_probe'](Path(work), arch, loader_path, loader, headers, clang,
                                        include_dir=include_dir)
-        items = entries(source, probe, packages, arch=arch)
+        items = entries(source, probe, packages, arch=arch, ethernet=ethernet)
         if storage or ethernet:
             check(arch == 'aarch64', 'physical device tests require Xavier')
             items.extend(board_probes(Path(work) / 'board', headers, clang, ethernet))
-        if ethernet and not any(item.name == 'etc/resolv.conf' for item in items):
-            items.append(REF.Entry('etc/resolv.conf', stat.S_IFLNK | 0o777, b'/proc/net/pnp'))
+        if ethernet:
+            items.append(REF.Entry('usr/local/sbin/keruba-resolver', stat.S_IFREG | 0o755,
+                                   (ROOT / 'compat/xavier/resolver.sh').read_bytes()))
+            if not any(item.name == 'etc/resolv.conf' for item in items):
+                items.append(REF.Entry('etc/resolv.conf', stat.S_IFLNK | 0o777, b'/etc/keruba-resolv.conf'))
         tools = [('ram-check', 0), ('inode-check', 1)] if capacity else []
         if shared:
             tools.append(('shared-check', 0))
@@ -527,8 +530,11 @@ def main():
     cli.add_argument('--qemu', default='qemu-system-aarch64')
     cli.add_argument('--smoke', action='store_true')
     cli.add_argument('--linux', type=Path)
-    cli.add_argument('--ssh-launcher', type=Path, metavar='OUTPUT',
-                     help='build only the one-session SSH launcher for the test peer')
+    standalone = cli.add_mutually_exclusive_group()
+    standalone.add_argument('--stream-copy', type=Path, metavar='OUTPUT',
+                            help='build the standalone pipe and local socket transfer test')
+    standalone.add_argument('--ssh-launcher', type=Path, metavar='OUTPUT',
+                            help='build only the one-session SSH launcher for the test peer')
     cli.add_argument('--ethernet', action='store_true',
                      help='also drive Xavier EQOS and request an IPv4 lease (includes --storage)')
     cli.add_argument('--storage', action='store_true',
@@ -539,15 +545,16 @@ def main():
     cli.add_argument('--shared', type=int, metavar='MIB',
                      help='also check anonymous MAP_SHARED, fork and futex wake (at least 3 MiB)')
     args = cli.parse_args()
-    if args.ssh_launcher:
+    output = args.ssh_launcher or args.stream_copy
+    if output:
         if any([args.smoke, args.linux, args.ethernet, args.storage, args.ram_mib,
                 args.capacity, args.shared, args.packages]):
-            cli.error('--ssh-launcher is a separate build')
-        with tempfile.TemporaryDirectory(prefix='keruba-ssh-launcher-') as temp:
-            entries = board_probes(Path(temp), args.headers, args.clang, ssh_once=True)
-            payload = next(item.data for item in entries if item.name == 'usr/local/bin/ssh-once')
-        with args.ssh_launcher.open('xb') as out:
-            out.write(payload)
+            cli.error('standalone tests are a separate build')
+        program = 'ssh-once' if args.ssh_launcher else 'stream-copy'
+        with tempfile.TemporaryDirectory(prefix='keruba-' + program + '-') as temp:
+            entry, = board_probes(Path(temp), args.headers, args.clang, standalone=program)
+        with output.open('xb') as out:
+            out.write(entry.data)
         return
     if args.ethernet:
         args.storage = True

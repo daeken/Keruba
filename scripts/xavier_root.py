@@ -30,6 +30,10 @@ SCRIPT = (b'uname -a\ncat /sys/devices/system/cpu/online\n'
           b'ip route show\n'
           b'route -n\n'
           b'cat /proc/net/route /proc/net/pnp\n'
+          # The resolver must be a seekable byte-for-byte snapshot. Some
+          # clients use its size rather than reading until EOF.
+          b'cat /proc/net/pnp | cmp - /etc/resolv.conf && '
+          b'echo resolver-bytes=$(stat -Lc %s /etc/resolv.conf)\n'
           b'ping -c 2 -W 1 10.0.2.2\n'
           b'ping -c 1 -W 1 -s 1472 10.0.2.2\n'
           b'exit\n')
@@ -54,7 +58,7 @@ def verify(data, second):
                   b'inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0',
                   b'10.0.2.0/24 dev eth0 scope link  src 10.0.2.15',
                   b'Kernel IP routing table', b'eth0\t0002000A\t00000000\t0001\t',
-                  b'\n#MANUAL\n',
+                  b'\n#MANUAL\n', b'\nresolver-bytes=8\n',
                   b'2 packets transmitted, 2 packets received, 0% packet loss',
                   b'1 packets transmitted, 1 packets received, 0% packet loss',
                   b'1480 bytes from 10.0.2.2: seq=0 ttl=',

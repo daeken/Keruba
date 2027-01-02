@@ -39,6 +39,7 @@ MARKER = b'keruba-xavier-ext4-persistence-v1\n'
 INIT = br'''#!/bin/sh
 set -eu
 /bin/mount -t proc proc /proc
+/bin/sh /usr/local/sbin/keruba-resolver || echo 'xavier-ext4: resolver setup failed' >&2
 if /bin/mount -t sysfs sysfs /sys; then
     echo 'xavier-ext4: sysfs mounted'
 else
@@ -83,7 +84,7 @@ mkdir -p root/usr/local/bin root/usr/local/sbin root/usr/local/share root/etc/pr
 tar xf overlay.tar -C root
 # Follow lease changes without overwriting a resolver file or dangling link.
 if [ ! -e root/etc/resolv.conf ] && [ ! -L root/etc/resolv.conf ]; then
-    ln -s /proc/net/pnp root/etc/resolv.conf
+    ln -s /etc/keruba-resolv.conf root/etc/resolv.conf
     touch -h -d @1700000000 root/etc/resolv.conf
 fi
 find root -type d -exec touch -d @1700000000 {} +
@@ -115,6 +116,7 @@ def overlay(ethernet, dropbear=()):
         add_file(archive, 'etc/inittab', INITTAB)
         add_file(archive, 'etc/profile.d/keruba.sh', PROFILE)
         add_file(archive, 'usr/local/sbin/xavier-ext4-init', INIT, 0o755)
+        add_file(archive, 'usr/local/sbin/keruba-resolver', Path(__file__).with_name('resolver.sh').read_bytes(), 0o755)
         add_file(archive, 'usr/local/share/xavier-ext4-marker', MARKER)
         add_file(archive, 'usr/local/bin/ethernet', ethernet, 0o755)
         for name, payload in dropbear:
