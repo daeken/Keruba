@@ -1,0 +1,87 @@
+Keruba GPU NETD_img.bin bytes=98720 version=0 major=0 id=0xf sections=34/34 sw_bytes=[7672, 9468, 2600, 12296]
+Keruba GPU GR package FECS=22725/4496 GPCCS=11382/2308 instruction/data bytes
+Keruba NVDisplay clocks=[Ok(true), Ok(true), Ok(true)] p0_hz=Ok(148350937)
+Keruba NVDisplay head0=Snapshot { head: [20, 6, 5, 0], raster: [5002c, 240094, 4380780, 40058], window: [0, 40000000, 0, d, 0, 4380780, 4380780, 78, 10, a06aa000, 0] }
+Keruba NVDisplay VSYNC_ns=Some([35683745216, 35700428640, 35717112064])
+Keruba GPU CE2 stream open words=28 seed=0x2e83e2ab
+Keruba GPU CE2 stream completed=1 GET/PUT/fence=Some([1, 1, 2e83e2ab])
+Keruba DRM first blit checked_bytes=8294400 wrong_u64=0
+Keruba DRM job=2 stage_us=31181 submit_us=2593
+Keruba DRM flip=1 shmem_snapshot_us=8333
+Keruba DRM job=3 stage_us=31135 submit_us=2592
+Keruba DRM flip=2 shmem_snapshot_us=8291
+Keruba DRM job=64 stage_us=14668 submit_us=2591
+Keruba DRM flip=64 shmem_snapshot_us=8152
+Keruba GPU CE2 stream closed=121 fence=0x2e83e25b data_and_guards=true
+Keruba GPU CE2 stream open words=28 seed=0x26d9358f
+Keruba GPU CE2 stream completed=1 GET/PUT/fence=Some([1, 1, 26d9358f])
+Keruba DRM job=128 stage_us=22164 submit_us=2592
+Keruba DRM flip=128 shmem_snapshot_us=7528
+Keruba DRM job=192 stage_us=13504 submit_us=2589
+Keruba DRM flip=192 shmem_snapshot_us=6792
+Keruba GPU CE2 stream closed=121 fence=0x26d9357f data_and_guards=true
+fast=0
+Keruba GPU CE2 stream open words=28 seed=0x3406e55b
+Keruba GPU CE2 stream completed=1 GET/PUT/fence=Some([1, 1, 3406e55b])
+Keruba DRM job=256 stage_us=13278 submit_us=2594
+Keruba DRM flip=256 shmem_snapshot_us=6797
+Keruba DRM job=320 stage_us=13309 submit_us=2593
+Keruba DRM flip=320 shmem_snapshot_us=6720
+Keruba GPU CE2 stream completed=128 GET/PUT/fence=Some([0, 0, 3406e5a5])
+Keruba DRM job=384 stage_us=13289 submit_us=2592
+Keruba DRM flip=384 shmem_snapshot_us=7058
+Keruba DRM job=448 stage_us=13224 submit_us=2589
+Keruba DRM flip=448 shmem_snapshot_us=6818
+Keruba GPU CE2 stream completed=256 GET/PUT/fence=Some([0, 0, 3406e5a5])
+Keruba GPU CE2 stream closed=261 fence=0x3406e553 data_and_guards=true
+Keruba GPU CE2 stream open words=28 seed=0xc2200567
+Keruba GPU CE2 stream completed=1 GET/PUT/fence=Some([1, 1, c2200567])
+Keruba DRM job=512 stage_us=29692 submit_us=2589
+Keruba DRM flip=512 shmem_snapshot_us=6780
+Keruba DRM job=576 stage_us=13225 submit_us=2583
+Keruba DRM flip=576 shmem_snapshot_us=6715
+Keruba GPU CE2 stream completed=128 GET/PUT/fence=Some([0, 0, c2200599])
+Keruba DRM job=640 stage_us=13315 submit_us=2590
+Keruba DRM flip=640 shmem_snapshot_us=6693
+Keruba DRM job=704 stage_us=13348 submit_us=2587
+Keruba DRM flip=704 shmem_snapshot_us=7276
+Keruba GPU CE2 stream completed=256 GET/PUT/fence=Some([0, 0, c2200599])
+Keruba GPU CE2 stream closed=261 fence=0xc220056f data_and_guards=true
+reuse=0
+Keruba GPU CE2 stream open words=28 seed=0xfb922b3b
+Keruba GPU CE2 stream completed=1 GET/PUT/fence=Some([1, 1, fb922b3b])
+Keruba GPU CE2 stream closed=2 fence=0xfb922b39 data_and_guards=true
+reopen=ok old_handles=retired boot_crtc=restored kms-lifetime=ok
+lifetime=0
+Keruba GPU CE2 stream open words=28 seed=0xf20fb413
+Keruba GPU CE2 stream completed=1 GET/PUT/fence=Some([1, 1, f20fb413])
+Keruba DRM job=768 stage_us=13596 submit_us=2659
+Keruba GPU CE2 stream closed=7 fence=0xf20fb41f data_and_guards=true
+Keruba GPU CE2 stream open words=28 seed=0x81690857
+Keruba GPU CE2 stream completed=1 GET/PUT/fence=Some([1, 1, 81690857])
+Keruba DRM flip=768 shmem_snapshot_us=6975
+Keruba GPU CE2 stream closed=7 fence=0x8169085b data_and_guards=true
+rc=0
+abdf9c8df11201780e7d0c241a0ced0e80debe096d8cc98b075e38a370f57834  stage0.y4m
+5f40c6139bb7526f323a7838ea59fa7364b02c4ba610e6de6a7939110232a145  stage1.y4m
+fb38cfec935af72913450a11d264a6c81ce10542cfb20c5ad2483084d02acd69  stage2.y4m
+542995de1d812840d815daf6436f39bb689f011554b42c77bc101f2d45081813  stage3.y4m
+506801b4d4a53bab4906d075e9a33d6971a565bf85e722177b56bd21653bcbc1  stage4.y4m
+83055ae9e5e3d0abb01073146805a2dff44ac23e71cbbdd0ebf3371781ecbaac  stage5.y4m
+de583b8abe16762741835cdd737719072903b96c6cb539547d45fc153f7ea360  stage6.y4m
+Keruba GPU CE2 stream open words=28 seed=0xbec061e1
+Keruba GPU CE2 stream completed=1 GET/PUT/fence=Some([1, 1, bec061e1])
+Keruba DRM job=832 stage_us=18457 submit_us=2591
+Keruba DRM flip=832 shmem_snapshot_us=1727
+Keruba DRM job=896 stage_us=59799 submit_us=2589
+Keruba DRM flip=896 shmem_snapshot_us=1658
+Keruba GPU CE2 stream completed=128 GET/PUT/fence=Some([0, 0, bec0611f])
+Keruba DRM job=960 stage_us=59769 submit_us=2589
+Keruba DRM flip=960 shmem_snapshot_us=1657
+Keruba GPU CE2 stream closed=231 fence=0xbec0612d data_and_guards=true
+result=0
+freq: 20.77Hz
+freq: 24.42Hz
+freq: 20.63Hz
+Keruba SMP parked=7 migrations=2701 overlap_ns=1048032
+Keruba power down

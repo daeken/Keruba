@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // cc -O2 -Wall -Wextra -Werror -o kms-demo kms-demo.c $(pkg-config --cflags --libs libdrm)
 // Run as the sole KMS client. Default holds the seven chart stages for capture.
-// --fast checks 120 sequential event flips per open without a capture dwell.
+// --fast repaints 120 frames per open. --reuse alternates two prepainted
+// buffers for 260 flips per open, crossing two 128-entry queue boundaries.
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
 
@@ -23,7 +24,7 @@
 #include <xf86drmMode.h>
 
 enum {
-    WIDTH = 1920, HEIGHT = 1080, STAGES = 7, FAST_FLIPS = 120, HOLD_MS = 1250, EVENT_MS = 3000
+    WIDTH = 1920, HEIGHT = 1080, STAGES = 7, FAST_FLIPS = 120, REUSE_FLIPS = 260, HOLD_MS = 1250, EVENT_MS = 3000
 };
 
 struct buffer {
@@ -282,10 +283,10 @@ static int hold(unsigned pass, unsigned stage, uint32_t id, bool fast)
     return 0;
 }
 
-static int exercise(unsigned pass, bool fast)
+static int exercise(unsigned pass, bool fast, bool reuse)
 {
     struct buffer buffers[2] = {{.map = MAP_FAILED}, {.map = MAP_FAILED}};
-    struct flip flips[FAST_FLIPS] = {{0}};
+    struct flip flips[REUSE_FLIPS] = {{0}};
     drmModeRes *resources = NULL;
     drmModeConnector *connector = NULL;
     drmModeCrtc *saved = NULL;
@@ -344,6 +345,8 @@ static int exercise(unsigned pass, bool fast)
            pass, output, crtc, mode->hdisplay, mode->vdisplay, mode->clock,
            saved->mode_valid, saved->buffer_id, buffers[0].id, buffers[1].id);
     paint(&buffers[0], 0);
+    if (reuse)
+        paint(&buffers[1], 1);
     rc = drmModeSetCrtc(fd, crtc, buffers[0].id, 0, 0, &output, 1, mode);
     if (rc) {
         failed("drmModeSetCrtc (chart)", rc);
@@ -352,11 +355,12 @@ static int exercise(unsigned pass, bool fast)
     configured = true;
     if (hold(pass, 0, buffers[0].id, fast))
         goto done;
-    unsigned count = fast ? FAST_FLIPS : STAGES - 1;
+    unsigned count = reuse ? REUSE_FLIPS : fast ? FAST_FLIPS : STAGES - 1;
     for (unsigned stage = 1; stage <= count && !interrupted; ++stage) {
         const struct buffer *back = &buffers[stage % 2];
         struct flip *flip = &flips[stage - 1];
-        paint(back, stage);
+        if (!reuse)
+            paint(back, stage);
         rc = drmModePageFlip(fd, crtc, back->id, DRM_MODE_PAGE_FLIP_EVENT, flip);
         if (rc) {
             failed("drmModePageFlip", rc);
@@ -409,9 +413,10 @@ done:
 
 int main(int argc, char **argv)
 {
-    bool fast = argc == 2 && !strcmp(argv[1], "--fast");
+    bool reuse = argc == 2 && !strcmp(argv[1], "--reuse");
+    bool fast = reuse || (argc == 2 && !strcmp(argv[1], "--fast"));
     if (argc != 1 && !fast) {
-        fprintf(stderr, "Usage: %s [--fast]\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--fast|--reuse]\n", argv[0]);
         return EXIT_FAILURE;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -422,7 +427,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     for (unsigned pass = 1; pass <= 2 && !interrupted; ++pass)
-        if (exercise(pass, fast))
+        if (exercise(pass, fast, reuse))
             return EXIT_FAILURE;
     if (interrupted)
         return EXIT_FAILURE;

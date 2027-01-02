@@ -1,0 +1,22 @@
+Keruba GPU NETD_img.bin bytes=98720 version=0 major=0 id=0xf sections=34/34 sw_bytes=[7672, 9468, 2600, 12296]
+Keruba GPU GR package FECS=22725/4496 GPCCS=11382/2308 instruction/data bytes
+Keruba NVDisplay clocks=[Ok(true), Ok(true), Ok(true)] p0_hz=Ok(148350937)
+Keruba NVDisplay head0=Snapshot { head: [20, 6, 5, 0], raster: [5002c, 240094, 4380780, 40058], window: [0, 40000000, 0, d, 0, 4380780, 4380780, 78, 10, a06aa000, 0] }
+Keruba NVDisplay VSYNC_ns=Some([35585799136, 35602482560, 35619165984])
+Keruba DRM first blit checked_bytes=8294400 wrong_u64=0
+Keruba DRM job=2 stage_us=28196 submit_us=32382
+Keruba DRM flip=1 shmem_us=19619
+Keruba DRM job=3 stage_us=28178 submit_us=32385
+Keruba DRM flip=2 shmem_us=45365
+Keruba DRM job=64 stage_us=24719 submit_us=32849
+Keruba DRM flip=64 shmem_us=36317
+Keruba DRM job=128 stage_us=28171 submit_us=32095
+Keruba DRM flip=128 shmem_us=43662
+Keruba DRM job=192 stage_us=24995 submit_us=32366
+Keruba DRM flip=192 shmem_us=22298
+fast=0
+reopen=ok old_handles=retired boot_crtc=restored kms-lifetime=ok
+lifetime=0
+result=0
+Keruba SMP parked=7 migrations=1813 overlap_ns=1220096
+Keruba power down

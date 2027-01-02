@@ -66,6 +66,12 @@ references. Host tests cover the first board table, malformed chains,
 ambiguous DMA routes and descriptor encodings. Hardware and firmware
 remain outside those tests.
 
+For the R32.6.1 development kit an optional
+`--gpu-firmware /path/to/gv11b` checks and packages the board's own
+`NETD_img.bin`. The private build reads its graphics context layout and
+reports the firmware reservation. Neither the file nor a firmware-bearing
+image belongs in git. This inspection does not start the graphics engine.
+
 ## Linux display interface
 
 Build with `scripts/xavier_root.py --gpu --kms --cpus 8`. Include
@@ -81,10 +87,19 @@ used one read/write open file description on `/dev/dri/card0` (226, 0).
 It owns up to eight 1920×1080 XRGB8888 dumb buffers and eight framebuffer
 IDs. `dup`, `fork` and descriptor passing share that owner. Mappings keep
 their own references to the underlying memory and can outlive the card.
-The dispatcher flushes the shared pages for presentation, prepares the
-boot head's channel order and color transfer on the CPU, and submits a
-fenced GV11B copy. The GPU can only read the upload pages. Applications
-never map the device registers or the firmware framebuffer.
+The dispatcher reads current shared pages directly into a pinned upload
+buffer, falling back to the file for gaps. Presentation leaves dirty
+state and ordinary file writeback alone. The CPU converts channel order
+and color transfer. The GPU has read-only access to the upload pages.
+Applications never map registers or the boot framebuffer.
+
+[The reusable CE2 channel](../../compat/results/xavier-20270101/gpu/stream/README.md)
+holds the GPU power vote, BAR2 binding, page tables and runlist while
+presenting. All 128 descriptors are prepared before binding. Keruba
+waits for matching GET, PUT and a system-scope release on each copy.
+Restoring the boot image or blanking stops the channel and returns the
+domain to its initial power state. The driver keeps the backing memory
+pinned until that handoff is confirmed.
 
 The fixed HDMI-A-1 mode is nominally 1080p60. Page flips are synchronous
 copies and a single pending event reports completion to read and poll.
