@@ -5,6 +5,80 @@ Mesa Zink on NVK. It starts with an Alpine shell in a Wayland terminal.
 The [Weston desktop bundle](../weston/DESKTOP.md) supplies the terminal,
 seatd, fonts and keyboard data. Only one compositor should own the display.
 
+## Boot with the desktop files already installed
+
+On the development Xavier, select **8 · Keruba desktop** at CBoot’s
+serial menu. Ubuntu remains the default. Once the `keruba-alpine$`
+prompt appears, run the whole demo with one command.
+
+```sh
+keruba-desktop demo --cuda --capture
+```
+
+The command verifies and unpacks the local bundles into RAM, starts
+Sway, opens the three clients and samples eight seconds of 1080p HDMI.
+It returns to the shell when the clients have finished and the display
+has been restored. The first launch takes longer because it prepares
+the files. Further launches during the same boot reuse them. The
+`Showcase logs in` line gives the directory containing `hdmi.y4m` and
+`times.log`. Copy any output you want to keep before exiting Alpine.
+All of `/opt`, including the logs and recordings, is volatile.
+
+| Command | What it does |
+| --- | --- |
+| `keruba-desktop check` | Check Sway, the GPU, the display, IPC and a terminal, then quit. |
+| `keruba-desktop demo` | Run Vulkan and OpenGL ES. Add `--cuda` to include Tide or `--capture` for HDMI recording. |
+| `keruba-desktop` | Start an interactive Sway session in the foreground. |
+| `keruba-desktop weston --check` | Check Weston and its terminal. Omit `--check` to keep it running. |
+| `keruba-desktop prepare` | Stage everything installed in the image without starting a compositor. |
+
+For a serial-only session, try `check` or `demo` first. The foreground
+sessions can start with an empty seat. Physical USB input is still
+untested. The [lower-level commands](#start-a-session) also work after
+`prepare`. Type `exit` at the original Alpine prompt for a clean shutdown.
+
+### Build the image
+
+Run [image.py](image.py) with Python 3.9 or later and e2fsprogs on the
+host. Start with a fresh 64 MiB [Alpine image](../alpine_ext4.py).
+Build the arm64 [Mesa](../zink/README.md#build-the-debian-bundle),
+[Weston desktop](../weston/DESKTOP.md), [Sway](BUILD.md) and
+[Wayland demo](../wayland-demos/README.md#build) kits. Use the GPU
+builds of all four and keep the private image outside the repository.
+
+```sh
+python3 -B compat/xavier/sway/image.py alpine.ext4 desktop.ext4 \
+    --zink "$ARM_ZINK/zink-runtime.tgz" \
+    --weston "$ARM_WESTON/weston-addon.tgz" \
+    --sway "$ARM_SWAY/sway-addon.tgz" \
+    --demos "$ARM_DEMOS/wayland-demos-arm64.tgz"
+```
+
+For the capture and CUDA options, add these arguments to the build.
+The recorder is independent of the three CUDA arguments, which must
+be supplied together.
+
+```sh
+    --hdmi-clip "$BIN/hdmi-clip" \
+    --cuda-lib "$JETSON_LIB" \
+    --tide "$BIN/tide-wayland-dmabuf" \
+    --ptx "$BIN/tide.ptx"
+```
+
+Use the [recorder](../hdmi-clip.c), [Tide client and PTX](../cuda/tide/README.md)
+and the NVIDIA R32.6.1 libraries from your board. The builder copies
+only the named driver libraries. Both glibc and its loader come from
+the Debian bundles. Do not redistribute the private image.
+
+The builder expands a **copy** to 124 MiB, installs the launcher and
+compressed files, checks the filesystem and reads every new file
+back. This leaves room for two guard pages within a 128 MiB allocation.
+It still requires one contiguous extent. Use the [guarded NVMe
+procedure](../../../kernel/xavier/README.md#alpine-on-a-writable-nvme-extent)
+with the new file and its own boot arguments. Keep the Linux default
+entry. The kernel must include GR, KMS and the board firmware. To record
+the display, also enable capture and connect the HDMI loopback.
+
 ## Start a session
 
 Use the three [matching arm64 archives](BUILD.md). The dedicated Alpine

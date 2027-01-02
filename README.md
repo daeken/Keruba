@@ -26,13 +26,21 @@ matched every byte. Keruba submits one GPU batch at a time.
 
 ![Alpine, CUDA, Vulkan and OpenGL ES under Sway on Keruba](compat/results/xavier-20270101/gpu/sway-trio/sway-keruba-desktop.png)
 
-On a prepared Xavier test image, start [Sway](compat/xavier/sway/README.md)
-or [Weston](compat/xavier/weston/DESKTOP.md). Both use Mesa Zink and
-NVK on the integrated GPU. From another guest shell, run
-[`/opt/sway/showcase`](compat/xavier/sway/README.md#run-the-gpu-demo)
-to tile the Vulkan and OpenGL ES demos. Add `--cuda` with Tide and
-the matching NVIDIA libraries installed. Add `--capture` with the HDMI
-loopback attached and the recorder installed.
+**Try it on the development Xavier.** Choose **8 · Keruba desktop**
+at the serial boot menu. At `keruba-alpine$`, run the following command.
+
+```sh
+keruba-desktop demo --cuda --capture
+```
+
+The [desktop image](compat/xavier/sway/README.md#boot-with-the-desktop-files-already-installed)
+has all the software on NVMe. It unpacks into RAM, runs the three
+applications under Sway, records eight seconds of HDMI and returns
+to the shell. Copy the recording out before shutting down. Ubuntu
+remains the default boot entry.
+
+Sway and [Weston](compat/xavier/weston/DESKTOP.md) both use Mesa Zink
+and NVK on the integrated GPU.
 [Weston also ran the three applications](compat/results/xavier-20270101/gpu/desktop-threads/README.md).
 Input tests use a virtual keyboard and mouse. Firmware still sets the
 HDMI mode. After a change to how long Keruba waits for eMMC writes,
