@@ -107,6 +107,31 @@ impl Blitter {
         })
     }
 
+    /// Do not change firmware's host1x clock policy. Refuse the access
+    /// before touching the read-only guest page if its clock is gated.
+    #[cfg(keruba_gv11b_gr)]
+    pub(super) fn syncpoint(live: Option<&mut Self>, id: u32) -> Result<u32, i32> {
+        use bpmp::Io;
+        use keruba_linux::xavier::storage_map::gpu;
+        let pa = gpu::syncpoint_pa(id).ok_or(22)?;
+        let mut hw = bus();
+        let _lease;
+        let mut idle;
+        let fw = if let Some(active) = live {
+            &mut active.fw
+        } else {
+            _lease = super::Lease::acquire().ok_or(16)?;
+            idle = bpmp::Channel::open(&mut hw).map_err(|_| 5)?;
+            &mut idle
+        };
+        if !fw.clock_enabled(&mut hw, gpu::HOST_CLOCK).map_err(|_| 5)? {
+            return Err(5);
+        }
+        let value = hw.read(pa);
+        hw.barrier();
+        Ok(value)
+    }
+
     #[cfg(keruba_gv11b_gr)]
     fn read_gpc(fw: &mut bpmp::Channel, hw: &mut Bus) -> Result<[Option<u64>; 3], i32> {
         use keruba_linux::xavier::storage_map::gpu::GPC_CLOCK;

@@ -495,6 +495,11 @@ impl Hardware {
         stage_render(mem, &Ranges::new(), true)
     }
 
+    pub(crate) fn syncpoint(&self, id: u32) -> Result<u32> {
+        let mut engine = self.0.borrow_mut();
+        Blitter::syncpoint(engine.running.as_mut().map(|r| &mut r.power), id)
+    }
+
     /// GPCCLK is shared with all display and rendering clients. Sample
     /// it through the BPMP channel already owned by the live session.
     pub(crate) fn clock_state(&self) -> Result<[Option<u64>; 3]> {

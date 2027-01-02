@@ -587,6 +587,15 @@ impl Kernel<'_> {
         if self.device(target)? == Some((1, 11)) {
             return self.files.kmsg_poll(self.fds(), fd);
         }
+        #[cfg(keruba_gv11b_gr)]
+        if target
+            == Target::Event(fd::EventTarget::NvGpu(
+                keruba_linux::nvgpu::Anonymous::HostPoll,
+            ))
+        {
+            let ofd = self.files.nvgpu_poll_ofd(self.fds(), fd)?;
+            return Ok(self.files.nvgpu.as_mut().ok_or(19)?.notifications.take(ofd));
+        }
         let ready = self.ready_target(target)?;
         #[cfg(feature = "disk")]
         if ready & POLLIN != 0

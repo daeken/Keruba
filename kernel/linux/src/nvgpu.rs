@@ -15,7 +15,9 @@ use discovery::Endpoint;
 pub mod address_space;
 pub mod channel;
 pub mod discovery;
+pub mod host;
 pub mod mapping;
+pub mod notify;
 pub mod nvmap;
 pub mod queues;
 pub mod vm;
@@ -27,7 +29,6 @@ pub const fn hardware_owner(ofd: usize) -> usize {
 }
 
 pub const L3_GET: u32 = 0x8018_4301;
-pub const HOST_POLL_CREATE: u32 = 0x8008_4810;
 pub const SYSTEM_HEAP: u32 = 1 << 30;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,6 +78,7 @@ pub struct Nodes {
 
 pub struct Driver {
     nodes: Nodes,
+    pub notifications: notify::Notifications,
     spaces: Vec<(usize, vm::Vm)>,
     channels: Vec<queues::Channel>,
     retiring: [u64; MAX_OFD.div_ceil(64)],
@@ -86,6 +88,7 @@ impl Driver {
     pub fn new(nodes: Nodes) -> Self {
         Self {
             nodes,
+            notifications: notify::Notifications::default(),
             spaces: Vec::new(),
             channels: Vec::new(),
             retiring: [0; MAX_OFD.div_ceil(64)],
@@ -132,6 +135,7 @@ impl Driver {
     /// A channel can hold references to a space and a TSG. Neither can
     /// refer back to a channel. Return the two pins to the file table.
     pub fn release(&mut self, ofd: usize) -> [Option<usize>; 2] {
+        self.notifications.release(ofd);
         if let Some(i) = self.channels.iter().position(|ch| ch.ofd == ofd) {
             let ch = self.channels.swap_remove(i);
             return [ch.space, ch.group];
@@ -176,7 +180,9 @@ impl Service {
             Service::Control(Endpoint::Gpu) if request == address_space::GPU_ALLOC_AS => {
                 Ok((16, 16))
             }
-            Service::Control(Endpoint::Host) if request == HOST_POLL_CREATE => Ok((0, 8)),
+            Service::Control(Endpoint::Host) => {
+                host::sizes(request).or_else(|_| discovery::sizes(Endpoint::Host, request))
+            }
             Service::Control(Endpoint::Gpu) => discovery::sizes(Endpoint::Gpu, request)
                 .or_else(|_| channel::sizes(channel::Endpoint::Control, request)),
             Service::Control(e) => discovery::sizes(e, request),
@@ -194,6 +200,98 @@ mod tests {
         fd::{FD_CLOEXEC, Fds, FileLimit, Files},
         vfs::{ROOT, Vfs},
     };
+
+    #[test]
+    fn host_poll_shares_arms_across_dup_and_consumes_on_delivery() {
+        use crate::fd::event::{Control, Delivery, Event, MAX_WATCHES};
+        let mut arena = [0; 12288];
+        let mut fs = Vfs::new(&mut arena);
+        let mut files = Files::new();
+        let mut fds = Fds::new();
+        let limit = FileLimit::INITIAL;
+        files.nvgpu = Some(Driver::new(Nodes {
+            gpu: ROOT,
+            host: ROOT,
+            nvmap: ROOT,
+            cache: ROOT,
+        }));
+        let (fd, ofd) = files
+            .nvgpu_anonymous(&mut fds, limit, Anonymous::HostPoll)
+            .unwrap();
+        let alias = files.dup(&mut fds, limit, fd).unwrap();
+        let epfd = files.epoll_create1(&mut fds, limit, 0).unwrap();
+        let poller = files.epoll_id(&fds, epfd).unwrap();
+        assert_eq!(files.nvgpu_poll_ofd(&fds, epfd), Err(22));
+        assert_eq!(files.nvgpu_poll_ofd(&fds, alias), Ok(ofd));
+        let point = host::Point {
+            id: 1,
+            threshold: 0,
+        };
+        files
+            .nvgpu
+            .as_mut()
+            .unwrap()
+            .notifications
+            .arm(ofd, point, 0)
+            .unwrap();
+        files
+            .close(&mut fds, fd, &mut fs, |_| unreachable!())
+            .unwrap();
+        files
+            .epoll_ctl(
+                &fds,
+                epfd,
+                alias,
+                Control::Add(Event { mask: 3, data: 123 }),
+                0u16.into(),
+                None,
+            )
+            .unwrap();
+        fn refresh(files: &mut Files) {
+            let mut observed = [None; MAX_WATCHES];
+            for (slot, _, _) in files.event_watch_targets() {
+                observed[slot] = Some(files.host_poll_watch(slot).into());
+            }
+            files.observe_events(&observed);
+        }
+        let mut out = [Delivery::default(); 1];
+        refresh(&mut files);
+        assert_eq!(files.epoll_ready(poller, None, &mut out), 1);
+        assert_eq!((out[0].event.mask, out[0].event.data), (3, 123));
+        refresh(&mut files);
+        assert_eq!(files.epoll_ready(poller, None, &mut out), 1);
+        files.epoll_delivered(poller, &out);
+        refresh(&mut files);
+        assert_eq!(files.epoll_ready(poller, None, &mut out), 0);
+        let next = host::Point {
+            id: 1,
+            threshold: 1,
+        };
+        files
+            .nvgpu
+            .as_mut()
+            .unwrap()
+            .notifications
+            .arm(ofd, next, 0)
+            .unwrap();
+        files
+            .close(&mut fds, alias, &mut fs, |_| unreachable!())
+            .unwrap();
+        let (newfd, new_ofd) = files
+            .nvgpu_anonymous(&mut fds, limit, Anonymous::HostPoll)
+            .unwrap();
+        assert_eq!((newfd, new_ofd), (fd, ofd));
+        files
+            .nvgpu
+            .as_mut()
+            .unwrap()
+            .notifications
+            .sample(10, |_| unreachable!());
+        assert_eq!(
+            files.nvgpu.as_ref().unwrap().notifications.ready(new_ofd),
+            0
+        );
+    }
 
     #[test]
     fn anonymous_space_outlives_its_first_descriptor_but_not_the_last_close() {
@@ -229,6 +327,7 @@ mod tests {
             .nvgpu_anonymous(&mut fds, limit, Anonymous::HostPoll)
             .unwrap();
         assert_eq!(poll, fd);
+        assert_eq!(files.getfd(&fds, poll), Ok(0));
         assert_ne!(ofd, other);
         assert_eq!(files.nvgpu_service(&fds, poll), Ok(Some(Service::HostPoll)));
         let mut child = files.fork(&fds).unwrap();
@@ -262,10 +361,10 @@ mod tests {
         );
         assert_eq!(Service::Cache.sizes(L3_GET), Ok((0, 24)));
         assert_eq!(
-            Service::Control(Endpoint::Host).sizes(HOST_POLL_CREATE),
+            Service::Control(Endpoint::Host).sizes(host::POLL_FD_CREATE),
             Ok((0, 8))
         );
-        assert_eq!(Service::Space(3).sizes(HOST_POLL_CREATE), Err(25));
+        assert_eq!(Service::Space(3).sizes(host::POLL_FD_CREATE), Err(25));
         assert_eq!(Service::HostPoll.sizes(L3_GET), Err(25));
         assert_eq!(
             Service::Control(Endpoint::Gpu).sizes(address_space::GPU_ALLOC_AS),

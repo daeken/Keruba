@@ -44,6 +44,9 @@ impl Kernel<'_> {
     pub(crate) fn service_render(&mut self) {
         let mut reap = self.files.prime.take_reap();
         if let Some(driver) = &mut self.files.nvgpu {
+            driver
+                .notifications
+                .sample(crate::memory::nanos(), |id| self.graphics.syncpoint(id));
             while let Some(owner) = driver.take_retirement() {
                 self.graphics.retire(owner);
                 reap = true;

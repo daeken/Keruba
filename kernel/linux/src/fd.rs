@@ -38,6 +38,7 @@ const O_PATH: u32 = 0o10000000;
 pub const FD_CLOEXEC: u32 = 1;
 pub const LOCK_NB: u32 = 4;
 pub const POLLIN: u16 = 1;
+pub const POLLPRI: u16 = 2;
 pub const POLLOUT: u16 = 4;
 pub const POLLERR: u16 = 8;
 pub const POLLHUP: u16 = 16;
@@ -981,6 +982,22 @@ impl Files {
     }
 
     #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn nvgpu_poll_ofd(&self, fds: &Fds, fd: i32) -> Result<usize> {
+        use crate::nvgpu::Anonymous;
+        if self.target(fds, fd)? != Target::Event(EventTarget::NvGpu(Anonymous::HostPoll)) {
+            return Err(EINVAL);
+        }
+        Self::index(fds, fd)
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn host_poll_watch(&self, slot: usize) -> u16 {
+        self.nvgpu.as_ref().map_or(POLLERR, |gpu| {
+            gpu.notifications.ready(self.events.watch_ofd(slot))
+        })
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
     pub fn nvgpu_channel(&self, fds: &Fds, fd: i32) -> Result<usize> {
         use crate::nvgpu::Anonymous;
         if self.target(fds, fd)? != Target::Event(EventTarget::NvGpu(Anonymous::Channel)) {
@@ -1041,7 +1058,7 @@ impl Files {
             limit,
             Target::Event(EventTarget::NvGpu(kind)),
             2,
-            true,
+            kind != crate::nvgpu::Anonymous::HostPoll,
             None,
         )?;
         Ok((fd, Self::index(fds, fd)?))
@@ -1299,6 +1316,17 @@ impl Files {
     }
 
     pub fn epoll_delivered(&mut self, poller: usize, events: &[Delivery]) {
+        #[cfg(any(test, keruba_gv11b_gr))]
+        if let Some(gpu) = &mut self.nvgpu {
+            for event in events {
+                let ofd = self.events.delivered_ofd(event);
+                if self.ofds[ofd].as_ref().is_some_and(|d| {
+                    d.target == Target::Event(EventTarget::NvGpu(crate::nvgpu::Anonymous::HostPoll))
+                }) {
+                    gpu.notifications.take(ofd);
+                }
+            }
+        }
         self.events.delivered(poller, events);
     }
 }

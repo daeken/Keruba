@@ -4,7 +4,8 @@ use super::{Board, Visitor, board, cells, spans};
 
 pub const BASE: usize = 0x1700_0000;
 // Keep the TOP, status and diagnostic pages read-only on the boot CPU.
-const COMMON: [usize; 13] = [
+const COMMON: [usize; 14] = [
+    COUNTER_PAGE,
     BASE,
     BASE + 0x1000,
     BASE + 0x2000,
@@ -43,12 +44,26 @@ pub const PAGES: [usize; COMMON.len() + GR.len()] = {
 };
 
 pub fn read_only(pa: usize) -> bool {
-    PAGES.contains(&pa)
-        && matches!(
-            pa - BASE,
-            0x3000 | 0x21000 | 0x22000 | 0x40000 | 0x42000 | 0x44000 | 0x104000 | 0x502000
-        )
+    pa == COUNTER_PAGE
+        || PAGES.contains(&pa)
+            && matches!(
+                pa - BASE,
+                0x3000 | 0x21000 | 0x22000 | 0x40000 | 0x42000 | 0x44000 | 0x104000 | 0x502000
+            )
 }
+// T194 guest aperture, host1x_sync_syncpt_0_r() in NVIDIA's R32
+// hw_host1x6_sync.h. All 704 words are on this single read-only page.
+const COUNTER_PAGE: usize = 0x13e1_8000;
+pub const HOST_CLOCK: u16 = 46;
+pub const SYNCPOINTS: u32 = 704;
+
+pub const fn syncpoint_pa(id: u32) -> Option<usize> {
+    if id >= SYNCPOINTS {
+        return None;
+    }
+    Some(COUNTER_PAGE + 0x80 + id as usize * 4)
+}
+
 pub const FUSE_CLOCK: u16 = 40;
 pub const GPC_CLOCK: u16 = 41;
 pub const POWER_CLOCK: u16 = 42;
@@ -57,7 +72,7 @@ const GPU: u8 = 1;
 const FUSE: u8 = 2;
 const CHOSEN: u8 = 4;
 const HOST: u8 = 8;
-const ALL: u32 = (1 << 17) - 1;
+const ALL: u32 = (1 << 18) - 1;
 
 #[derive(Default)]
 struct Map {
@@ -130,6 +145,7 @@ impl Visitor<'_> for Map {
             ),
             (HOST, b"reg-names") => (15, v == b"guest\0hypervisor\0actmon\0sem-syncpt-shim\0"),
             (HOST, b"nvidia,vmid") => (16, cells(v, &[1])),
+            (HOST, b"clocks") => (17, cells(v, &[4, HOST_CLOCK as usize, 4, 1])),
             (HOST, b"status") if v != b"okay\0" => return None,
             // Different power or address-space owners need a different driver.
             (CHOSEN, b"nvidia,tegra-joint_xpu_rail")
@@ -155,6 +171,16 @@ pub fn valid(tree: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_readable_guest_words() {
+        assert!(read_only(COUNTER_PAGE));
+        assert!(!read_only(COUNTER_PAGE - 0x1000));
+        assert_eq!(syncpoint_pa(0), Some(0x13e1_8080));
+        assert_eq!(syncpoint_pa(703), Some(0x13e1_8b7c));
+        assert_eq!(syncpoint_pa(704), None);
+        assert_eq!(syncpoint_pa(u32::MAX), None);
+    }
 
     #[test]
     fn reject_mismatched_resources_and_a_joint_rail() {

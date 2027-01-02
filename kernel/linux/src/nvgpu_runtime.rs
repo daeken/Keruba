@@ -3,7 +3,7 @@
 //! retained by the driver after dispatch.
 use crate::{Kernel, memory};
 use keruba_linux::nvgpu::nvmap::{self, Operation};
-use keruba_linux::nvgpu::{channel, mapping, vm::Vm};
+use keruba_linux::nvgpu::{channel, host, mapping, vm::Vm};
 use keruba_linux::{
     nvgpu::{
         self, Anonymous, Driver, Service,
@@ -20,7 +20,7 @@ impl Kernel<'_> {
         use core::sync::atomic::{AtomicU32, Ordering};
         static LEFT: AtomicU32 = AtomicU32::new(48);
         if LEFT
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
             .is_err()
         {
             return;
@@ -59,9 +59,11 @@ impl Kernel<'_> {
         {
             self.memory.reap_gpu_pages();
         }
-        self.uart.write_args(format_args!(
-            "Keruba nvgpu {service:?} ioctl={request:#010x} result={result:?}\n"
-        ));
+        if result != Err(crate::RETRY) {
+            self.uart.write_args(format_args!(
+                "Keruba nvgpu {service:?} ioctl={request:#010x} result={result:?}\n"
+            ));
+        }
         result
     }
 
@@ -372,6 +374,72 @@ impl Kernel<'_> {
         Ok(None)
     }
 
+    fn host_control(
+        &mut self,
+        driver: &mut Driver,
+        request: u32,
+        data: &mut [u8],
+    ) -> Result<Option<(i32, usize)>> {
+        use host::{Operation, Reply, Timeout, WaitResult};
+        let mut installed = None;
+        let reply = match host::decode(request, data)? {
+            Operation::Read { id } => Reply::Value(self.graphics.syncpoint(id)?),
+            // A hardware sample alone cannot tell us the highest issued
+            // threshold. Keep control of all unallocated IDs with the host.
+            Operation::ReadMax { .. } | Operation::Increment { .. } => return Err(95),
+            Operation::CreatePoll => {
+                let limit = self.process().nofile;
+                let fds = &mut self.tables[self.tasks[self.current].fd_table];
+                let pair = self
+                    .files
+                    .nvgpu_anonymous(fds, limit, Anonymous::HostPoll)?;
+                installed = Some(pair);
+                Reply::PollFd(pair.0)
+            }
+            Operation::TriggerPoll { fd, point } => {
+                let ofd = self.files.nvgpu_poll_ofd(self.fds(), fd).map_err(|_| 22)?;
+                let value = self.graphics.syncpoint(point.id)?;
+                driver.notifications.arm(ofd, point, value)?;
+                Reply::Done
+            }
+            Operation::Wait {
+                point,
+                timeout,
+                result,
+            } => {
+                let value = self.graphics.syncpoint(point.id)?;
+                let now = memory::nanos();
+                if !point.expired(value, None) {
+                    let duration = match timeout {
+                        Timeout::Infinite => return Err(crate::RETRY),
+                        Timeout::Milliseconds(ms) => u64::from(ms) * 1_000_000,
+                        // This board's R32 kernel uses CONFIG_HZ=250.
+                        Timeout::Jiffies(ticks) => u64::from(ticks) * 4_000_000,
+                    };
+                    let deadline = *self
+                        .task_mut()
+                        .pending
+                        .deadline
+                        .get_or_insert(now.saturating_add(duration));
+                    return Err(if now >= deadline { 11 } else { crate::RETRY });
+                }
+                match result {
+                    WaitResult::NoCopyout => Reply::Done,
+                    WaitResult::Value => Reply::Value(value),
+                    WaitResult::Timestamped => Reply::Timestamped {
+                        value,
+                        timestamp: host::Timestamp {
+                            clock: host::Clock::Monotonic,
+                            nanoseconds: now,
+                        },
+                    },
+                }
+            }
+        };
+        host::encode(request, data, reply)?;
+        Ok(installed)
+    }
+
     fn nvgpu_dispatch(
         &mut self,
         driver: &mut Driver,
@@ -380,7 +448,7 @@ impl Kernel<'_> {
         arg: usize,
     ) -> Result<usize> {
         let (input, output) = service.sizes(request)?;
-        const _: () = assert!(discovery::MAX <= channel::MAX);
+        const _: () = assert!(discovery::MAX <= channel::MAX && host::MAX <= channel::MAX);
         let mut raw = [0; channel::MAX];
         if input != 0 {
             self.copyin(arg, &mut raw[..input])?;
@@ -445,17 +513,8 @@ impl Kernel<'_> {
                 address_space::encode_gpu_alloc_fd(data, fd)?;
                 Some((fd, ofd))
             }
-            Service::Control(Endpoint::Host) if request == nvgpu::HOST_POLL_CREATE => {
-                // A newly created host poll descriptor has no subscriptions.
-                // We advertise zero host syncpoints until a hardware backend
-                // can arm a subscription and report real completion.
-                let limit = self.process().nofile;
-                let fds = &mut self.tables[self.tasks[self.current].fd_table];
-                let (fd, ofd) = self
-                    .files
-                    .nvgpu_anonymous(fds, limit, Anonymous::HostPoll)?;
-                data[..4].copy_from_slice(&fd.to_le_bytes());
-                Some((fd, ofd))
+            Service::Control(Endpoint::Host) if host::sizes(request).is_ok() => {
+                self.host_control(driver, request, data)?
             }
             Service::Control(endpoint) => {
                 let (total, free) = self.memory.user_pool_bytes();
@@ -474,8 +533,18 @@ impl Kernel<'_> {
                 // R32 clock queries share the clock-controls bit. Changing
                 // the board clock policy remains unsupported. The syncpoint
                 // address is read-only, with no user doorbells or writable IDs.
-                caps.flags =
-                    (1 << 1) | (1 << 3) | (1 << 8) | (1 << 9) | (1 << 20) | (1 << 23) | (1 << 26);
+                let count = keruba_linux::xavier::storage_map::gpu::SYNCPOINTS;
+                caps.host.syncpoints = count;
+                caps.host.syncpoints_limit = count;
+                caps.host.hardware_syncpoints = count;
+                caps.flags = 1
+                    | (1 << 1)
+                    | (1 << 3)
+                    | (1 << 8)
+                    | (1 << 9)
+                    | (1 << 20)
+                    | (1 << 23)
+                    | (1 << 26);
                 if endpoint == Endpoint::Gpu && request == discovery::CLK_GET_INFO {
                     caps.clock_state_hz = self.graphics.clock_state()?;
                 }
