@@ -23,7 +23,9 @@ architecture. Verus and Z3 ran against the same checkout.
 The [first complete empty-cache run](cold-first/README.md) also used
 guest DNS and downloaded every locked crate. The
 [next revision](cold/README.md) added a UDP proof and a comparison of
-each Rust test by name.
+each Rust test by name. Both rebuilt kernels matched the full Linux
+proof results, including every expected rejection. Arm ran [the whole
+verification command in one boot](cold/README.md#the-arm-run-in-one-boot).
 
 ## What the second build could do
 

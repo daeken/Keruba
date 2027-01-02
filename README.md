@@ -446,12 +446,12 @@ repeated checks of the same code under different configurations.
 These cover [specific contracts](verification/profiles.md).
 The whole kernel and the supplied compiler remain unproved.
 
-At that same revision the rebuilt x86-64 kernel ran the [complete
-proof and test suites](compat/results/bootstrap-20270101/cold/README.md#linux-comparison).
-All 38 linked suites matched Linux on 1,802 verified items, every one
-of the 1,399 deliberately rejected changes, and 951 passing tests.
-The separate standalone suite matched too. The Arm comparison of
-individual cases is still running.
+Both rebuilt kernels ran the [complete proof and test suites](compat/results/bootstrap-20270101/cold/README.md#linux-comparison)
+for that revision. All 38 linked suites matched Linux on **1,802 verified
+items, 1,399 deliberately rejected changes and 951 passing tests**.
+The standalone checks matched too. [Arm ran the entire command in a
+single boot](compat/results/bootstrap-20270101/cold/README.md#the-arm-run-in-one-boot)
+in about 9 hours and 23 minutes. The x86-64 run used seven batches.
 
 Both test executables matched Linux byte for byte on each architecture.
 The default runs passed 569 tests on Arm and 577 on x86-64. We supplied

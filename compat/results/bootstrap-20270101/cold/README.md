@@ -130,8 +130,33 @@ that incomplete result and reran the suite from a fresh disk copy.
 Every accepted boot shut down cleanly and passed its own read-only
 ext4 check. The [offline checker](../check.py) validates the recorded
 launches, serial transcripts and filesystem reports against the
-pinned Linux control. It can run without a VM. Full case comparison
-on Arm is still in progress.
+pinned Linux control. It can run without a VM.
+
+### The Arm run in one boot
+
+The [self-built Arm kernel](aarch64/gate/second/record.json) ran the
+entire repository command in one boot. The [Linux control](aarch64/gate/linux/record.json)
+used a separate VM, also in one boot. Both machines used one virtual
+CPU, 3 GiB of RAM, HVF and a copy of their own build disk. The guests
+had no outbound network access. The Keruba session took 33,768 seconds,
+about 9 hours and 23 minutes. An earlier Arm attempt was interrupted.
+The successful session started the verification command again from the
+beginning. No partial results were combined.
+
+The [Keruba transcript](aarch64/gate/second/serial.txt) and
+[Linux transcript](aarch64/gate/linux/serial.txt) match the same
+[case lists](linux.json) used for x86-64. All 38 linked suites,
+including repeated tests and all 1,399 expected rejections, matched.
+The standalone checks also matched. Both guests checked the Git
+repository before and after running the command. Both shut down cleanly
+and passed the [Keruba](aarch64/gate/second/e2fsck.txt) and
+[Linux](aarch64/gate/linux/e2fsck.txt) filesystem checks.
+
+This is a test of the checkout at `e98c618`. Newer kernel changes
+and newer proof suites need independent runs. See the [one-boot
+procedure](../../../bootstrap/README.md#run-the-entire-verifier-command-in-one-boot)
+and run `python3 -B compat/results/bootstrap-20270101/check.py --git`
+from the project root to check the saved runs.
 
 ## Reproduce the comparison
 

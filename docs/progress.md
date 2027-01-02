@@ -114,6 +114,13 @@ kernels ran all 52 positive proof configurations. Arm passed 584 Rust
 tests and x86-64 passed 592. The four sets of eleven ext4 images matched.
 A second Arm run under [software emulation](../compat/results/bootstrap-20270101/cold/README.md#repeat-the-arm-run-on-an-x86-64-host)
 produced identical release bytes and proof counts.
+
+The [full verification command](../compat/results/bootstrap-20270101/cold/README.md#the-arm-run-in-one-boot)
+then finished in one offline Arm boot. The self-built kernel matched
+Linux on every case in the 38 linked suites, including 1,399 rejected
+changes and 951 native tests. The standalone checks matched too.
+The x86-64 kernel matched the same control in seven batches.
+
 We [edited the source on Arm](../compat/results/bootstrap-20270101/cold/aarch64/edit/restore.serial.txt)
 and [on x86-64](../compat/results/bootstrap-20270101/cold/x86_64/edit/restore.serial.txt),
 booted both changes, restored the file with Git and recovered the

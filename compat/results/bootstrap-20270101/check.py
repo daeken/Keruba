@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / 'bootstrap'))
 import edit
 import ext4_cases
+import gate
 import history
 from fixture import digest
 import linked
@@ -126,6 +127,15 @@ def compare(directory, commit, tree, control, machines, *, cold, git=False, tota
                         'changed x86-64 linked record')
                 linked.check(proofs, source, linked.available(commit), full)
                 print(arch, 'all 38 linked suites and standalone cases matched Linux')
+            if commit == 'e98c618c523ce6a0142e4c22cc13b94c0eefd1c3' and arch == 'aarch64':
+                proofs = machine / 'gate'
+                for role, sha in (
+                    ('linux', 'f8e5f1e8740851624e3cd1db158bb2ba33c5291fa5fc3f73ff4d3d714804ba4b'),
+                    ('second', '3843545f7ca8a2b17347edd2459f60d08fd184b8345824ba208760ebf3e2a38c'),
+                ):
+                    require(digest(proofs / role / 'record.json') == sha, f'changed Arm {role} record')
+                gate.check(proofs, source, full)
+                print(arch, 'single boot, all 38 linked suites and standalone cases matched Linux')
         if git:
             provenance.check_source(source, json.loads((machine / 'cycle/tools.json').read_text()))
         if commit == 'e98c618c523ce6a0142e4c22cc13b94c0eefd1c3' and arch in HISTORY_RECORDS:
