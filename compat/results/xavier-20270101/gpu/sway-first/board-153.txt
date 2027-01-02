@@ -1,0 +1,15 @@
+boot=153 kernel=8f3dfe40 sway=1.10.1 Mesa=26.1.6 renderer=Zink/NVK-GV11B
+drm card_opens=3 auth=pass gem_isolation=pass dpms_off=Y17/U128/V128 dpms_on=boot post=boot
+validation before_seat=failed sessions=2 backend=seatd/libinput mode=1920x1080@59.940
+first_session missing_shm=format_table,keymap
+second_session shm=tmpfs terminal=PTY tiling=terminal,simple-shm fixture_destroyed=2
+keyboard command="uname -a" return=1 events=18
+swaymsg version=pass inputs=keyboard,pointer outputs=pass get_tree=terminal_then_pair
+glmark client=failed dmabuf_protocol_error=7 misleading_pass=1 prime_import=ok gem_close=EINVAL
+followups wrapper=445187c6 kernel=da230601
+dpoff.y4m sha256=01a9988af22177596e69945d003c4383b241c9b3753db2949341c12720f2dd4f
+dpon.y4m sha256=eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32
+first.y4m sha256=f4a23eb94547bfa309c89d3c2d1c1de115134cf53aab2a7dcf2c478976301c48
+sway-term.y4m sha256=049c833ff1c1a69478c501b3c5e6dfcac888ae0d47f065493d7f32a791bbdf3c
+sway-pair.y4m sha256=3c6d16821d46db59ce9b9f1713c10efa0e806b1948b4e234e51678ffd36d9207
+post.y4m sha256=eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32
