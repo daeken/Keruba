@@ -408,15 +408,31 @@ impl Arena {
     }
 
     pub fn verify_last(&self, token: u32, last: u32) -> bool {
+        last != 0 && self.verify_contents(token, Some(last))
+    }
+
+    /// A render-only session powers CE2 with an unpublished copy ring.
+    /// Verify that even the payload and fence are still in their initial
+    /// state. In particular a zero fence cannot complete a submitted copy.
+    pub fn verify_idle(&self, token: u32) -> bool {
+        self.verify_contents(token, None)
+    }
+
+    fn verify_contents(&self, token: u32, completed: Option<u32>) -> bool {
         token != 0
-            && last != 0
-            && u32::from_le(self.fence[PAYLOAD_FIRST_WORD]) == last
+            && u32::from_le(self.fence[PAYLOAD_FIRST_WORD]) == completed.unwrap_or(0)
             && self.source[PAYLOAD]
                 .iter()
                 .zip(&self.destination[PAYLOAD])
                 .enumerate()
                 .all(|(index, (&source, &destination))| {
-                    source == data_word(token, index) && destination == source
+                    source == data_word(token, index)
+                        && destination
+                            == if completed.is_some() {
+                                source
+                            } else {
+                                DESTINATION_POISON
+                            }
                 })
             && has_guards(&self.source, PAYLOAD_END_WORD, SOURCE_GUARD)
             && has_guards(&self.destination, PAYLOAD_END_WORD, DESTINATION_GUARD)
@@ -574,11 +590,18 @@ mod tests {
         let mut arena = Arena::ZERO;
         arena.prepare(BASE, TOKEN).unwrap();
         assert!(!arena.verify(TOKEN));
+        assert!(arena.verify_idle(TOKEN));
+        assert!(!arena.verify_idle(TOKEN ^ 1));
+        assert!(!arena.verify_last(TOKEN, 0));
+        arena.fence[PAYLOAD_FIRST_WORD] = 1;
+        assert!(!arena.verify_idle(TOKEN));
+        arena.fence[PAYLOAD_FIRST_WORD] = 0;
 
         arena.destination[PAYLOAD].copy_from_slice(&arena.source[PAYLOAD]);
         assert!(!arena.verify(TOKEN));
         arena.fence[PAYLOAD_FIRST_WORD] = TOKEN.to_le();
         assert!(arena.verify(TOKEN));
+        assert!(!arena.verify_idle(TOKEN));
         assert!(!arena.verify(0));
         assert!(!arena.verify(TOKEN ^ 1));
 

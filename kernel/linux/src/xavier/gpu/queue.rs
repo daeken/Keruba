@@ -1,7 +1,10 @@
-//! Hold one CE2 channel while a KMS surface is active. The submitted
+//! One powered GPU session for CE2 and optional GR rendering. The submitted
 //! packets are immutable. Publish only GP_PUT after staging each image.
 use super::super::{counter_hz, poweroff, runtime::driver_log};
-use super::{Bus, DMA, Volatile, bpmp, fence_seed, gv11b, storage_window};
+#[cfg(feature = "xavier-kms")]
+use super::Volatile;
+use super::{Bus, DMA, bpmp, fence_seed, gv11b, storage_window};
+#[cfg(feature = "xavier-kms")]
 use keruba_linux::xavier::loopback::BASE;
 
 pub(crate) struct Blitter {
@@ -10,6 +13,8 @@ pub(crate) struct Blitter {
     fw: bpmp::Channel,
     session: gv11b::Session,
     seed: u32,
+    #[cfg(feature = "xavier-kms")]
+    can_blit: bool,
     last: u32,
     count: u64,
 }
@@ -55,9 +60,9 @@ fn bus() -> Bus {
 
 impl Blitter {
     /// # Safety
-    /// The caller owns the GPU and validated scanout, pins every frame
+    /// The caller owns the GPU and any provided scanout, pins every frame
     /// with stable coherent mappings until stop, and serializes all calls.
-    pub(crate) unsafe fn start(pages: &[u64]) -> Option<Self> {
+    pub(crate) unsafe fn start(pages: Option<&[u64]>) -> Option<Self> {
         #[cfg(keruba_gv11b_gr)]
         let lease = super::Lease::acquire()?;
         let mut hw = bus();
@@ -68,7 +73,13 @@ impl Blitter {
         // we retain no reference into the static coherent arena.
         let arena = unsafe { &mut *ptr };
         let dma = arena.prepare(u32::try_from(ptr.addr()).ok()?, seed)?;
-        let words = arena.blit(dma, BASE as u32, pages)?;
+        let words = match pages {
+            #[cfg(feature = "xavier-kms")]
+            Some(upload) => arena.blit(dma, BASE as u32, upload)?,
+            #[cfg(not(feature = "xavier-kms"))]
+            Some(_) => return None,
+            None => 0,
+        };
         let mut released = false;
         let session = match gv11b::Session::open(&mut hw, &mut fw, false, dma, seed, &mut |event| {
             record(event, &mut released)
@@ -89,13 +100,19 @@ impl Blitter {
             fw,
             session,
             seed,
+            #[cfg(feature = "xavier-kms")]
+            can_blit: pages.is_some(),
             last: 0,
             count: 0,
         })
     }
 
     /// Submit the next prebuilt packet. A failure requires immediate stop.
+    #[cfg(feature = "xavier-kms")]
     pub(crate) fn blit(&mut self) -> bool {
+        if !self.can_blit {
+            return false;
+        }
         let mut hw = bus();
         let mut memory = Volatile(&raw mut DMA);
         let mut observed = None;
@@ -138,7 +155,12 @@ impl Blitter {
         }
         // SAFETY: power-off and engine stop were both confirmed. The last
         // fence varies by slot, the guarded test data still use the seed.
-        let valid = unsafe { (*(&raw const DMA)).verify_last(self.seed, self.last) };
+        let arena = unsafe { &*(&raw const DMA) };
+        let valid = if self.count == 0 {
+            arena.verify_idle(self.seed)
+        } else {
+            arena.verify_last(self.seed, self.last)
+        };
         driver_log(format_args!(
             "Keruba GPU CE2 stream closed={} fence={:#010x} data_and_guards={valid}\n",
             self.count, self.last

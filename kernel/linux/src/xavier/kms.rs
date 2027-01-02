@@ -18,9 +18,14 @@ const EIO: i32 = 5;
 struct Display {
     original: Vec<u64>,
     upload: Vec<FramePage>,
+    #[cfg(not(keruba_gv11b_gr))]
     frames: Vec<u64>,
+    #[cfg(keruba_gv11b_gr)]
+    graphics: gpu::Hardware,
+    displaying: bool,
     submitted: u64,
     timing: Option<Timing>,
+    #[cfg(not(keruba_gv11b_gr))]
     stream: Option<gpu::Blitter>,
     retired: bool,
 }
@@ -150,7 +155,11 @@ fn observe_head() -> Option<Timing> {
     })
 }
 
-pub(crate) fn install_drm(fs: &mut Vfs<'_>, live_hdmi: bool) -> Result<Option<Device>> {
+pub(crate) fn install_drm(
+    fs: &mut Vfs<'_>,
+    live_hdmi: bool,
+    #[cfg(keruba_gv11b_gr)] graphics: gpu::Hardware,
+) -> Result<Option<Device>> {
     // Only a physical boot that passed resource validation, swatch
     // readback and power release can claim this privileged mapping.
     if !gpu::claim() {
@@ -176,12 +185,23 @@ pub(crate) fn install_drm(fs: &mut Vfs<'_>, live_hdmi: bool) -> Result<Option<De
         frames[0],
         frames[PAGES - 1]
     ));
+    #[cfg(keruba_gv11b_gr)]
+    // SAFETY: upload never resizes. Drop detaches before freeing it,
+    // including the case where installing the card node fails.
+    unsafe {
+        graphics.attach_display(frames)?;
+    }
     let display = Box::new(Display {
         original,
         upload,
+        #[cfg(not(keruba_gv11b_gr))]
         frames,
+        #[cfg(keruba_gv11b_gr)]
+        graphics,
         submitted: 0,
+        displaying: false,
         timing,
+        #[cfg(not(keruba_gv11b_gr))]
         stream: None,
         retired: false,
     });
@@ -190,14 +210,22 @@ pub(crate) fn install_drm(fs: &mut Vfs<'_>, live_hdmi: bool) -> Result<Option<De
 
 impl Drop for Display {
     fn drop(&mut self) {
-        if self.stream.is_some() {
+        if self.displaying {
             self.restore();
         }
+        #[cfg(keruba_gv11b_gr)]
+        self.graphics.detach_display();
     }
 }
 
 impl Display {
     fn stop(&mut self) {
+        self.displaying = false;
+        #[cfg(keruba_gv11b_gr)]
+        {
+            self.retired |= !self.graphics.finish_display();
+        }
+        #[cfg(not(keruba_gv11b_gr))]
         if let Some(stream) = self.stream.take() {
             self.retired |= !stream.stop();
         }
@@ -250,10 +278,6 @@ impl Scanout for Display {
     }
 
     fn present(&mut self, read: &mut ReadFrame<'_>, gamma: &drm::gamma::Gamma) -> Result<()> {
-        #[cfg(keruba_gv11b_gr)]
-        if self.stream.is_none() && gpu::in_use() {
-            return Err(16);
-        }
         if self.retired {
             return Err(EIO);
         }
@@ -267,13 +291,18 @@ impl Scanout for Display {
             drm::rgb::convert(&mut page.0);
         }
         let staged = super::nanos();
+        #[cfg(not(keruba_gv11b_gr))]
         if self.stream.is_none() {
             // SAFETY: exclusive CPU 0 dispatcher. The allocation stays
             // pinned through stop, including blank, restore and Drop.
             // Between submissions the idle channel has no published work.
-            self.stream = unsafe { gpu::Blitter::start(&self.frames) };
+            self.stream = unsafe { gpu::Blitter::start(Some(&self.frames)) };
         }
+        #[cfg(not(keruba_gv11b_gr))]
         let mut ok = self.stream.as_mut().is_some_and(gpu::Blitter::blit);
+        #[cfg(keruba_gv11b_gr)]
+        let mut ok = self.graphics.blit();
+        self.displaying = ok;
         let completed = super::nanos();
         self.submitted = self.submitted.saturating_add(1);
         if self.submitted == 2 || self.submitted == 3 || self.submitted.is_multiple_of(64) {

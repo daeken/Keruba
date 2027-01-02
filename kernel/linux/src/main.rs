@@ -420,8 +420,15 @@ fn start(boot: memory::Boot) -> ! {
             false
         }
     };
+    #[cfg(keruba_gv11b_gr)]
+    let graphics = memory::Hardware::new();
     #[cfg(all(feature = "xavier-kms", not(test)))]
-    match memory::install_drm(&mut fs, live_hdmi) {
+    match memory::install_drm(
+        &mut fs,
+        live_hdmi,
+        #[cfg(keruba_gv11b_gr)]
+        graphics.clone(),
+    ) {
         Ok(Some(device)) => {
             files.drm = Some(device);
             boot.uart
@@ -478,7 +485,7 @@ fn start(boot: memory::Boot) -> ! {
         stats: scheduler::Stats::new(memory::nanos()),
         memory: mem,
         #[cfg(keruba_gv11b_gr)]
-        graphics: memory::Hardware::new(),
+        graphics,
         audit: boot.audit,
         #[cfg(feature = "disk")]
         disk,

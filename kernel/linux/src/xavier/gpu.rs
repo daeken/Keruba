@@ -121,10 +121,10 @@ pub(super) fn claim() -> bool {
     READY.swap(false, core::sync::atomic::Ordering::Acquire)
 }
 
-#[cfg(feature = "xavier-kms")]
+#[cfg(any(feature = "xavier-kms", keruba_gv11b_gr))]
 #[path = "gpu/queue.rs"]
 mod queue;
-#[cfg(feature = "xavier-kms")]
+#[cfg(any(feature = "xavier-kms", keruba_gv11b_gr))]
 pub(super) use queue::Blitter;
 
 #[derive(Clone, Copy)]
@@ -175,11 +175,6 @@ impl Drop for Lease {
     fn drop(&mut self) {
         IN_USE.store(false, core::sync::atomic::Ordering::Release);
     }
-}
-
-#[cfg(keruba_gv11b_gr)]
-pub(super) fn in_use() -> bool {
-    IN_USE.load(core::sync::atomic::Ordering::Acquire)
 }
 
 fn fence_seed() -> u32 {

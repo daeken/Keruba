@@ -89,8 +89,13 @@ pub(crate) fn stage_render(mem: &Memory, ranges: &Ranges) -> Result<()> {
     populate(&mut vm, mem, ranges)
 }
 
-use super::super::{counter_hz, poweroff, runtime::driver_log};
-use super::{Bus, DMA, Lease, bpmp, fence_seed, gv11b, storage_window};
+use super::super::{counter_hz, runtime::driver_log};
+use super::{Blitter, Bus, fence_seed, gv11b, storage_window};
+extern crate alloc;
+use alloc::rc::Rc;
+#[cfg(feature = "xavier-kms")]
+use alloc::vec::Vec;
+use core::cell::RefCell;
 use gv11b::{Event, gr_push, graphics::Renderer};
 use keruba_linux::nouveau::{PUSHES, submit::Push};
 
@@ -112,24 +117,6 @@ fn trace(e: Event) {
     }
 }
 
-fn released(e: Event, off: &mut bool) {
-    if let Event::Released(state) = e {
-        *off = !state.powered;
-        driver_log(format_args!("Keruba render released {state:?}\n"));
-    }
-}
-
-fn require_off(off: bool) {
-    if !off {
-        // Some of the aliases may outlive the process. Never let the CPU
-        // reclaim a frame while the domain could still be issuing DMA.
-        driver_log(format_args!(
-            "Keruba render power release uncertain, resetting\n"
-        ));
-        poweroff()
-    }
-}
-
 /// # Safety
 /// Lease must cover the whole operation. The physical queue must be fully
 /// withdrawn before this function touches the root or its lower tables.
@@ -144,58 +131,34 @@ unsafe fn roots<'a>(mem: &Memory, ranges: &Ranges) -> Result<[RenderVm<'a>; 2]> 
 }
 
 struct Active {
-    _lease: Lease,
     ofd: usize,
-    fw: bpmp::Channel,
-    power: gv11b::Session,
     graphics: Renderer,
     completions: u64,
 }
 
 impl Active {
-    fn start(mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<Self> {
-        let lease = Lease::acquire().ok_or(16)?;
+    /// A live CE2 session holds the GPU lease, clocks and power and has
+    /// already validated the GPU identity. GR has its own RAMINs and
+    /// runlist. The controller below ensures GR closes before CE2.
+    fn start(mem: &Memory, ofd: usize, ranges: &Ranges, _power: &Blitter) -> Result<Self> {
         let mut hw = bus();
-        let mut fw = bpmp::Channel::open(&mut hw).map_err(|_| 5)?;
         let seed = fence_seed();
-        let ptr = &raw mut DMA;
-        // SAFETY: CPU0 holds the exclusive GPU lease, before power acquisition.
+        // SAFETY: the power session is live, no GR instance exists and the
+        // dispatcher holds exclusive control of both queues.
         let [mut left, mut right] = unsafe { roots(mem, ranges)? };
-        let base = u32::try_from(ptr.addr()).map_err(|_| 5)?;
-        // SAFETY: no session active and the previous owner confirmed power-off.
-        let dma = unsafe { (*ptr).prepare(base, seed) }.ok_or(5)?;
-        let mut off = false;
-        let power = match gv11b::Session::open(&mut hw, &mut fw, false, dma, seed, &mut |e| {
-            released(e, &mut off)
-        }) {
-            Ok(session) => session,
-            Err(err) => {
-                driver_log(format_args!("Keruba render power open {err:?}\n"));
-                require_off(off);
-                return Err(5);
-            }
-        };
-        // SAFETY: domain acquired, CE2 idle. Both PDBs are pinned and the
-        // entire upper half of both address spaces is reserved for GR.
-        let graphics =
-            match unsafe { Renderer::open(&mut hw, &mut left, &mut right, seed, &mut trace) } {
-                Ok(active) => active,
-                Err(err) => {
-                    driver_log(format_args!("Keruba render GR open {err:?}\n"));
-                    let _ = power.close(&mut hw, &mut fw, &mut |e| released(e, &mut off));
-                    require_off(off);
-                    return Err(5);
-                }
-            };
+        // SAFETY: CE2 is idle. Both PDBs are pinned and the entire upper
+        // half of both address spaces is reserved for GR.
+        let graphics = unsafe { Renderer::open(&mut hw, &mut left, &mut right, seed, &mut trace) }
+            .map_err(|err| {
+                driver_log(format_args!("Keruba render GR open {err:?}\n"));
+                5
+            })?;
         driver_log(format_args!(
             "Keruba render opened ofd={ofd} mapped={}\n",
             ranges.bindings().len()
         ));
         Ok(Self {
-            _lease: lease,
             ofd,
-            fw,
-            power,
             graphics,
             completions: 0,
         })
@@ -216,52 +179,84 @@ impl Active {
         })
     }
 
-    fn close(mut self) {
+    fn close(self) -> bool {
         let mut hw = bus();
-        let mut off = false;
         let gr = self.graphics.close(&mut hw, &mut trace);
-        let power = self
-            .power
-            .close(&mut hw, &mut self.fw, &mut |e| released(e, &mut off));
-        require_off(off);
         driver_log(format_args!(
-            "Keruba render closed completions={} gr={gr:?} domain={power:x?}\n",
+            "Keruba render closed completions={} gr={gr:?}\n",
             self.completions
         ));
+        gr.is_ok()
     }
 }
 
-pub(crate) struct Hardware {
-    active: Option<Active>,
+// A graphics context can only exist under a live power session. Display
+// uploads and render commands are synchronous on the CPU0 dispatcher, so
+// the other queue has no outstanding requests when a submission begins.
+struct Running {
+    power: Blitter,
+    render: Option<Active>,
+}
+
+impl Running {
+    fn stop(self) -> bool {
+        let gr = self.render.is_none_or(Active::close);
+        // Always release power, even after an unsuccessful GR stop.
+        self.power.stop() && gr
+    }
+}
+
+struct Engines {
+    running: Option<Running>,
     lost: bool,
+    #[cfg(feature = "xavier-kms")]
+    frames: Option<Vec<u64>>,
 }
 
-impl Hardware {
-    pub(crate) const fn new() -> Self {
-        Self {
-            active: None,
-            lost: false,
+impl Engines {
+    fn power(&mut self) -> Result<&mut Running> {
+        if self.running.is_none() {
+            #[cfg(feature = "xavier-kms")]
+            let pages = self.frames.as_deref();
+            #[cfg(not(feature = "xavier-kms"))]
+            let pages = None;
+            // SAFETY: attach_display pins the upload until detach_display
+            // has stopped both queues. A headless session never issues CE2.
+            let power = unsafe { Blitter::start(pages) }.ok_or(5)?;
+            self.running = Some(Running {
+                power,
+                render: None,
+            });
         }
+        self.running.as_mut().ok_or(5)
     }
 
-    pub(crate) fn retire(&mut self) {
-        if let Some(active) = self.active.take() {
-            active.close();
+    fn drawing(&self) -> bool {
+        self.running.as_ref().is_some_and(|r| r.render.is_some())
+    }
+
+    fn stop(&mut self) -> bool {
+        self.running.take().is_none_or(Running::stop)
+    }
+
+    fn retire(&mut self) {
+        if self.drawing() {
+            self.stop();
         }
         self.lost = false;
     }
 
     fn fail(&mut self) -> Result<()> {
-        self.retire();
+        self.stop();
         self.lost = true;
         Err(5)
     }
 
-    pub(crate) fn install(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<()> {
+    fn install(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<()> {
         // Preflight all address spans before withdrawing or modifying a
         // live root. An unsuccessful plan keeps all previous mappings.
         stage_render(mem, ranges)?;
-        if let Some(active) = &mut self.active
+        if let Some(active) = self.running.as_mut().and_then(|r| r.render.as_mut())
             && active.ofd == ofd
             && active.remap(mem, ranges).is_err()
         {
@@ -270,7 +265,7 @@ impl Hardware {
         Ok(())
     }
 
-    pub(crate) fn execute(
+    fn execute(
         &mut self,
         mem: &Memory,
         ofd: usize,
@@ -292,10 +287,14 @@ impl Hardware {
             *entry =
                 gr_push::exec_entry(p.va, p.bytes, u32::from(p.no_prefetch)).map_err(|_| 22)?;
         }
-        if self.active.is_none() {
-            self.active = Some(Active::start(mem, ofd, ranges)?);
+        let running = self.power()?;
+        if running.render.is_none() {
+            let Ok(active) = Active::start(mem, ofd, ranges, &running.power) else {
+                return self.fail();
+            };
+            running.render = Some(active);
         }
-        let active = self.active.as_mut().ok_or(5)?;
+        let active = running.render.as_mut().ok_or(5)?;
         if active.ofd != ofd {
             return Err(16);
         }
@@ -331,5 +330,96 @@ impl Hardware {
                 self.fail()
             }
         }
+    }
+}
+
+impl Drop for Engines {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// The card and render nodes share the physical power domain. Only
+/// the dispatcher can enter a driver. No mutable access is held while
+/// calling into the other DRM endpoint or copying data from userspace.
+#[derive(Clone)]
+pub(crate) struct Hardware(Rc<RefCell<Engines>>);
+
+impl Hardware {
+    pub(crate) fn new() -> Self {
+        Self(Rc::new(RefCell::new(Engines {
+            running: None,
+            lost: false,
+            #[cfg(feature = "xavier-kms")]
+            frames: None,
+        })))
+    }
+
+    pub(crate) fn retire(&mut self) {
+        self.0.borrow_mut().retire()
+    }
+
+    pub(crate) fn install(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<()> {
+        self.0.borrow_mut().install(mem, ofd, ranges)
+    }
+
+    pub(crate) fn execute(
+        &mut self,
+        mem: &Memory,
+        ofd: usize,
+        channel: u32,
+        ranges: &Ranges,
+        pushes: &[Push],
+    ) -> Result<()> {
+        self.0
+            .borrow_mut()
+            .execute(mem, ofd, channel, ranges, pushes)
+    }
+}
+
+#[cfg(feature = "xavier-kms")]
+impl Hardware {
+    /// # Safety
+    /// The caller owns the validated display, keeps all upload pages
+    /// pinned until detach_display, and writes them only between jobs.
+    pub(crate) unsafe fn attach_display(&self, frames: Vec<u64>) -> Result<()> {
+        let mut engines = self.0.borrow_mut();
+        if engines.frames.is_some() || engines.running.is_some() {
+            return Err(16);
+        }
+        engines.frames = Some(frames);
+        Ok(())
+    }
+
+    pub(crate) fn blit(&self) -> bool {
+        let mut engines = self.0.borrow_mut();
+        if engines.frames.is_none() {
+            return false;
+        }
+        let drawing = engines.drawing();
+        if engines.power().is_ok_and(|session| session.power.blit()) {
+            return true;
+        }
+        // An incomplete CE2 transfer requires a full power cycle. Do not
+        // submit further work to a renderer whose state was discarded.
+        engines.stop();
+        engines.lost |= drawing;
+        false
+    }
+
+    pub(crate) fn finish_display(&self) -> bool {
+        let mut engines = self.0.borrow_mut();
+        // The copy completed synchronously, so the CPU can restore the
+        // original framebuffer even when the GR client remains active.
+        engines.drawing() || engines.stop()
+    }
+
+    pub(crate) fn detach_display(&self) {
+        let mut engines = self.0.borrow_mut();
+        if engines.drawing() {
+            engines.lost = true;
+        }
+        engines.stop();
+        engines.frames = None;
     }
 }
