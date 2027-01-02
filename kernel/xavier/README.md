@@ -70,7 +70,24 @@ For the R32.6.1 development kit an optional
 `--gpu-firmware /path/to/gv11b` checks and packages the board's own
 `NETD_img.bin`. The private build reads its graphics context layout and
 reports the firmware reservation. Neither the file nor a firmware-bearing
-image belongs in git. This inspection does not start the graphics engine.
+image belongs in git. This option alone leaves the graphics engine in reset.
+
+Add `--gpu-gr` to use the full R32.6.1 production package with
+`--gpu --gpu-firmware /path/to/gv11b`. The builder checks the
+[ten file hashes](../../scripts/xavier_root.py) before compiling.
+A private run of [the first staging code](https://github.com/daeken/Keruba/commit/80f9c86)
+enabled PGRAPH, read one GPC, four TPCs, eight SMs, PES masks
+`0x5` and `0xa`, and two L2 partitions. It measured the PMU, FECS
+and GPCCS instruction and data capacities, staged 145,920 bytes in
+kernel RAM, then released the hardware. The CPU leaves the existing
+graphics firmware reservation to NVIDIA's loader. That run stopped
+before firmware execution.
+
+The shared-page directory now lives in the boot metadata arena.
+The eight-core capture and KMS image with the production files shrank
+from 12,755,056 bytes to 1,753,088 bytes despite the added firmware.
+The on-board workload still discovered 34,099,691,520 bytes of RAM
+and managed 32,480,808,960 after reservations.
 
 ## Linux display interface
 

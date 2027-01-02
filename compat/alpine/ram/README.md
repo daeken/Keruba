@@ -235,6 +235,10 @@ in the offline cache. The x86-64 build needs the target's musl headers
 for the syscall numbers and `struct stat` layout. The directory shown
 is from Debian's x86-64 musl-dev package. It can be copied to a cross
 build host. The Arm build uses the pinned development APK.
+The inode and shared-memory programs check the target's directory
+flag, stat layout and futex call number at compile time. A cross compiler
+can otherwise produce a valid x86-64 executable that calls the wrong
+system call with constants taken from Arm headers.
 
 The default output under `target/linux/ram/<architecture>` includes
 the initrd and separate `keruba` and `linux` directories. Each successful

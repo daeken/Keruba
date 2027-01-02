@@ -14,6 +14,12 @@
 
 #define MIB ((size_t)1024 * 1024)
 
+#if defined(__x86_64__)
+_Static_assert(SYS_futex == 202, "use x86-64 musl headers");
+#elif defined(__aarch64__)
+_Static_assert(SYS_futex == 98, "use AArch64 musl headers");
+#endif
+
 enum { FUTEX_WAIT = 0, FUTEX_WAKE = 1 };
 static const unsigned char zeros[4096];
 

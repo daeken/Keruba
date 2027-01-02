@@ -4,12 +4,23 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+// A cross compiler can produce a native ELF with another architecture's
+// libc headers. Refuse that combination before interpreting guest results.
+#if defined(__x86_64__)
+_Static_assert(O_DIRECTORY == 0200000 && sizeof(struct stat) == 144 &&
+               offsetof(struct stat, st_mode) == 24, "use x86-64 musl headers");
+#elif defined(__aarch64__)
+_Static_assert(O_DIRECTORY == 040000 && sizeof(struct stat) == 128 &&
+               offsetof(struct stat, st_mode) == 16, "use AArch64 musl headers");
+#endif
 
 enum { DEFAULT_FILES = 10000, MAX_FILES = 9999999, NAME_SIZE = 9, BLOCK_SIZE = 4096 };
 
