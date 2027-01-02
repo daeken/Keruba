@@ -368,6 +368,61 @@ The [send proof](../../verification/unix-send/README.md) checks when a
 write can commit and how it wraps in the ring. The queue tests check
 that a retry leaves the queued data and file descriptors untouched.
 
+### Build Keruba under Alpine on the Xavier
+
+The [first physical build](../../compat/results/xavier-20270101/native-build/README.md)
+ran from the NVMe root. The steps below use the larger ELF window and
+Rust's own linker. The old kernel needed a separate Alpine LLD install.
+The [build helper](../../compat/xavier/native-build.sh) has also run on
+Arm Alpine under Linux. Use a current disk boot, a working DHCP lease,
+a correct UTC clock and a fresh RAM workspace. Check that `/opt` is an
+unused mountpoint first. The downloaded compiler, checkout, and output
+will disappear at reboot.
+
+```sh
+date -u
+cat /etc/resolv.conf
+apk add git curl xz libgcc libstdc++
+mount -t tmpfs -o size=4g tmpfs /opt
+git clone --depth=1 https://github.com/daeken/Keruba.git /opt/Keruba
+cd /opt/Keruba
+git fsck --full --no-progress
+git rev-parse HEAD
+sh compat/xavier/native-build.sh tools
+sh compat/xavier/native-build.sh virt
+```
+
+The helper downloads five pinned Rust 1.100.1 archives, checks the SHA-256
+of each one before unpacking it and uses one Cargo job. The
+[linker wrapper](../../compat/xavier/musl-link.sh) lets Cargo build its
+host programs without a C compiler. The target uses the repository's
+freestanding configuration. `virt` builds the small kernel for the ordinary
+Arm QEMU smoke tests and needs no network after toolchain installation.
+
+For the disk-root Xavier image, use the same checkout and run these steps.
+`fetch` gets the locked network dependencies. Both kernel builds run offline.
+
+```sh
+sh compat/xavier/native-build.sh fetch
+sh compat/xavier/native-build.sh xavier
+sha256sum /opt/keruba-build/xavier/Image
+```
+
+Copy each Image to the host and verify its hash before leaving Alpine.
+The helpers never install a kernel or modify the boot menu. With the
+[Arm test inputs](../../docs/running.md) and a fresh Alpine fixture
+available, check the transferred kernels on the host.
+
+```sh
+python3 -B scripts/linux_smoke.py --cpus 4 --pty-exec --kernel virt.Image
+python3 -B scripts/xavier_root.py --kernel xavier.Image --smoke alpine.ext4 --out check-xavier
+```
+
+The second command snapshots the supplied file, boots it twice on QEMU
+`virt` with a private disk copy and records the serial logs. It does not
+rebuild the kernel. The virtual test covers the common userspace, disk
+and network paths. CBoot, eMMC, PCIe and EQOS still need a physical test.
+
 ### Hardware random bytes
 
 The physical Ethernet profiles also check the R32 security engine node

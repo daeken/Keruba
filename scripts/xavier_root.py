@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 from xavier import OUT, check
-from xavier_linux import build_images, rehearsal
+from xavier_linux import build_images, header, rehearsal
 
 FOLDER = OUT / 'root-alpine'
 ARGS = ('console=ttyAMA0 root=/dev/vda rootfstype=ext4 rw init=/sbin/init '
@@ -70,18 +70,19 @@ def verify(data, second):
         check(value not in text, f'unexpected {value!r}')
 
 
-def smoke(qemu, source):
+def smoke(qemu, source, folder=FOLDER):
     check(source.is_file() and source.stat().st_size in (64 << 20, 96 << 20, 128 << 20),
           'use a fresh compat/xavier/alpine_ext4.py fixture')
     original = digest(source)
-    output = FOLDER / 'rehearsal'
+    image = digest(folder / 'Image')
+    output = folder / 'rehearsal'
     output.mkdir(exist_ok=True)
     logs = []
-    with tempfile.TemporaryDirectory(dir=FOLDER) as name:
+    with tempfile.TemporaryDirectory(dir=folder) as name:
         copy = Path(name) / 'private.ext4'
         shutil.copyfile(source, copy)
         check(digest(copy) == original, 'root copy mismatch')
-        command = rehearsal(qemu, FOLDER, 4, None, 'virt-root', ARGS, ethernet=True, disk=copy)
+        command = rehearsal(qemu, folder, 4, None, 'virt-root', ARGS, ethernet=True, disk=copy)
         for index in (1, 2):
             path = output / f'boot-{index}.bin'
             with path.open('wb') as stdout, path.with_suffix('.stderr').open('wb') as stderr:
@@ -91,17 +92,48 @@ def smoke(qemu, source):
             logs.append({'boot': index, 'serial': digest(path), 'disk_after': digest(copy)})
     check(digest(source) == original and original != logs[0]['disk_after'],
           'fixture changed or first boot left no changes')
-    record = {'machine': 'QEMU virt', 'cpus': 4, 'args': ARGS, 'image': digest(FOLDER / 'Image'),
+    check(digest(folder / 'Image') == image, 'kernel changed during smoke test')
+    record = {'machine': 'QEMU virt', 'cpus': 4, 'args': ARGS, 'image': image,
               'fixture': original, 'boots': logs}
     (output / 'record.json').write_text(json.dumps(record, indent=2) + '\n')
     print('QEMU virt booted Alpine from ext4 twice. Marker persisted. Original image unchanged.')
+
+
+def check_existing(args, folder):
+    # Snapshot a board-built image without invoking cargo or replacing
+    # either the regular build or the user's input files.
+    payload = args.kernel.read_bytes()
+    header(payload)
+    with (folder / 'Image').open('xb') as out:
+        out.write(payload)
+    print('prebuilt Image', len(payload), sha256(payload).hexdigest(), flush=True)
+    smoke(args.qemu, args.smoke, folder)
+    check(digest(args.kernel) == sha256(payload).hexdigest(), 'input kernel changed')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--smoke', type=Path, metavar='IMAGE', help='fresh Alpine ext4 fixture')
     parser.add_argument('--qemu', default='qemu-system-aarch64')
+    parser.add_argument('--kernel', type=Path, metavar='IMAGE',
+                        help='test a prebuilt Xavier kernel instead of invoking Cargo')
+    parser.add_argument('--out', type=Path, metavar='DIR',
+                        help='new directory for the prebuilt kernel and both boot records')
     args = parser.parse_args()
+    if args.kernel is not None:
+        if args.smoke is None:
+            parser.error('--kernel requires --smoke')
+        if args.out is not None:
+            if args.out.exists() or args.out.is_symlink():
+                parser.error('--out must be a new directory')
+            args.out.mkdir(parents=True)
+            check_existing(args, args.out)
+        else:
+            with tempfile.TemporaryDirectory() as temp:
+                check_existing(args, Path(temp))
+        return
+    if args.out is not None:
+        parser.error('--out requires --kernel')
     build_images(FOLDER, 'xavier-root,paired', {})
     if args.smoke:
         smoke(args.qemu, args.smoke)
