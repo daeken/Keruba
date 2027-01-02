@@ -122,7 +122,7 @@ to the kernel's graphics context and queue. Use this development image
 only with trusted local graphics clients. It accepts raw GPU command
 streams and provides no isolation guarantee for untrusted workloads.
 
-Two channels can share one address space. This lets NVK keep a transfer
+Two Nouveau channels can share one address space. This lets NVK keep a transfer
 queue and a graphics queue open together. Keruba runs one submission at
 a time and waits for a hardware report before signaling completion.
 Switching channels retires the previous runlist and restores the selected

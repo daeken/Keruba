@@ -204,8 +204,11 @@ stayed intact. Three more runs passed with the shader cache disabled.
 **CUDA 10.2 recognizes the Xavier on Keruba.** NVIDIA’s unmodified
 driver [initialized and found the GPU](compat/results/xavier-20270101/gpu/cuda/keruba-127.txt)
 in four fresh processes. It reported one integrated Xavier with compute
-capability 7.2. The vector test now reaches context creation, where a
-request for platform atomics is still missing.
+capability 7.2. The [platform atomic add, cached command rewrite and
+channel watchdog tests](compat/results/xavier-20270101/gpu/tegra-cache/README.md)
+now match NVIDIA Linux byte for byte. CUDA is still in context setup.
+On boot 131 it opened two queues and stopped at the third. The full
+CUDA vector test has yet to pass on Keruba.
 
 On this board, NVIDIA’s Linux driver ran
 [our CUDA vector test](compat/results/xavier-20270101/gpu/cuda/README.md)

@@ -96,3 +96,19 @@ On Keruba boot 112 the same executable and libraries loaded. The driver
 could not query the SoC identity or open the GPU and cuInit returned
 CUDA_ERROR_UNKNOWN. The [discovery probe](discovery/README.md) separates
 the Linux device query interfaces from actual CUDA execution.
+
+## Driver initialization and queue setup
+
+On [boot 127](../../results/xavier-20270101/gpu/cuda/keruba-127.txt)
+the unmodified CUDA 10.2 driver initialized and identified the built-in
+GPU. On [boots 128 through 131](../../results/xavier-20270101/gpu/tegra-cache/README.md)
+we tested a HOST atomic add, two different releases from the same
+cached command buffer and the per-channel watchdog controls. Each
+probe passed on both systems. The GPU builds now use the server
+descriptor limits because CUDA can keep over a hundred nvmap
+allocations open simultaneously.
+
+Boot 131 reached a third GPFIFO allocation. Keruba then had two
+channels per address space. The [multi-channel probe](user-submit/README.md)
+tests the five-channel layout independently of CUDA, including queue
+replacement while four other queues remain live.

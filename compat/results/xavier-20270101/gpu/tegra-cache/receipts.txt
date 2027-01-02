@@ -1,0 +1,37 @@
+[atomic-pass]
+running=./user-submit128 --platform-atomic
+map=pass heap=iovmm bytes=4096 page_size=4096 flags=0x311
+setup=pass entries=64 deterministic=yes
+host_iadd=pass seed=0x12345670 addend=0x29 result=0x12345699
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-iadd+release entries=1
+exit=0
+
+[cache-129]
+running=./user-submit129 --cached
+map=pass heap=iovmm bytes=4096 page_size=4096 flags=0x115
+setup=pass entries=64 deterministic=yes
+NVGPU_GPU_IOCTL_FLUSH_L2: Inappropriate ioctl for device
+exit=1
+
+[cache-pass]
+running=./user-submit129 --cached
+map=pass heap=iovmm bytes=4096 page_size=4096 flags=0x115
+setup=pass entries=64 deterministic=yes
+release=0x93d4087b gp_get=1 guards=unchanged
+release=0x64b19ea3 gp_get=2 guards=unchanged
+PASS channel setup=usermode submit=cached-host-release entries=2
+exit=0
+
+[watchdog-130]
+running=./user-submit130 --watchdog
+NVGPU_IOCTL_CHANNEL_WDT: Operation not supported
+exit=1
+
+[watchdog-pass]
+running=./user-submit130 --watchdog
+watchdog=pass disable=accepted enable_ms=500 dump=disabled invalid_status=EINVAL
+setup=pass entries=64 deterministic=yes
+release=0x93d4087b gp_get=1 guards=unchanged
+PASS channel setup=usermode submit=host-release entries=1
+exit=0
