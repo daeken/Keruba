@@ -1,0 +1,119 @@
+boot 114
+kernel d106bfa
+stock demo launcher 33b105d
+tree 8a510fb7e71b3e4b5f2231be7f78cbc2d029f212
+first-serial.rx scoped sha256 89fa477b3b09513e54b7d2d134b696f83c57572030b138ec1baf72739649e3ee
+pr-114.log sha256 a9356669a1a27b24f22a8f609ed1ed8d88fe6cf1a3f6b16edf2dce2600d37476
+dma-114.log sha256 f1686e9687a2e187c17aab1795644c9bd5e50ffd07d959f502d4950d34952211
+bridge-114.log sha256 e2b414038d83d6b56558639bdb1a4a51f91ed90251876380c51a874c8829937c
+egl-114.log sha256 c916824f53716c37918d36b2129f31dd9227f040c19ef1ef207129fb6051ba03
+kg-114.log sha256 c59382e31f7d0f214b8841452c905bb7fb8e5d4db8a6e1b424dab53e84915d7e
+d1-114.log sha256 650d84f74039dc2da5148a7d2492a97c8d26eb4e82384141380933e104a20899
+bd-114.log sha256 da6209a9ead5ca0de1fbd5452caa6dd3e45c4b57e8da5c17f001bfab6b9f6112
+clear-114.log sha256 a5d61db8aaf1fdb53f7f6b9933ced58d707ad4952bec951e3d888a5c20958c6d
+jelly-114.log sha256 205a02dd3954b96ed9c7fcc6ffb6c4bc08d3dd4f488ff00121e4728541f04008
+cube-114.log sha256 d52fadaaf51e36e151706f0986b124989e4772bfd9b8e745d1b198ad1ec6d5a8
+egl-114.y4m sha256 60010aa1a1019b7c9d95c9594689e1696bfdcb035bd329374332fd3d3fcc5418
+egl-114.png sha256 32d3b0aa87a8bd741466f79967c4c329f977f4fb0a39638f3ea83ca902e49a81
+jelly-114.y4m sha256 2f82b95326acfcd51f139b47c4531d67b5699758434afc4497373584efca140b
+jelly-114.png sha256 bd898d741ef840c1a510a6f8beb2169148e3537a9e11137ac244cb5c4c60b976
+cube-114.y4m sha256 edb0edf8f4e4c6efeb3ae50c3fe56945d3e0a30f02b3bc6897cde7992c9d166f
+cube-114.png sha256 e12c1459c731b181290bff788ac59152ff6c589a3cd73bb492e65f9c97787c43
+
+[serial]
+Keruba PRIME render=None ioctl=0xc00c642d result=Ok(0)
+Keruba PRIME render=Some(9) ioctl=0xc00c642e result=Ok(0)
+prime-exit=0
+PASS kms-to-render fd-only-reimport and VMA-only-read
+PASS render-to-render fd-only-reimport and VMA-only-read
+a9356669a1a27b24f22a8f609ed1ed8d88fe6cf1a3f6b16edf2dce2600d37476  pr.log
+switching=0
+vk-exit=0
+e39a1ba4475811e7405b749c8aa55b0b88db4027d84d1bce40e3e6fcf16ad96d  zink2616.tgz
+eae5cecbf55e6408f53489a37772614c1a45e5a2a3811c18e886eb81a2a3ce63  weston-gbm.tgz
+76542e9c5687b7ba6a20423928efa3cf8bc10e7c5c5a875bca61db37d4328c96  weston-hdmi-arm64.tgz
+e06f9b83b4f3e93755a239f42ca065edf26613e6116ba481a700d0846cd36422  /opt/weston-hdmi/weston-hdmi.so
+Keruba render opened ofd=16 slot=0 mapped=15
+Keruba render opened ofd=31 slot=1 mapped=15
+Keruba PRIME render=Some(31) ioctl=0xc00c642d result=Ok(0)
+Keruba PRIME render=Some(16) ioctl=0xc00c642e result=Ok(0)
+Keruba render closed slot=1 completions=70
+egl=0
+35
+60010aa1a1019b7c9d95c9594689e1696bfdcb035bd329374332fd3d3fcc5418  egl.y4m
+c916824f53716c37918d36b2129f31dd9227f040c19ef1ef207129fb6051ba03  egl.log
+34
+32
+Keruba GPU CE2 stream closed=35 fence=0xf71941b9 data_and_guards=true
+weston-exit=0
+[08:45:15.461] weston-hdmi summary captures=36 changed=35 presented=35 restore=ok
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  post-bridge.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+e2b414038d83d6b56558639bdb1a4a51f91ed90251876380c51a874c8829937c  bridge.log
+cube=139
+renderer: "llvmpipe (LLVM 19.1.7, 128 bits)"
+c59382e31f7d0f214b8841452c905bb7fb8e5d4db8a6e1b424dab53e84915d7e  kg.log
+drmexit=139
+[08:46:05.995] GL renderer: llvmpipe (LLVM 19.1.7, 128 bits)
+650d84f74039dc2da5148a7d2492a97c8d26eb4e82384141380933e104a20899  d1.log
+3cb99d284515b4400fd0e9f205c7eb1eec256994363de1c405d72cd43fa13b3d  pr114
+dma=0
+PASS dma-buf kms-to-render SCM_RIGHTS and shared data
+PASS dma-buf render-to-kms SCM_RIGHTS and shared data
+f1686e9687a2e187c17aab1795644c9bd5e50ffd07d959f502d4950d34952211  dma.log
+922e5d7d4d072b2e33a21f2b0f439c684444cd8972ead93f7f88d18c719c91c7  wayland-demos-arm64.tgz
+18b812055b482f636f5c30e160b9130073696b392ceaebcff8b7263c3ad6b552  /opt/wayland-demos/run
+mkfifo: /opt/checkfifo: Function not implemented
+7d65ed6c126a2a269645bd0d4fba7565b156fd8508e587db1295413b485874a2  /opt/wayland-demos/run
+demo=0
+a5d61db8aaf1fdb53f7f6b9933ced58d707ad4952bec951e3d888a5c20958c6d  clear.log
+demo=0
+205a02dd3954b96ed9c7fcc6ffb6c4bc08d3dd4f488ff00121e4728541f04008  jelly.log
+2f82b95326acfcd51f139b47c4531d67b5699758434afc4497373584efca140b  jelly.y4m
+Keruba render opened ofd=32 slot=1 mapped=9
+Keruba PRIME render=Some(32) ioctl=0xc00c642d result=Ok(0)
+Keruba PRIME render=Some(16) ioctl=0xc00c642e result=Ok(0)
+Keruba render closed slot=1 completions=123
+demo=0
+GV11B_NVK_WAYLAND_PASS vkcube
+d52fadaaf51e36e151706f0986b124989e4772bfd9b8e745d1b198ad1ec6d5a8  cube.log
+edb0edf8f4e4c6efeb3ae50c3fe56945d3e0a30f02b3bc6897cde7992c9d166f  cube.y4m
+Keruba GPU CE2 stream closed=93 fence=0x8aa3b2fb data_and_guards=true
+weston-exit=0
+[08:48:31.837] weston-hdmi summary captures=103 changed=93 presented=93 restore=ok
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  post-bd.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+
+[bridge-114.log]
+[08:44:26.455] Command line: /opt/weston/bin/weston --no-config --backend=headless --renderer=gl --shell=kiosk-shell.so --width=640 --height=480 --idle-time=0 --socket=wayland-0 --width=1920 --height=1080 --modules=/opt/weston-hdmi/weston-hdmi.so
+[08:44:29.109] Using rendering device: /dev/dri/renderD128
+[08:44:29.113] EGL version: 1.5
+[08:44:29.519] GL version: OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1
+[08:44:29.521] GL renderer: zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+[08:44:29.715] Using GL renderer
+[08:44:30.052] weston-hdmi mode=GV11B_HDMI renderer="zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))"
+[08:44:30.106] weston-hdmi capture_buffer=1920x1080 FourCC=0x34325241 bytes=8294400 seals=0x7
+[08:45:15.446] caught signal 15
+[08:45:15.461] weston-hdmi summary captures=36 changed=35 presented=35 restore=ok
+
+[bd-114.log]
+[08:46:47.499] Command line: /opt/weston/bin/weston --no-config --backend=headless --renderer=gl --shell=kiosk-shell.so --width=640 --height=480 --idle-time=0 --socket=wayland-0 --width=1920 --height=1080 --modules=/opt/weston-hdmi/weston-hdmi.so
+[08:46:49.639] Using rendering device: /dev/dri/renderD128
+[08:46:49.676] EGL version: 1.5
+[08:46:49.858] GL version: OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1
+[08:46:49.859] GL renderer: zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+[08:46:49.989] Using GL renderer
+[08:46:50.249] weston-hdmi mode=GV11B_HDMI renderer="zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))"
+[08:46:50.293] weston-hdmi capture_buffer=1920x1080 FourCC=0x34325241 bytes=8294400 seals=0x7
+[08:48:31.825] caught signal 15
+[08:48:31.837] weston-hdmi summary captures=103 changed=93 presented=93 restore=ok
+
+[kg-114.log]
+renderer: "llvmpipe (LLVM 19.1.7, 128 bits)"
+
+[d1-114.log]
+[08:46:00.895] Command line: /opt/weston/bin/weston --no-config --backend=drm --renderer=gl --shell=kiosk-shell.so --drm-device=card0 --continue-without-input --idle-time=0 --socket=wayland-0
+[08:46:00.974] using /dev/dri/card0
+[08:46:05.995] GL renderer: llvmpipe (LLVM 19.1.7, 128 bits)
+[08:46:06.074] DRM: head 'HDMI-A-1' found, connector 3 is connected, EDID make 'unknown', model 'unknown', serial ''
+Segmentation fault

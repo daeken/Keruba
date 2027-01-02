@@ -15,7 +15,7 @@ different images. The table describes what we have run on the kit.
 | Ethernet | [Gigabit EQOS](../../compat/results/xavier-20270101/ethernet/README.md), Marvell PHY, DHCPv4, DNS, ping, TCP, UDP, HTTPS and [SSH](../../compat/results/xavier-20270101/ethernet/ssh/README.md) | One polled queue per direction. No Wi-Fi or Bluetooth driver. |
 | Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1, Tegra RTC and [MAX20024 wall time](#wall-time) | Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
 | HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) captured the boot screen and Keruba’s moving test card at 1080p through `/dev/video0` | One fixed RGB input. No V4L2 streaming queue, hot-plug support or HDMI audio. |
-| Integrated GPU | [GV11B](#integrated-gpu) power and queues, CE2 blits, [Vulkan shaders](#linux-render-interface) on Volta | [DRM/KMS](#linux-display-interface) presents mapped buffers. NVK is experimental and has passed offscreen tests. |
+| Integrated GPU | [GV11B](#integrated-gpu) power and queues, CE2 blits, [Vulkan shaders](#linux-render-interface) on Volta | [DRM/KMS](#linux-display-interface) presents mapped buffers. Experimental NVK runs Weston and a separate Wayland application on the GPU. |
 | Video and peripherals | Serial is the working user interface | Native display output, cameras, audio, accelerator and general expansion bus drivers remain open. |
 
 ## Integrated GPU
@@ -157,6 +157,23 @@ and the [OpenGL ES 3 test](../../compat/xavier/zink/README.md) passed.
 The two Mesa versions produced identical triangle images. The larger
 spacecraft test found 17 pixel differences of one color step across a
 121-frame sequence.
+
+[Boot 113](../../compat/results/xavier-20270101/gpu/wayland-dual/README.md)
+switched between two render clients with independent address spaces and
+two channels apiece. Weston used Zink over NVK. Its Vulkan client sent
+pixels through `wl_shm`. Completed fences can now travel as pollable
+file descriptors. Each submission still finishes before the next begins.
+
+[Boot 114](../../compat/results/xavier-20270101/gpu/wayland-prime/README.md)
+added PRIME buffer sharing. A display allocation, a Nouveau handle,
+a dma-buf and their CPU mappings can refer to the same GPU pages. The
+[transfer test](../../compat/xavier/prime/README.md) passed in both
+directions across a Unix socket. The EGL triangle and Vulkan cube used
+Wayland’s Linux DMA-BUF protocol. Weston’s GL compositor used a headless
+output and a [capture module](../../compat/xavier/weston-hdmi/README.md)
+to present over HDMI. This path still copies the composited image.
+Weston’s native DRM backend and kmscube chose llvmpipe and failed on
+that boot.
 
 ## Linux display interface
 

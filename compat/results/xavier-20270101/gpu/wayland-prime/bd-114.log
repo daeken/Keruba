@@ -1,0 +1,74 @@
+mode=GV11B_HARDWARE
+Date: 2027-01-02 UTC
+[08:46:47.499] weston 14.0.2
+               https://wayland.freedesktop.org
+               Bug reports to: https://gitlab.freedesktop.org/wayland/weston/issues/
+               Build: 14.0.2
+[08:46:47.499] Command line: /opt/weston/bin/weston --no-config --backend=headless --renderer=gl --shell=kiosk-shell.so --width=640 --height=480 --idle-time=0 --socket=wayland-0 --width=1920 --height=1080 --modules=/opt/weston-hdmi/weston-hdmi.so
+[08:46:47.499] OS: Linux, 6.12.121-keruba, Keruba Linux personality, aarch64
+[08:46:47.500] Flight recorder: enabled
+[08:46:47.501] Starting with no config file.
+[08:46:47.502] Output repaint window is 7 ms maximum.
+[08:46:47.502] Loading module '/opt/weston/modules/headless-backend.so'
+[08:46:47.672] Loading module '/opt/weston/modules/gl-renderer.so'
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+[08:46:49.639] Using rendering device: /dev/dri/renderD128
+MESA-LOADER: failed to open dri: /usr/lib/aarch64-linux-gnu/gbm/dri_gbm.so: cannot open shared object file: No such file or directory (search paths /usr/lib/aarch64-linux-gnu/gbm, suffix _gbm)
+[08:46:49.675] failed to initialize allocator
+[08:46:49.676] EGL version: 1.5
+[08:46:49.677] EGL vendor: Mesa Project
+[08:46:49.677] EGL client APIs: OpenGL OpenGL_ES 
+[08:46:49.679] EGL features:
+               EGL Wayland extension: no
+               context priority: no
+               buffer age: no
+               partial update: yes
+               swap buffers with damage: no
+               configless context: yes
+               surfaceless context: yes
+               dmabuf support: modifiers
+[08:46:49.858] GL version: OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1
+[08:46:49.858] GLSL version: OpenGL ES GLSL ES 3.20
+[08:46:49.858] GL vendor: Mesa
+[08:46:49.859] GL renderer: zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+[08:46:49.984] GL ES 3.2 - renderer features:
+               read-back format: ARGB8888
+               glReadPixels supports y-flip: yes
+               glReadPixels supports PBO: yes
+               wl_shm 10 bpc formats: yes
+               wl_shm 16 bpc formats: yes
+               wl_shm half-float formats: yes
+               internal R and RG formats: yes
+               OES_EGL_image_external: yes
+[08:46:49.989] Using GL renderer
+[08:46:49.991] Registered plugin API 'weston_windowed_output_api_headless_v2' of size 16
+[08:46:49.992] Color manager: no-op
+                 protocol support: no
+[08:46:49.994] Output 'headless' attempts EOTF mode SDR and colorimetry mode default.
+[08:46:49.997] Output 'headless' using color profile: stock sRGB color profile
+[08:46:50.033] Output 'headless' enabled with head(s) headless
+[08:46:50.034] Compositor capabilities:
+               arbitrary surface rotation: yes
+               screen capture uses y-flip: yes
+               cursor planes: no
+               arbitrary resolutions: no
+               view mask clipping: yes
+               explicit sync: yes
+               color operations: yes
+               presentation clock: CLOCK_MONOTONIC_RAW, id 4
+               presentation clock resolution: 0.000000032 s
+[08:46:50.041] Loading module '/opt/weston/modules/kiosk-shell.so'
+[08:46:50.091] Loading module '/opt/weston-hdmi/weston-hdmi.so'
+[08:46:50.249] weston-hdmi mode=GV11B_HDMI renderer="zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))"
+[08:46:50.293] weston-hdmi capture_buffer=1920x1080 FourCC=0x34325241 bytes=8294400 seals=0x7
+[08:46:50.944] weston-hdmi captured=1 changed=1 presented=1 rgb_fnv1a64=122a73791dee9325
+[08:47:43.163] weston-hdmi captured=10 changed=2 presented=2 rgb_fnv1a64=2ee199d5fc3ad09b
+[08:47:43.560] weston-hdmi captured=11 changed=3 presented=3 rgb_fnv1a64=68c893e0a55b8884
+[08:47:43.958] weston-hdmi captured=12 changed=4 presented=4 rgb_fnv1a64=5b834a70ae3257dc
+[08:47:44.354] weston-hdmi captured=13 changed=5 presented=5 rgb_fnv1a64=1fad45cd5e1a536b
+[08:47:44.730] weston-hdmi captured=14 changed=6 presented=6 rgb_fnv1a64=fb36bcec630cb184
+[08:47:45.125] weston-hdmi captured=15 changed=7 presented=7 rgb_fnv1a64=1fc2ad49fc87b1c7
+[08:47:45.513] weston-hdmi captured=16 changed=8 presented=8 rgb_fnv1a64=211a8180a3d5fde8
+[08:48:12.243] weston-hdmi captured=69 changed=60 presented=60 rgb_fnv1a64=a992c21a3fdc8b74
+[08:48:31.825] caught signal 15
+[08:48:31.837] weston-hdmi summary captures=103 changed=93 presented=93 restore=ok
