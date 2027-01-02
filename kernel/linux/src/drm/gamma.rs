@@ -23,7 +23,7 @@ impl Gamma {
         Self { ramps }
     }
 
-    pub fn ramps(&self) -> &[[u16; ENTRIES]; 3] {
+    pub const fn ramps(&self) -> &[[u16; ENTRIES]; 3] {
         &self.ramps
     }
 

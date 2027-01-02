@@ -283,12 +283,9 @@ impl Scanout for Display {
         }
         let start = super::nanos();
         read(&mut self.upload)?;
-        let adjust = gamma != &drm::gamma::Gamma::IDENTITY;
+        let color = drm::rgb::Conversion::from_gamma(gamma);
         for page in &mut self.upload {
-            if adjust {
-                gamma.apply(&mut page.0);
-            }
-            drm::rgb::convert(&mut page.0);
+            color.apply_page(page);
         }
         let staged = super::nanos();
         #[cfg(not(keruba_gv11b_gr))]

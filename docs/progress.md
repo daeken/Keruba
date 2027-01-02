@@ -1448,7 +1448,7 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **64 verified claims,
+The [inventory](../verification/inventory.json) has **65 verified claims,
 six conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
@@ -1467,8 +1467,11 @@ and page-table observations.
   checks index wraparound and which observations complete a copy.
   The [host1x proof](../verification/nvgpu-sync/README.md) checks when a
   32-bit counter has passed a fence and which increment the driver can
-  accept after a submit, including the transition through zero. Device
-  behavior and clock accuracy remain hardware tests.
+  accept after a submit, including the transition through zero. The
+  [KMS proof](../verification/xavier-color/README.md) checks the
+  calculation of the three output colors and opaque alpha for one
+  pixel. Display calibration, device behavior and clock accuracy
+  remain hardware tests.
 - [Memory placement](../verification/mmap-placement/README.md) checks
   how a first-fit search skips occupied pages without losing small holes.
   The caller must report the occupied pages correctly and rewind the

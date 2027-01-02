@@ -1492,6 +1492,24 @@
       ]
     },
     {
+      "id": "XAVIER-KMS-COLOR",
+      "profiles": ["xavier-gpu", "xavier-gpu-capture"],
+      "call_sites": [
+        {"path": "kernel/linux/src/drm/rgb.rs", "anchor": "math::packed_entry(&LINEAR, ramps[channel][index], channel)"},
+        {"path": "kernel/linux/src/drm/rgb.rs", "anchor": "math::pixel_word(&self.channels, xrgb).to_le_bytes()"},
+        {"path": "kernel/linux/src/xavier/kms.rs", "anchor": "let color = drm::rgb::Conversion::from_gamma(gamma)"},
+        {"path": "kernel/linux/src/xavier/kms.rs", "anchor": "color.apply_page(page)"}
+      ],
+      "use": "On KMS builds, the display driver applies each color ramp and the inherited display transfer table while turning XRGB pixels into opaque RGBA.",
+      "scope": "kernel/linux/src/drm/rgb_math.rs and verification/xavier-color/proof.rs, per-entry and per-pixel arithmetic on the optional KMS path",
+      "status": "verified",
+      "claim": "Each packed entry uses the high byte of a 16-bit ramp sample and occupies its selected byte. Given tables built by this rule, any 32-bit input yields the same RGB values as applying the three ramps and transfer table in order, with alpha 255. Iteration, Rust byte conversions and the physical display transfer curve remain outside the proof.",
+      "check": "python3 -B verification/xavier-color/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-VIRTQUEUE-CURSOR",
       "profiles": ["disk", "network"],
       "call_sites": [

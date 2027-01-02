@@ -1,6 +1,14 @@
 //! Convert little-endian XRGB8888 to the R,G,B,A bytes of the inherited
 //! display head. The boot LUT was measured with our looped-back C3B5 fills.
 //! Quantize the inverse transfer once, without using FP in the kernel.
+use super::{
+    FramePage,
+    gamma::{ENTRIES, Gamma},
+};
+
+#[path = "rgb_math.rs"]
+mod math;
+
 const LINEAR: [u8; 256] = [
     0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3,
     4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 12,
@@ -16,18 +24,130 @@ const LINEAR: [u8; 256] = [
     253, 255,
 ];
 
-pub fn convert(pixels: &mut [u8]) {
-    for p in pixels.chunks_exact_mut(4) {
-        let (b, g, r) = (p[0], p[1], p[2]);
-        p[0] = LINEAR[r as usize];
-        p[1] = LINEAR[g as usize];
-        p[2] = LINEAR[b as usize];
-        p[3] = 255;
+/// The CRTC ramp followed by the inverse boot LUT. Each table contributes
+/// one byte at its final position in the little-endian output word.
+pub struct Conversion {
+    channels: [[u32; ENTRIES]; 3],
+}
+
+impl Conversion {
+    /// Build once for the frame, then reuse the tables for every upload page.
+    pub const fn from_gamma(gamma: &Gamma) -> Self {
+        let ramps = gamma.ramps();
+        let mut channels = [[0; ENTRIES]; 3];
+        let mut channel = 0;
+        while channel < channels.len() {
+            let mut index = 0;
+            while index < ENTRIES {
+                channels[channel][index] =
+                    math::packed_entry(&LINEAR, ramps[channel][index], channel);
+                index += 1;
+            }
+            channel += 1;
+        }
+        Self { channels }
     }
+
+    /// Convert an aligned upload page with the same byte ordering as convert.
+    pub fn apply_page(&self, page: &mut FramePage) {
+        self.apply(&mut page.0);
+    }
+
+    // Inlining keeps FramePage's alignment visible on strict-alignment targets.
+    // The slice entry point also accepts an unaligned or trailing partial pixel.
+    #[inline(always)]
+    fn apply(&self, pixels: &mut [u8]) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            let xrgb = u32::from_le_bytes(*pixel);
+            *pixel = math::pixel_word(&self.channels, xrgb).to_le_bytes();
+        }
+    }
+}
+
+pub fn convert(pixels: &mut [u8]) {
+    static IDENTITY: Conversion = Conversion::from_gamma(&Gamma::IDENTITY);
+    IDENTITY.apply(pixels);
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn every_ramp_value_uses_only_its_high_byte_in_the_requested_lane() {
+        let transfer = core::array::from_fn(|i| (i as u8).wrapping_mul(191).wrapping_add(85));
+        for ramp in 0..=u16::MAX {
+            for channel in 0..3 {
+                let mut expected = [0u8; 4];
+                expected[channel] = transfer[usize::from(ramp.to_be_bytes()[0])];
+                assert_eq!(
+                    math::packed_entry(&transfer, ramp, channel).to_le_bytes(),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fused_ramps_match_the_two_pass_conversion_with_partial_pixels() {
+        let custom = Gamma::from_ramps(core::array::from_fn(|channel| {
+            core::array::from_fn(|index| {
+                let value = index as u8;
+                let high = [!value, value.wrapping_add(87), value.rotate_left(5)][channel];
+                u16::from_be_bytes([high, value ^ 0xa7])
+            })
+        }));
+        for gamma in [Gamma::IDENTITY, custom] {
+            let conversion = Conversion::from_gamma(&gamma);
+            let mut original = [0x9b; 1 + ENTRIES * 4 + 4];
+            for (index, pixel) in original[1..1 + ENTRIES * 4]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                let sample = index as u8;
+                *pixel = [sample, !sample, sample.rotate_right(3), sample ^ 0x5a];
+            }
+            for remainder in 0..4 {
+                let end = 1 + ENTRIES * 4 + remainder;
+                let mut expected = original;
+                gamma.apply(&mut expected[1..end]);
+                for [b, g, r, x] in expected[1..end].as_chunks_mut::<4>().0 {
+                    (*b, *g, *r, *x) = (
+                        LINEAR[usize::from(*r)],
+                        LINEAR[usize::from(*g)],
+                        LINEAR[usize::from(*b)],
+                        255,
+                    );
+                }
+                let mut actual = original;
+                conversion.apply(&mut actual[1..end]);
+                assert_eq!(actual, expected);
+            }
+            let mut partial = [0x73, 0xe9, 0xa5];
+            conversion.apply(&mut []);
+            conversion.apply(&mut partial);
+            assert_eq!(partial, [0x73, 0xe9, 0xa5]);
+        }
+    }
+
+    #[test]
+    fn aligned_page_and_slice_use_the_same_conversion() {
+        let gamma = Gamma::from_ramps(core::array::from_fn(|c| {
+            core::array::from_fn(|i| (i as u16).wrapping_mul(0x123) ^ [0x5a0d, 0xb4fe, 0x316b][c])
+        }));
+        let color = Conversion::from_gamma(&gamma);
+        let mut actual = FramePage([0; core::mem::size_of::<FramePage>()]);
+        for (i, byte) in actual.0.iter_mut().enumerate() {
+            *byte = (i ^ (i >> 4)) as u8;
+        }
+        let mut expected = actual.0;
+        color.apply(&mut expected);
+        color.apply_page(&mut actual);
+        assert_eq!(actual.0, expected);
+    }
+
     #[test]
     fn inverse_transfer_and_rgba_byte_order() {
         let mut pixels = [0, 128, 255, 0, 255, 0, 0, 7];

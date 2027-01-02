@@ -72,8 +72,8 @@ class ProfileTests(unittest.TestCase):
             'fixed-initramfs': {'XAVIER-USER-LEAF'},
             'root': {'XAVIER-ROOT-WINDOW'},
             'capture': {'XAVIER-ROOT-WINDOW', 'XAVIER-CAPTURE-WINDOW'},
-            'gpu': {'XAVIER-ROOT-WINDOW', 'XAVIER-GPFIFO-ENTRY', 'XAVIER-CE2-CURSOR', 'XAVIER-HOST1X-SYNCPOINT'},
-            'gpu-capture': {'XAVIER-ROOT-WINDOW', 'XAVIER-CAPTURE-WINDOW', 'XAVIER-GPFIFO-ENTRY', 'XAVIER-CE2-CURSOR', 'XAVIER-HOST1X-SYNCPOINT'},
+            'gpu': {'XAVIER-ROOT-WINDOW', 'XAVIER-GPFIFO-ENTRY', 'XAVIER-CE2-CURSOR', 'XAVIER-HOST1X-SYNCPOINT', 'XAVIER-KMS-COLOR'},
+            'gpu-capture': {'XAVIER-ROOT-WINDOW', 'XAVIER-CAPTURE-WINDOW', 'XAVIER-GPFIFO-ENTRY', 'XAVIER-CE2-CURSOR', 'XAVIER-HOST1X-SYNCPOINT', 'XAVIER-KMS-COLOR'},
         }
         board = set().union(*views.values())
         for arch in profiles.ARCHES:

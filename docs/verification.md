@@ -40,7 +40,10 @@ driver encodes the address and length of a command buffer. Its
 advancement, consecutive releases and the completion decision. The
 [host1x counter proof](../verification/nvgpu-sync/README.md) checks
 when the Tegra driver can retire a fence or advance its recorded
-submission count, including when the counter wraps. Each board
+submission count, including when the counter wraps.
+The [KMS color proof](../verification/xavier-color/README.md) checks
+how one input pixel and the three color ramps produce the four bytes
+sent to the inherited display. Each board
 suite has its own runner. The generic Arm view omits the board-specific
 claims.
 
