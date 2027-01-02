@@ -1,5 +1,6 @@
 OUT ?= build
 ORBIT ?= ../orbit
+TIDE ?= ../cuda/tide
 GLSLC ?= glslc
 PKG_CONFIG ?= pkg-config
 WAYLAND_SCANNER ?= wayland-scanner
@@ -32,8 +33,14 @@ $(PROTOCOL_H): $(XDG_SHELL) | $(OUT)
 $(PROTOCOL_C): $(XDG_SHELL) | $(OUT)
 	$(WAYLAND_SCANNER) private-code "$<" "$@"
 
-$(OUT)/nvk-orbit-wayland: client.c $(ORBIT_SRC) $(ORBIT_HEADERS) $(SHADERS) $(PROTOCOL_H) $(PROTOCOL_C)
+$(OUT)/nvk-orbit-wayland: client.c window.c window.h $(ORBIT_SRC) $(ORBIT_HEADERS) $(SHADERS) $(PROTOCOL_H) $(PROTOCOL_C)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WAYLAND_CFLAGS) -std=c11 -I"$(OUT)" -I"$(ORBIT)" \
-		client.c $(ORBIT_SRC) "$(PROTOCOL_C)" $(LDFLAGS) $(LDLIBS) $(WAYLAND_LIBS) -o "$@"
+		client.c window.c $(ORBIT_SRC) "$(PROTOCOL_C)" $(LDFLAGS) $(LDLIBS) $(WAYLAND_LIBS) -o "$@"
 
-.PHONY: all
+tide: $(OUT)/tide-wayland
+
+$(OUT)/tide-wayland: window.c window.h $(TIDE)/tide.c $(PROTOCOL_H) $(PROTOCOL_C)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WAYLAND_CFLAGS) -std=c11 -DTIDE_WAYLAND -I"$(OUT)" -I. \
+		window.c "$(TIDE)/tide.c" "$(PROTOCOL_C)" $(LDFLAGS) -ldl $(WAYLAND_LIBS) -o "$@"
+
+.PHONY: all tide

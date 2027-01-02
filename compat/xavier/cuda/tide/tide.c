@@ -13,6 +13,13 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef TIDE_WAYLAND
+#include "window.h"
+#define OUTPUT_USAGE "[--output PATH | --wayland]"
+#else
+#define OUTPUT_USAGE "[--output PATH]"
+#endif
+
 #if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error The tide stream requires little-endian packed RGBA
 #endif
@@ -129,12 +136,12 @@ done:
 struct options {
     const char *library, *ptx, *output;
     uint64_t frames, start;
-    bool verify_loop;
+    bool verify_loop, wayland;
 };
 
 static void usage(void)
 {
-    fputs("usage: tide --library PATH --ptx PATH --frames N [--start N] [--output PATH] [--verify-loop]\n",
+    fputs("usage: tide --library PATH --ptx PATH --frames N [--start N] " OUTPUT_USAGE " [--verify-loop]\n",
           stderr);
 }
 
@@ -155,6 +162,12 @@ static bool parse_options(int argc, char **argv, struct options *opts)
     bool have_start = false;
     for (int i = 1; i < argc; ++i) {
         const char *flag = argv[i];
+#ifdef TIDE_WAYLAND
+        if (!strcmp(flag, "--wayland") && !opts->wayland) {
+            opts->wayland = true;
+            continue;
+        }
+#endif
         if (!strcmp(flag, "--verify-loop") && !opts->verify_loop) {
             opts->verify_loop = true;
             continue;
@@ -181,6 +194,10 @@ static bool parse_options(int argc, char **argv, struct options *opts)
     }
     if (!opts->library || !opts->ptx || !opts->frames) {
         fputs("--library, --ptx and a positive --frames are required\n", stderr);
+        return false;
+    }
+    if (opts->wayland && (opts->output || opts->frames > UINT32_MAX)) {
+        fputs("--wayland takes at most 4294967295 frames and excludes --output\n", stderr);
         return false;
     }
     if (opts->verify_loop && opts->frames <= PERIOD) {
@@ -294,6 +311,9 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
     CUfunction kernel = NULL;
     CUdeviceptr memory = 0;
     FILE *output = NULL;
+#ifdef TIDE_WAYLAND
+    bool window = false;
+#endif
     uint32_t *host = malloc((size_t)GPU_WORDS * sizeof(*host));
     struct history history = {0};
     struct timespec begin, end;
@@ -311,10 +331,21 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
         fputs("CUDA frame address is not 16-byte aligned\n", stderr);
         goto done;
     }
-    output = opts->output ? fopen(opts->output, "wb") : stdout;
-    if (!output) {
-        perror("open RGBA output");
-        goto done;
+#ifdef TIDE_WAYLAND
+    if (opts->wayland) {
+        _Static_assert((int)WIDTH == (int)RGBA_WIDTH && (int)HEIGHT == (int)RGBA_HEIGHT,
+                       "Tide and Wayland frame sizes differ");
+        if (window_open("Keruba • CUDA on Wayland", "org.keruba.Tide") != 0)
+            goto done;
+        window = true;
+    } else
+#endif
+    {
+        output = opts->output ? fopen(opts->output, "wb") : stdout;
+        if (!output) {
+            perror("open RGBA output");
+            goto done;
+        }
     }
     if (clock_gettime(CLOCK_MONOTONIC, &begin) != 0) {
         perror("read start time");
@@ -344,7 +375,11 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
         if (!inspect_frame(pixels, frame, &frame_hash, &stream_hash) ||
             (history.pixels && !check_phase(&history, pixels, phase, frame_hash)))
             goto done;
-        if (fwrite(pixels, 1, frame_bytes, output) != frame_bytes) {
+#ifdef TIDE_WAYLAND
+        if (window && !window_present((const uint8_t *)pixels, WIDTH, HEIGHT, WIDTH * 4, (uint32_t)i))
+            goto done;
+#endif
+        if (output && fwrite(pixels, 1, frame_bytes, output) != frame_bytes) {
             perror("write RGBA frame");
             goto done;
         }
@@ -353,7 +388,7 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
                     frame, phase, frame_hash);
         phase = (phase + 1) % PERIOD;
     }
-    if (fflush(output) != 0) {
+    if (output && fflush(output) != 0) {
         perror("flush RGBA output");
         goto done;
     }
@@ -366,6 +401,10 @@ static bool render(CUdevice device, const char *ptx, const struct options *opts,
                       ((double)end.tv_nsec - (double)begin.tv_nsec) / 1e9;
     ok = true;
 done:
+#ifdef TIDE_WAYLAND
+    if (window && window_finish(ok ? 0 : 1, 0) != 0)
+        ok = false;
+#endif
     if (output && fclose(output) != 0) {
         perror("close RGBA output");
         ok = false;

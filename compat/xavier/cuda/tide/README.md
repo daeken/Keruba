@@ -71,3 +71,28 @@ the pipe, converts them into shared Wayland buffers and waits for frame
 callbacks. Weston composites those buffers with Mesa. This path keeps
 the two sets of runtime libraries in separate processes and copies
 pixels through system RAM.
+
+## Present directly to Wayland
+
+Build the host and the shared xdg-shell presenter together on Linux with
+Wayland client headers, wayland-scanner and wayland-protocols installed.
+
+```sh
+make -C ../../wayland-client tide
+../../wayland-client/build/tide-wayland --library /path/to/libcuda.so.1 \
+    --ptx tide.ptx --wayland --frames 240 --verify-loop
+```
+
+Use one consistent glibc runtime for this executable and all its
+dependencies. The Xavier test combined Debian trixie's AArch64 glibc,
+libwayland-client and libffi with the board's R32.6.1 NVIDIA libraries.
+The CUDA driver and PTX compiler still come from the board. This build
+requires no Vulkan headers, loader or shaders.
+
+The presenter reads each verified 960 × 540 RGBA image from host memory
+and submits a sealed shared buffer. It waits for the compositor's frame
+callback before the next commit and only reuses a buffer after release.
+The timer in `PASS tide` starts after window setup and ends after the
+last submit. The window's separate elapsed time includes configuration
+and the last frame callback. Keep the pipe variant above for applications
+that use two separate library environments.
