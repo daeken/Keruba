@@ -75,6 +75,8 @@ pub(crate) const LOW_MMAP_BYTES: usize = if cfg!(all(keruba_x86, keruba_runtime)
 
 mod heap;
 mod placement;
+#[cfg(feature = "disk")]
+mod snapshot;
 use heap::{HEAP_END, rounded_end};
 const _: () = {
     assert!(PAGE == heap::PAGE && HEAP_END <= INTERP_BASE);
@@ -384,10 +386,10 @@ impl Kernel<'_> {
     ) -> Result<()> {
         let size = self.fs.stat(node)?.size;
         let backed = size.saturating_sub(offset as u64).min(bytes as u64) as usize;
-        let read_page = |off: usize,
-                         out: &mut [u8],
-                         media: &mut dyn crate::disk::Media,
-                         _mem: &mut crate::memory::Memory| {
+        let read_range = |off: usize,
+                          out: &mut [u8],
+                          media: &mut dyn crate::disk::Media,
+                          _mem: &mut crate::memory::Memory| {
             let count = out.len().min(backed - off);
             let read =
                 self.fs
@@ -397,9 +399,8 @@ impl Kernel<'_> {
             }
             #[cfg(keruba_file_alias)]
             _mem.overlay_disk_pages(&self.fs, node, offset + off, &mut out[..count]);
-            Ok(count)
+            Ok(())
         };
-        let pages = backed.div_ceil(PAGE);
         let s = self.spaces[self.tasks[self.current].mm].space_mut();
         #[cfg(all(keruba_runtime, feature = "server-root"))]
         if perm == Perm::Execute
@@ -412,58 +413,23 @@ impl Kernel<'_> {
                     backed,
                     replace: overlap,
                 },
-                |memory, off, out| read_page(off, out, self.disk.media, memory).map(|_| ()),
+                |memory, off, out| read_range(off, out, self.disk.media, memory),
             )?
         {
             return Ok(());
         }
-        // Finish fallible I/O before changing a fixed mapping. Load a
-        // complete fitting snapshot in one ext4 operation as well: this
-        // resolves its extent tree once and batches contiguous DMA reads.
-        if overlap || (cfg!(feature = "bootstrap") && pages <= self.disk.staging.len()) {
-            let snapshot = self.disk.staging.get_mut(..pages).ok_or(12)?;
-            if backed != 0 {
-                let out = &mut snapshot.as_flattened_mut()[..backed];
-                if self
-                    .fs
-                    .read_ext4_range(node, self.disk.media, offset as u64, out)?
-                    != backed
-                {
-                    return Err(5);
-                }
-                #[cfg(keruba_file_alias)]
-                self.memory.overlay_disk_pages(&self.fs, node, offset, out);
-            }
-            return self.memory.map_private(
-                s,
-                start..start + bytes,
-                perm,
-                backed,
-                overlap,
-                |off| &snapshot[off / PAGE][..PAGE.min(backed - off)],
-            );
+        snapshot::Private {
+            range: start..start + bytes,
+            perm,
+            backed,
+            replace: overlap,
         }
-        // Nonoverlapping snapshots can stream beyond the staging capacity.
-        // On failure, remove each page this syscall successfully installed.
-        let mut page = [0u8; PAGE];
-        let mut installed = start;
-        let populate = (|| {
-            for off in (0..backed).step_by(PAGE) {
-                let count = read_page(off, &mut page, self.disk.media, &mut self.memory)?;
-                self.memory
-                    .map(s, installed, installed + PAGE, perm, &page[..count])?;
-                installed += PAGE;
-            }
-            if installed != start + bytes {
-                self.memory
-                    .map_private(s, installed..start + bytes, perm, 0, false, |_| &[])?;
-            }
-            Ok(())
-        })();
-        if populate.is_err() && installed != start {
-            self.memory.unmap(s, start, installed)?;
-        }
-        populate
+        .map(
+            &mut self.memory,
+            s,
+            self.disk.staging,
+            |memory, off, out| read_range(off, out, self.disk.media, memory),
+        )
     }
     pub(crate) fn vm_call(&mut self, n: usize, a: [usize; 6]) -> Result<usize> {
         match n {

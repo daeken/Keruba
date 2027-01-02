@@ -559,6 +559,8 @@ def main():
     cli.add_argument('--probe-image', type=Path, metavar='IMAGE',
                      help='also run the standalone test on an existing Ethernet Image in QEMU')
     standalone = cli.add_mutually_exclusive_group()
+    standalone.add_argument('--mmap-file', type=Path, metavar='OUTPUT',
+                            help='build the file mapping test for a mounted filesystem')
     standalone.add_argument('--mmap-placement', type=Path, metavar='OUTPUT',
                             help='build the standalone mmap placement and timing test')
     standalone.add_argument('--cpu-timing', type=Path, metavar='OUTPUT',
@@ -578,9 +580,10 @@ def main():
                      help='also check anonymous MAP_SHARED, fork and futex wake (at least 3 MiB)')
     args = cli.parse_args()
     programs = {'ssh-once': args.ssh_launcher, 'stream-copy': args.stream_copy,
-                'cpu-timing': args.cpu_timing, 'mmap-placement': args.mmap_placement}
+                'cpu-timing': args.cpu_timing, 'mmap-placement': args.mmap_placement,
+                'mmap-file': args.mmap_file}
     selected = [(name, dest) for name, dest in programs.items() if dest is not None]
-    if args.probe_image and (not selected or args.ssh_launcher):
+    if args.probe_image and (not selected or args.ssh_launcher or args.mmap_file):
         cli.error('--probe-image needs --stream-copy, --cpu-timing or --mmap-placement')
     if selected:
         (program, output), = selected

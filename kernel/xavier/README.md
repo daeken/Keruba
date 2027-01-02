@@ -411,6 +411,30 @@ wall time and look at the count and lateness of missed wakeups. The
 checksum is comparable only for identical step counts. Performance
 varies with clock speed and other work on the host.
 
+The [file mapping test](../../compat/xavier/mmap-file.c) separates the
+cost of populating a file, opening it, mapping it, checking each page
+and unmapping it. Build the same static program for Linux and Keruba.
+
+```sh
+python3 -B scripts/xavier_alpine.py --mmap-file mmap-file
+chmod +x mmap-file
+./mmap-file /tmp 4
+./mmap-file /opt 64
+```
+
+The directory selects the filesystem. Choose 4, 16 or 64 MiB according
+to the free space there. Use `--read-only` as the last argument to skip
+the read/execute mapping on a `noexec` mount. The test never runs the
+file contents. It checks for 137 zero bytes after EOF on the final
+page, then removes its temporary file and directory.
+
+Keruba stages consecutive blocks for a private ext4 mapping that has
+to read from disk. It can load a new range larger than its staging
+buffer in batches. When a read fails, the kernel removes the new
+pages. Replacing live pages still requires staging all the file bytes
+before changing the mapping. The [mapping tests](../linux/src/vm/snapshot.rs)
+exercise both paths, including a read failure after two full batches.
+
 ### Build Keruba under Alpine on the Xavier
 
 The [first physical build](../../compat/results/xavier-20270101/native-build/README.md)
