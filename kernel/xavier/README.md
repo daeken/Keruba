@@ -15,7 +15,7 @@ different images. The table describes what we have run on the kit.
 | Ethernet | [Gigabit EQOS](../../compat/results/xavier-20270101/ethernet/README.md), Marvell PHY, DHCPv4, DNS, ping, TCP, UDP, HTTPS and [SSH](../../compat/results/xavier-20270101/ethernet/ssh/README.md) | One polled queue per direction. No Wi-Fi or Bluetooth driver. |
 | Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1, Tegra RTC and [MAX20024 wall time](#wall-time) | Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
 | HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) captured the boot screen and Keruba’s moving test card at 1080p through `/dev/video0` | One fixed RGB input. No V4L2 streaming queue, hot-plug support or HDMI audio. |
-| Integrated GPU | [GV11B](#integrated-gpu) power, hardware queues, fenced CE2 DMA and color fills | Shader execution and a userspace graphics interface remain open. |
+| Integrated GPU | [GV11B](#integrated-gpu) power, hardware queues, fenced CE2 DMA and color fills | [Legacy DRM/KMS](#linux-display-interface) presents mapped buffers. Shader execution remains open. |
 | Video and peripherals | Serial is the working user interface | Native display output, cameras, audio, accelerator and general expansion bus drivers remain open. |
 
 ## Integrated GPU
@@ -65,6 +65,32 @@ The packet and page-table builders link to their class and Nouveau
 references. Host tests cover the first board table, malformed chains,
 ambiguous DMA routes and descriptor encodings. Hardware and firmware
 remain outside those tests.
+
+## Linux display interface
+
+Build with `scripts/xavier_root.py --gpu --kms --cpus 8`. Include
+`--capture` to see the results on `/dev/video0`. KMS and the temporary
+`--hdmi-loopback` test both take ownership of the saved boot display,
+so select one. Pass through the original CBoot arguments. The image
+checks the exact reserved region, head, dimensions and stride before
+mapping the screen. The node appears only after a physical GPU job
+passes. QEMU skips the hardware path.
+
+[The first libdrm run](../../compat/results/xavier-20270101/gpu/kms/README.md)
+used one read/write open file description on `/dev/dri/card0` (226, 0).
+It owns up to eight 1920×1080 XRGB8888 dumb buffers and eight framebuffer
+IDs. `dup`, `fork` and descriptor passing share that owner. Mappings keep
+their own references to the underlying memory and can outlive the card.
+The dispatcher flushes the shared pages for presentation, prepares the
+boot head's channel order and color transfer on the CPU, and submits a
+fenced GV11B copy. The GPU can only read the upload pages. Applications
+never map the device registers or the firmware framebuffer.
+
+The fixed HDMI-A-1 mode is nominally 1080p60. Page flips are synchronous
+copies and a single pending event reports completion to read and poll.
+They can tear. Closing the last descriptor restores the saved picture.
+There is no EDID, hotplug, clock change, hardware page latch, render
+node or shader context in this path.
 
 ## HDMI input
 

@@ -1,0 +1,33 @@
+pass=1 connector=3 crtc=1 mode=1920x1080@60 clock_khz=148500 saved_active=1 saved_fb=4 buffers=256,257
+pass=1 displayed=0 fb=256 palette=0 marker=0 hold_ms=1250
+pass=1 flip=1 fb=257 sequence=1 event=67.372401
+pass=1 displayed=1 fb=257 palette=1 marker=1 hold_ms=1250
+pass=1 flip=2 fb=256 sequence=2 event=68.728876
+pass=1 displayed=2 fb=256 palette=0 marker=2 hold_ms=1250
+pass=1 flip=3 fb=257 sequence=3 event=70.085026
+pass=1 displayed=3 fb=257 palette=1 marker=3 hold_ms=1250
+pass=1 flip=4 fb=256 sequence=4 event=71.441727
+pass=1 displayed=4 fb=256 palette=0 marker=4 hold_ms=1250
+pass=1 flip=5 fb=257 sequence=5 event=72.813821
+pass=1 displayed=5 fb=257 palette=1 marker=5 hold_ms=1250
+pass=1 flip=6 fb=256 sequence=6 event=74.147848
+pass=1 displayed=6 fb=256 palette=0 marker=6 hold_ms=1250
+pass=1 restored=active
+pass=1 closed=ok
+pass=2 connector=3 crtc=1 mode=1920x1080@60 clock_khz=148500 saved_active=1 saved_fb=4 buffers=258,259
+pass=2 displayed=0 fb=258 palette=0 marker=0 hold_ms=1250
+pass=2 flip=1 fb=259 sequence=7 event=76.962364
+pass=2 displayed=1 fb=259 palette=1 marker=1 hold_ms=1250
+pass=2 flip=2 fb=258 sequence=8 event=78.317034
+pass=2 displayed=2 fb=258 palette=0 marker=2 hold_ms=1250
+pass=2 flip=3 fb=259 sequence=9 event=79.638971
+pass=2 displayed=3 fb=259 palette=1 marker=3 hold_ms=1250
+pass=2 flip=4 fb=258 sequence=10 event=80.953954
+pass=2 displayed=4 fb=258 palette=0 marker=4 hold_ms=1250
+pass=2 flip=5 fb=259 sequence=11 event=82.297205
+pass=2 displayed=5 fb=259 palette=1 marker=5 hold_ms=1250
+pass=2 flip=6 fb=258 sequence=12 event=83.612429
+pass=2 displayed=6 fb=258 palette=0 marker=6 hold_ms=1250
+pass=2 restored=active
+pass=2 closed=ok
+kms-demo ok

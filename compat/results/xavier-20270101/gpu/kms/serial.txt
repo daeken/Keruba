@@ -1,0 +1,45 @@
+Keruba GPU GET=1 PUT=1 fence=0x6b1aa8f5
+Keruba GPU released State { powered: false, clocks: [true, false, false] }
+Keruba GPU CE2 copy=64 token=0x6b1aa8f5 data_and_guards=true
+Keruba DRM saved=8294400 upload=2025 pages first=0x133c0a000 last=0x1343f2000
+Keruba DRM /dev/dri/card0 HDMI-A-1 1920x1080 XR24 GV11B CE2
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  initial.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+9a163e9c2f207d9601d679917a5587a0671188ac53c3dd55a4f7bb4a7c2c1311  kms-demo
+4c5ef41a1304628586c2049419414c2abe2baa551a695220d2a63734786e1804  kms-lifetime
+Keruba GPU CE2 blit=1920x1080 pages=2025 words=28
+Keruba GPU GET=1 PUT=1 fence=0x32a624d3
+Keruba GPU released State { powered: false, clocks: [true, false, false] }
+Keruba GPU CE2 copy=64 token=0x32a624d3 data_and_guards=true
+Keruba DRM first blit checked_bytes=8294400 wrong_u64=0
+abdf9c8df11201780e7d0c241a0ced0e80debe096d8cc98b075e38a370f57834  stage0.y4m
+5f40c6139bb7526f323a7838ea59fa7364b02c4ba610e6de6a7939110232a145  stage1.y4m
+fb38cfec935af72913450a11d264a6c81ce10542cfb20c5ad2483084d02acd69  stage2.y4m
+542995de1d812840d815daf6436f39bb689f011554b42c77bc101f2d45081813  stage3.y4m
+506801b4d4a53bab4906d075e9a33d6971a565bf85e722177b56bd21653bcbc1  stage4.y4m
+83055ae9e5e3d0abb01073146805a2dff44ac23e71cbbdd0ebf3371781ecbaac  stage5.y4m
+de583b8abe16762741835cdd737719072903b96c6cb539547d45fc153f7ea360  stage6.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  restored.y4m
+match=0
+mmap cookie_and_length=EINVAL aliases=ok rmfb_keeps_bo=ok destroy_keeps_fb_and_map=ok
+flip short=EINVAL preserved=ok sequence=13
+ofd independent=EBUSY dup=ok inherited=ok last_close=ok shared_mapping=ok
+reopen=ok old_handles=retired boot_crtc=restored kms-lifetime=ok
+lifetime=0
+fast=0
+7aec1deaf83ca2d1807e0eda513aefcb03ad1127ab463bb7420cd4f834a5130d  fast.log
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  after-stress.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+c6c56e6902d43d92c1c4f9451745307915788cb2df56e369c7c9e34f6840011c  modetest/bin/modetest
+modetest=139
+could not get crtc 1 properties: Inappropriate ioctl for device
+could not get connector 3 properties: Inappropriate ioctl for device
+drmModeGetPlaneResources failed: Inappropriate ioctl for device
+Segmentation fault
+modetest=139
+could not get crtc 1 properties: Inappropriate ioctl for device
+could not get connector 3 properties: Inappropriate ioctl for device
+drmModeGetPlaneResources failed: Inappropriate ioctl for device
+Segmentation fault
+Keruba SMP parked=7 migrations=6302 overlap_ns=1125216
+Keruba power down

@@ -94,10 +94,19 @@ drew overlapping rectangles in memory. All 1,024 pixels matched.
 The test card above comes from the CPU. The [sunset below](compat/results/xavier-20270101/gpu/sunset/README.md)
 came from the GPU, which drew 2,181 rectangles directly into the live
 display buffer. Every pixel matched. The board captured this picture
-through its own HDMI cable. Shader execution and a userspace graphics
-interface are still ahead.
+through its own HDMI cable.
 
 ![First GPU-drawn picture captured on Xavier](compat/results/xavier-20270101/gpu/sunset/first-sunset.png)
+
+**Linux applications can now put pixels on the Xavier’s screen.** A
+[libdrm program](compat/xavier/kms-demo.c) opened `/dev/dri/card0`, drew
+into two mapped buffers, and asked Keruba to display them in turn.
+The GPU copied each frame. The [seven HDMI captures and replay
+checker](compat/results/xavier-20270101/gpu/kms/README.md) follow the
+moving marker through the cable. The first fast run delivered 240
+flip events at about 13–14 frames per second. The display uses the
+firmware’s 1080p60 mode. Vblank synchronization and programmable
+shaders are still ahead.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP
