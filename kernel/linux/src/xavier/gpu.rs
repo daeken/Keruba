@@ -1,4 +1,4 @@
-//! Native graphics hardware bring-up, confined to CPU 0 at boot.
+//! Native graphics hardware. Only the boot CPU dispatcher submits work.
 use super::{
     Uart,
     ports::{bpmp, host::Bus},
@@ -43,12 +43,12 @@ impl Memory for Volatile {
 /// boot CPU uses the privileged Device mappings and the BPMP channel.
 pub(super) unsafe fn probe(uart: &Uart, hz: u64) {
     // SAFETY: first invocation after the physical FDT preflight.
-    let _passed = unsafe { render(uart, hz, false) };
-    #[cfg(feature = "xavier-hdmi-test")]
+    let _passed = unsafe { render(uart, hz, Output::Swatches, &[]) };
+    #[cfg(any(feature = "xavier-hdmi-test", feature = "xavier-kms"))]
     READY.store(_passed, core::sync::atomic::Ordering::Release);
 }
 
-#[cfg(feature = "xavier-hdmi-test")]
+#[cfg(any(feature = "xavier-hdmi-test", feature = "xavier-kms"))]
 static READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// # Safety
@@ -61,10 +61,39 @@ pub(super) unsafe fn sunset() -> bool {
     }
     let uart = super::runtime::display_uart();
     // SAFETY: the first power cycle released the device and DMA.
-    unsafe { render(&uart, super::counter_hz(), true) }
+    unsafe { render(&uart, super::counter_hz(), Output::Sunset, &[]) }
 }
 
-unsafe fn render(uart: &Uart, hz: u64, display: bool) -> bool {
+#[cfg(feature = "xavier-kms")]
+pub(super) fn claim() -> bool {
+    READY.swap(false, core::sync::atomic::Ordering::Acquire)
+}
+
+/// # Safety
+/// Called by the sole owner on the boot CPU. All source frames remain
+/// pinned through power-down. A failed job retires the device.
+#[cfg(feature = "xavier-kms")]
+pub(super) unsafe fn blit(pages: &[u64], trace: bool) -> bool {
+    let uart = super::runtime::display_uart();
+    // SAFETY: ownership is exclusive and the last release was successful.
+    unsafe { render(&uart, super::counter_hz(), Output::Blit(trace), pages) }
+}
+
+#[derive(Clone, Copy)]
+enum Output {
+    Swatches,
+    #[cfg(feature = "xavier-hdmi-test")]
+    Sunset,
+    #[cfg(feature = "xavier-kms")]
+    Blit(bool),
+}
+
+unsafe fn render(uart: &Uart, hz: u64, output: Output, _pages: &[u64]) -> bool {
+    let display = !matches!(output, Output::Swatches);
+    #[cfg(feature = "xavier-kms")]
+    let trace = !matches!(output, Output::Blit(false));
+    #[cfg(not(feature = "xavier-kms"))]
+    let trace = true;
     use gv11b::Event;
     // SAFETY: the board, Device mappings and ownership are checked above.
     let mut bus = unsafe { Bus::new(hz, |pa| storage_window::alias(pa).expect("GPU register")) };
@@ -89,11 +118,26 @@ unsafe fn render(uart: &Uart, hz: u64, display: bool) -> bool {
         return false;
     };
     // SAFETY: the arena is still CPU-owned. The only external target is
-    // the admitted, saved, privileged boot surface in the loopback image.
+    // the admitted, saved, privileged boot surface. Upload pages are pinned.
     let arena = unsafe { &mut *ptr };
-    if display {
+    match output {
+        #[cfg(feature = "xavier-kms")]
+        Output::Blit(_) => {
+            let pages = _pages;
+            let Some(words) = arena.blit(dma, keruba_linux::xavier::loopback::BASE as u32, pages)
+            else {
+                uart.write_line("Keruba GPU rejected scanout blit");
+                return false;
+            };
+            if trace {
+                uart.write_args(format_args!(
+                    "Keruba GPU CE2 blit=1920x1080 pages={} words={words}\n",
+                    pages.len()
+                ));
+            }
+        }
         #[cfg(feature = "xavier-hdmi-test")]
-        {
+        Output::Sunset => {
             use keruba_linux::xavier::loopback::{BASE, sunset};
             let mut rectangles = 0;
             let Some(words) = arena.display(dma, BASE as u32, |batch| {
@@ -107,16 +151,15 @@ unsafe fn render(uart: &Uart, hz: u64, display: bool) -> bool {
                 "Keruba GPU surface=1920x1080 fills={rectangles} words={words}\n"
             ));
         }
-        #[cfg(not(feature = "xavier-hdmi-test"))]
-        return false;
-    } else {
-        let Some(words) = arena.swatches(dma) else {
-            uart.write_line("Keruba GPU could not attach test surface");
-            return false;
-        };
-        uart.write_args(format_args!(
-            "Keruba GPU surface=32x32 fills=2 words={words}\n"
-        ));
+        Output::Swatches => {
+            let Some(words) = arena.swatches(dma) else {
+                uart.write_line("Keruba GPU could not attach test surface");
+                return false;
+            };
+            uart.write_args(format_args!(
+                "Keruba GPU surface=32x32 fills=2 words={words}\n"
+            ));
+        }
     }
     let mut powered_down = false;
     let mut memory = Volatile(ptr);
@@ -126,6 +169,12 @@ unsafe fn render(uart: &Uart, hz: u64, display: bool) -> bool {
         memory: &mut memory,
     };
     let result = gv11b::execute(&mut bus, &mut channel, &mut job, |event| {
+        if !trace {
+            if let Event::Released(s) = event {
+                powered_down = !s.powered;
+            }
+            return;
+        }
         match event {
             Event::Initial(s) => uart.write_args(format_args!("Keruba GPU initial {s:?}\n")),
             Event::Power(pg) => uart.write_args(format_args!("Keruba GPU PG27={pg}\n")),
@@ -173,13 +222,15 @@ unsafe fn render(uart: &Uart, hz: u64, display: bool) -> bool {
                     "Keruba GPU CE2 checked_pixels=1024 colors_and_border={colors}\n"
                 ));
             }
-            uart.write_args(format_args!(
-                "Keruba GPU CE2 copy=64 token={token:#010x} data_and_guards={valid}\n"
-            ));
-            uart.write_args(format_args!(
-                "Keruba GPU GV11B chipset=0x15b revision={:#04x}\n",
-                word & 255
-            ));
+            if trace || !valid {
+                uart.write_args(format_args!(
+                    "Keruba GPU CE2 copy=64 token={token:#010x} data_and_guards={valid}\n"
+                ));
+                uart.write_args(format_args!(
+                    "Keruba GPU GV11B chipset=0x15b revision={:#04x}\n",
+                    word & 255
+                ));
+            }
             colors && valid
         }
         Err(error) => {

@@ -122,6 +122,8 @@ pub use platform::Boot;
 pub(crate) use platform::dynamic::pool_bytes;
 #[cfg(keruba_runtime)]
 use platform::dynamic::with_pool;
+#[cfg(all(feature = "xavier-kms", not(test)))]
+pub(crate) use platform::install_drm;
 #[cfg(not(any(test, feature = "xavier-storage")))]
 pub use platform::realtime_seconds;
 #[cfg(test)]

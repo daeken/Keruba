@@ -33,7 +33,10 @@ pub(super) fn driver_log(message: core::fmt::Arguments<'_>) {
     Uart::mapped(Board::Xavier).write_args(message);
 }
 
-#[cfg(all(feature = "xavier-hdmi-test", feature = "xavier-gpu"))]
+#[cfg(all(
+    any(feature = "xavier-hdmi-test", feature = "xavier-kms"),
+    feature = "xavier-gpu"
+))]
 pub(super) fn display_uart() -> Uart {
     Uart::mapped(Board::Xavier)
 }
@@ -141,9 +144,9 @@ pub(super) unsafe fn preflight(dtb: usize) -> Handoff {
         uart.sync();
         reset()
     };
-    #[cfg(feature = "xavier-hdmi-test")]
+    #[cfg(any(feature = "xavier-hdmi-test", feature = "xavier-kms"))]
     if board == Board::Xavier && !xavier::loopback::admitted(tree, boot.bootargs, &map) {
-        uart.write_line("Keruba loopback test refused unexpected CBoot framebuffer");
+        uart.write_line("Keruba display refused unexpected CBoot framebuffer");
         uart.sync();
         reset()
     }

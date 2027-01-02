@@ -150,6 +150,8 @@ def main():
                         help='use the root workspace without Ethernet or external Cargo packages')
     parser.add_argument('--hdmi-loopback', action='store_true',
                         help='temporarily show a moving test card or, with --gpu, a GPU-drawn sunset')
+    parser.add_argument('--kms', action='store_true',
+                        help='expose the fixed HDMI mode through /dev/dri/card0 with --gpu')
     parser.add_argument('--gpu', action='store_true',
                         help='include native Xavier GV11B power and copy-engine bring-up')
     parser.add_argument('--capture', action='store_true',
@@ -161,6 +163,8 @@ def main():
     args = parser.parse_args()
     if args.hdmi_loopback and not args.capture:
         parser.error('--hdmi-loopback requires --capture')
+    if args.kms and (not args.gpu or args.hdmi_loopback):
+        parser.error('--kms requires --gpu and cannot be combined with --hdmi-loopback')
     if args.gpu and (args.kernel or args.storage_only):
         parser.error('--gpu requires a fresh network build')
     if args.capture and (args.kernel or args.storage_only):
@@ -190,6 +194,8 @@ def main():
     if args.gpu:
         folder = OUT / 'root-gpu'
         features += ',xavier-gpu'
+        if args.kms:
+            features += ',xavier-kms'
     build_images(folder, features, {})
     if args.smoke:
         smoke(args.qemu, args.smoke, folder, cpus=args.cpus, ethernet=not args.storage_only)

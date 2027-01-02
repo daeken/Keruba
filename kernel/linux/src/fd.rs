@@ -315,6 +315,8 @@ impl Default for Fds {
     }
 }
 pub struct Files {
+    #[cfg(feature = "xavier-kms")]
+    pub drm: Option<crate::drm::Device>,
     pub ptys: crate::pty::Ptys,
     ofds: [Option<Ofd>; MAX_OFD],
     pipes: [Pipe; MAX_PIPES],
@@ -333,6 +335,10 @@ impl Files {
             "open description after task drain"
         );
         assert!(self.pipes.iter().all(|pipe| !pipe.used));
+        #[cfg(feature = "xavier-kms")]
+        if let Some(card) = &self.drm {
+            assert!(card.idle());
+        }
         self.ptys.assert_drained();
         self.events.assert_drained();
         self.records.assert_drained();
@@ -350,6 +356,8 @@ impl Files {
 
     pub const fn new() -> Self {
         Self {
+            #[cfg(feature = "xavier-kms")]
+            drm: None,
             ofds: [None; MAX_OFD],
             ptys: crate::pty::Ptys::new(),
             pipes: [Pipe::EMPTY; MAX_PIPES],
@@ -468,6 +476,12 @@ impl Files {
         }
         let fd = Self::free_fd(fds, limit, 0)?;
         let ofd = self.free_ofd()?;
+        #[cfg(feature = "xavier-kms")]
+        if flags & O_PATH == 0
+            && let Some(card) = self.drm.as_mut().filter(|d| d.matches(target))
+        {
+            card.open(ofd, flags & O_ACCMODE)?;
+        }
         self.ofds[ofd] = Some(Ofd {
             target,
             opened_link,
@@ -708,6 +722,10 @@ impl Files {
         }
         if let Some(link) = &ofd.opened_link {
             fs.release(link.parent)?;
+        }
+        #[cfg(feature = "xavier-kms")]
+        if let Some(card) = &mut self.drm {
+            card.release(index, fs)?;
         }
         self.ofds[index] = None;
         self.events.release(

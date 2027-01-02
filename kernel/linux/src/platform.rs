@@ -40,6 +40,11 @@ mod ethernet;
 #[cfg(feature = "xavier-gpu")]
 #[path = "xavier/gpu.rs"]
 mod gpu;
+#[cfg(feature = "xavier-kms")]
+#[path = "xavier/kms.rs"]
+mod kms;
+#[cfg(feature = "xavier-kms")]
+pub(crate) use kms::install_drm;
 #[cfg(feature = "xavier-storage")]
 #[path = "xavier/ports.rs"]
 mod ports;
@@ -159,7 +164,7 @@ const UXN: u64 = 1 << 54;
 const KERNEL: u64 = ACCESS | PXN | UXN;
 const DEVICE: u64 = 0x405 | PXN | UXN;
 const SCRATCH: usize = layout::RAM.end;
-#[cfg(feature = "xavier-hdmi-test")]
+#[cfg(any(feature = "xavier-hdmi-test", feature = "xavier-kms"))]
 const SCANOUT: usize = SCRATCH + BLOCK;
 pub const SPACES: usize = crate::TASKS + 8;
 pub const REGIONS: usize = if cfg!(keruba_runtime) {
@@ -226,7 +231,7 @@ struct Tables {
     #[cfg(keruba_runtime)]
     metadata: [Table; super::runtime_plan::MAX_METADATA_DIRS],
     scratch: Table,
-    #[cfg(feature = "xavier-hdmi-test")]
+    #[cfg(any(feature = "xavier-hdmi-test", feature = "xavier-kms"))]
     loopback: [Table; 4],
     #[cfg(any(keruba_network, feature = "disk"))]
     transports: Table,
@@ -248,7 +253,7 @@ static mut TABLES: Tables = Tables {
     #[cfg(keruba_runtime)]
     metadata: [ZERO; super::runtime_plan::MAX_METADATA_DIRS],
     scratch: ZERO,
-    #[cfg(feature = "xavier-hdmi-test")]
+    #[cfg(any(feature = "xavier-hdmi-test", feature = "xavier-kms"))]
     loopback: [ZERO; 4],
     #[cfg(any(keruba_network, feature = "disk"))]
     transports: ZERO,
@@ -454,7 +459,7 @@ impl Tables {
                     self.scratch.set(SLOT + slot, word);
                 }
             }
-            #[cfg(feature = "xavier-hdmi-test")]
+            #[cfg(any(feature = "xavier-hdmi-test", feature = "xavier-kms"))]
             if board == Board::Xavier {
                 use keruba_linux::xavier::loopback::{BASE, PAGES};
                 const _: () = assert!(

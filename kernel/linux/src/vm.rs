@@ -221,6 +221,18 @@ impl Kernel<'_> {
             }
             Some(node)
         };
+        // A DRM mmap offset names a private shmem object in this file
+        // description. The shared-file cache holds its own backing reference.
+        #[cfg(feature = "xavier-kms")]
+        let (file, offset) = if let Some(card) = file.and_then(|n| self.drm_for(Target::File(n))) {
+            if !shared || perm == Perm::Execute {
+                return Err(22);
+            }
+            let (backing, base) = card.mapping(offset as u64, bytes)?;
+            (Some(backing), base)
+        } else {
+            (file, offset)
+        };
         let replace = flags & FIXED != 0 && flags & NOREPLACE == 0;
         let mut start = if fixed { hint } else { hint & !(PAGE - 1) };
         // A private anonymous MAP_FIXED inside the current brk range can

@@ -1,0 +1,349 @@
+//! Dumb buffers for the fixed XRGB8888 primary plane of a single DRM OFD.
+
+use crate::{
+    layout::PAGE,
+    vfs::{Node, Result, Vfs, memfd},
+};
+
+pub(crate) const WIDTH: u32 = 1920;
+pub(crate) const HEIGHT: u32 = 1080;
+pub(crate) const PITCH: u32 = WIDTH * 4;
+pub(crate) const FORMAT: u32 = u32::from_le_bytes(*b"XR24");
+pub(crate) const FRAME_BYTES: usize = PITCH as usize * HEIGHT as usize;
+const _: () = assert!(FRAME_BYTES.is_multiple_of(PAGE));
+
+const ENOENT: i32 = 2;
+const EINVAL: i32 = 22;
+const ENOSPC: i32 = 28;
+const EOVERFLOW: i32 = 75;
+
+const DUMB_SLOTS: usize = 8;
+const FB_SLOTS: usize = 8;
+const FIRST_FB: u32 = 0x100;
+const COOKIE_STRIDE: u64 = (FRAME_BYTES + PAGE) as u64;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Dumb {
+    pub handle: u32,
+    pub pitch: u32,
+    pub size: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Object {
+    handle: u32,
+    node: Node,
+    cookie: u64,
+}
+
+/// A copied descriptor. The registered framebuffer owns its backing reference.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Framebuffer {
+    pub id: u32,
+    pub node: Node,
+    pub width: u32,
+    pub height: u32,
+    pub pitch: u32,
+}
+
+/// The handles and framebuffer IDs belonging to the open description.
+/// Each table entry owns one VFS reference. Keep this object across closes
+/// to preserve monotonic IDs and mmap offsets.
+pub(crate) struct Buffers {
+    objects: [Option<Object>; DUMB_SLOTS],
+    framebuffers: [Option<Framebuffer>; FB_SLOTS],
+    next_handle: u32,
+    next_framebuffer: u32,
+    next_cookie: u64,
+}
+
+impl Buffers {
+    pub(crate) const fn new() -> Self {
+        Self {
+            objects: [None; DUMB_SLOTS],
+            framebuffers: [None; FB_SLOTS],
+            next_handle: 1,
+            next_framebuffer: FIRST_FB,
+            next_cookie: PAGE as u64,
+        }
+    }
+
+    pub(crate) fn create(
+        &mut self,
+        fs: &mut Vfs<'_>,
+        width: u32,
+        height: u32,
+        bpp: u32,
+    ) -> Result<Dumb> {
+        if (width, height, bpp) != (WIDTH, HEIGHT, 32) {
+            return Err(EINVAL);
+        }
+        let slot = self
+            .objects
+            .iter()
+            .position(Option::is_none)
+            .ok_or(ENOSPC)?;
+        let handle = self.next_handle;
+        let next_handle = handle.checked_add(1).ok_or(EOVERFLOW)?;
+        let cookie = self.next_cookie;
+        let next_cookie = cookie.checked_add(COOKIE_STRIDE).ok_or(EOVERFLOW)?;
+        if next_cookie > i64::MAX as u64 {
+            return Err(EOVERFLOW);
+        }
+
+        // MAP_SHARED owns the cache's inode pins. This initial reference
+        // belongs to the handle and never becomes a guest file descriptor.
+        let node = fs
+            .memfd(b"drm-dumb", memfd::ALLOW_SEALING | memfd::NOEXEC_SEAL)?
+            .node();
+        let seals = memfd::SEAL_SHRINK | memfd::SEAL_GROW | memfd::SEAL_SEAL;
+        if let Err(error) = fs
+            .truncate(node, FRAME_BYTES as u64)
+            .and_then(|()| fs.add_memfd_seals(node, seals, false))
+        {
+            fs.release(node)?;
+            return Err(error);
+        }
+
+        self.objects[slot] = Some(Object {
+            handle,
+            node,
+            cookie,
+        });
+        self.next_handle = next_handle;
+        self.next_cookie = next_cookie;
+        Ok(Dumb {
+            handle,
+            pitch: PITCH,
+            size: FRAME_BYTES as u64,
+        })
+    }
+
+    fn object_slot(&self, handle: u32) -> Result<usize> {
+        self.objects
+            .iter()
+            .position(|object| object.is_some_and(|object| object.handle == handle))
+            .ok_or(ENOENT)
+    }
+
+    pub(crate) fn map_offset(&self, handle: u32) -> Result<u64> {
+        Ok(self.objects[self.object_slot(handle)?]
+            .ok_or(ENOENT)?
+            .cookie)
+    }
+
+    /// Resolve a live cookie to its node and file-relative offset. Use the
+    /// result synchronously to install a shared mapping and let the VM cache
+    /// pin the inode. The kernel caller checks OFD access and mapping flags.
+    pub(crate) fn mapping(&self, cookie: u64, len: usize) -> Result<(Node, usize)> {
+        if cookie == 0 || !cookie.is_multiple_of(PAGE as u64) || !(1..=FRAME_BYTES).contains(&len) {
+            return Err(EINVAL);
+        }
+        self.objects
+            .iter()
+            .flatten()
+            .find(|object| object.cookie == cookie)
+            .map(|object| (object.node, 0))
+            .ok_or(EINVAL)
+    }
+
+    pub(crate) fn destroy(&mut self, fs: &mut Vfs<'_>, handle: u32) -> Result<()> {
+        let slot = self.object_slot(handle)?;
+        let object = self.objects[slot].ok_or(ENOENT)?;
+        fs.release(object.node)?;
+        self.objects[slot] = None;
+        Ok(())
+    }
+
+    pub(crate) fn add_fb(
+        &mut self,
+        fs: &mut Vfs<'_>,
+        handle: u32,
+        width: u32,
+        height: u32,
+        pitch: u32,
+        format: u32,
+    ) -> Result<u32> {
+        if (width, height, pitch, format) != (WIDTH, HEIGHT, PITCH, FORMAT) {
+            return Err(EINVAL);
+        }
+        let object = self.objects[self.object_slot(handle)?].ok_or(ENOENT)?;
+        let slot = self
+            .framebuffers
+            .iter()
+            .position(Option::is_none)
+            .ok_or(ENOSPC)?;
+        let id = self.next_framebuffer;
+        let next = id.checked_add(1).ok_or(EOVERFLOW)?;
+        fs.retain(object.node)?;
+        self.framebuffers[slot] = Some(Framebuffer {
+            id,
+            node: object.node,
+            width,
+            height,
+            pitch,
+        });
+        self.next_framebuffer = next;
+        Ok(id)
+    }
+
+    fn framebuffer_slot(&self, id: u32) -> Result<usize> {
+        self.framebuffers
+            .iter()
+            .position(|framebuffer| framebuffer.is_some_and(|framebuffer| framebuffer.id == id))
+            .ok_or(ENOENT)
+    }
+
+    pub(crate) fn framebuffer(&self, id: u32) -> Result<Framebuffer> {
+        self.framebuffers[self.framebuffer_slot(id)?].ok_or(ENOENT)
+    }
+
+    pub(crate) fn remove_fb(&mut self, fs: &mut Vfs<'_>, id: u32) -> Result<()> {
+        let slot = self.framebuffer_slot(id)?;
+        let framebuffer = self.framebuffers[slot].ok_or(ENOENT)?;
+        fs.release(framebuffer.node)?;
+        self.framebuffers[slot] = None;
+        Ok(())
+    }
+
+    /// Write the available prefix and return the total number of IDs.
+    pub(crate) fn framebuffer_ids(&self, out: &mut [u32]) -> usize {
+        let framebuffers = self.framebuffers.iter().flatten();
+        for (item, framebuffer) in out.iter_mut().zip(framebuffers.clone()) {
+            *item = framebuffer.id;
+        }
+        framebuffers.count()
+    }
+
+    /// Drop all OFD references. VM aliases and any separately retained
+    /// presenter references have their own lifetime.
+    pub(crate) fn clear(&mut self, fs: &mut Vfs<'_>) -> Result<()> {
+        let mut result = Ok(());
+        for slot in &mut self.framebuffers {
+            if let Some(framebuffer) = *slot {
+                match fs.release(framebuffer.node) {
+                    Ok(()) => *slot = None,
+                    Err(error) => result = result.and(Err(error)),
+                }
+            }
+        }
+        for slot in &mut self.objects {
+            if let Some(object) = *slot {
+                match fs.release(object.node) {
+                    Ok(()) => *slot = None,
+                    Err(error) => result = result.and(Err(error)),
+                }
+            }
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dumb(buffers: &mut Buffers, fs: &mut Vfs<'_>) -> Dumb {
+        buffers.create(fs, WIDTH, HEIGHT, 32).unwrap()
+    }
+
+    fn framebuffer(buffers: &mut Buffers, fs: &mut Vfs<'_>, handle: u32) -> u32 {
+        buffers
+            .add_fb(fs, handle, WIDTH, HEIGHT, PITCH, FORMAT)
+            .unwrap()
+    }
+
+    #[test]
+    fn handles_and_framebuffers_own_independent_references() {
+        let mut ram = vec![0; FRAME_BYTES + PAGE];
+        let mut fs = Vfs::new(&mut ram);
+        let mut buffers = Buffers::new();
+        let dumb = dumb(&mut buffers, &mut fs);
+        assert_eq!((dumb.pitch, dumb.size), (7680, 8_294_400));
+        let cookie = buffers.map_offset(dumb.handle).unwrap();
+        let (node, offset) = buffers.mapping(cookie, FRAME_BYTES).unwrap();
+        assert_eq!(offset, 0);
+        let mut end = [0xff; 4];
+        assert_eq!(fs.read_at(node, dumb.size - 4, &mut end), Ok(4));
+        assert_eq!(end, [0; 4]);
+
+        let first = framebuffer(&mut buffers, &mut fs, dumb.handle);
+        let second = framebuffer(&mut buffers, &mut fs, dumb.handle);
+        let mut ids = [0];
+        assert_eq!(buffers.framebuffer_ids(&mut ids), 2);
+        assert_eq!(ids, [first]);
+        buffers.remove_fb(&mut fs, first).unwrap();
+        assert_eq!(buffers.framebuffer(first), Err(ENOENT));
+        assert_eq!(buffers.mapping(cookie, 16), Ok((node, 0)));
+        buffers.destroy(&mut fs, dumb.handle).unwrap();
+        assert_eq!(buffers.map_offset(dumb.handle), Err(ENOENT));
+        assert_eq!(buffers.mapping(cookie, FRAME_BYTES), Err(EINVAL));
+        assert_eq!(buffers.framebuffer(second).unwrap().node, node);
+        assert_eq!(fs.stat(node).unwrap().size, dumb.size);
+        buffers.remove_fb(&mut fs, second).unwrap();
+        assert!(matches!(fs.stat(node), Err(ENOENT)));
+        fs.assert_drained();
+    }
+
+    #[test]
+    fn validates_geometry_mmap_and_final_cleanup() {
+        let mut ram = vec![0; FRAME_BYTES * 2 + PAGE];
+        let mut fs = Vfs::new(&mut ram);
+        let mut buffers = Buffers::new();
+        assert_eq!(buffers.create(&mut fs, WIDTH - 1, HEIGHT, 32), Err(EINVAL));
+        assert_eq!(buffers.create(&mut fs, WIDTH, HEIGHT, 24), Err(EINVAL));
+        let first = dumb(&mut buffers, &mut fs);
+        let cookie = buffers.map_offset(first.handle).unwrap();
+        let (node, _) = buffers.mapping(cookie, 1).unwrap();
+        assert_eq!(buffers.mapping(cookie, 0), Err(EINVAL));
+        assert_eq!(buffers.mapping(cookie + 1, 1), Err(EINVAL));
+        assert_eq!(buffers.mapping(cookie + PAGE as u64, 1), Err(EINVAL));
+        assert_eq!(buffers.mapping(cookie, FRAME_BYTES + 1), Err(EINVAL));
+        assert_eq!(
+            buffers.add_fb(&mut fs, first.handle, WIDTH, HEIGHT, PITCH + 4, FORMAT),
+            Err(EINVAL)
+        );
+        assert_eq!(
+            buffers.add_fb(&mut fs, first.handle, WIDTH, HEIGHT, PITCH, FORMAT + 1),
+            Err(EINVAL)
+        );
+        framebuffer(&mut buffers, &mut fs, first.handle);
+
+        // The VM's independently held pin has the same VFS retain/release
+        // contract. A final OFD close may leave that pin alive.
+        fs.retain(node).unwrap();
+        buffers.clear(&mut fs).unwrap();
+        assert_eq!(buffers.framebuffer_ids(&mut []), 0);
+        assert!(fs.stat(node).is_ok());
+        assert_eq!(buffers.mapping(cookie, 1), Err(EINVAL));
+        let second = dumb(&mut buffers, &mut fs);
+        assert_ne!(first.handle, second.handle);
+        assert_ne!(cookie, buffers.map_offset(second.handle).unwrap());
+        fs.release(node).unwrap();
+        buffers.clear(&mut fs).unwrap();
+        buffers.clear(&mut fs).unwrap();
+        fs.assert_drained();
+    }
+
+    #[test]
+    fn failed_allocation_and_exhausted_framebuffer_slots_release_cleanly() {
+        let mut tiny = [0; PAGE];
+        let mut tiny_fs = Vfs::new(&mut tiny);
+        let mut buffers = Buffers::new();
+        assert_eq!(buffers.create(&mut tiny_fs, WIDTH, HEIGHT, 32), Err(ENOSPC));
+        tiny_fs.assert_drained();
+
+        let mut ram = vec![0; FRAME_BYTES + PAGE];
+        let mut fs = Vfs::new(&mut ram);
+        let dumb = dumb(&mut buffers, &mut fs);
+        for _ in 0..FB_SLOTS {
+            framebuffer(&mut buffers, &mut fs, dumb.handle);
+        }
+        assert_eq!(
+            buffers.add_fb(&mut fs, dumb.handle, WIDTH, HEIGHT, PITCH, FORMAT),
+            Err(ENOSPC)
+        );
+        buffers.clear(&mut fs).unwrap();
+        fs.assert_drained();
+    }
+}

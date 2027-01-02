@@ -350,6 +350,8 @@ impl Kernel<'_> {
                 (1, 8 | 9) => {}
                 #[cfg(feature = "xavier-capture")]
                 (81, 0) if self.video_for(target).is_some() => {}
+                #[cfg(feature = "xavier-kms")]
+                (226, 0) if self.drm_for(target).is_some() => {}
                 (1, 3 | 5 | 7) | (5, 1) | keruba_linux::tty::SERIAL => {}
                 #[cfg(feature = "server-root")]
                 (1, 11) => {}
@@ -823,6 +825,10 @@ impl Kernel<'_> {
             return Err(EINVAL);
         }
         let node = self.fs_fd_node(fd, ESPIPE)?;
+        #[cfg(feature = "xavier-kms")]
+        if self.drm_for(fd::Target::File(node)).is_some() {
+            return Err(29);
+        }
         #[cfg(feature = "xavier-capture")]
         if self.video_for(fd::Target::File(node)).is_some() {
             return Err(ESPIPE);

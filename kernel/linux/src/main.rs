@@ -14,6 +14,8 @@ mod cgroup;
 mod diagnostics;
 #[cfg(feature = "disk")]
 mod disk;
+#[cfg(feature = "xavier-kms")]
+mod drm_runtime;
 mod exec;
 mod exec_stack;
 mod futex;
@@ -403,6 +405,18 @@ fn start(boot: memory::Boot) -> ! {
             }
         }
     });
+    #[cfg(all(feature = "xavier-kms", not(test)))]
+    match memory::install_drm(&mut fs) {
+        Ok(Some(device)) => {
+            files.drm = Some(device);
+            boot.uart
+                .write_line("Keruba DRM /dev/dri/card0 HDMI-A-1 1920x1080 XR24 GV11B CE2");
+        }
+        Ok(None) => {}
+        Err(e) => boot
+            .uart
+            .write_args(format_args!("Keruba DRM install errno {e}\n")),
+    }
     mem.start_workers(boot.cpus);
     #[cfg(all(keruba_xavier, not(test)))]
     boot.uart.report_online(boot.cpus);

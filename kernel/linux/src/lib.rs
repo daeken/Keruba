@@ -5,6 +5,8 @@
 /// Linux includes the terminating NUL in the task name limit.
 pub const TASK_COMM_LEN: usize = 16;
 
+#[cfg(feature = "xavier-kms")]
+pub mod drm;
 pub mod elf;
 #[cfg(feature = "disk")]
 pub mod ext4;
