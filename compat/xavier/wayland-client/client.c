@@ -94,8 +94,10 @@ static void report_error(const struct client *c, const char *operation)
 /* A positive result means progress or an interrupted poll worth retrying.
  * Zero means the deadline expired. A prepared read has one matching read
  * or cancellation, including around socket backpressure and termination. */
-static int pump(struct client *c, int64_t deadline)
+static int pump(struct client *c, int64_t deadline, bool *stdin_ready)
 {
+    if (stdin_ready)
+        *stdin_ready = false;
     if (interrupted)
         return fail(EINTR);
     if (wl_display_prepare_read(c->display) != 0)
@@ -120,8 +122,11 @@ static int pump(struct client *c, int64_t deadline)
         wl_display_cancel_read(c->display);
         return interrupted ? fail(EINTR) : 0;
     }
-    struct pollfd fd = {.fd = wl_display_get_fd(c->display), .events = events};
-    int ready = poll(&fd, 1, (int)(deadline - now));
+    struct pollfd fds[] = {
+        {.fd = wl_display_get_fd(c->display), .events = events},
+        {.fd = STDIN_FILENO, .events = POLLIN},
+    };
+    int ready = poll(fds, stdin_ready ? 2 : 1, (int)(deadline - now));
     if (ready <= 0) {
         int error = errno;
         wl_display_cancel_read(c->display);
@@ -129,13 +134,15 @@ static int pump(struct client *c, int64_t deadline)
             return 0;
         return error == EINTR && !interrupted ? 1 : fail(error);
     }
-    if (fd.revents & POLLIN) {
+    if (stdin_ready)
+        *stdin_ready = (fds[1].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0;
+    if (fds[0].revents & POLLIN) {
         if (wl_display_read_events(c->display) < 0)
             return -1;
         return wl_display_dispatch_pending(c->display) < 0 ? -1 : 1;
     }
     wl_display_cancel_read(c->display);
-    if (fd.revents & (POLLERR | POLLHUP | POLLNVAL))
+    if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL))
         return fail(EPIPE);
     return 1;
 }
@@ -161,7 +168,7 @@ static int wait_for(struct client *c, enum wait_for what)
     while (!ready(c, what)) {
         if (c->closed)
             return fail(ECANCELED);
-        int rc = pump(c, start + EVENT_TIMEOUT_MS);
+        int rc = pump(c, start + EVENT_TIMEOUT_MS, NULL);
         if (rc <= 0)
             return rc < 0 ? -1 : fail(ETIMEDOUT);
     }
@@ -338,7 +345,7 @@ done:
     }
 }
 
-static int connect_window(struct client *c)
+static int connect_window(struct client *c, const char *title)
 {
     c->display = wl_display_connect(NULL);
     if (!c->display)
@@ -363,7 +370,7 @@ static int connect_window(struct client *c)
     c->toplevel = xdg_surface_get_toplevel(c->shell_surface);
     if (!c->toplevel || xdg_toplevel_add_listener(c->toplevel, &toplevel_listener, c) < 0)
         return -1;
-    xdg_toplevel_set_title(c->toplevel, "Orbital Dawn");
+    xdg_toplevel_set_title(c->toplevel, title);
     xdg_toplevel_set_app_id(c->toplevel, APP_ID);
     wl_surface_commit(c->surface);
     if (wait_for(c, FIRST_CONFIGURE) < 0)
@@ -454,6 +461,61 @@ static bool present_frame(void *context, const uint8_t *rgba, unsigned width, un
     return true;
 }
 
+/* A producer can pause between chunks. Keep answering the compositor while
+ * reading exactly one frame, including when the final writer closes the pipe. */
+static bool read_rgba_frame(struct client *c, uint8_t *rgba, size_t bytes, uint32_t frame)
+{
+    size_t used = 0;
+    while (used < bytes) {
+        bool available;
+        int64_t now = now_ms();
+        if (now < 0 || pump(c, now + EVENT_TIMEOUT_MS, &available) < 0) {
+            report_error(c, "Wait for RGBA input");
+            return false;
+        }
+        if (c->closed || interrupted)
+            return false;
+        if (!available)
+            continue;
+        ssize_t n = read(STDIN_FILENO, rgba + used, bytes - used);
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN)
+                continue;
+            report_error(c, "Read RGBA input");
+            return false;
+        }
+        if (n == 0) {
+            fprintf(stderr, "Premature RGBA EOF at frame %" PRIu32 " received=%zu expected=%zu\n",
+                    frame, used, bytes);
+            return false;
+        }
+        used += (size_t)n;
+    }
+    return true;
+}
+
+static int present_stdin(struct client *c, uint32_t frames)
+{
+    const size_t bytes = (size_t)STRIDE * ORBIT_HEIGHT;
+    uint8_t *rgba = malloc(bytes);
+    if (!rgba) {
+        report_error(c, "Allocate RGBA input frame");
+        return 1;
+    }
+    printf("wayland_source=rgba-stdin frames=%" PRIu32 " bytes_per_frame=%zu\n", frames, bytes);
+    for (uint32_t i = 0; i < frames; ++i) {
+        if (!read_rgba_frame(c, rgba, bytes, i + 1) ||
+            !present_frame(c, rgba, ORBIT_WIDTH, ORBIT_HEIGHT, STRIDE, i)) {
+            free(rgba);
+            return 1;
+        }
+        if ((i + 1) % 60 == 0 || i + 1 == frames)
+            printf("rgba_committed=%" PRIu32 "/%" PRIu32 "\n", i + 1, frames);
+    }
+    free(rgba);
+    return 0;
+}
+
 static int hold(struct client *c, uint32_t milliseconds)
 {
     int64_t start = now_ms();
@@ -467,7 +529,7 @@ static int hold(struct client *c, uint32_t milliseconds)
         if (now >= end)
             break;
         int64_t next = now + EVENT_TIMEOUT_MS;
-        if (pump(c, end < next ? end : next) < 0)
+        if (pump(c, end < next ? end : next, NULL) < 0)
             return -1;
     }
     return 0;
@@ -512,14 +574,15 @@ static bool number(const char *text, uint32_t *out)
 
 static void usage(FILE *file)
 {
-    fputs("Usage nvk-orbit-wayland [--frame N] [--frames N] [--hold-ms N] [--ppm PATH]\n", file);
+    fputs("Usage nvk-orbit-wayland [--frame N] [--frames N] [--hold-ms N] [--ppm PATH]\n"
+          "      nvk-orbit-wayland --rgba-stdin [--frames N] [--hold-ms N]\n", file);
 }
 
 int main(int argc, char **argv)
 {
     struct orbit_options options = {.frames = 1};
     uint32_t hold_ms = 3000;
-    bool first = false, frames = false, delay = false;
+    bool first = false, frames = false, delay = false, rgba_stdin = false;
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         usage(stdout);
         return 0;
@@ -536,6 +599,8 @@ int main(int argc, char **argv)
         } else if (!strcmp(arg, "--hold-ms") && !delay && i + 1 < argc && number(argv[i + 1], &hold_ms)) {
             delay = true;
             ++i;
+        } else if (!strcmp(arg, "--rgba-stdin") && !rgba_stdin) {
+            rgba_stdin = true;
         } else if (!strcmp(arg, "--ppm") && !options.ppm && i + 1 < argc && argv[i + 1][0]) {
             options.ppm = argv[++i];
         } else {
@@ -543,7 +608,7 @@ int main(int argc, char **argv)
             return 2;
         }
     }
-    if (options.frames - 1 > UINT32_MAX - options.first_frame) {
+    if ((rgba_stdin && (first || options.ppm)) || options.frames - 1 > UINT32_MAX - options.first_frame) {
         usage(stderr);
         return 2;
     }
@@ -556,11 +621,13 @@ int main(int argc, char **argv)
         return 2;
     }
     session.start_ms = now_ms();
-    if (session.start_ms < 0 || connect_window(&session) < 0) {
+    const char *title = rgba_stdin ? "Keruba • CUDA on Wayland" : "Orbital Dawn";
+    if (session.start_ms < 0 || connect_window(&session, title) < 0) {
         report_error(&session, "Open xdg-shell window with sealable wl_shm buffers");
         return interrupted ? 128 + interrupted : 1;
     }
-    int status = orbit_run(&options, present_frame, &session);
+    int status = rgba_stdin ? present_stdin(&session, options.frames)
+                            : orbit_run(&options, present_frame, &session);
     if (status == 0 && (wait_for(&session, LAST_FRAME) < 0 || hold(&session, hold_ms) < 0)) {
         if (!interrupted)
             report_error(&session, "Finish Wayland presentation");

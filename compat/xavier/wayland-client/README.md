@@ -13,7 +13,7 @@ make
 ./build/nvk-orbit-wayland --frames 120 --hold-ms 3000 --ppm last.ppm
 ```
 
-`--frame N` selects the first animation frame. `--frames N` defaults to one, `--hold-ms N` defaults to 3000, and `--ppm PATH` saves the last rendered frame. The executable requires an NVIDIA GPU with the Mesa NVK driver ID. Each frame reports the Vulkan readback statistics. The final summary includes Wayland commits, frame callbacks, buffer releases, peak simultaneously busy buffers and elapsed milliseconds.
+`--frame N` selects the first animation frame. `--frames N` defaults to one, `--hold-ms N` defaults to 3000, and `--ppm PATH` saves the last rendered frame. Orbital Dawn rendering requires an NVIDIA GPU with the Mesa NVK driver ID. Each frame reports the Vulkan readback statistics. The final summary includes Wayland commits, frame callbacks, buffer releases, peak simultaneously busy buffers and elapsed milliseconds.
 
 ## Run the arm64 bundle on Keruba
 
@@ -26,6 +26,17 @@ ORBIT_VULKAN=26 /opt/wl-client/run --frame 24 --frames 120 --hold-ms 3000
 ```
 
 The default launcher uses `/opt/nvk`. `ORBIT_VULKAN=26` selects the NVK ICD in `/opt/zink/vulkan.json`. The bundle supplies the Debian `libwayland-client.so.0` and `libffi.so.8`. It uses the selected Vulkan runtime's glibc loader and other runtime libraries.
+
+## Present CUDA frames from stdin
+
+Pipe the producer's binary stdout to the Debian client. Send producer logs to stderr. For three frames, the producer must write 6,220,800 bytes.
+
+```sh
+export XDG_RUNTIME_DIR=/opt/xdg WAYLAND_DISPLAY=wayland-0
+ORBIT_VULKAN=26 /opt/wl-client/run --rgba-stdin --frames 3 --hold-ms 3000 < frames.rgba
+```
+
+Each frame consists of 540 top-to-bottom rows of 960 pixels in R, G, B, A byte order with no padding or header. The client ignores alpha, scales to the configured window and presents through the same callback-paced XRGB8888 buffers. It makes no Vulkan calls in this mode. It reads exactly the requested frames and starts the hold after the final callback, even if the producer keeps the pipe open. Early EOF reports the frame number and byte count and exits with failure. The final summary includes commits, callbacks and buffer releases. The producer can use Xavier's own C library while the client runs with the bundled Debian loader.
 
 ## Shared pool resize check
 
