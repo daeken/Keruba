@@ -28,7 +28,11 @@ LINUX = {
     'network': 'Network',
     'paired': 'Paired user entry',
 }
-LABELS = {**NON_LINUX, **LINUX}
+XAVIER = {
+    'fixed-initramfs': 'Xavier fixed-pool initramfs',
+    'root': 'Xavier NVMe or eMMC root',
+}
+LABELS = {**NON_LINUX, **LINUX, **{f'xavier-{build}': label for build, label in XAVIER.items()}}
 for feature, label in LINUX.items():
     for arch, name in zip(ARCHES, ('Arm', 'x86-64'), strict=True):
         LABELS[f'{feature}-{arch}'] = f'{name} Linux images' if feature == 'linux' else f'{name} {label}'
@@ -87,7 +91,7 @@ def validate(claims):
                 raise ValueError(f'{name} has a stale source anchor in {path}: {anchor!r}')
 
 
-def render(claims, arch=None, root='initramfs', network=False, paired=False):
+def render(claims, arch=None, root='initramfs', network=False, paired=False, *, xavier=None):
     validate(claims)
     if arch:
         tags = selected(arch, root, network, paired)
@@ -95,6 +99,10 @@ def render(claims, arch=None, root='initramfs', network=False, paired=False):
         title = f'{arch} {root}' + (' with networking' if 'network' in tags else '')
         if 'paired' in tags:
             title += ' · paired user entry'
+    elif xavier:
+        tag = f'xavier-{xavier}'
+        claims = [c for c in claims if tag in c['profiles']]
+        title = XAVIER[xavier]
     else:
         title = 'All profiles'
     lines = [
@@ -109,7 +117,11 @@ def render(claims, arch=None, root='initramfs', network=False, paired=False):
         'The developer build adds more RAM and networking to Server. '
         'Networking is optional on other profiles. '
         'Multiple profile labels indicate alternative uses. Host programs, '
-        'boot probes and standalone contracts have their own entries.', '',
+        'boot probes and standalone contracts have their own entries. '
+        'Use `--xavier fixed-initramfs` or `--xavier root` to view the '
+        'board-specific claims for the fixed-pool initramfs or guarded '
+        'physical disk root. Dynamic-pool descriptors are outside the '
+        'fixed-pool codec claim.', '',
         'The source links give representative calls or entry points. The '
         '[generator](profiles.py) checks the named text is present. This is '
         'a navigation aid. Build selection and linkage are reviewed manually.', '',
@@ -130,7 +142,9 @@ def render(claims, arch=None, root='initramfs', network=False, paired=False):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('--arch', choices=ARCHES, help='restrict to one Linux guest architecture')
+    build = cli.add_mutually_exclusive_group()
+    build.add_argument('--arch', choices=ARCHES, help='restrict to one standard Linux guest architecture')
+    build.add_argument('--xavier', choices=XAVIER, help='show board-specific claims for this Xavier build')
     cli.add_argument('--root', choices=ROOTS, help='Linux root profile, defaults to initramfs')
     cli.add_argument('--network', action='store_true', help='include the network provider')
     cli.add_argument('--paired', action='store_true', help='include paired user entry (implied by Server)')
@@ -139,7 +153,8 @@ def main():
         cli.error('choose --arch with a Linux build option')
     try:
         claims = json.loads((HERE / 'inventory.json').read_bytes())['claims']
-        print(render(claims, args.arch, args.root or 'initramfs', args.network, args.paired), end='')
+        print(render(claims, args.arch, args.root or 'initramfs', args.network, args.paired,
+                     xavier=args.xavier), end='')
     except (OSError, ValueError, TypeError, KeyError) as error:
         cli.error(str(error))
 

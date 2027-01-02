@@ -2,6 +2,8 @@
 """Profile filters, live source references and the committed reader's guide."""
 from copy import deepcopy
 import json
+import subprocess
+import sys
 import unittest
 
 from verification import profiles, verify
@@ -64,6 +66,32 @@ class ProfileTests(unittest.TestCase):
         self.assertIn('X86-TEXT-LEAF', view)
         self.assertNotIn('M4-USER-LEAF', view)
         self.assertNotIn('M2A-HOST-REVOKE', view)
+
+    def test_xavier_claims_are_board_and_build_specific(self):
+        views = {
+            'fixed-initramfs': 'XAVIER-USER-LEAF',
+            'root': 'XAVIER-ROOT-WINDOW',
+        }
+        for arch in profiles.ARCHES:
+            for root in profiles.ROOTS:
+                for network in (False, True):
+                    for paired in (False, True):
+                        self.assertTrue(subset(arch, root, network, paired).isdisjoint(views.values()))
+        command = [sys.executable, '-B', str(profiles.HERE / 'profiles.py'), '--xavier']
+        for build, name in views.items():
+            with self.subTest(build=build):
+                view = subprocess.check_output(command + [build], text=True)
+                rows = [line for line in view.splitlines() if line.startswith('| `')]
+                self.assertEqual(len(rows), 1)
+                self.assertTrue(rows[0].startswith(f'| `{name}` | Verified |'))
+
+    def test_rejects_linux_options_in_xavier_view(self):
+        command = [sys.executable, '-B', str(profiles.HERE / 'profiles.py'), '--xavier', 'root']
+        for options in (['--arch', 'aarch64'], ['--root', 'disk'], ['--network'], ['--paired']):
+            with self.subTest(options=options):
+                result = subprocess.run(command + options, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('error:', result.stderr)
 
     def test_local_withdrawal_is_only_in_paired_builds(self):
         names = {'M4-LOCAL-WITHDRAWAL', 'M4-PAIRED-TRANSFER', 'M4-PAIRED-TRAPS'}

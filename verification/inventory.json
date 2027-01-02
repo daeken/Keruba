@@ -610,6 +610,25 @@
       ]
     },
     {
+      "id": "XAVIER-USER-LEAF",
+      "profiles": ["xavier-fixed-initramfs"],
+      "call_sites": [
+        {"path": "kernel/linux/src/platform.rs", "anchor": "use super::xavier_leaf as user_leaf"},
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "encode_leaf(e.frame, e.perm).expect(\"managed frame\")"},
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "decode_leaf(word)"},
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "self.scratch_frame(frame_address(e.frame)"}
+      ],
+      "use": "The fixed-pool Xavier initramfs builds use this codec to encode and read private mappings and obtain their physical addresses. Dynamic-RAM Xavier builds, including the physical disk root, use the runtime pool codec.",
+      "scope": "kernel/linux/src/xavier/{user_leaf,bias}.rs and verification/xavier-leaf/proof.rs, 16,384 private frames with 4 KiB stride in physical 0x8400_0000–0x87ff_ffff",
+      "status": "verified",
+      "claim": "The linked codec admits exactly the managed frame indices and produces their expected physical addresses and four permission words. It classifies every u64 as vacant zero, a unique frame and permission with a canonical encoding, or malformed. Both round trips hold, and occupied readback preserves the complete word and its physical address field. Page-table slot selection, ownership, stores, TLB maintenance and CPU behavior require separate evidence.",
+      "check": "python3 -B verification/xavier-leaf/verify.py",
+      "depends_on": [
+        "TOOL-VERUS",
+        "M4-USER-LEAF"
+      ]
+    },
+    {
       "id": "M4-TEXT-LEAF",
       "profiles": ["server-root-aarch64"],
       "call_sites": [
@@ -1367,6 +1386,25 @@
       "status": "verified",
       "claim": "Decoding two 32-bit capacity words yields exactly the nonzero sector counts at sector size 512. Whole transfers accept exactly aligned lengths whose mathematical sector end fits, including empty spans at the boundary. A nonempty aligned chunk advances exactly within the remaining span and preserves its end, with a maximum of 65536 bytes for the Server profile and 4096 bytes otherwise. Calling code, device observations, DMA, completion and persistence are outside this proof.",
       "check": "python3 -B verification/block-range/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
+      "id": "XAVIER-ROOT-WINDOW",
+      "profiles": ["xavier-root"],
+      "call_sites": [
+        {"path": "kernel/linux/src/platform_common.rs", "anchor": "match crate::xavier_root::Volume::open(io, request, readonly)"},
+        {"path": "kernel/linux/src/xavier/root.rs", "anchor": "Window::within(self.head, self.blocks, part.first_lba, part.last_lba, total)"},
+        {"path": "kernel/linux/src/xavier/root.rs", "anchor": "[self.head, window.tail()].into_iter()"},
+        {"path": "kernel/linux/src/xavier/root.rs", "anchor": ".read(self.disk, self.window.lba(block)?, dst)"},
+        {"path": "kernel/linux/src/xavier/root.rs", "anchor": ".write_page(self.disk, self.window.lba(block)?, src)"}
+      ],
+      "use": "The guarded physical NVMe and eMMC root paths use one constructor, locate the tail guard and translate logical block reads and writes with the admitted window. The caller supplies the partition bounds and namespace sector count.",
+      "scope": "kernel/linux/src/xavier/root_window.rs and verification/xavier-root-window/proof.rs, 4 KiB logical blocks in a guarded extent on 512-byte sectors",
+      "status": "verified",
+      "claim": "Admission requires a nonzero block count, a positive partition start strictly below the eight-sector-aligned head guard, and space for both guards and all data up through the supplied inclusive partition end below namespace capacity. Exact fits succeed. Every in-range block maps without overflow to the expected eight-sector interval between the guards, inside the supplied partition and namespace, and out-of-range blocks are rejected. GPT and capacity provenance, guard contents, continued extent ownership, transport lengths, DMA, PIO and durability require separate evidence.",
+      "check": "python3 -B verification/xavier-root-window/verify.py",
       "depends_on": [
         "TOOL-VERUS"
       ]

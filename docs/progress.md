@@ -1412,13 +1412,18 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **57 verified claims,
+The [inventory](../verification/inventory.json) has **59 verified claims,
 six conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
 to match the checked model. Both CPUs depend on faithful timer, frame
 and page-table observations.
 
+- On the Xavier, the [fixed-pool descriptor proof](../verification/xavier-leaf/README.md)
+  checks which private frames and permissions a page-table entry represents.
+  The [disk proof](../verification/xavier-root-window/README.md) checks
+  that each 4 KiB access stays between the guards on NVMe or eMMC given
+  a valid partition and capacity. The two proofs cover different builds.
 - [Memory placement](../verification/mmap-placement/README.md) checks
   how a first-fit search skips occupied pages without losing small holes.
   The caller must report the occupied pages correctly and rewind the
