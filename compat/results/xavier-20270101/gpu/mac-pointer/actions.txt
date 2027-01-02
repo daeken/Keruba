@@ -1,0 +1,21 @@
+point 0 0
+point 1919 0
+point 1919 1079
+point 0 1079
+point 960 540
+down 240 270
+drag 780 522
+drag 1500 800
+up 1500 800
+right 1345 697
+rightup 1345 697
+middown 480 280
+midup 480 280
+rollup 600 360
+rolldown 700 460
+down 1200 900
+drag 2000 1160
+up 1960 1081
+down 1100 500
+drag 1200 400
+cancel

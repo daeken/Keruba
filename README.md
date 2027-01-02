@@ -51,7 +51,8 @@ opened three terminals and ran both Mesa demos together.
 operate the development Xavier from an Apple Silicon Mac. It shows
 the board’s HDMI signal over SSH and sends keyboard and mouse input
 through the serial adapter. With the optional Wayland controller you
-can point, click, drag and scroll directly in the video. The Mac window reached a live terminal in 91 seconds.
+can [point, click, drag and scroll](compat/results/xavier-20270101/gpu/mac-pointer/README.md)
+directly in the video. The Mac window reached a live terminal in 91 seconds.
 Its **GPU demo** button launched all three programs, which passed.
 Use 540p for motion and 1080p for small text. The Jetson keeps its
 display at 1080p in either case.
