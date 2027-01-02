@@ -1,0 +1,35 @@
+tree 39b0d8015eb7c2041cefd1fcb8fc09b2ad0af71c
+first-serial.bin sha256 40e82bc198ec756fce109324710d1c76f4a0d3cd4f342d24cd2bb9a42582562a
+71b3d2d5e7b2c0d80f0e6d76d985c78ddc870fbb969badb484c7da4254abdcf9  zink-runtime.tgz
+a6a61e8c8385f61007caaeb0985f73c719c1ea7a5b8dbdd9a2139d231c983bc7  zink/bin/zink-scene
+zink-exit=1
+mode=GV11B_HARDWARE
+libEGL debug: EGL user error 0x3003 (EGL_BAD_ALLOC) in eglCreateContext: dri2_create_context
+surfaceless GLES3 context failed 0x3003
+7929dd73ce1cd5d69e4d7d5a75d4e1f5e9716ee765806b31f5bc9c9b16eb3227  mem109
+vk-25-exit=0
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 api=1.3.305 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1" driver_version_raw=104857607
+heap=0 bytes=24352129024 flags=0x1 local=1
+memory_type=0 heap=0 flags=0xe local=0 visible=1 coherent=1 cached=1
+triangle_pixels=864 clear_pixels=3232 pixel_mismatches=0 guard_bytes=1152 guard_errors=0
+NVIDIA_NVK_HARDWARE PASS
+986325734f2bb044f62f6254221edad20103bb720d2efa8cf40dd68be12d16bb  vulkan25.ppm
+e39a1ba4475811e7405b749c8aa55b0b88db4027d84d1bce40e3e6fcf16ad96d  zink2616.tgz
+a6a61e8c8385f61007caaeb0985f73c719c1ea7a5b8dbdd9a2139d231c983bc7  zink/bin/zink-scene
+vk-26-exit=132
+Illegal instruction
+zink-exit=132
+Illegal instruction
+da28bba96700f2330193c5174112897aed4f1009eefbc71e6adf8ab11bc30fb0  orbit109
+66ffe4b5c4c322d01aedb1cdef9a8d50a068f022c303648b4ad66dfed895c927  cache109
+cache-ops CTR_EL0
+Illegal instruction
+geometry-rc=132
+cache-ops DC CVAC
+Illegal instruction
+sync-rc=132
+orbit-cycle-exit=0
+frame=120 rgba_fnv1a64=c0b44c3dceee92ea luma_min=8 luma_max=234 bright=8483 dark=402723 nonopaque=0 guard_errors=0 submit_ms=16.045
+NVIDIA_NVK_HARDWARE PASS
+ef59a5f06f0f4e711422e94f1f2cc024d98ee853d0d281600ef1639fa8e21f7d  cycle.ppm
+16b085b8c150c5ad71c8d969f24b20ae840d32f33ae1109ed627c723d6136e8a  cycle.log

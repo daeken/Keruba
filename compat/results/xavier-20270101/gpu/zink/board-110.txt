@@ -1,0 +1,67 @@
+tree ea858a00571bec1c97cd471fa2e95a617724f6d3
+first-serial.bin sha256 fa8205e409e7d6cf6afd18ee78d95567efb4fa518119f226b54c3983838cb920
+first-gles3.bin sha256 2e52c6cf3f92f7364038c4dff80aed3549aabccffcb53d6e49623f60820855c8
+light-110.png sha256 cd35df6514e27717715b3af27adf41b54a0a72d0508a7ac2545c58bc4879cce9
+first-gles3.png sha256 57ab8f45f3f9f369b785e401d274aa4041687009c7cacc10cd5249a12df54560
+66ffe4b5c4c322d01aedb1cdef9a8d50a068f022c303648b4ad66dfed895c927  cache109
+cache-ops CTR_EL0
+cache-ops geometry PASS ctr=0x8444c004 dminline=64 cwg=64
+geometry-rc=0
+cache-ops DC CVAC
+cache-ops DC CIVAC
+cache-ops sync PASS checked=4096
+sync-rc=0
+7929dd73ce1cd5d69e4d7d5a75d4e1f5e9716ee765806b31f5bc9c9b16eb3227  mem109
+vk-25-exit=0
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 api=1.3.305 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1" driver_version_raw=104857607
+heap=0 bytes=24352129024 flags=0x1 local=1
+memory_type=0 heap=0 flags=0xe local=0 visible=1 coherent=1 cached=1
+triangle_pixels=864 clear_pixels=3232 pixel_mismatches=0 guard_bytes=1152 guard_errors=0
+NVIDIA_NVK_HARDWARE PASS
+986325734f2bb044f62f6254221edad20103bb720d2efa8cf40dd68be12d16bb  vulkan25.ppm
+e39a1ba4475811e7405b749c8aa55b0b88db4027d84d1bce40e3e6fcf16ad96d  zink2616.tgz
+a6a61e8c8385f61007caaeb0985f73c719c1ea7a5b8dbdd9a2139d231c983bc7  zink/bin/zink-scene
+vk-26-exit=0
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 api=1.3.354 driver_id=24 driver="NVK" info="Mesa 26.1.6-1~bpo13+1" driver_version_raw=109056006
+heap=0 bytes=24352129024 flags=0x1 local=1
+memory_type=0 heap=0 flags=0xb local=1 visible=1 coherent=0 cached=1
+memory_type=1 heap=0 flags=0x7 local=1 visible=1 coherent=1 cached=0
+triangle_pixels=864 clear_pixels=3232 pixel_mismatches=0 guard_bytes=1152 guard_errors=0
+NVIDIA_NVK_HARDWARE PASS
+986325734f2bb044f62f6254221edad20103bb720d2efa8cf40dd68be12d16bb  vulkan26.ppm
+zink-exit=0
+mode=GV11B_HARDWARE
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+EGL=1.5 EGL_vendor=Mesa Project GL_vendor=Mesa GL_version=OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1 GL_renderer=zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+readback=192x128 guard=2496 guard_errors=0 moon=709 lamp=80 water_crests=232 pixel_errors=0 rgba_crc32=6127a990
+PASS GV11B_HARDWARE
+cd35df6514e27717715b3af27adf41b54a0a72d0508a7ac2545c58bc4879cce9  light.png
+zink-exit=0
+mode=GV11B_HARDWARE
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+EGL=1.5 EGL_vendor=Mesa Project GL_vendor=Mesa GL_version=OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1 GL_renderer=zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+readback=192x128 guard=2496 guard_errors=0 moon=709 lamp=80 water_crests=232 pixel_errors=0 rgba_crc32=6127a990
+PASS GV11B_HARDWARE
+cd35df6514e27717715b3af27adf41b54a0a72d0508a7ac2545c58bc4879cce9  again.png
+da28bba96700f2330193c5174112897aed4f1009eefbc71e6adf8ab11bc30fb0  orbit109
+frame=119 rgba_fnv1a64=fbe0a238178965f2 luma_min=8 luma_max=234 bright=8658 dark=403617 nonopaque=0 guard_errors=0 submit_ms=12.354
+frame=120 rgba_fnv1a64=c0b44c3dceee92ea luma_min=8 luma_max=234 bright=8483 dark=402723 nonopaque=0 guard_errors=0 submit_ms=12.287
+NVIDIA_NVK_HARDWARE PASS
+ef59a5f06f0f4e711422e94f1f2cc024d98ee853d0d281600ef1639fa8e21f7d  sky.ppm
+1d7dbcd25fdd1ecec68fd7cf1548bed2bca689cf0ae7ed1d33478a6abb93e37b  sky.log
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1"
+frame=6 rgba_fnv1a64=d3b06402bfc03f2c luma_min=8 luma_max=234 bright=7193 dark=399698 nonopaque=0 guard_errors=0 submit_ms=53.073
+NVIDIA_NVK_HARDWARE PASS
+695a39311ac062c77f30e6dc58fe483551512756b3916183db496dc2aa6534e4  pose6m25.ppm
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 driver_id=24 driver="NVK" info="Mesa 26.1.6-1~bpo13+1"
+frame=6 rgba_fnv1a64=4c4007b6ac1618e8 luma_min=8 luma_max=234 bright=7193 dark=399698 nonopaque=0 guard_errors=0 submit_ms=19.595
+NVIDIA_NVK_HARDWARE PASS
+40194dc935e601c1c0fdb76b96a33580218e70d6662ee4359cb8b21533967f1f  pose6m26.ppm
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 driver_id=24 driver="NVK" info="Mesa 25.0.7-2+deb13u1"
+frame=77 rgba_fnv1a64=0d8a866648ab27f9 luma_min=8 luma_max=234 bright=5001 dark=404997 nonopaque=0 guard_errors=0 submit_ms=52.836
+NVIDIA_NVK_HARDWARE PASS
+58ece6f196b27d6d99382cf8ff1ca81789c022ebb9a3f0ed8b27b6193ebf37ee  pose77m25.ppm
+candidate=0 name="GV11B Tegra (NVK GV11B)" vendor=0x10de device=0x0000 type=1 driver_id=24 driver="NVK" info="Mesa 26.1.6-1~bpo13+1"
+frame=77 rgba_fnv1a64=9d6ee66509b197b6 luma_min=8 luma_max=234 bright=5001 dark=404997 nonopaque=0 guard_errors=0 submit_ms=18.794
+NVIDIA_NVK_HARDWARE PASS
+87ee669843b25f4e2f1154a1b5156de1a062054b32b51c8a9578dbf92eeb0218  pose77m26.ppm

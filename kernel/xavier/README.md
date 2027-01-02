@@ -146,8 +146,17 @@ All three [Vulkan runs](../../compat/xavier/nvk/README.md) returned
 identical images. Each completed four submissions on channels 2, 2,
 1 and 2. Both shaders ran on GV11B and every pixel and guard byte
 matched. This uses the experimental Tegra opt-in. The driver warns
-that it is non-conformant. The display copy and render sessions
-currently take turns owning the GPU.
+that it is non-conformant. The first tests opened the display copy
+and render sessions in turn.
+
+[Boot 110](../../compat/results/xavier-20270101/gpu/zink/README.md)
+added access to the cache type register and user cache maintenance by
+virtual address on the eight Carmel cores. Mesa 26.1.6 uses these AArch64
+operations for shared-memory GPUs. Both the [cache tests](../../compat/xavier/render/README.md#aarch64-cache-operations)
+and the [OpenGL ES 3 test](../../compat/xavier/zink/README.md) passed.
+The two Mesa versions produced identical triangle images. The larger
+spacecraft test found 17 pixel differences of one color step across a
+121-frame sequence.
 
 ## Linux display interface
 

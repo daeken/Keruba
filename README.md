@@ -149,6 +149,12 @@ through its own HDMI cable.
 
 ![First 3D spacecraft image captured over HDMI](compat/results/xavier-20270101/gpu/orbit/dawn-hdmi.png)
 
+**OpenGL ES runs on the GPU too.** Mesa 26.1.6 reported EGL 1.5 and
+OpenGL ES 3.2. Its Zink driver translated the draw into Vulkan commands
+for NVK. The [lighthouse test](compat/results/xavier-20270101/gpu/zink/README.md)
+ran twice, and all 24,576 pixels matched the reference both times.
+This was an offscreen test.
+
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP
 response](compat/results/xavier-20270101/ethernet/README.md).
