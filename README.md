@@ -17,18 +17,21 @@ the [busy shutdown test](kernel/xavier/README.md#multicore-test)
 parked all seven secondary cores before reset.
 
 **Vulkan, OpenGL ES and CUDA run together on a Wayland desktop.**
-The Xavier recorded its own HDMI output while Weston composited
-a Vulkan cube, glmark2’s jellyfish and a knot rendered by CUDA.
-[Watch the recording](compat/results/xavier-20270101/gpu/desktop-threads/keruba-gpu-trio.mp4)
-or [check the frame and thread counts](compat/results/xavier-20270101/gpu/desktop-threads/README.md).
-Keruba submits one GPU batch at a time. The
-[desktop launcher](compat/xavier/weston/DESKTOP.md) starts Weston
-and an Alpine terminal on a prepared Xavier test image. For a tiling
-desktop, [start Sway](compat/xavier/sway/README.md) and use its
-[terminal on HDMI](compat/results/xavier-20270101/gpu/sway-start/README.md).
-The input tests use a virtual keyboard and mouse.
+The Jetson captured its own 1080p HDMI output while Sway tiled an
+Alpine terminal, a Vulkan cube, glmark2’s jellyfish and a knot
+rendered by CUDA. The [recording](compat/results/xavier-20270101/gpu/sway-trio/sway-keruba-gpu.mp4)
+shows all three applications moving. CUDA produced 240 frames,
+and [a second pass over the same 120 views](compat/results/xavier-20270101/gpu/sway-trio/README.md)
+matched every byte. Keruba submits one GPU batch at a time.
 
-![Three GPU applications sharing the Xavier’s desktop](compat/results/xavier-20270101/gpu/desktop-threads/keruba-gpu-trio.png)
+![Alpine, CUDA, Vulkan and OpenGL ES under Sway on Keruba](compat/results/xavier-20270101/gpu/sway-trio/sway-keruba-desktop.png)
+
+On a prepared Xavier test image, start [Sway](compat/xavier/sway/README.md)
+or [Weston](compat/xavier/weston/DESKTOP.md). Both use Mesa Zink and
+NVK on the integrated GPU. [Weston also ran the three applications](compat/results/xavier-20270101/gpu/desktop-threads/README.md).
+Input tests use a virtual keyboard and mouse. The board still depends on
+firmware for its HDMI mode, and [occasional eMMC timeouts](kernel/xavier/README.md#alpine-on-a-guarded-emmc-extent)
+can stop the boot before Alpine starts.
 
 We installed four local packages with
 `apk`, ran `jq` and `tree`, and verified **30 GiB twice**

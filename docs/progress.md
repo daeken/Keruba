@@ -97,6 +97,21 @@ recording](../compat/results/xavier-20270101/gpu/cuda-tide/cuda-tide.mp4)
 has 63 distinct images in 64 samples. An independent run produced the
 same SHA-256 as Ubuntu over all 497,664,000 source bytes.
 
+On 2 January, [Weston](../compat/results/xavier-20270101/gpu/desktop-threads/README.md)
+and [Sway](../compat/results/xavier-20270101/gpu/sway-trio/README.md)
+each ran three GPU applications together. After the earlier Sway freeze,
+`8eeeeb80` replaced the 64-object DRM limit with a growable table. Boot
+157 reached 75 objects in the compositor and 1,027 in a separate test.
+The 1080p HDMI capture showed the three windows moving together in 26
+of 63 sample intervals. The CUDA client verified the second 120 frames
+against the first 120. These runs still serialize GPU work.
+
+Boot 158 at `eb5d38bc` stopped on the first eMMC filesystem write. The
+guest refused the mount. Ubuntu checked the guards and ext4, and the
+test disk matched boot 157 byte for byte. The framebuffer-close change
+passed 1,142 host checks and the two-boot QEMU rehearsal. It still
+needs an on-board run.
+
 ## Building inside Keruba
 
 The [first empty-cache cycle](../compat/results/bootstrap-20270101/cold-first/README.md)

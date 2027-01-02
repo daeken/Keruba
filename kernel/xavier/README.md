@@ -222,6 +222,15 @@ render file. [Boot 156](../../compat/results/xavier-20270101/gpu/sway-start/READ
 reproduced the limit directly and tested the Sway launcher with two
 terminal PTYs, virtual input and serial-only operation.
 
+[Boot 157](../../compat/results/xavier-20270101/gpu/sway-trio/README.md)
+repeated both workloads with a growable per-file table. Sway reached
+75 synchronization objects. A separate probe created 1,027. The driver
+keeps handles stable when the table grows or another object is removed.
+The three graphics clients all finished, and Sway's IPC kept responding.
+Sway still logged ten transaction timeouts while placing windows and two
+warnings about closing framebuffers. The final HDMI image matched the
+boot image.
+
 ## Tegra CUDA interface
 
 [Boot 137](../../compat/results/xavier-20270101/gpu/cuda/README.md)
@@ -1339,6 +1348,9 @@ boot 153. The same kernel image booted Alpine on 155.
 
 These runs predate enabling the count on single-sector writes. That
 change matches the transfer setup in [Linux's SDHCI driver](https://github.com/torvalds/linux/blob/v6.12/drivers/mmc/host/sdhci.c).
-The cause remains open. A timeout snapshot now includes host control,
-transfer mode and the live block size and count before reset. Keruba
-never retries a write of uncertain status.
+Boots 156 and 157 completed with that change. **Boot 158 failed again.**
+Its controller reported the same present state, no interrupt, an
+eight-bit bus with PIO selected (`HOST_CONTROL=0x20`), transfer mode
+`0x02`, a 512-byte block and count one. The entire guarded image
+matched boot 157 after Ubuntu checked the filesystem. Enabling the
+count was insufficient. Keruba never retries a write of uncertain status.

@@ -1,0 +1,17 @@
+boot=157 kernel=8eeeeb80 sway=1.10.1 Mesa=26.1.6 renderer=Zink/NVK-GV11B
+syncobj old_per_file_limit=64 synthetic_peak=1027 signaled=513 replaced=514 remaining=0 sway_peak=75
+duo cube_attaches=190 jellyfish_duration_s=70 glmark_reported_fps=15 both_exit=0 task_sample=36
+trio cube_attaches=420 jellyfish_duration_s=60 glmark_reported_fps=10 all_exit=0 task_sample=38
+tide rendered=240 commits=240 callbacks=240 releases=240 phases=120 repeats=120 comparison=bytes
+tide render=960x540 destination=944x531,880x495 stream_fnv1a64=4cdf3a10ab90e3d9 guards=pass alpha=pass
+ipc snapshots=4 windows=terminal_then_duo_then_trio_then_terminal status=ok
+probes drm_opens=3 gem_isolation=pass evdev_reports=4 terminal_keys=18
+duo hdmi_samples=64 distinct=64 roi_distinct=1,63,59 joint_motion_transitions=57/63
+trio hdmi_samples=64 distinct=63 roi_distinct=1,41,46,50 joint_motion_transitions=26/63
+sway transaction_timeouts=10 framebuffer_close_warnings=2 exit=0 seatd_exit=0 input_fixture_exit=0
+dpms_off=Y17/U128/V128 dpms_on=boot post=boot hdmi_stop=ok emmc_stop=ok secondary_cpus_parked=7
+boot_sha256=eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32
+duo_y4m_sha256=7c3fda34e6c7972deb35ca1e5f0b6c821489b1e1f83ada1ab71447784a5c0d8e
+joint_y4m_sha256=95a7c272482eeaf85a5a4f03fc69750230b297672ffba2421b99ac8817ad0325
+sway-keruba-gpu.mp4 sha256=3e383ecea6268cd41e2d473c267a3892b1505a6f0a99baf47d4e32ffb1743f42
+sway-keruba-desktop.png sha256=f8849a57f436fd153924b6f2029ca2f2279334c219e5caafffcc7eaf8d4a0b87
