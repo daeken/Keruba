@@ -1,0 +1,115 @@
+{
+  "commit": "5af13c66a668886faa06e0185a69d9c45847aec4",
+  "source_tree": "e58c79b86695cd7203285c10b4891ad8665f616e",
+  "public": {
+    "preview.mp4": {
+      "bytes": 46734,
+      "sha256": "0d9a1c53a9efb5c3e41e3e7b2b7762f2169e002e09c4178252e500ba5da22b60"
+    },
+    "all81.txt.gz": {
+      "bytes": 22925,
+      "sha256": "e10cfdf0456cb96701ed55d4cc0ea674a747668323f860188d1f92aa882b05b9"
+    },
+    "live81.json": {
+      "bytes": 2099,
+      "sha256": "a12c6e23ced333f7686afc4c42cbd3d97881364c13229487e30d653f2ac3d1de"
+    },
+    "transcript.txt": {
+      "bytes": 550,
+      "sha256": "1c45404267c4f081119fb559ac388432e32682ec35b930f266cd4d1dbf77ce6b"
+    }
+  },
+  "studio": {
+    "frames": 96,
+    "ordered_changes": 48,
+    "first_last_us": [
+      161076,
+      12099820
+    ],
+    "gaps_us": [
+      82383,
+      124451,
+      190862
+    ],
+    "y4m_sha256": "fbf14f40ff6a219db0f6a93d01e7dcaead019db934d759bfed58cfe5c6299c50"
+  },
+  "samples": {
+    "rows": 3600,
+    "ordered_changes": 242,
+    "elapsed_us": 60538696,
+    "gaps_us": [
+      8305,
+      17198.0,
+      36888
+    ],
+    "raw_log": {
+      "bytes": 438536,
+      "sha256": "9416fe56a86d3d02a504ffd83cd26555c0eb75f9771fec5854ffcb444a8c029c"
+    }
+  },
+  "archive": {
+    "first-serial.bin": {
+      "bytes": 9650,
+      "sha256": "515f6efbb62c4bce051ec267b24e0243fcc4476118443f744062a590135edbff"
+    },
+    "first-serial.rx": {
+      "bytes": 53279,
+      "sha256": "a06efd8ab1980aaa7328a17a852be526c1449547bf06e83d385e90df30a29588"
+    },
+    "hdview81": {
+      "bytes": 600104,
+      "sha256": "db83cb4094d132053771a3b956663ebace4853c5c8953ce0a4e609a1084a4afb"
+    },
+    "hdview81.c": {
+      "bytes": 6267,
+      "sha256": "f4fc6595de712b301ef64b9f09e8c8f3e69d7468b35fd3ba18ccd997c0df9df4"
+    },
+    "source-tree": {
+      "bytes": 41,
+      "sha256": "8455df75f4f1bb6fd391385e933dcbf7541a658d31abd4b61083186849fee133"
+    },
+    "source.tar.gz": {
+      "bytes": 12810363,
+      "sha256": "38f8682525eaab0d04b60d46cade6b628c6ae4d9a8fe3e6b9e158e75cc0c1ac2"
+    },
+    "KerubaHD81.Image": {
+      "bytes": 12521584,
+      "sha256": "09915eb18c4bcf1113ea162a7592f0c6a1d87b2c4d5b845e14b5b376ee585abd"
+    },
+    "KerubaHD81.elf": {
+      "bytes": 12811488,
+      "sha256": "d4cd73de5d7369c9711a5a795d4e0ab4db0a02c754ba07845435f1eb3cc26bda"
+    },
+    "all81.txt": {
+      "bytes": 438536,
+      "sha256": "9416fe56a86d3d02a504ffd83cd26555c0eb75f9771fec5854ffcb444a8c029c"
+    },
+    "live81.json": {
+      "bytes": 2099,
+      "sha256": "a12c6e23ced333f7686afc4c42cbd3d97881364c13229487e30d653f2ac3d1de"
+    },
+    "live81.mp4": {
+      "bytes": 46734,
+      "sha256": "0d9a1c53a9efb5c3e41e3e7b2b7762f2169e002e09c4178252e500ba5da22b60"
+    },
+    "live81.y4m.gz": {
+      "bytes": 1211913,
+      "sha256": "66af29b2e885ac3aa6eb6da625074a7f2fd0555ac5081b1cdc5c8c00bfd3dfaf"
+    },
+    "postboot-ubuntu.txt": {
+      "bytes": 2505,
+      "sha256": "001368b20393cefbd2b553ebbb0a5f9634a539b7a7e4403c98ac71c01a995bf2"
+    },
+    "after.ext4.gz": {
+      "bytes": 4524119,
+      "sha256": "5ec43d14d0ad11732d5d4a4ac46413930db7c2050d32d146a1cbb036f1b53a7b"
+    }
+  },
+  "postboot": {
+    "inner_sha256": "79040875dccb3c34194439d003d40263bfa5f5270f9c5f9e721690fd37022050",
+    "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+    "whole_file_sha256": "45d2630696e1f2e4cce35da2723e03fb6f56fbdebbc1b4636c2ba8cd9f3a6acb",
+    "e2fsck_used_files": 545,
+    "e2fsck_used_blocks": 4100
+  }
+}

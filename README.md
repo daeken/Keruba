@@ -77,6 +77,13 @@ moving light in all 16 positions, with some skipped steps. When
 Keruba put the original pixels back, a fresh HDMI capture matched
 the boot picture byte for byte. The console still uses serial.
 
+[Watch the live HDMI preview](compat/results/xavier-20270101/hdmi/monitor/preview.mp4)
+that the Studio received over Ethernet. A separate [full-resolution
+test](compat/results/xavier-20270101/hdmi/monitor/README.md) read 3,600
+pictures in 60.539 seconds. Every sampled color and gray level matched,
+and the marker advanced 242 times in order. We also sent a preview of
+the restored boot screen over SSH.
+
 ![Keruba test card captured by Alpine through the HD60 Pro](compat/results/xavier-20270101/hdmi/loopback/first-pattern.png)
 
 **The Xavier also has wired networking.** Keruba negotiated a

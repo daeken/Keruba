@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """One authenticated SSH smoke test between the Studio and the Xavier."""
 import argparse
+import contextlib
 import hashlib
 import io
 import ipaddress
@@ -12,6 +13,7 @@ import resource
 import select
 import socket
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -166,6 +168,12 @@ def run(args, work):
         return terminal(command)
     if args.transfer:
         return round_trip(command, args.transfer)
+    if args.preview is not None:
+        # The child inherits the original stdout pipe. Keep SSH diagnostics
+        # and all setup messages off the binary Y4M channel.
+        subprocess.run([*command, f'exec /opt/hdmi-view {args.preview}'],
+                       stdin=subprocess.DEVNULL, timeout=90, check=True)
+        return
     result = subprocess.run([*command, REMOTE], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             timeout=50, check=True)
     out = result.stdout
@@ -187,7 +195,11 @@ def main():
     mode.add_argument('--pty', action='store_true', help='run an interactive Alpine terminal')
     mode.add_argument('--transfer', choices=('save', 'read-back'),
                         help='save a new NVMe payload over SSH or verify it after reboot')
+    mode.add_argument('--preview', type=int, metavar='N',
+                      help='send 1 to 480 frames from /opt/hdmi-view to stdout')
     args = parser.parse_args()
+    if args.preview is not None and (not 1 <= args.preview <= 480 or sys.stdout.isatty()):
+        parser.error('--preview requires 1 to 480 frames and a file or pipe for stdout')
     if (args.host == args.board or not re.fullmatch(r'[0-9a-f]{64}', args.host_digest)
             or not all(1 <= ip.packed[0] < 224 for ip in (args.host, args.board))):
         parser.error('expected two distinct unicast addresses and a SHA-256 digest')
@@ -195,7 +207,8 @@ def main():
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     with tempfile.TemporaryDirectory(prefix='keruba-xavier-ssh-') as folder:
-        run(args, Path(folder))
+        with contextlib.redirect_stdout(sys.stderr if args.preview is not None else sys.stdout):
+            run(args, Path(folder))
 
 
 if __name__ == '__main__':

@@ -121,6 +121,46 @@ and [MST3367 timing measurements](https://github.com/Wolffyx/hd60pro-linux-drive
 document the card commands and counters. Keruba uses the existing EDID
 and the card’s onboard firmware. It writes neither.
 
+### Watch the HDMI input from another computer
+
+The [preview client](../../compat/xavier/hdmi-view.c) accepts a frame
+count from 1 to 10,000. It reads complete 1080p pictures on the
+Xavier and averages each three-by-three square in each I420 plane.
+It writes 640 × 360 Y4M to standard output at a target of eight frames
+per second. It keeps one input frame and one preview frame in RAM.
+The hardware still captures 1920 × 1080.
+
+Build the client in an AArch64 Linux environment and copy it to a RAM
+filesystem on the board.
+
+```sh
+cc -O2 -std=c11 -static -o hdmi-view compat/xavier/hdmi-view.c
+```
+
+The client needs a binary pipe or a file for output. If you already
+have a working SSH session to Alpine, use a command like this on the
+viewing computer. Replace `xavier` with your configured destination.
+
+```sh
+ssh -T xavier '/opt/hdmi-view 480' | ffplay -loglevel error -autoexit -i -
+```
+
+The command requests about a minute of video. For the existing
+[one-session Dropbear test](#one-ssh-session-on-the-xavier), follow
+the setup below and use this command on the peer for 96 frames.
+The transfer messages go to standard error.
+
+```sh
+python3 -Bu ssh_peer.py "$PEER" "$BOARD" "$PIN" ./ssh-once --preview 96 | ffplay -loglevel error -autoexit -i -
+```
+
+The [physical run](../../compat/results/xavier-20270101/hdmi/monitor/README.md)
+sent the moving chart over TCP and a separate preview of the restored
+splash over SSH. FFmpeg decoded all 96 frames of the SSH stream. The
+board took 18.586 seconds for that stream and 12.020 seconds for TCP.
+The Y4M header gives the target rate. For one frame at full resolution use
+the `dd` command above. Neither client starts a network service.
+
 ### Check a moving picture
 
 The [loopback test](../linux/src/xavier/loopback.rs) is opt-in.
@@ -159,6 +199,13 @@ second show where sampling stalled. On timeout or shutdown Keruba
 restores the original framebuffer and checks every word. On the
 board, a fresh HDMI capture after timeout also matched
 `/dev/hdmi-boot.y4m` byte for byte.
+
+To observe every completed read without pacing or sending video,
+run `./hdmi-view --samples 3600 > /opt/chart.txt` during the test.
+Each line contains the elapsed microseconds and 56 bytes in hex.
+They are the eight color centers in Y, Cb, Cr order, the luma of
+the sixteen gray patches and the luma of the sixteen marker cells.
+The sample times include any delays in userspace and the driver.
 
 ## First serial probe
 

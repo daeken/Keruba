@@ -1,0 +1,12 @@
+preview frames=96 elapsed_us=12020100 max_gap_us=185341
+preview_rc=0
+fbf14f40ff6a219db0f6a93d01e7dcaead019db934d759bfed58cfe5c6299c50  live81.y4m
+samples frames=3600 elapsed_us=60538696 max_gap_us=36888
+samples_rc=0
+9416fe56a86d3d02a504ffd83cd26555c0eb75f9771fec5854ffcb444a8c029c  all81.txt
+Keruba loopback changes=479 original restored=true
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  restored.y4m
+restored_cmp=0
+preview_ssh=0
+Keruba HDMI max_poll_us=8512 max_copy_us=7912
+Keruba HDMI frames=3795 slots=0xf late=0 stop=Ok(())
