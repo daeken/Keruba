@@ -12,7 +12,13 @@ const GR_CHANNEL: usize = CCSR_CHANNEL + 8 * CHID as usize;
 const GR_RUNLIST_BASE: usize = 0x2280;
 const GR_RUNLIST_STATUS: usize = 0x2284;
 const GR_ENGINE_STATUS: usize = 0x2640;
+// R32 hw_gr_gv11b.h and gr_gk20a.c's GR stall/nonstall handlers.
 const GR_INTR: usize = 0x400100;
+const GR_SEMAPHORE: u32 = 0x2;
+const GR_INTR_NONSTALL: usize = 0x400120;
+const GR_NONSTALL_TRAP: u32 = 0x2;
+const FECS_CURRENT_CTX: usize = 0x409b00;
+const FECS_CONTEXT_PTR: u32 = 0x0fff_ffff;
 const PBDMA_MAP: usize = 0x2390;
 const GR_RUNLIST_BIT: u32 = 1;
 const RUNLIST_PTR: u32 = 0x0fff_ffff;
@@ -21,6 +27,20 @@ const PREEMPT_GR_TSG: u32 = PREEMPT_TSG0 | TSGID;
 const RUNLIST_RECORDS: u32 = 2;
 const LIVE_CHANNEL: u32 = CHANNEL_BUSY | CHANNEL_NEXT | CHANNEL_ENABLE;
 const ENGINE_FAULT: u32 = 1 << 30;
+
+/// Coalesced GR semaphore notifications observed on a submitted batch.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Events {
+    pub semaphore: bool,
+    pub nonstall: bool,
+}
+
+impl Events {
+    pub fn merge(&mut self, other: Self) {
+        self.semaphore |= other.semaphore;
+        self.nonstall |= other.nonstall;
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Snapshot {
@@ -35,7 +55,21 @@ pub struct Snapshot {
     pub engine_status: u32,
     pub pbdma: [PbdmaSnapshot; 2],
     pub gr_intr: u32,
+    pub gr_nonstall: u32,
     pub mmu_fault: u32,
+}
+
+impl Snapshot {
+    /// Acknowledgeable status is limited to the two R32 notification bits
+    /// during submission. Unexpected or out-of-band bits are still faults.
+    pub fn events(self, submitted: bool) -> Option<Events> {
+        let stall = if submitted { GR_SEMAPHORE } else { 0 };
+        let nonstall = if submitted { GR_NONSTALL_TRAP } else { 0 };
+        (self.gr_intr & !stall == 0 && self.gr_nonstall & !nonstall == 0).then_some(Events {
+            semaphore: self.gr_intr & stall != 0,
+            nonstall: self.gr_nonstall & nonstall != 0,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -133,18 +167,35 @@ impl Queue {
     /// Ring CHID 1 after publishing its GPFIFO entries and USERD GP_PUT.
     /// The renderer owns command completion and fence validation.
     pub fn ring(&self, hw: &mut impl Io) -> Result<(), Error> {
-        if self.state != State::Active
-            || hw.read(BASE + GR_INSTANCE) & INSTANCE_FIELDS != self.instance()
-            || hw.read(BASE + GR_CHANNEL) & (CHANNEL_ENABLE | CHANNEL_FAULTS) != CHANNEL_ENABLE
-            || hw.read(BASE + GR_RUNLIST_STATUS) & (PENDING | RUNLIST_LENGTH) != RUNLIST_RECORDS
-            || !self.owns_runlist(hw)
-            || hw.read(BASE + SCHED_DISABLE) & GR_RUNLIST_BIT != 0
-            || hw.read(BASE + GR_ENGINE_STATUS) & ENGINE_FAULT != 0
-        {
+        if !self.owns_active(hw) {
             return Err(Error::NotOwned);
         }
         hw.barrier();
         hw.write(BASE + DOORBELL, CHID);
+        Ok(())
+    }
+
+    // The caller has validated the status snapshot and rung this queue.
+    // W1C only the observed GR bits. PFIFO/PBDMA and other GR state is
+    // untouched even if another fault appears after the snapshot.
+    pub fn acknowledge_events(&self, hw: &mut impl Io, events: Events) -> Result<(), Error> {
+        if !events.semaphore && !events.nonstall {
+            return Ok(());
+        }
+        // R32 gk20a_gr_get_channel_from_ctx matches the instance pointer
+        // even when unloading has cleared the FECS valid bit.
+        if !self.owns_active(hw)
+            || hw.read(BASE + FECS_CURRENT_CTX) & FECS_CONTEXT_PTR != self.ramin >> 12
+        {
+            return Err(Error::NotOwned);
+        }
+        if events.semaphore {
+            hw.write(BASE + GR_INTR, GR_SEMAPHORE);
+        }
+        if events.nonstall {
+            hw.write(BASE + GR_INTR_NONSTALL, GR_NONSTALL_TRAP);
+        }
+        hw.barrier();
         Ok(())
     }
 
@@ -271,8 +322,19 @@ impl Queue {
             engine_status: hw.read(BASE + GR_ENGINE_STATUS),
             pbdma: GR_PBDMAS.map(|index| snapshot_pbdma(hw, index)),
             gr_intr: hw.read(BASE + GR_INTR),
+            gr_nonstall: hw.read(BASE + GR_INTR_NONSTALL),
             mmu_fault: hw.read(BASE + MMU_FAULT),
         }
+    }
+
+    fn owns_active(&self, hw: &mut impl Io) -> bool {
+        self.state == State::Active
+            && hw.read(BASE + GR_INSTANCE) & INSTANCE_FIELDS == self.instance()
+            && hw.read(BASE + GR_CHANNEL) & (CHANNEL_ENABLE | CHANNEL_FAULTS) == CHANNEL_ENABLE
+            && hw.read(BASE + GR_RUNLIST_STATUS) & (PENDING | RUNLIST_LENGTH) == RUNLIST_RECORDS
+            && self.owns_runlist(hw)
+            && hw.read(BASE + SCHED_DISABLE) & GR_RUNLIST_BIT == 0
+            && hw.read(BASE + GR_ENGINE_STATUS) & ENGINE_FAULT == 0
     }
 
     fn instance(&self) -> u32 {
@@ -589,6 +651,7 @@ mod tests {
             hw.regs.insert(PBDMA_STATUS + i * 4, 10 * i as u32 + 1);
         }
         hw.regs.insert(GR_INTR, 0x7654);
+        hw.regs.insert(GR_INTR_NONSTALL, 0x2);
         hw.regs.insert(MMU_FAULT, 0x1234);
         let queue = Queue::new(RAMIN, RUNLIST).unwrap();
         let state = queue.snapshot(&mut hw);
@@ -614,6 +677,7 @@ mod tests {
             ]
         );
         assert_eq!(state.gr_intr, 0x7654);
+        assert_eq!(state.gr_nonstall, 0x2);
         assert_eq!(state.mmu_fault, 0x1234);
         assert!(hw.writes.is_empty());
     }

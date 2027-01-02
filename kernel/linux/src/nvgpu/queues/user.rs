@@ -2,6 +2,7 @@
 //! coherent page. C361 NOTIFY_CHANNEL_PENDING stores wake its own queues.
 //! Only validated copies of their descriptors enter the hardware GPFIFO.
 use super::{Buffer, Driver, Job, PUSHES, Push, Ranges, Rc, Result, Ring, channel, hardware_owner};
+use crate::nvgpu::events::Observed;
 use channel::{GPFIFO_ENTRY_BYTES, USERD_GP_GET, USERD_GP_PUT, UserQueue};
 
 // C361, NOTIFY_CHANNEL_PENDING. No other offset has side effects.
@@ -10,7 +11,7 @@ pub const NOTIFY: u64 = 0x90;
 pub trait UserIo {
     fn read_record(&mut self, id: usize, off: u64, out: &mut [u8]) -> Result<()>;
     fn put_word(&mut self, id: usize, off: u64, value: u32) -> Result<()>;
-    fn execute(&mut self, job: Job<'_>) -> Result<()>;
+    fn execute(&mut self, job: Job<'_>) -> Result<Observed>;
     fn failed(&mut self, ch: usize, errno: i32);
 }
 
@@ -149,7 +150,8 @@ impl Driver {
                 }
             }
         }
-        for c in &mut self.channels {
+        for index in 0..self.channels.len() {
+            let c = &mut self.channels[index];
             let (Some(ring), Some(space)) = (c.queue.as_mut(), c.space) else {
                 continue;
             };
@@ -172,11 +174,15 @@ impl Driver {
                         c.runlist,
                     )
                 });
-            if let Err(err) = result {
-                if let Some(user) = &mut ring.user {
-                    user.failed = true;
+            let ch = c.ofd;
+            match result {
+                Ok(events) => self.post_events(ch, events),
+                Err(err) => {
+                    if let Some(user) = &mut ring.user {
+                        user.failed = true;
+                    }
+                    io.failed(ch, err);
                 }
-                io.failed(c.ofd, err);
             }
         }
     }
@@ -190,7 +196,7 @@ impl Ring {
         ranges: &Ranges,
         watchdog: super::Watchdog,
         runlist: super::Runlist,
-    ) -> Result<()> {
+    ) -> Result<Observed> {
         let user = self.user.as_mut().ok_or(22)?;
         let userd = *user.userd.pages;
         let offset = user.spec.userd.offset;
@@ -200,7 +206,7 @@ impl Ring {
         }
         if put == user.get {
             user.pending = false;
-            return Ok(());
+            return Ok(Observed::default());
         }
         // Trust the kernel consumer cursor only. Never overwrite hardware
         // completion on a failed descriptor, VM lookup or execution.
@@ -224,7 +230,7 @@ impl Ring {
             });
             get = (get + 1) & (self.entries - 1);
         }
-        io.execute(Job {
+        let events = io.execute(Job {
             owner,
             lane: self.lane,
             runlist,
@@ -234,7 +240,8 @@ impl Ring {
         })?;
         user.get = get;
         user.pending = get != put;
-        io.put_word(userd, offset + USERD_GP_GET as u64, get)
+        io.put_word(userd, offset + USERD_GP_GET as u64, get)?;
+        Ok(events)
     }
 }
 

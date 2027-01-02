@@ -4,7 +4,7 @@
 //! Related R32.6.1 nvgpu paths: gk20a/gr_gk20a.c:gk20a_init_gr_prepare,
 //! common/mc/mc_gm20b.c:gm20b_mc_reset, gp106/pmu_gp106.c:gp106_pmu_engine_reset.
 use super::super::storage_map::gpu;
-pub use super::gr_exec::Watchdog;
+pub use super::gr_exec::{Events, Watchdog};
 use super::{BASE, Event, Io, acr, firmware, gr_topology, netlist, reservation, top};
 use super::{gr_boot, gr_device, gr_image, gr_methods, gr_platform, gr_tables, hub};
 use super::{gr_exec, render_vm::RenderVm};
@@ -753,6 +753,12 @@ impl Renderer {
             })
         }
         .map_err(Error::Execute)
+    }
+
+    /// Consume the notification bits latched by synchronized submissions
+    /// on this exact slot. The caller dispatches them before reusing it.
+    pub fn take_events(&mut self, slot: usize, idx: usize) -> Events {
+        self.clients[slot].as_mut().expect("completed lane").streams[idx].take_events()
     }
 
     /// # Safety

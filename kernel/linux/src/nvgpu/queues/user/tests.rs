@@ -16,6 +16,7 @@ struct Board {
     entries: usize,
     fault: Option<(usize, i32)>,
     stop: bool,
+    observed: Observed,
 }
 impl UserIo for Board {
     fn read_record(&mut self, id: usize, off: u64, out: &mut [u8]) -> Result<()> {
@@ -26,7 +27,7 @@ impl UserIo for Board {
         self.pages[id][off as usize..][..4].copy_from_slice(&value.to_le_bytes());
         Ok(())
     }
-    fn execute(&mut self, job: Job<'_>) -> Result<()> {
+    fn execute(&mut self, job: Job<'_>) -> Result<Observed> {
         assert_eq!(job.owner, hardware_owner(3));
         assert!((1..=2).contains(&job.lane));
         assert!(!job.pushes.is_empty());
@@ -36,7 +37,7 @@ impl UserIo for Board {
             return Err(5);
         }
         self.entries += job.pushes.len();
-        Ok(())
+        Ok(self.observed)
     }
     fn failed(&mut self, ch: usize, err: i32) {
         self.fault = Some((ch, err));
@@ -63,6 +64,7 @@ fn rig(entries: u32) -> (Driver, Board, u32) {
         entries: 0,
         fault: None,
         stop: false,
+        observed: Observed::default(),
     };
     d.add_space(3, AddressSpace::new(&XAVIER_REGIONS).unwrap())
         .unwrap();
@@ -139,6 +141,32 @@ fn controller_lifetime_wrong_tokens_and_ring_wrap() {
     assert_eq!(d.release(10), [Some(3), Some(4)]);
     assert!(!d.has_user_queues());
     assert!(d.take_reap());
+}
+
+#[test]
+fn submitted_hardware_events_follow_the_issuing_group_or_broadcast() {
+    let (mut d, mut io, token) = rig(8);
+    io.pages[4] = io.pages[2];
+    setup(&mut d, &mut io, 11, 3, 4, 8);
+    d.channel(11).unwrap().group = Some(5);
+    for (ofd, group, id) in [(21, 4, 5), (22, 5, 5), (23, 4, 2), (24, 5, 2), (25, 6, 2)] {
+        d.events.reserve(group, id).unwrap();
+        d.events.subscribe(ofd, group, id);
+    }
+    for (cursor, results) in [(1, [true, false, true, true, false]), (2, [false; 5])] {
+        io.observed = Observed {
+            semaphore: true,
+            nonstall: true,
+        };
+        io.stop = cursor == 2;
+        io.put_word(1, USERD_GP_PUT as u64, cursor).unwrap();
+        io.put_word(0, NOTIFY, token).unwrap();
+        d.service_users(&mut io);
+        for (i, expected) in results.into_iter().enumerate() {
+            assert_eq!(d.events.take(21 + i) != 0, expected);
+        }
+    }
+    assert_eq!(io.fault, Some((10, 5)));
 }
 
 #[test]

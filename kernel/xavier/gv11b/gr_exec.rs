@@ -12,6 +12,8 @@
 use super::{Io, channel, fifo, gr_image, gr_push, hub};
 use core::ptr::addr_of_mut;
 
+pub use fifo::gr::Events;
+
 const RING: usize = channel::GPFIFO_ENTRIES;
 const _: () = assert!(RING == 128);
 pub const MAX_USER_PUSHES: usize = RING - 2;
@@ -70,6 +72,7 @@ pub struct Stream {
     multiplier: u32,
     tail_entry: [u32; 2],
     report_va: u64,
+    events: Events,
 }
 
 impl Stream {
@@ -88,6 +91,7 @@ impl Stream {
             multiplier: seed | 1,
             tail_entry,
             report_va: p.layout.fence_va,
+            events: Events::default(),
         })
     }
 
@@ -114,7 +118,7 @@ impl Stream {
             }
             return Err(Error::Queue(error));
         }
-        self.check_faults(hw, &mut log)?;
+        self.check_faults(hw, &mut log, false)?;
         self.state = State::Active;
         Ok(())
     }
@@ -220,7 +224,7 @@ impl Stream {
         if before != [self.index as u32, self.index as u32, previous] {
             return Err(Error::Progress(before));
         }
-        self.check_faults(hw, &mut log)?;
+        self.check_faults(hw, &mut log, false)?;
         // SAFETY: At an empty ring the following <=127 descriptors are free.
         // The preceding WFI report and GET agree before we reuse the tail.
         unsafe {
@@ -247,6 +251,7 @@ impl Stream {
             self.queue.ring(hw).map_err(Error::Queue)?;
         }
         hw.barrier();
+        let mut events = Events::default();
         let mut last = before;
         let mut progress = 0;
         for poll in 0..=POLLS {
@@ -257,16 +262,17 @@ impl Stream {
             last = current;
             if observed(self.index, next, previous, token, last)? {
                 hw.barrier();
-                self.check_faults(hw, &mut log)?;
+                events.merge(self.check_faults(hw, &mut log, true)?);
                 hub::synchronize_graphics(hw).map_err(Error::Sync)?;
-                self.check_faults(hw, &mut log)?;
+                events.merge(self.check_faults(hw, &mut log, true)?);
                 self.index = next;
                 self.serial = next_serial;
+                self.events.merge(events);
                 self.state = State::Active;
                 return Ok(token);
             }
             if poll % 32 == 0 {
-                self.check_faults(hw, &mut log)?;
+                events.merge(self.check_faults(hw, &mut log, true)?);
             }
             if watchdog.stalled(poll - progress) {
                 break;
@@ -282,6 +288,12 @@ impl Stream {
             );
         }
         Err(Error::Timeout(last))
+    }
+
+    /// Drain observed notifications from successfully completed, synchronized
+    /// submissions. A failed submission never publishes its event bits.
+    pub fn take_events(&mut self) -> Events {
+        core::mem::take(&mut self.events)
     }
 
     /// Retire a bound queue or a partial bind. Retry on error with the same
@@ -320,7 +332,7 @@ impl Stream {
         Ok(())
     }
 
-    fn check_faults(&self, hw: &mut impl Io, log: &mut Log<'_>) -> Result<()> {
+    fn check_faults(&self, hw: &mut impl Io, log: &mut Log<'_>, submitted: bool) -> Result<Events> {
         if let Some(copy) = self.copy {
             let s = copy.snapshot(hw);
             if s.fifo_intr != 0
@@ -341,20 +353,24 @@ impl Stream {
                 );
                 return Err(Error::Fault);
             }
-            return hub::clean(hw).map_err(Error::Sync);
+            hub::clean(hw).map_err(Error::Sync)?;
+            return Ok(Events::default());
         }
         let s = self.queue.snapshot(hw);
-        if s.fifo_intr != 0
-            || s.gr_intr != 0
-            || s.channel & (3 << 22) != 0
-            || s.engine_status & (1 << 30) != 0
-            || s.mmu_fault & 0xc000_0000 != 0
-            || s.pbdma.iter().any(|e| e.intr != [0, 0])
-        {
+        let Some(events) = s.events(submitted).filter(|_| {
+            s.fifo_intr == 0
+                && s.channel & (3 << 22) == 0
+                && s.engine_status & (1 << 30) == 0
+                && s.mmu_fault & 0xc000_0000 == 0
+                && s.pbdma.iter().all(|e| e.intr == [0, 0])
+        }) else {
             log(
                 "GR EXEC FIFO/GR/channel/engine fault",
                 [s.fifo_intr, s.gr_intr, s.channel, s.engine_status],
             );
+            if s.gr_nonstall != 0 {
+                log("GR EXEC nonstall interrupt", [s.gr_nonstall, 0, 0, 0]);
+            }
             log(
                 "GR EXEC PBDMA0/PBDMA1 interrupts",
                 [
@@ -395,8 +411,21 @@ impl Stream {
                 }
             }
             return Err(Error::Fault);
+        };
+        hub::clean(hw).map_err(Error::Sync)?;
+        if self.queue.acknowledge_events(hw, events).is_err() {
+            log(
+                "GR EXEC event instance/current/stall/nonstall",
+                [
+                    s.instance,
+                    hw.read(super::BASE + 0x409b00),
+                    s.gr_intr,
+                    s.gr_nonstall,
+                ],
+            );
+            return Err(Error::Fault);
         }
-        hub::clean(hw).map_err(Error::Sync)
+        Ok(events)
     }
 }
 
@@ -442,7 +471,8 @@ pub(super) mod tests {
         pending_report: Option<u32>,
         hold_report: bool,
         report_waits: u32,
-        fault_on_release: bool,
+        on_release: Vec<(usize, u32)>,
+        acknowledged: Vec<(usize, u32)>,
         flushes: usize,
     }
 
@@ -454,7 +484,8 @@ pub(super) mod tests {
                 pending_report: None,
                 hold_report: false,
                 report_waits: 0,
-                fault_on_release: false,
+                on_release: Vec::new(),
+                acknowledged: Vec::new(),
                 flushes: 0,
             }
         }
@@ -484,6 +515,10 @@ pub(super) mod tests {
                     let command = addr_of_mut!((*self.storage).memory.command).cast::<u32>();
                     self.pending_report = Some(command.add(3).read_volatile());
                 },
+                offset @ (0x400100 | 0x400120) => {
+                    *self.regs.entry(offset).or_default() &= !value;
+                    self.acknowledged.push((offset, value));
+                }
                 0x70000 | 0x70010 | 0x70004 => {
                     assert_eq!(value, 1);
                     self.flushes += 1;
@@ -505,9 +540,7 @@ pub(super) mod tests {
                         .cast::<u32>()
                         .write_volatile(report);
                 }
-                if self.fault_on_release {
-                    self.regs.insert(0x400100, 0x10);
-                }
+                self.regs.extend(core::mem::take(&mut self.on_release));
             }
         }
     }
@@ -621,7 +654,7 @@ pub(super) mod tests {
         let ptr = &raw mut *s;
         let mut hw = Mock::new(ptr);
         let mut stream = Stream::new(&p, 2).unwrap();
-        hw.fault_on_release = true;
+        hw.on_release.push((0x400100, 0x10));
         unsafe {
             stream.bind(&mut hw, |_, _| {}).unwrap();
             assert_eq!(
@@ -670,6 +703,114 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn owned_gr_semaphore_and_nonstall_are_observed_and_consumed_once() {
+        let (mut s, p) = setup(0x9000_0000);
+        let ptr = &raw mut *s;
+        let mut hw = Mock::new(ptr);
+        let mut stream = Stream::new(&p, 5).unwrap();
+        unsafe { stream.bind(&mut hw, |_, _| {}).unwrap() };
+        for (semaphore, nonstall) in [(true, true), (false, true), (true, false), (false, false)] {
+            hw.on_release.extend([
+                (0x400100, if semaphore { 0x2 } else { 0 }),
+                (0x400120, if nonstall { 0x2 } else { 0 }),
+                // R32 still attributes the prior context when valid clears.
+                (0x409b00, p.instance() & !(1 << 31)),
+            ]);
+            assert!(
+                unsafe { stream.issue(&mut hw, ptr, &[], Watchdog::default(), |_, _| {}) }.is_ok()
+            );
+            assert_eq!(
+                stream.take_events(),
+                Events {
+                    semaphore,
+                    nonstall
+                }
+            );
+            assert_eq!(stream.take_events(), Events::default());
+            assert_eq!(hw.regs[&0x400100], 0);
+            assert_eq!(hw.regs[&0x400120], 0);
+        }
+        assert_eq!(
+            hw.acknowledged,
+            [(0x400100, 2), (0x400120, 2), (0x400120, 2), (0x400100, 2)]
+        );
+        stream.stop(&mut hw, |_, _| {}).unwrap();
+    }
+
+    #[test]
+    fn unrelated_status_prevents_w1c_even_with_owned_events() {
+        for (reg, value) in [(0x400100, 0x12), (0x400120, 0x6), (0x2100, 1), (0x40108, 1)] {
+            let (mut s, p) = setup(0x9000_0000);
+            let ptr = &raw mut *s;
+            let mut hw = Mock::new(ptr);
+            let mut stream = Stream::new(&p, 5).unwrap();
+            unsafe { stream.bind(&mut hw, |_, _| {}).unwrap() };
+            hw.on_release.extend([
+                (0x400100, 2),
+                (0x400120, 2),
+                (0x409b00, p.instance()),
+                (reg, value),
+            ]);
+            assert_eq!(
+                unsafe { stream.issue(&mut hw, ptr, &[], Watchdog::default(), |_, _| {}) },
+                Err(Error::Fault)
+            );
+            assert_eq!(hw.regs[&reg], value);
+            assert!(hw.acknowledged.is_empty());
+            assert_eq!(stream.take_events(), Events::default());
+        }
+    }
+
+    #[test]
+    fn foreign_fecs_or_runlist_owner_prevents_event_acknowledgement() {
+        for (reg, xor) in [(0x409b00, 1), (0x800008, 1), (0x2280, 1)] {
+            let (mut s, p) = setup(0x9001_0000);
+            let ptr = &raw mut *s;
+            let mut hw = Mock::new(ptr);
+            let mut stream = Stream::new(&p, 5).unwrap();
+            unsafe { stream.bind(&mut hw, |_, _| {}).unwrap() };
+            hw.regs.insert(0x409b00, p.instance());
+            hw.on_release
+                .extend([(0x400100, 2), (0x400120, 2), (reg, hw.regs[&reg] ^ xor)]);
+            assert_eq!(
+                unsafe { stream.issue(&mut hw, ptr, &[], Watchdog::default(), |_, _| {}) },
+                Err(Error::Fault)
+            );
+            assert_eq!((hw.regs[&0x400100], hw.regs[&0x400120]), (2, 2));
+            assert!(hw.acknowledged.is_empty());
+            assert_eq!(stream.take_events(), Events::default());
+        }
+    }
+
+    #[test]
+    fn known_event_status_is_never_consumed_before_the_doorbell() {
+        for (reg, before_bind) in [(0x400100, true), (0x400120, false)] {
+            let (mut s, p) = setup(0x9000_0000);
+            let ptr = &raw mut *s;
+            let mut hw = Mock::new(ptr);
+            let mut stream = Stream::new(&p, 5).unwrap();
+            hw.regs.insert(0x409b00, p.instance());
+            if before_bind {
+                hw.regs.insert(reg, 2);
+                assert_eq!(
+                    unsafe { stream.bind(&mut hw, |_, _| {}) },
+                    Err(Error::Fault)
+                );
+            } else {
+                unsafe { stream.bind(&mut hw, |_, _| {}).unwrap() };
+                hw.regs.insert(reg, 2);
+                assert_eq!(
+                    unsafe { stream.issue(&mut hw, ptr, &[], Watchdog::default(), |_, _| {}) },
+                    Err(Error::Fault)
+                );
+            }
+            assert_eq!(hw.regs[&reg], 2);
+            assert!(hw.acknowledged.is_empty());
+            assert_eq!(stream.take_events(), Events::default());
+        }
+    }
+
+    #[test]
     fn observed_fence_with_failed_writeback_cannot_resume_after_teardown_retry() {
         let (mut s, p) = setup(0x9000_0000);
         let ptr = &raw mut *s;
@@ -677,11 +818,15 @@ pub(super) mod tests {
         let mut stream = Stream::new(&p, 5).unwrap();
         unsafe { stream.bind(&mut hw, |_, _| {}).unwrap() };
         hw.regs.insert(0x70010, 1);
+        hw.on_release
+            .extend([(0x400100, 2), (0x409b00, p.instance())]);
         let failure = || Err(Error::Sync(hub::Error::Writeback));
         assert_eq!(
             unsafe { stream.issue(&mut hw, ptr, &[], Watchdog::default(), |_, _| {}) },
             failure()
         );
+        assert_eq!(hw.acknowledged, [(0x400100, 2)]);
+        assert_eq!(stream.take_events(), Events::default());
         assert_eq!(
             stream.stop(&mut hw, |_, _| {}),
             Err(Error::Sync(hub::Error::Writeback))

@@ -8,6 +8,35 @@ use crate::{
 };
 
 const READY: u16 = POLLIN | POLLPRI;
+const BLOCKING_SYNC: u32 = 2;
+const GR_SEMAPHORE_WRITE_AWAKEN: u32 = 5;
+
+/// Bits retired by the renderer, after completion and synchronization.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Observed {
+    pub semaphore: bool,
+    pub nonstall: bool,
+}
+
+impl super::Driver {
+    // R32 gk20a_gr_handle_semaphore_pending targets the issuing TSG.
+    // gk20a_gr_nonstall_isr instead wakes the bound channels together.
+    pub fn post_events(&mut self, ch: usize, events: Observed) {
+        if events.semaphore
+            && let Some(group) = self
+                .channels
+                .iter()
+                .find(|c| c.ofd == ch)
+                .and_then(|c| c.group)
+        {
+            self.events.post(group, GR_SEMAPHORE_WRITE_AWAKEN);
+        }
+        if events.nonstall {
+            self.events
+                .broadcast(BLOCKING_SYNC, self.channels.iter().filter_map(|c| c.group));
+        }
+    }
+}
 
 struct Subscription {
     ofd: usize,

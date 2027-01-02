@@ -108,6 +108,7 @@ use gv11b::{
     graphics::{PAIRS, Renderer, Watchdog},
 };
 use keruba_linux::nouveau::{PUSHES, submit::Push};
+use keruba_linux::nvgpu::events::Observed;
 use keruba_linux::nvgpu::queues::{LANES, OWNERS, Runlist, lane_slot};
 const _: () = assert!(PAIRS * 2 == OWNERS * LANES as usize);
 
@@ -387,7 +388,7 @@ impl Engines {
         self.owners[slot] = None;
     }
 
-    fn fail(&mut self) -> Result<()> {
+    fn fail<T>(&mut self) -> Result<T> {
         self.stop();
         Err(5)
     }
@@ -481,9 +482,9 @@ impl Engines {
         pushes: &[Push],
         runlist: Runlist,
         watchdog: Watchdog,
-    ) -> Result<()> {
+    ) -> Result<Observed> {
         if pushes.is_empty() {
-            return Ok(());
+            return Ok(Observed::default());
         }
         if pushes.len() > PUSHES as usize {
             return Err(22);
@@ -537,7 +538,11 @@ impl Engines {
                         active.completions
                     ));
                 }
-                Ok(())
+                let events = running.graphics.as_mut().ok_or(5)?.take_events(slot, idx);
+                Ok(Observed {
+                    semaphore: events.semaphore,
+                    nonstall: events.nonstall,
+                })
             }
             Err(e) => {
                 if !watchdog.disable_dump {
@@ -680,22 +685,25 @@ impl Hardware {
         ranges: &Ranges,
         pushes: &[Push],
     ) -> Result<()> {
-        self.0.borrow_mut().execute(
-            mem,
-            ofd,
-            channel,
-            ranges,
-            pushes,
-            Runlist::Graphics,
-            Watchdog::default(),
-        )
+        self.0
+            .borrow_mut()
+            .execute(
+                mem,
+                ofd,
+                channel,
+                ranges,
+                pushes,
+                Runlist::Graphics,
+                Watchdog::default(),
+            )
+            .map(|_| ())
     }
 
     pub(crate) fn execute_tegra(
         &self,
         mem: &Memory,
         job: &keruba_linux::nvgpu::queues::Job<'_>,
-    ) -> Result<()> {
+    ) -> Result<Observed> {
         let wd = job.watchdog;
         let watch = Watchdog {
             stalled_ms: wd.enabled.then_some(wd.limit_ms),

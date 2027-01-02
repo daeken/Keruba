@@ -20,7 +20,7 @@ impl nvgpu::queues::UserIo for Kernel<'_> {
     fn put_word(&mut self, id: usize, off: u64, value: u32) -> Result<()> {
         self.memory.write_gpu_record(id, off, &value.to_le_bytes())
     }
-    fn execute(&mut self, job: nvgpu::queues::Job<'_>) -> Result<()> {
+    fn execute(&mut self, job: nvgpu::queues::Job<'_>) -> Result<nvgpu::events::Observed> {
         let result = self.graphics.execute_tegra(&self.memory, &job);
         self.uart.write_args(format_args!(
             "Keruba nvgpu user lane={} entries={} result={result:?}\n",
@@ -487,11 +487,15 @@ impl Kernel<'_> {
                 let result = self
                     .graphics
                     .execute_tegra(&self.memory, &job)
-                    .and_then(|()| match signal {
-                        Some(fd) => {
-                            channel::encode_submit_fence(data, Fence::SyncFile { fd: fd as u32 })
+                    .and_then(|observed| {
+                        driver.post_events(ch, observed);
+                        match signal {
+                            Some(fd) => channel::encode_submit_fence(
+                                data,
+                                Fence::SyncFile { fd: fd as u32 },
+                            ),
+                            None => Ok(()),
                         }
-                        None => Ok(()),
                     });
                 if let Err(e) = result {
                     if let Some(fd) = signal {
