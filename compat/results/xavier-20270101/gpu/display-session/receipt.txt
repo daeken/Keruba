@@ -1,0 +1,27 @@
+boot=178 kernel=e32acf1c display=ea6eb272 console=dc0a3d3f boot_entry=8 recovery_entry=1
+preflight=failed shell=ready ethernet_lease=absent receiver_frames=0 viewer=unstarted keyboard=unstarted
+recovery=Ubuntu hdmi_stop=ok nvme_stop=ok secondaries_parked=7 fiemap_pages=31746 guards=ok ext4_check=ok
+
+boot=179 kernel=e32acf1c display=ccac000f console=dc0a3d3f boot_entry=8 recovery_entry=1
+preflight=pass ethernet_lease=ready controller=complete wire=SSH/Zstandard format=960x540_I420_BT709 nominal_hz=8
+wire_frames=911 frame_hashes_match=911 distinct=496 checksum_verified=yes
+elapsed_us=154504666 gap_min_us=1012 gap_median_us=147043.5 gap_max_us=3259435
+roi_distinct=19,396,119,121 roi_motion=8,398,301,108 joint_motion=54/910 indices=291..352 terminal_roi=identical
+frame_701=client_results frame_858=two_terminals console_keys=57 pointer_actions=4
+kernel_HDMI_frames=912 kernel_HDMI_late=9 hdmi_stop=ok nvme_stop=ok secondaries_parked=7
+recovery=Ubuntu fiemap_pages=31746 guards=ok ext4_check=ok
+wire179_zstd_sha256=389a6adb822ab7d40aaafec0ce00070c9ead6bf7b3e1761f03f4347b9a458302
+wire179_stats_sha256=b8b23956e7edb30bb0450d34805e30b9a8c6e0abb791e1ac9e312c4e5d146636
+
+boot=180 kernel=e32acf1c display=ccac000f appkit=ff7a6535 console=dc0a3d3f boot_entry=8 recovery_entry=1
+appkit=instrumented_offscreen_test_build buttons=boot,demo,new_terminal,fullscreen,stop
+ui_live_s=91.013 demo_click_s=94.263 stop_click_s=210.079 ui_stopped_s=248.520
+wire=SSH/Zstandard format=1920x1080_I420_BT709 nominal_hz=8 frames=603 hashes_match=603 distinct=311 checksum_verified=yes
+elapsed_us=134525254 gap_min_us=8330 gap_median_us=153550 gap_max_us=2125914
+roi_distinct=18,237,107,52 roi_motion=7,238,209,41 joint_motion=20/602 indices=182..203 terminal_roi=identical
+frame_496=client_results frame_540=second_terminal console_keys=28 console_exit=0 viewer_exit=0
+kernel_HDMI_frames=604 kernel_HDMI_late=4 hdmi_stop=ok nvme_stop=ok secondaries_parked=7
+recovery=Ubuntu fiemap_pages=31746 guards=ok ext4_check=ok
+wire180_zstd_sha256=ada7886c52b70378679d25a13a0c9a0176f45eeab2367fefa425d083a7de2294
+wire180_stats_sha256=693fdaa4e1f595624aa0b9432f51dc05526fa3f3f56c5a54b5f13bd7a183120a
+app_window_png_sha256=6a81f7d73a1d44a2cadfd2d94ec34ab4db4d56b03d5104ac6dc401e176069686

@@ -57,8 +57,8 @@ display at 1080p in either case.
 
 The [first attempt](compat/results/xavier-20270101/gpu/live-display/README.md)
 lost the stream to a two-minute timeout. With a separate time limit
-for the viewer, the Mac received 911 complete frames at 540p in one
-session and 603 at 1080p in another. The feed slows under GPU load.
+for the viewer, [two complete sessions](compat/results/xavier-20270101/gpu/display-session/README.md)
+delivered 911 frames at 540p and 603 at 1080p. The feed slows under GPU load.
 The app depends on the lab’s capture card, serial host, network and
 private boot configuration.
 
