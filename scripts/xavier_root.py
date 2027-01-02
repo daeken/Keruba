@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
+import linux_smp
 from xavier import OUT, check
 from xavier_linux import build_images, header, rehearsal
 
@@ -47,6 +48,24 @@ def digest(path):
     return total.hexdigest()
 
 
+def verify_shutdown(lines):
+    # BusyBox init launches poweroff as a child. Other tasks can still be
+    # running at the stop sample. Require an actual return for each one
+    # and all three secondary CPUs parked before the final MMU audit.
+    events = [i for i, line in enumerate(lines)
+              if line.startswith(b'Keruba SMP ') and line != b'Keruba SMP online=4']
+    check(len(events) == 6 and events[-1] - events[0] == 5, 'incomplete SMP shutdown')
+    try:
+        result = linux_smp.ref.parse_keruba_shutdown([lines[i] for i in events], 4)
+    except linux_smp.ref.ObservationError as error:
+        raise ValueError(str(error)) from error
+    returns = sum('drained_tid' in core for core in result['per_cpu'])
+    check(returns == result['outstanding_at_stop'], 'missing worker return')
+    tail = lines[events[-1] + 1:]
+    check(len(tail) == 2 and tail[0].startswith(b'Keruba MMU drained=')
+          and tail[1] == b'Keruba power down', 'incomplete final drain')
+
+
 def verify(data, second):
     text = data.replace(b'\r', b'')
     marker = b'marker persisted' if second else b'marker written and synced'
@@ -62,8 +81,9 @@ def verify(data, second):
                   b'2 packets transmitted, 2 packets received, 0% packet loss',
                   b'1 packets transmitted, 1 packets received, 0% packet loss',
                   b'1480 bytes from 10.0.2.2: seq=0 ttl=',
-                  b'Keruba SMP outstanding_at_stop=0', b'Keruba power down\n'):
+                  b'Keruba power down\n'):
         check(text.count(value) == 1, f'missing or repeated {value!r}')
+    verify_shutdown(text.splitlines())
     for value in (b'link/ether 52:54:00:12:34:56', b'mtu 1500 state UP'):
         check(text.count(value) == 2, f'ip link and ip addr disagree on {value!r}')
     for value in (b'Keruba initrd ', b'panic', b'failed', b'errno', b'Keruba boot refused'):
