@@ -130,7 +130,7 @@ impl Device {
         buffers::layout(width, height, bpp).map(|(_, size)| size)
     }
 
-    /// A live handle or framebuffer on the open card owns a reference.
+    /// A live handle or framebuffer, including a closed active FB, owns a reference.
     #[cfg(any(test, keruba_gv11b_gr))]
     pub fn owns_node(&self, node: Node) -> bool {
         (self.owner.is_some() && self.buffers.owns_node(node)) || self.clients.owns_node(node)
@@ -228,7 +228,7 @@ impl Device {
 
     fn present(
         &mut self,
-        fs: &Vfs<'_>,
+        fs: &mut Vfs<'_>,
         fb: u32,
         mut read: impl FnMut(&Vfs<'_>, Node, &mut [FramePage]) -> Result<()>,
     ) -> Result<()> {
@@ -243,7 +243,14 @@ impl Device {
                     .present(&mut |out| read(fs, node, out), &self.gamma)?;
             }
         }
-        self.active = Some(fb);
+        self.select_active(fs, Some(fb))
+    }
+
+    fn select_active(&mut self, fs: &mut Vfs<'_>, active: Option<u32>) -> Result<()> {
+        if self.active != active {
+            self.buffers.release_closed_active(fs)?;
+            self.active = active;
+        }
         Ok(())
     }
 
@@ -263,7 +270,7 @@ impl Device {
                 if fb == BOOT_FB_ID {
                     self.display.restore();
                 } else {
-                    let node = self.buffers.framebuffer(fb)?.node;
+                    let node = self.buffers.active_framebuffer(fb)?.node;
                     if let Err(err) = self
                         .display
                         .present(&mut |out| read(fs, node, out), &self.gamma)
@@ -301,7 +308,7 @@ impl Device {
             && fb != BOOT_FB_ID
             && fb != 0
         {
-            let node = self.buffers.framebuffer(fb)?.node;
+            let node = self.buffers.active_framebuffer(fb)?.node;
             self.display
                 .present(&mut |out| read(fs, node, out), &gamma)?;
         }
@@ -340,7 +347,7 @@ impl Device {
                     if self.dpms == Dpms::On && self.active != Some(0) {
                         self.display.blank();
                     }
-                    self.active = Some(0);
+                    self.select_active(fs, Some(0))?;
                 }
             }
             Action::SetMaster => self.master = true,
@@ -351,7 +358,7 @@ impl Device {
                 if self.dpms == Dpms::On && self.active.is_some_and(|fb| fb != 0) {
                     self.display.blank();
                 }
-                self.active = None;
+                self.select_active(fs, None)?;
             }
             Action::SetCrtc { fb: Some(id) } => self.present(fs, id, read)?,
             Action::PageFlip { fb, event } => {
@@ -393,6 +400,7 @@ impl Device {
                     self.present(fs, BOOT_FB_ID, read)?;
                 }
             }
+            Action::CloseFb { fb } => self.buffers.close_fb(fs, fb, self.active == Some(fb))?,
         }
         Ok(())
     }

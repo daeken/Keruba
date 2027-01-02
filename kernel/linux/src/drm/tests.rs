@@ -248,6 +248,188 @@ fn flip_and_immediate_vblank_query_share_the_head_clock_across_wrap() {
 }
 
 #[test]
+fn closefb_preserves_selected_storage_and_pending_flip_until_replacement() {
+    let mut ram = vec![0; 2 * FRAME_BYTES + PAGE];
+    let (mut fs, _, mut card, log) = fixture(&mut ram);
+    card.open(0, 2).unwrap();
+    card.open(1, 2).unwrap();
+    let first = framebuffer(&mut card, &mut fs);
+    let second = framebuffer(&mut card, &mut fs);
+    let close = Action::CloseFb { fb: first.id };
+    let select_second = Action::SetCrtc {
+        fb: Some(second.id),
+    };
+    log.borrow_mut().vblank = Some(vblank::Sample {
+        sequence: 10,
+        ns: 100,
+    });
+    card.apply(
+        &mut fs,
+        Action::PageFlip {
+            fb: first.id,
+            event: Some(42),
+        },
+        &mut [],
+        read_backing,
+        || 101,
+    )
+    .unwrap();
+    action(
+        &mut card,
+        &mut fs,
+        Action::CloseGem {
+            handle: first.handle,
+        },
+        &mut [],
+    )
+    .unwrap();
+    assert_eq!(card.poll_event(), Ok(None));
+    assert_eq!(card.apply_client(1, &mut fs, close, &mut []), Err(2));
+    let mut ids = [0; FB_SLOTS];
+    assert_eq!(card.state(&mut ids).framebuffers, &[first.id, second.id]);
+    let sequence = card.sequence();
+    action(&mut card, &mut fs, Action::DropMaster, &mut []).unwrap();
+    action(&mut card, &mut fs, close, &mut []).unwrap();
+    assert_eq!(card.sequence(), sequence);
+    assert_eq!(card.poll_event(), Ok(None));
+    assert_eq!(card.state(&mut ids).active_fb, first.id);
+    assert_eq!(card.state(&mut ids).framebuffers, &[second.id]);
+    assert_eq!(log.borrow().steps, [Step::Present([0; 4])]);
+    assert!(card.owns_node(first.node));
+    assert_eq!(fs.stat(first.node).unwrap().size, FRAME_BYTES as u64);
+
+    action(&mut card, &mut fs, Action::SetMaster, &mut []).unwrap();
+    for stale in [
+        close,
+        Action::RemoveFb { fb: first.id },
+        Action::SetCrtc { fb: Some(first.id) },
+    ] {
+        assert_eq!(action(&mut card, &mut fs, stale, &mut []), Err(2));
+    }
+    action(&mut card, &mut fs, Action::SetDpms(Dpms::Off), &mut []).unwrap();
+    let read_first = |fs: &Vfs<'_>, node, out: &mut [FramePage]| {
+        assert_eq!(node, first.node);
+        read_backing(fs, node, out)
+    };
+    card.apply(
+        &mut fs,
+        Action::SetDpms(Dpms::On),
+        &mut [],
+        read_first,
+        || unreachable!(),
+    )
+    .unwrap();
+    card.set_gamma(&fs, Gamma::IDENTITY, read_first).unwrap();
+
+    log.borrow_mut().fail_next = true;
+    assert_eq!(
+        card.apply(
+            &mut fs,
+            select_second,
+            &mut [],
+            read_backing,
+            || unreachable!()
+        ),
+        Err(EIO)
+    );
+    assert_eq!(card.state(&mut ids).active_fb, first.id);
+    assert!(card.owns_node(first.node));
+    card.apply(
+        &mut fs,
+        select_second,
+        &mut [],
+        read_backing,
+        || unreachable!(),
+    )
+    .unwrap();
+    assert!(!card.owns_node(first.node));
+    assert!(matches!(fs.stat(first.node), Err(2)));
+    log.borrow_mut().vblank = Some(vblank::Sample {
+        sequence: 11,
+        ns: 200,
+    });
+    assert_eq!(card.event(), Some(abi::flip_event(42, 11, 200)));
+    card.consume();
+    card.release(0, &mut fs).unwrap();
+    card.release(1, &mut fs).unwrap();
+    fs.assert_drained();
+}
+
+#[test]
+fn closefb_releases_unselected_storage_and_drops_selected_storage_on_disable_or_close() {
+    for disable in [
+        Some(Action::DisablePlane),
+        Some(Action::SetCrtc { fb: None }),
+        None,
+    ] {
+        let mut ram = vec![0; FRAME_BYTES + PAGE];
+        let (mut fs, _, mut card, log) = fixture(&mut ram);
+        card.open(0, 2).unwrap();
+        let unused = framebuffer(&mut card, &mut fs);
+        action(
+            &mut card,
+            &mut fs,
+            Action::CloseGem {
+                handle: unused.handle,
+            },
+            &mut [],
+        )
+        .unwrap();
+        action(
+            &mut card,
+            &mut fs,
+            Action::CloseFb { fb: unused.id },
+            &mut [],
+        )
+        .unwrap();
+        assert!(matches!(fs.stat(unused.node), Err(2)));
+        assert!(log.borrow().steps.is_empty());
+        assert_eq!(
+            action(&mut card, &mut fs, Action::CloseFb { fb: 0 }, &mut []),
+            Err(2)
+        );
+
+        let selected = framebuffer(&mut card, &mut fs);
+        card.apply(
+            &mut fs,
+            Action::SetCrtc {
+                fb: Some(selected.id),
+            },
+            &mut [],
+            read_backing,
+            || unreachable!(),
+        )
+        .unwrap();
+        action(
+            &mut card,
+            &mut fs,
+            Action::CloseGem {
+                handle: selected.handle,
+            },
+            &mut [],
+        )
+        .unwrap();
+        action(
+            &mut card,
+            &mut fs,
+            Action::CloseFb { fb: selected.id },
+            &mut [],
+        )
+        .unwrap();
+        assert!(card.owns_node(selected.node));
+        if let Some(disable) = disable {
+            action(&mut card, &mut fs, disable, &mut []).unwrap();
+            assert_eq!(log.borrow().steps.last(), Some(&Step::Blank));
+            assert!(matches!(fs.stat(selected.node), Err(2)));
+        }
+        card.release(0, &mut fs).unwrap();
+        assert_eq!(log.borrow().steps.last(), Some(&Step::Restore));
+        assert!(matches!(fs.stat(selected.node), Err(2)));
+        fs.assert_drained();
+    }
+}
+
+#[test]
 fn a_failed_present_preserves_the_active_frame_and_sequence() {
     let mut ram = vec![0; 2 * FRAME_BYTES + PAGE];
     let (mut fs, _, mut card, log) = fixture(&mut ram);

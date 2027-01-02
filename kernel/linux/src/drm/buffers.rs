@@ -72,6 +72,8 @@ pub(crate) struct Framebuffer {
 pub(crate) struct Buffers {
     objects: [Option<Object>; DUMB_SLOTS],
     framebuffers: [Option<Framebuffer>; FB_SLOTS],
+    // CLOSEFB transfers the selected framebuffer's backing reference here.
+    closed_active: Option<Framebuffer>,
     next_handle: u32,
     next_framebuffer: u32,
     next_cookie: u64,
@@ -82,6 +84,7 @@ impl Buffers {
         Self {
             objects: [None; DUMB_SLOTS],
             framebuffers: [None; FB_SLOTS],
+            closed_active: None,
             next_handle: 1,
             next_framebuffer: FIRST_FB,
             next_cookie: PAGE as u64,
@@ -171,6 +174,7 @@ impl Buffers {
                 .framebuffers
                 .iter()
                 .flatten()
+                .chain(&self.closed_active)
                 .any(|framebuffer| framebuffer.node == node)
     }
 
@@ -290,6 +294,33 @@ impl Buffers {
         self.framebuffers[self.framebuffer_slot(id)?].ok_or(ENOENT)
     }
 
+    pub(super) fn active_framebuffer(&self, id: u32) -> Result<Framebuffer> {
+        if let Some(framebuffer) = self.closed_active
+            && framebuffer.id == id
+        {
+            return Ok(framebuffer);
+        }
+        self.framebuffer(id)
+    }
+
+    pub(super) fn close_fb(&mut self, fs: &mut Vfs<'_>, id: u32, active: bool) -> Result<()> {
+        if !active {
+            return self.remove_fb(fs, id);
+        }
+        let slot = self.framebuffer_slot(id)?;
+        debug_assert!(self.closed_active.is_none());
+        self.closed_active = self.framebuffers[slot].take();
+        Ok(())
+    }
+
+    pub(super) fn release_closed_active(&mut self, fs: &mut Vfs<'_>) -> Result<()> {
+        if let Some(framebuffer) = self.closed_active {
+            fs.release(framebuffer.node)?;
+            self.closed_active = None;
+        }
+        Ok(())
+    }
+
     pub(crate) fn remove_fb(&mut self, fs: &mut Vfs<'_>, id: u32) -> Result<()> {
         let slot = self.framebuffer_slot(id)?;
         let framebuffer = self.framebuffers[slot].ok_or(ENOENT)?;
@@ -310,7 +341,7 @@ impl Buffers {
     /// Drop all OFD references. VM aliases and any separately retained
     /// presenter references have their own lifetime.
     pub(crate) fn clear(&mut self, fs: &mut Vfs<'_>) -> Result<()> {
-        let mut result = Ok(());
+        let mut result = self.release_closed_active(fs);
         for slot in &mut self.framebuffers {
             if let Some(framebuffer) = *slot {
                 match fs.release(framebuffer.node) {

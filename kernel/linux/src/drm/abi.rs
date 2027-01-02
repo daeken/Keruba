@@ -64,6 +64,7 @@ pub const CREATE_DUMB: u32 = iowr(0xb2, DUMB_SIZE);
 pub const MAP_DUMB: u32 = iowr(0xb3, MAP_SIZE);
 pub const DESTROY_DUMB: u32 = iowr(0xb4, 4);
 pub const ADD_FB2: u32 = iowr(0xb8, FB2_SIZE);
+pub const CLOSE_FB: u32 = iowr(0xd0, 8);
 
 const fn ioctl_code(direction: u32, number: u32, size: usize) -> u32 {
     (direction << 30) | ((size as u32) << 16) | ((b'd' as u32) << 8) | number
@@ -97,6 +98,7 @@ pub fn sizes(request: u32) -> Result<(usize, usize), i32> {
         | GET_CONNECTOR
         | ADD_FB
         | REMOVE_FB
+        | CLOSE_FB
         | PAGE_FLIP
         | CREATE_DUMB
         | MAP_DUMB
@@ -187,6 +189,9 @@ pub enum Action {
         handle: u32,
     },
     RemoveFb {
+        fb: u32,
+    },
+    CloseFb {
         fb: u32,
     },
     PageFlip {
@@ -289,6 +294,12 @@ pub fn ioctl(
             return Ok(Action::RemoveFb {
                 fb: nonzero(word(data, 0))?,
             });
+        }
+        CLOSE_FB => {
+            if word(data, 4) != 0 {
+                return Err(EINVAL);
+            }
+            return Ok(Action::CloseFb { fb: word(data, 0) });
         }
         PAGE_FLIP => {
             object(word(data, 0), CRTC_ID)?;
@@ -635,6 +646,7 @@ mod tests {
             (MAP_DUMB, 0xc010_64b3, (16, 16)),
             (DESTROY_DUMB, 0xc004_64b4, (4, 4)),
             (ADD_FB2, 0xc068_64b8, (104, 104)),
+            (CLOSE_FB, 0xc008_64d0, (8, 8)),
         ] {
             assert_eq!(request, code);
             assert_eq!(sizes(request), Ok(lengths));
@@ -647,6 +659,22 @@ mod tests {
         );
         assert_eq!(sizes(VERSION ^ (1 << 16)), Err(ENOTTY));
         assert_eq!(sizes(VERSION ^ (1 << 30)), Err(ENOTTY));
+    }
+
+    #[test]
+    fn closefb_decodes_the_id_and_requires_zero_padding() {
+        let mut user = User([0; 192]);
+        let mut request = [0u8; 8];
+        request[..4].copy_from_slice(&0x1234_u32.to_le_bytes());
+        assert_eq!(
+            ioctl(CLOSE_FB, &mut request, &mut user, State::BOOT),
+            Ok(Action::CloseFb { fb: 0x1234 })
+        );
+        request[7] = 1;
+        assert_eq!(
+            ioctl(CLOSE_FB, &mut request, &mut user, State::BOOT),
+            Err(EINVAL)
+        );
     }
 
     #[test]

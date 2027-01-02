@@ -234,6 +234,7 @@ impl Device {
                 Ok(())
             }
             Action::SetMaster => Err(EBUSY),
+            Action::CloseFb { fb } => file.buffers.remove_fb(fs, fb),
             _ => file.buffers.object_action(fs, action, data),
         }
     }
