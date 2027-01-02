@@ -1,0 +1,59 @@
+{
+  "date_utc": "2027-01-02",
+  "runs": {
+    "82": {
+      "commit": "8175bd1",
+      "tree": "e520122c9c408eddc316c26d7db97fab61a184d1",
+      "transcript": "first-gpu.txt",
+      "public": {
+        "bytes": 407,
+        "sha256": "2deb51da4edd0c6bbf078cc60fc321894585e31a7be6886924400a3bb149250b"
+      },
+      "raw": {
+        "first-gpu.bin": {
+          "bytes": 813,
+          "sha256": "74bf87a17d30bbf1554492a6cdd225009b50afa05b41c038006bbbe5be32015e"
+        },
+        "first-gpu.rx": {
+          "bytes": 44446,
+          "sha256": "a6f8027163748c385a45d5ad2d6be3dd8cf27821690c5e443f9a1c6be37b57bc"
+        },
+        "source-tree": {
+          "bytes": 41,
+          "sha256": "8248a057290df2ee798a6a65d482ae272eb8943ed16ee4e4e14f7e99e21c5448"
+        },
+        "source.tar.gz": {
+          "bytes": 12888167,
+          "sha256": "6ba698e42d3ddb941b0cb92efeac15a2fd770e2ad0272c821bed1428da09e9d1"
+        }
+      }
+    },
+    "83": {
+      "commit": "93c22c3",
+      "tree": "69da5f7d8ab3dd3c3687ba4030fcda5bce56bd51",
+      "transcript": "first-top.txt",
+      "public": {
+        "bytes": 1170,
+        "sha256": "027355367b1c9c1fd250edb0883f5028bd8f2c00960d78018d1b199d70ec23b7"
+      },
+      "raw": {
+        "first-gpu.bin": {
+          "bytes": 1588,
+          "sha256": "6a33fedcfc8a0f9462da06d9d4c005905fba77aa9c58a21f9f72b90fae3dac9d"
+        },
+        "first-gpu.rx": {
+          "bytes": 45213,
+          "sha256": "45522b965da0ccb0ecf13e00aa224172e5c468b2b6b7aaa677eba1566fa9fbcc"
+        },
+        "source-tree": {
+          "bytes": 41,
+          "sha256": "df79e73f3f1448e7b07a92d411ff35de412d01d2ca7ddbd24b4d8da4813a476a"
+        },
+        "source.tar.gz": {
+          "bytes": 12896254,
+          "sha256": "632b7d90d36e2af1ff5a41b1abe4725f851fa6e42ba647f81ed8504023f920f1"
+        }
+      }
+    }
+  }
+}

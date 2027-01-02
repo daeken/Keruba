@@ -1,0 +1,26 @@
+Keruba GPU initial State { powered: false, clocks: [true, false, false] }
+Keruba GPU clock=40 hz=38400000
+Keruba GPU PG27=1
+Keruba GPU clock=41 hz=114750000
+Keruba GPU clock=42 hz=204000000
+Keruba GPU BOOT0=0x15b000a1
+Keruba GPU MC=0x40000000 TOP gpc=1 tpc/gpc=4 fbp=1 ce=3
+Keruba GPU TOP[0]=0x8006183e
+Keruba GPU TOP[1]=0x80000003
+Keruba GPU TOP[2]=0x00400205
+Keruba GPU TOP[3]=0x88028c3e
+Keruba GPU TOP[4]=0x8000004f
+Keruba GPU TOP[5]=0x0010407d
+Keruba GPU TOP[6]=0x8c030e3e
+Keruba GPU TOP[7]=0x8000004f
+Keruba GPU TOP[8]=0x04104085
+Keruba GPU TOP[9]=0x8423aa3e
+Keruba GPU TOP[10]=0x8000004f
+Keruba GPU TOP[11]=0x0810408d
+Keruba GPU kind=0x0 instance=0 engine=0 runlist=0 intr=12 reset=12 base=0x400000 fault=Some(64)
+Keruba GPU kind=0x13 instance=0 engine=2 runlist=0 intr=5 reset=6 base=0x104000 fault=Some(15)
+Keruba GPU kind=0x13 instance=1 engine=3 runlist=0 intr=6 reset=7 base=0x104000 fault=Some(16)
+Keruba GPU kind=0x13 instance=2 engine=1 runlist=1 intr=7 reset=21 base=0x104000 fault=Some(17)
+Keruba GPU GR runlist=0 async CE2 runlist=1
+Keruba GPU released State { powered: false, clocks: [true, false, false] }
+Keruba GPU GV11B chipset=0x15b revision=0xa1

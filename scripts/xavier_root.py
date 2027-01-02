@@ -151,7 +151,7 @@ def main():
     parser.add_argument('--hdmi-loopback', action='store_true',
                         help='test only, temporarily draw a moving target on this kit’s CBoot surface')
     parser.add_argument('--gpu', action='store_true',
-                        help='include native Xavier GV11B power and identification')
+                        help='include native Xavier GV11B power and copy-engine bring-up')
     parser.add_argument('--capture', action='store_true',
                         help='include the AGX Xavier C5 and HD60 Pro capture driver')
     parser.add_argument('--kernel', type=Path, metavar='IMAGE',

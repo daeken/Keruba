@@ -86,6 +86,13 @@ the restored boot screen over SSH.
 
 ![Keruba test card captured by Alpine through the HD60 Pro](compat/results/xavier-20270101/hdmi/loopback/first-pattern.png)
 
+**The Xavier GPU has answered Keruba.** On the physical board Keruba
+[powered up the GV11B and read its engine table](compat/results/xavier-20270101/gpu/discovery/README.md).
+Two copy engines share the graphics queue. The third, CE2, has its
+own queue. Keruba brought that engine and its scheduler out of reset
+and checked the route to the DMA controller. The test card above
+still comes from the CPU. GPU command execution is the next test.
+
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP
 response](compat/results/xavier-20270101/ethernet/README.md).

@@ -15,7 +15,34 @@ different images. The table describes what we have run on the kit.
 | Ethernet | [Gigabit EQOS](../../compat/results/xavier-20270101/ethernet/README.md), Marvell PHY, DHCPv4, DNS, ping, TCP, UDP, HTTPS and [SSH](../../compat/results/xavier-20270101/ethernet/ssh/README.md) | One polled queue per direction. No Wi-Fi or Bluetooth driver. |
 | Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1, Tegra RTC and [MAX20024 wall time](#wall-time) | Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
 | HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) captured the boot screen and Keruba’s moving test card at 1080p through `/dev/video0` | One fixed RGB input. No V4L2 streaming queue, hot-plug support or HDMI audio. |
-| Video and peripherals | Serial is the working user interface | Native display output, GPU, cameras, audio, accelerator and general expansion bus drivers remain open. |
+| Integrated GPU | [GV11B](#integrated-gpu) power, chip ID, engine discovery, scheduler and CE2 initialization | Command submission, rendering and a userspace graphics interface remain open. |
+| Video and peripherals | Serial is the working user interface | Native display output, cameras, audio, accelerator and general expansion bus drivers remain open. |
+
+## Integrated GPU
+
+Use `--gpu` with `scripts/xavier_root.py` to include the GV11B driver
+in a fresh network build. It can run alongside `--capture`. On this kit
+CPU 0 checks the physical device tree and asks BPMP to power the GPU
+before Alpine mounts its root. It leaves a borrowed clock alone. Only
+a freshly powered GPU can enter engine setup. The device pages are
+private to the boot CPU. QEMU exercises the rest of the boot path.
+
+The [first two boots](../../compat/results/xavier-20270101/gpu/discovery/README.md)
+recorded chip ID `0x15b000a1`, four engine records and the original clock
+warning. The second boot set the GPC rate before enabling it and the
+warning went away. On the next boot at `d3663a1`, PFIFO reported 512
+channel slots. PBDMA 0 and 1 serve runlist 0. PBDMA 2 serves runlist 1,
+the asynchronous CE2. Keruba enabled PFIFO and CE2, read back
+`MC_ENABLE=0x40200100`, checked the bus and MMU status, and restored
+`0x40000000` before releasing its BPMP votes. That test used no GPU
+buffers. The HDMI capture card and CBoot display run independently.
+
+The register names and topology fields follow NVIDIA’s [GV11B
+definitions](https://github.com/OE4T/linux-nvgpu/tree/cd26a9e24802bf0c6be4c9d7faa112906c1b8977/drivers/gpu/nvgpu/include/nvgpu/hw/gv11b).
+The packet and page-table builders link to their class and Nouveau
+references. Host tests cover the first board table, malformed chains,
+ambiguous DMA routes and descriptor encodings. Hardware and firmware
+remain outside those tests.
 
 ## HDMI input
 

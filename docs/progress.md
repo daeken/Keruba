@@ -61,6 +61,14 @@ negotiated gigabit Ethernet, acquired a DHCPv4 lease, fetched a message
 from a Mac Studio over HTTP and returned a 128 KiB binary intact.
 The driver shut down with no reported drops or transmit errors.
 
+On January 2 the [Xavier hardware tests](../kernel/xavier/README.md)
+covered writable eMMC, eight Carmel cores and UTC across warm reboots.
+The HD60 Pro captured a [moving test card](../compat/results/xavier-20270101/hdmi/monitor/README.md)
+through the real HDMI cable. Keruba then [identified the integrated
+GV11B](../compat/results/xavier-20270101/gpu/discovery/README.md) and
+started its independent copy engine at `d3663a1`. No jobs were submitted
+in those first three GPU boots.
+
 ## Building inside Keruba
 
 The [first empty-cache cycle](../compat/results/bootstrap-20270101/cold-first/README.md)
