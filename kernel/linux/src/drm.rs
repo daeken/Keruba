@@ -68,6 +68,7 @@ pub trait Scanout {
     fn present(&mut self, read: &mut ReadFrame<'_>, gamma: &Gamma) -> Result<()>;
     fn restore(&mut self);
     fn blank(&mut self);
+    fn maintain(&self, _now: u64) {}
     fn clock_khz(&self) -> u32 {
         148_500
     }
@@ -87,6 +88,7 @@ pub struct Device {
     active: Option<u32>,
     sequence: u32,
     generation: u64,
+    next_sample: u64,
     event: core::cell::Cell<Option<vblank::Event>>,
 }
 
@@ -103,6 +105,7 @@ impl Device {
             active: Some(BOOT_FB_ID),
             sequence: 0,
             generation: 0,
+            next_sample: 0,
             event: core::cell::Cell::new(None),
         }
     }
@@ -150,6 +153,18 @@ impl Device {
 
     pub fn mapping(&self, cookie: u64, len: usize) -> Result<(Node, usize)> {
         self.buffers.mapping(cookie, len)
+    }
+
+    /// Keep the sequence current even across long intervals without a
+    /// client. Freeze queued events promptly if the reader is not polling.
+    pub fn service(&mut self, now: u64) {
+        if now >= self.next_sample {
+            self.next_sample = now.saturating_add(1_000_000_000);
+            self.display.maintain(now);
+        }
+        if matches!(self.event.get(), Some(vblank::Event::Future(..))) {
+            let _ = self.poll_event();
+        }
     }
 
     pub fn sequence(&self) -> u32 {

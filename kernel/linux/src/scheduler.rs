@@ -322,6 +322,10 @@ impl Kernel<'_> {
             let now = memory::nanos();
             self.sample_load(now);
             self.advance_event_timers();
+            #[cfg(feature = "xavier-kms")]
+            if let Some(card) = self.files.drm.as_mut() {
+                card.service(now);
+            }
             #[cfg(keruba_network)]
             self.net.poll(now);
             #[cfg(feature = "xavier-capture")]

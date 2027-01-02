@@ -15,6 +15,9 @@ mod cursor;
 mod fabric;
 #[path = "gv11b/fifo.rs"]
 mod fifo;
+#[cfg(any(test, keruba_gv11b_firmware))]
+#[path = "gv11b/gr_tables.rs"]
+pub mod gr_tables;
 #[path = "gv11b/hub.rs"]
 mod hub;
 #[cfg(any(test, keruba_gv11b_firmware))]

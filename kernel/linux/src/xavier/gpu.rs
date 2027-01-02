@@ -69,6 +69,20 @@ fn graphics_image(uart: &Uart) {
                 fw.gpccs_instructions.len(),
                 fw.gpccs_data.len()
             ));
+            // Parse one subcontext here. This validates the shape of each
+            // graphics table without issuing any writes or assuming a VEID count.
+            use gv11b::gr_tables::{self, RegisterTable};
+            let summary = (|| -> Result<[usize; 4], gr_tables::Error> {
+                Ok([
+                    gr_tables::registers(&net, RegisterTable::NonContext)?.count(),
+                    gr_tables::registers(&net, RegisterTable::Context)?.count(),
+                    gr_tables::methods(&net)?.count(),
+                    gr_tables::bundles(&net, 1)?.count(),
+                ])
+            })();
+            uart.write_args(format_args!(
+                "Keruba GPU GR preflight nonctx/ctx/method/bundle(1) ops={summary:?}\n"
+            ));
         }
         Err(e) => uart.write_args(format_args!("Keruba GPU GR package unavailable {e:?}\n")),
     }

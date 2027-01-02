@@ -186,12 +186,14 @@ static struct sample get_event(int fd, struct sample before)
     return event.sample;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    bool idle = argc == 2 && !strcmp(argv[1], "--idle");
+    check(argc == 1 || idle, "expected zero arguments or --idle");
     struct sigaction watchdog = {.sa_handler = timed_out};
     if (sigemptyset(&watchdog.sa_mask) < 0 || sigaction(SIGALRM, &watchdog, NULL) < 0)
         sysfail("sigaction");
-    struct itimerval limit = {.it_value = {.tv_sec = 15}};
+    struct itimerval limit = {.it_value = {.tv_sec = idle ? 75 : 15}};
     if (setitimer(ITIMER_REAL, &limit, NULL) < 0)
         sysfail("arm watchdog");
 
@@ -247,6 +249,26 @@ int main(void)
 
     if (close(fd) < 0)
         sysfail("close card");
+    if (idle) {
+        // Let both the original time calibration and its maximum gap
+        // expire with no owner. The independent display keeps refreshing.
+        struct timespec gap = {.tv_sec = 50};
+        while (nanosleep(&gap, &gap) < 0)
+            if (errno != EINTR)
+                sysfail("idle wait");
+        fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0)
+            sysfail("reopen after idle");
+        struct sample resumed = wait_vblank(fd, DRM_VBLANK_RELATIVE, 0, "idle query");
+        uint32_t ticks = check_timeline(latest, resumed, 2990);
+        uint64_t elapsed = resumed.ns - latest.ns;
+        uint64_t expected = ((elapsed + 8341706) / 16683413);
+        printf("kms-vblank: idle frames=%" PRIu32 " elapsed_ns=%" PRIu64
+               " expected=%" PRIu64 "\n", ticks, elapsed, expected);
+        check(ticks == expected, "lost frame count while the display was closed");
+        if (close(fd) < 0)
+            sysfail("close after idle");
+    }
     limit.it_value.tv_sec = 0;
     if (setitimer(ITIMER_REAL, &limit, NULL) < 0)
         sysfail("disarm watchdog");

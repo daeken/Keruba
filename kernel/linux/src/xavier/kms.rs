@@ -230,6 +230,15 @@ impl Display {
 }
 
 impl Scanout for Display {
+    fn maintain(&self, _now: u64) {
+        if let Some(clock) = &self.timing
+            && let Some(ts) = stamp()
+            && let Ok(mut tracker) = clock.tracker.try_borrow_mut()
+        {
+            let _ = tracker.maintain(ts, super::nanos());
+        }
+    }
+
     fn clock_khz(&self) -> u32 {
         self.timing
             .as_ref()

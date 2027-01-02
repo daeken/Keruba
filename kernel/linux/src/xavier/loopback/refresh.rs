@@ -153,6 +153,9 @@ pub struct Refresh {
     mode: Mode,
     origin: Origin,
     last_stamp_ns: u64,
+    // Fully counted edges since the last published timestamp. Tracking
+    // them does not require a recent PTIMER to monotonic calibration.
+    unpublished: u32,
     last_seen_ns: u64,
     vblank: Vblank,
 }
@@ -164,6 +167,7 @@ impl Refresh {
             mode,
             origin,
             last_stamp_ns: first.stamp_ns,
+            unpublished: 0,
             last_seen_ns: first.after_ns,
             vblank: Vblank {
                 sequence,
@@ -176,6 +180,25 @@ impl Refresh {
         self.vblank
     }
 
+    /// Periodic scheduler sample even when no file is open. Break long
+    /// intervals into measured, unambiguous gaps. Never wait for an edge,
+    /// re-anchor, or manufacture an event in this path.
+    pub fn maintain(&mut self, stamp_ns: u64, seen_ns: u64) -> Result<(), Error> {
+        if seen_ns < self.last_seen_ns {
+            return Err(Error::BackwardMonotonic);
+        }
+        let delta = stamp_ns
+            .checked_sub(self.last_stamp_ns)
+            .ok_or(Error::BackwardStamp)?;
+        if delta != 0 {
+            let frames = self.mode.frames(delta)?;
+            self.unpublished = self.unpublished.wrapping_add(frames);
+            self.last_stamp_ns = stamp_ns;
+        }
+        self.last_seen_ns = seen_ns;
+        Ok(())
+    }
+
     /// Read the same stamp repeatedly without producing an edge. Supply a
     /// monotonic sample taken after this register read. On discontinuity,
     /// retain the previous edge and wait for a fresh bracket before rebasing.
@@ -186,11 +209,15 @@ impl Refresh {
         let delta = stamp_ns
             .checked_sub(self.last_stamp_ns)
             .ok_or(Error::BackwardStamp)?;
-        if delta == 0 {
-            self.last_seen_ns = seen_ns;
-            return Ok(None);
-        }
-        let frames = self.mode.frames(delta)?;
+        let frames = if delta == 0 {
+            if self.unpublished == 0 {
+                self.last_seen_ns = seen_ns;
+                return Ok(None);
+            }
+            0
+        } else {
+            self.mode.frames(delta)?
+        };
         let ns = self.origin.time(self.mode, stamp_ns, seen_ns)?;
         if ns <= self.vblank.ns {
             return Err(Error::ClockDrift);
@@ -222,6 +249,7 @@ impl Refresh {
     fn advance(&mut self, stamp_ns: u64, seen_ns: u64, ns: u64, frames: u32) -> Vblank {
         self.last_stamp_ns = stamp_ns;
         self.last_seen_ns = seen_ns;
+        let frames = frames.wrapping_add(core::mem::take(&mut self.unpublished));
         self.vblank = Vblank {
             sequence: self.vblank.sequence.wrapping_add(frames),
             ns,
@@ -382,6 +410,46 @@ mod tests {
         };
         assert_eq!(refresh.rebase(too_wide), Err(Error::InvalidBracket));
         assert_eq!(refresh.rebase(next), Err(Error::InvalidBracket));
+    }
+
+    #[test]
+    fn scheduler_samples_preserve_idle_frames_across_multiple_stale_origins() {
+        let m = mode();
+        let mut tracker = Refresh::new(m, edge(STAMPS[0], START), u32::MAX - 1).unwrap();
+        let d = m.period_ns();
+        let stamp = |frame: u64| STAMPS[0] + frame * d;
+        let seen = |frame: u64| START + frame * d + 1000;
+        tracker.maintain(stamp(3), seen(3)).unwrap();
+        tracker.maintain(stamp(3), seen(3)).unwrap();
+        assert_eq!(
+            tracker
+                .observe(stamp(3), seen(3))
+                .unwrap()
+                .unwrap()
+                .sequence,
+            1
+        );
+        assert_eq!(tracker.observe(stamp(3), seen(3)), Ok(None));
+        for i in 1..=180 {
+            tracker.maintain(stamp(i * 60), seen(i * 60)).unwrap();
+        }
+        assert_eq!(tracker.current().sequence, 1);
+        assert_eq!(
+            tracker.observe(stamp(10_800), seen(10_800)),
+            Err(Error::ClockDrift)
+        );
+        let next = tracker
+            .rebase(edge(stamp(10_801), START + 10_801 * d))
+            .unwrap();
+        assert_eq!(next.sequence, 10_799);
+        assert_eq!(
+            tracker
+                .observe(stamp(10_802), seen(10_802))
+                .unwrap()
+                .unwrap()
+                .sequence,
+            10_800
+        );
     }
 
     #[test]
