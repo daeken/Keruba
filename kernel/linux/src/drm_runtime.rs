@@ -1,7 +1,10 @@
 //! Legacy KMS dispatch on the fixed Xavier HDMI output.
 use crate::{Kernel, Target, memory};
 use keruba_linux::{
-    drm::{Device, abi},
+    drm::{
+        Device, abi,
+        gamma::{ENTRIES, Gamma},
+    },
     vfs::Result,
 };
 
@@ -31,17 +34,48 @@ impl Kernel<'_> {
         let mut ids = [0; 8];
         let state = self.files.drm.as_ref().ok_or(5)?.state(&mut ids);
         let action = abi::ioctl(request, &mut bytes, self, state)?;
-        self.files.drm.as_mut().ok_or(5)?.apply(
-            &mut self.fs,
-            action,
-            &mut bytes,
-            |_fs, _node| {
-                #[cfg(keruba_file_alias)]
-                self.memory
-                    .flush_shared(_fs, _node, 0..keruba_linux::drm::FRAME_BYTES);
-            },
-            memory::nanos,
-        )?;
+        // Stage all three arrays before changing any live color state.
+        let mut gamma = None;
+        if let abi::Action::Gamma { set, pointers } = action {
+            let mut ramps = if set {
+                [[0u16; ENTRIES]; 3]
+            } else {
+                *self.files.drm.as_ref().ok_or(5)?.gamma().ramps()
+            };
+            if !set {
+                for address in pointers {
+                    self.check_write(address as usize, ENTRIES * 2)?;
+                }
+            }
+            let mut buf = [0; ENTRIES * 2];
+            for (address, ramp) in pointers.into_iter().zip(&mut ramps) {
+                if set {
+                    self.copyin(address as usize, &mut buf)?;
+                    for (entry, pair) in ramp.iter_mut().zip(buf.as_chunks::<2>().0) {
+                        *entry = u16::from_le_bytes(*pair);
+                    }
+                } else {
+                    for (entry, pair) in ramp.iter().zip(buf.as_chunks_mut::<2>().0) {
+                        *pair = entry.to_le_bytes();
+                    }
+                    self.copyout(address as usize, &buf)?;
+                }
+            }
+            if set {
+                gamma = Some(Gamma::from_ramps(ramps));
+            }
+        }
+        let card = self.files.drm.as_mut().ok_or(5)?;
+        let flush = |_fs: &mut crate::Vfs<'_>, _node: crate::Node| {
+            #[cfg(keruba_file_alias)]
+            self.memory
+                .flush_shared(_fs, _node, 0..keruba_linux::drm::FRAME_BYTES);
+        };
+        if let Some(new) = gamma {
+            card.set_gamma(&mut self.fs, new, flush)?;
+        } else if !matches!(action, abi::Action::Gamma { .. }) {
+            card.apply(&mut self.fs, action, &mut bytes, flush, memory::nanos)?;
+        }
         if output != 0 {
             self.copyout(arg, &bytes[..output])?;
         }

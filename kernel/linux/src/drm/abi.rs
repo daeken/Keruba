@@ -7,6 +7,9 @@
 //! Connector dimensions and subpixel order are unknown. The nominal mode
 //! describes 1080p60. Presentation and ownership are handled by the caller.
 
+#[path = "planes.rs"]
+mod planes;
+
 const ENOENT: i32 = 2;
 const EFAULT: i32 = 14;
 const EINVAL: i32 = 22;
@@ -33,6 +36,16 @@ const FB_SIZE: usize = 28;
 pub const MAX: usize = CRTC_SIZE;
 
 pub const VERSION: u32 = iowr(0x00, 64);
+pub const GET_UNIQUE: u32 = iowr(0x01, 16);
+pub const SET_CLIENT_CAP: u32 = ioctl_code(1, 0x0d, 16);
+pub const GET_PROPERTY: u32 = iowr(0xaa, 64);
+pub const DIRTY_FB: u32 = iowr(0xb1, 24);
+pub const GET_PLANE_RESOURCES: u32 = iowr(0xb5, 16);
+pub const GET_PLANE: u32 = iowr(0xb6, 32);
+pub const SET_PLANE: u32 = iowr(0xb7, 48);
+pub const OBJECT_GET_PROPERTIES: u32 = iowr(0xb9, 32);
+pub const GET_GAMMA: u32 = iowr(0xa4, 32);
+pub const SET_GAMMA: u32 = iowr(0xa5, 32);
 pub const GEM_CLOSE: u32 = ioctl_code(1, 0x09, 8);
 pub const GET_CAP: u32 = iowr(0x0c, 16);
 pub const SET_MASTER: u32 = ioctl_code(0, 0x1e, 0);
@@ -62,11 +75,30 @@ const fn iowr(number: u32, size: usize) -> u32 {
 pub fn sizes(request: u32) -> Result<(usize, usize), i32> {
     let size = ((request >> 16) & 0x3fff) as usize;
     match request {
-        VERSION | GET_CAP | GET_RESOURCES | GET_CRTC | SET_CRTC | GET_ENCODER | GET_CONNECTOR
-        | ADD_FB | REMOVE_FB | PAGE_FLIP | CREATE_DUMB | MAP_DUMB | DESTROY_DUMB | ADD_FB2 => {
-            Ok((size, size))
-        }
-        GEM_CLOSE => Ok((size, 0)),
+        GET_UNIQUE
+        | GET_PROPERTY
+        | DIRTY_FB
+        | GET_PLANE_RESOURCES
+        | GET_PLANE
+        | SET_PLANE
+        | OBJECT_GET_PROPERTIES
+        | GET_GAMMA
+        | SET_GAMMA
+        | VERSION
+        | GET_CAP
+        | GET_RESOURCES
+        | GET_CRTC
+        | SET_CRTC
+        | GET_ENCODER
+        | GET_CONNECTOR
+        | ADD_FB
+        | REMOVE_FB
+        | PAGE_FLIP
+        | CREATE_DUMB
+        | MAP_DUMB
+        | DESTROY_DUMB
+        | ADD_FB2 => Ok((size, size)),
+        GEM_CLOSE | SET_CLIENT_CAP => Ok((size, 0)),
         SET_MASTER | DROP_MASTER => Ok((0, 0)),
         _ => Err(ENOTTY),
     }
@@ -81,6 +113,7 @@ pub trait UserMemory {
 pub struct State<'a> {
     pub active_fb: u32,
     pub enabled: bool,
+    pub universal: bool,
     /// Framebuffer IDs visible in the current file's resource list.
     pub framebuffers: &'a [u32],
 }
@@ -89,6 +122,7 @@ impl State<'_> {
     pub const BOOT: Self = Self {
         active_fb: BOOT_FB_ID,
         enabled: true,
+        universal: false,
         framebuffers: &[],
     };
 }
@@ -96,6 +130,15 @@ impl State<'_> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Complete,
+    Universal(bool),
+    DisablePlane,
+    Dirty {
+        fb: u32,
+    },
+    Gamma {
+        set: bool,
+        pointers: [u64; 3],
+    },
     SetMaster,
     DropMaster,
     /// None disables the CRTC. BOOT_FB_ID selects the original image.
@@ -144,6 +187,33 @@ pub fn ioctl(
     let data = bytes.get_mut(..input.max(output)).ok_or(EINVAL)?;
     match request {
         VERSION => version(data, user)?,
+        GET_UNIQUE => put_wide(data, 0, 0),
+        SET_CLIENT_CAP => {
+            if wide(data, 0) != 2 || wide(data, 8) > 1 {
+                return Err(EINVAL);
+            }
+            return Ok(Action::Universal(wide(data, 8) == 1));
+        }
+        GET_PLANE_RESOURCES => planes::resources(data, user, state)?,
+        GET_PLANE => planes::get(data, user, state)?,
+        SET_PLANE => return planes::set(data, state),
+        GET_PROPERTY => planes::property(data, user)?,
+        OBJECT_GET_PROPERTIES => planes::properties(data, user)?,
+        DIRTY_FB => return planes::dirty(data, user),
+        GET_GAMMA | SET_GAMMA => {
+            object(word(data, 0), CRTC_ID)?;
+            if word(data, 4) != 256 {
+                return Err(EINVAL);
+            }
+            let pointers = [wide(data, 8), wide(data, 16), wide(data, 24)];
+            for addr in pointers {
+                check_range(addr, 512)?;
+            }
+            return Ok(Action::Gamma {
+                set: request == SET_GAMMA,
+                pointers,
+            });
+        }
         GET_CAP => get_cap(data)?,
         GET_RESOURCES => resources(data, user, state.framebuffers)?,
         GET_CRTC => get_crtc(data, state)?,
@@ -313,8 +383,9 @@ fn get_crtc(data: &mut [u8], state: State<'_>) -> Result<(), i32> {
     object(word(data, 12), CRTC_ID)?;
     data.fill(0);
     put_words(data, 12, &[CRTC_ID]);
+    put_words(data, 28, &[256]);
     if state.enabled {
-        put_words(data, 16, &[state.active_fb, 0, 0, 0, 1]);
+        put_words(data, 16, &[state.active_fb, 0, 0, 256, 1]);
         data[36..36 + MODE_SIZE].copy_from_slice(&mode());
     }
     Ok(())
@@ -490,6 +561,16 @@ mod tests {
     fn linux_lp64_ioctl_codes_and_top_level_sizes() {
         for (request, code, lengths) in [
             (VERSION, 0xc040_6400, (64, 64)),
+            (GET_UNIQUE, 0xc010_6401, (16, 16)),
+            (SET_CLIENT_CAP, 0x4010_640d, (16, 0)),
+            (GET_PROPERTY, 0xc040_64aa, (64, 64)),
+            (DIRTY_FB, 0xc018_64b1, (24, 24)),
+            (GET_PLANE_RESOURCES, 0xc010_64b5, (16, 16)),
+            (GET_PLANE, 0xc020_64b6, (32, 32)),
+            (SET_PLANE, 0xc030_64b7, (48, 48)),
+            (OBJECT_GET_PROPERTIES, 0xc020_64b9, (32, 32)),
+            (GET_GAMMA, 0xc020_64a4, (32, 32)),
+            (SET_GAMMA, 0xc020_64a5, (32, 32)),
             (GEM_CLOSE, 0x4008_6409, (8, 0)),
             (GET_CAP, 0xc010_640c, (16, 16)),
             (SET_MASTER, 0x641e, (0, 0)),
@@ -560,6 +641,127 @@ mod tests {
         assert_eq!(
             ioctl(GET_CAP, &mut request, &mut user, State::BOOT),
             Err(EINVAL)
+        );
+    }
+
+    #[test]
+    fn universal_plane_is_only_listed_on_request_and_has_a_real_primary_type() {
+        let mut user = User([0xaa; 192]);
+        let mut bytes = [0; MAX];
+        put_wide(&mut bytes, 0, 2);
+        put_wide(&mut bytes, 8, 1);
+        assert_eq!(
+            ioctl(SET_CLIENT_CAP, &mut bytes, &mut user, State::BOOT),
+            Ok(Action::Universal(true))
+        );
+        put_wide(&mut bytes, 0, BASE);
+        ioctl(GET_PLANE_RESOURCES, &mut bytes, &mut user, State::BOOT).unwrap();
+        assert_eq!(word(&bytes, 8), 0);
+        assert_eq!(user.0[0], 0xaa);
+        let state = State {
+            universal: true,
+            ..State::BOOT
+        };
+        put_words(&mut bytes, 8, &[1]);
+        ioctl(GET_PLANE_RESOURCES, &mut bytes, &mut user, state).unwrap();
+        assert_eq!(word(&bytes, 8), 1);
+        let id = word(&user.0, 0);
+        assert_eq!(id, 5);
+
+        bytes.fill(0);
+        put_words(&mut bytes, 0, &[id]);
+        ioctl(GET_PLANE, &mut bytes, &mut user, state).unwrap();
+        assert_eq!(
+            [4, 8, 12, 16, 20].map(|i| word(&bytes, i)),
+            [CRTC_ID, BOOT_FB_ID, 1, 0, 1]
+        );
+        put_wide(&mut bytes, 24, BASE);
+        ioctl(GET_PLANE, &mut bytes, &mut user, state).unwrap();
+        assert_eq!(word(&user.0, 0), XRGB8888);
+
+        bytes.fill(0);
+        put_wide(&mut bytes, 0, BASE);
+        put_wide(&mut bytes, 8, BASE + 8);
+        put_words(&mut bytes, 16, &[1, id, 0xeeee_eeee]);
+        ioctl(OBJECT_GET_PROPERTIES, &mut bytes, &mut user, state).unwrap();
+        let property = word(&user.0, 0);
+        assert_eq!((word(&bytes, 16), property, wide(&user.0, 8)), (1, 6, 1));
+        put_words(&mut bytes, 16, &[property]);
+        put_wide(&mut bytes, 8, BASE + 24);
+        ioctl(GET_PROPERTY, &mut bytes, &mut user, state).unwrap();
+        assert_eq!(&bytes[24..29], b"type\0");
+        assert_eq!(
+            (word(&bytes, 20), word(&bytes, 56), word(&bytes, 60)),
+            (12, 3, 3)
+        );
+        ioctl(GET_PROPERTY, &mut bytes, &mut user, state).unwrap();
+        assert_eq!(wide(&user.0, 64), 1);
+        assert_eq!(&user.0[72..80], b"Primary\0");
+    }
+
+    #[test]
+    fn primary_plane_source_layout_damage_and_gamma_pointers() {
+        let mut user = User([0; 192]);
+        let mut data = [0; MAX];
+        put_words(
+            &mut data,
+            0,
+            &[
+                5,
+                1,
+                9,
+                0,
+                0,
+                0,
+                WIDTH,
+                HEIGHT,
+                0,
+                0,
+                HEIGHT << 16,
+                WIDTH << 16,
+            ],
+        );
+        assert_eq!(
+            ioctl(SET_PLANE, &mut data, &mut user, State::BOOT),
+            Ok(Action::SetCrtc { fb: Some(9) })
+        );
+        put_words(&mut data, 40, &[WIDTH << 16, HEIGHT << 16]);
+        assert_eq!(
+            ioctl(SET_PLANE, &mut data, &mut user, State::BOOT),
+            Err(EINVAL)
+        );
+        put_words(&mut data, 8, &[0]);
+        assert_eq!(
+            ioctl(SET_PLANE, &mut data, &mut user, State::BOOT),
+            Ok(Action::DisablePlane)
+        );
+        data.fill(0);
+        put_words(&mut data, 0, &[16, 0, 0, 1]);
+        put_wide(&mut data, 16, BASE);
+        put_words(&mut user.0, 4, &[WIDTH | HEIGHT << 16]);
+        assert_eq!(
+            ioctl(DIRTY_FB, &mut data, &mut user, State::BOOT),
+            Ok(Action::Dirty { fb: 16 })
+        );
+        put_words(&mut user.0, 4, &[(WIDTH + 1) | HEIGHT << 16]);
+        assert_eq!(
+            ioctl(DIRTY_FB, &mut data, &mut user, State::BOOT),
+            Err(EINVAL)
+        );
+        put_words(&mut data, 0, &[CRTC_ID, 256]);
+        assert_eq!(
+            ioctl(SET_GAMMA, &mut data, &mut user, State::BOOT),
+            Err(EFAULT)
+        );
+        for i in 1..=3 {
+            put_wide(&mut data, 8 * i, BASE + 512 * i as u64);
+        }
+        assert_eq!(
+            ioctl(SET_GAMMA, &mut data, &mut user, State::BOOT),
+            Ok(Action::Gamma {
+                set: true,
+                pointers: [BASE + 512, BASE + 1024, BASE + 1536]
+            })
         );
     }
 

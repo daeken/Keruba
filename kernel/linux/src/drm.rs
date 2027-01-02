@@ -10,7 +10,9 @@ use crate::{
 use alloc::boxed::Box;
 pub mod abi;
 mod buffers;
+pub mod gamma;
 pub mod rgb;
+use gamma::Gamma;
 #[cfg(test)]
 mod tests;
 use abi::{Action, BOOT_FB_ID};
@@ -25,7 +27,7 @@ const FB_SLOTS: usize = 8;
 /// A successful present includes GPU completion. A copy does not latch on
 /// vblank, so these timestamps describe completion, not physical retrace.
 pub trait Scanout {
-    fn present(&mut self, fs: &Vfs<'_>, node: Node) -> Result<()>;
+    fn present(&mut self, fs: &Vfs<'_>, node: Node, gamma: &Gamma) -> Result<()>;
     fn restore(&mut self);
     fn blank(&mut self);
 }
@@ -36,6 +38,8 @@ pub struct Device {
     buffers: Buffers,
     owner: Option<usize>,
     master: bool,
+    universal: bool,
+    gamma: Gamma,
     active: Option<u32>,
     sequence: u32,
     event: Option<[u8; 32]>,
@@ -49,6 +53,8 @@ impl Device {
             buffers: Buffers::new(),
             owner: None,
             master: false,
+            universal: false,
+            gamma: Gamma::IDENTITY,
             active: Some(BOOT_FB_ID),
             sequence: 0,
             event: None,
@@ -88,6 +94,8 @@ impl Device {
             self.event = None;
             self.master = false;
             self.owner = None;
+            self.universal = false;
+            self.gamma = Gamma::IDENTITY;
             self.buffers.clear(fs)?;
         }
         Ok(())
@@ -110,6 +118,7 @@ impl Device {
         let count = self.buffers.framebuffer_ids(ids);
         abi::State {
             active_fb: self.active.unwrap_or(0),
+            universal: self.universal,
             enabled: self.active.is_some(),
             framebuffers: &ids[..count],
         }
@@ -126,9 +135,36 @@ impl Device {
         } else {
             let framebuffer = self.buffers.framebuffer(fb)?;
             flush(fs, framebuffer.node);
-            self.display.present(fs, framebuffer.node)?;
+            self.display.present(fs, framebuffer.node, &self.gamma)?;
             self.active = Some(fb);
         }
+        Ok(())
+    }
+
+    pub fn gamma(&self) -> &Gamma {
+        &self.gamma
+    }
+
+    /// Commit the new color transform only after the active application
+    /// buffer has been refreshed. The saved firmware image is never tinted.
+    pub fn set_gamma(
+        &mut self,
+        fs: &mut Vfs<'_>,
+        gamma: Gamma,
+        flush: impl FnOnce(&mut Vfs<'_>, Node),
+    ) -> Result<()> {
+        if !self.master {
+            return Err(EACCES);
+        }
+        if let Some(fb) = self.active
+            && fb != BOOT_FB_ID
+            && fb != 0
+        {
+            let node = self.buffers.framebuffer(fb)?.node;
+            flush(fs, node);
+            self.display.present(fs, node, &gamma)?;
+        }
+        self.gamma = gamma;
         Ok(())
     }
 
@@ -145,6 +181,21 @@ impl Device {
         }
         match action {
             Action::Complete => {}
+            Action::Universal(enabled) => self.universal = enabled,
+            Action::Gamma { .. } => return Err(22), // nested copies handled by drm_runtime
+            Action::Dirty { fb } => {
+                self.buffers.framebuffer(fb)?;
+                if self.active == Some(fb) {
+                    self.present(fs, fb, flush)?;
+                }
+            }
+            Action::DisablePlane if !self.master => return Err(EACCES),
+            Action::DisablePlane => {
+                if self.active.is_some() {
+                    self.display.blank();
+                    self.active = Some(0);
+                }
+            }
             Action::SetMaster => self.master = true,
             Action::DropMaster if !self.master => return Err(22),
             Action::DropMaster => self.master = false,

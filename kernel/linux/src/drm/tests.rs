@@ -24,7 +24,7 @@ struct DisplayLog {
 struct Display(Rc<RefCell<DisplayLog>>);
 
 impl Scanout for Display {
-    fn present(&mut self, fs: &Vfs<'_>, node: Node) -> Result<()> {
+    fn present(&mut self, fs: &Vfs<'_>, node: Node, _gamma: &Gamma) -> Result<()> {
         let mut pixel = [0; 4];
         assert_eq!(fs.read_at(node, 0, &mut pixel)?, pixel.len());
         let mut log = self.0.borrow_mut();
@@ -418,4 +418,36 @@ fn only_the_final_shared_file_description_releases_the_drm_session() {
     assert!(matches!(fs.stat(frame.node), Err(2)));
     files.assert_drained();
     fs.assert_drained();
+}
+
+#[test]
+fn new_color_ramps_and_plane_capability_last_only_for_the_open_card() {
+    let mut ram = vec![0; FRAME_BYTES + PAGE];
+    let (mut fs, _, mut card, log) = fixture(&mut ram);
+    card.open(7, 2).unwrap();
+    let frame = framebuffer(&mut card, &mut fs);
+    action(&mut card, &mut fs, Action::Universal(true), &mut []).unwrap();
+    assert!(card.state(&mut [0; 8]).universal);
+    card.apply(
+        &mut fs,
+        Action::SetCrtc { fb: Some(frame.id) },
+        &mut [],
+        |_, node| assert_eq!(node, frame.node),
+        || panic!("unexpected event"),
+    )
+    .unwrap();
+    let gamma = Gamma::from_ramps([[0; 256]; 3]);
+    log.borrow_mut().fail_next = true;
+    assert!(card.set_gamma(&mut fs, gamma.clone(), |_, _| {}).is_err());
+    assert_eq!(card.gamma(), &Gamma::IDENTITY);
+    card.set_gamma(&mut fs, gamma.clone(), |_, node| {
+        assert_eq!(node, frame.node)
+    })
+    .unwrap();
+    assert_eq!(card.gamma(), &gamma);
+    card.release(7, &mut fs).unwrap();
+    card.open(8, 2).unwrap();
+    assert_eq!(card.gamma(), &Gamma::IDENTITY);
+    assert!(!card.state(&mut [0; 8]).universal);
+    card.release(8, &mut fs).unwrap();
 }

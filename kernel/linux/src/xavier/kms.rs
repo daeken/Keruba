@@ -95,14 +95,18 @@ impl Display {
 }
 
 impl Scanout for Display {
-    fn present(&mut self, fs: &Vfs<'_>, node: Node) -> Result<()> {
+    fn present(&mut self, fs: &Vfs<'_>, node: Node, gamma: &drm::gamma::Gamma) -> Result<()> {
         if self.retired {
             return Err(EIO);
         }
         let view = fs.file_view(node)?;
+        let adjust = gamma != &drm::gamma::Gamma::IDENTITY;
         for (i, page) in self.upload.iter_mut().enumerate() {
             if view.read(i * PAGE, &mut page.0) != PAGE {
                 return Err(EIO);
+            }
+            if adjust {
+                gamma.apply(&mut page.0);
             }
             drm::rgb::convert(&mut page.0);
         }
