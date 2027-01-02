@@ -1,0 +1,18 @@
+[--schedule --wfi]
+default_timeslice_us=1024
+set_timeslice_us=999 result=EINVAL readback_us=1024
+set_timeslice_us=1000 result=accepted readback_us=1000
+set_timeslice_us=12345 result=accepted readback_us=12345
+set_timeslice_us=50000 result=accepted readback_us=50000
+set_timeslice_us=50001 result=EINVAL readback_us=50000
+wfi graphics=0 compute=1 rc=0 errno=0
+PASS schedule=timeslice readback=pass boundaries=pass host_releases=3 guards=unchanged
+exit=0
+
+[--legacy]
+legacy_no_fence level=subroutine flags=0x34 count=1 result=pass
+legacy_no_fence level=main flags=0x34 count=1 result=pass
+legacy_fence op=get flags=0x36 count=0 result=fail
+legacy_fence op=wait-get result=skipped reason=prerequisite
+legacy_phases no_fence=pass raw_syncpoint=fail
+exit=1

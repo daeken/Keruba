@@ -1,0 +1,17 @@
+[--legacy]
+legacy_no_fence level=subroutine flags=0x34 count=1 result=pass
+legacy_no_fence level=main flags=0x34 count=1 result=pass
+legacy_fence op=get flags=0x36 count=0 result=pass
+legacy_fence op=wait-get flags=0x37 count=1 result=pass
+legacy_phases no_fence=pass raw_syncpoint=pass
+PASS legacy=alloc-gpfifo-ex submit=raw guarded_releases=3 host_fences=2
+exit=0
+
+[--compute-setup]
+compute_setup step=skedcheck-disable data=1
+compute_setup step=skedcheck-enable data=2
+compute_setup step=skedcheck-default data=0
+compute_setup step=cut-collector-enable data=1
+compute_setup step=cut-collector-disable data=0
+PASS compute_setup=c3c0 skedcheck=3 cut_collector=2 host_releases=5 guards=unchanged
+exit=0

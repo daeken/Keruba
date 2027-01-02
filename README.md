@@ -206,10 +206,16 @@ driver [initialized and found the GPU](compat/results/xavier-20270101/gpu/cuda/k
 in four fresh processes. It reported one integrated Xavier with compute
 capability 7.2. The [platform atomic add, cached command rewrite and
 channel watchdog tests](compat/results/xavier-20270101/gpu/tegra-cache/README.md)
-now match NVIDIA Linux byte for byte. CUDA opened all five queues on
-boot 133 and reached its first compute submission. The driver rejected
-that submission during context setup. The full CUDA vector test has yet
-to pass on Keruba.
+now match NVIDIA Linux byte for byte. On boot 135, the CUDA driver
+submitted work to all four compute queues and the copy engine. Context
+creation then stopped at a request for a GPU scheduler message page.
+The full CUDA vector test has yet to pass on Keruba.
+
+[Queue timeslices, hardware completion counters and compute setup](compat/results/xavier-20270101/gpu/tegra-submit/README.md)
+also matched Jetson Linux twice. An application can ask for a completion
+counter with an empty submission, then make the next submission wait for
+that value. The GPU signaled both completions. All five compute settings
+tested left the surrounding memory intact.
 
 [Five live queues, dedicated GPU copies and 3D notifications](compat/results/xavier-20270101/gpu/tegra-ce2/README.md)
 also matched Jetson Linux twice. Keruba can replace one queue while the
