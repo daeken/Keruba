@@ -10,10 +10,11 @@ selects another node.
 | `render-check --discovery` | Nouveau version, GV11B chipset, VM initialization, graphics channel, Volta A class and binary syncobj |
 | `render-check --buffers` | Two independent GEM buffers, shared mappings and page offsets through duplicate file descriptors, and a live mapping after its GEM handle closes |
 | `render-check --bindings` | Sparse VA reservation, mapping replacement and reservation release through `NOUVEAU_VM_BIND` |
+| `render-check --switch` | Two graphics contexts. Draw on the second, then the first, then resume the second without resending its target, rectangle or color. |
 | `render-check` | Discovery and buffers, then two overlapping Volta A rectangle clears in a 64 × 64 target. Checks the completion syncobj, every pixel and both guard pages after each clear. |
 
 Run the three standalone checks independently during driver bring-up. All three
-use CPU-side checks. The default run also submits GPU work through
+use CPU-side checks. The default run and `--switch` submit GPU work through
 `NOUVEAU_EXEC`.
 
 ## Build and run
@@ -27,7 +28,7 @@ aarch64-linux-gnu-gcc-14 -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -Wformat=
 
 Copy the executable to the guest. On a glibc ARM64 guest, run it directly. On
 Alpine, use the arm64 glibc loader from the [NVK bundle](../nvk/README.md).
-For example, after copying the executable to `/opt/render-check`:
+This example assumes the executable is at `/opt/render-check`.
 
 ```sh
 /opt/nvk/lib/ld-linux-aarch64.so.1 --inhibit-cache --library-path /opt/nvk/lib \

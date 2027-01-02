@@ -266,6 +266,32 @@ impl Stream {
                 "GR EXEC MMU/instance/runlist/preempt",
                 [s.mmu_fault, s.instance, s.runlist_status, s.preempt],
             );
+            // Save controller reports before withdrawing the failed runlist.
+            // R32 hw_gr_gv11b.h and gr_gk20a.c:gk20a_gr_handle_fecs_error.
+            // These are read-only observations. Keep the error fatal to the
+            // submission and retire DMA before returning any buffer.
+            if s.gr_intr != 0 {
+                for (label, regs) in [
+                    (
+                        "GR exception/GPC/class/status",
+                        [0x400108, 0x400118, 0x400110, 0x400700],
+                    ),
+                    (
+                        "GR method/lo/hi/MME",
+                        [0x400704, 0x400708, 0x40070c, 0x400710],
+                    ),
+                    (
+                        "FECS host/status/current/new",
+                        [0x409c18, 0x409400, 0x409b00, 0x409b04],
+                    ),
+                    (
+                        "FECS ctxsw mailboxes 0/1/6/7",
+                        [0x409800, 0x409804, 0x409818, 0x40981c],
+                    ),
+                ] {
+                    log(label, regs.map(|addr| hw.read(super::BASE + addr)));
+                }
+            }
             return Err(Error::Fault);
         }
         hub::clean(hw).map_err(Error::Sync)

@@ -440,29 +440,32 @@ static void packet(uint32_t **cursor, uint32_t method, const uint32_t *values, s
  * halves. The kernel appends and owns the completion fence.
  * https://github.com/NVIDIA/open-gpu-kernel-modules/blob/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/class/clc397.h
  */
-static uint32_t clear_packet(uint32_t *pushbuffer, uint64_t va, struct rect r, uint32_t rgb)
+static uint32_t clear_packet(uint32_t *pushbuffer, uint64_t va, struct rect r, uint32_t rgb, bool resume)
 {
     uint32_t *p = pushbuffer;
 #define EMIT(method, ...) do {                                                     \
     const uint32_t values[] = {__VA_ARGS__};                                        \
     packet(&p, (method), values, sizeof(values) / sizeof(values[0]));               \
 } while (0)
-    EMIT(0x0000, VOLTA_A);
-    EMIT(0x1558, 1);                  // Unconditional rendering.
-    EMIT(0x1538, 0);                  // No depth or stencil.
-    EMIT(0x15d0, 0);                  // One sample.
-    EMIT(0x19e0, 0);                  // Uncompressed.
-    EMIT(0x121c, 1);                  // Color target zero.
-    EMIT(0x13ac, 0);
-    EMIT(0x0df8, 0, 0);
-    EMIT(0x194c, 0);
-    EMIT(0x197c, 0);
-    EMIT(0x0ff4, SIDE << 16, SIDE << 16);
-    EMIT(0x0800, (uint32_t)(va >> 32), (uint32_t)va,
-         PITCH, SIDE, 0xe6, 1U << 12, 1, 0, 0); // Pitch-linear XR24, one layer.
-    EMIT(0x10f8, 1U << 4);           // Clear rectangle controls clipping.
-    EMIT(0x0d6c, r.x0 | r.x1 << 16, r.y0 | r.y1 << 16);
-    EMIT(0x0d80, unorm(rgb >> 16), unorm(rgb >> 8), unorm(rgb), UINT32_C(0x3f800000));
+    // Resume with the saved render target, scissor and clear color.
+    if (!resume) {
+        EMIT(0x0000, VOLTA_A);
+        EMIT(0x1558, 1);                  // Unconditional rendering.
+        EMIT(0x1538, 0);                  // No depth or stencil.
+        EMIT(0x15d0, 0);                  // One sample.
+        EMIT(0x19e0, 0);                  // Uncompressed.
+        EMIT(0x121c, 1);                  // Color target zero.
+        EMIT(0x13ac, 0);
+        EMIT(0x0df8, 0, 0);
+        EMIT(0x194c, 0);
+        EMIT(0x197c, 0);
+        EMIT(0x0ff4, SIDE << 16, SIDE << 16);
+        EMIT(0x0800, (uint32_t)(va >> 32), (uint32_t)va,
+             PITCH, SIDE, 0xe6, 1U << 12, 1, 0, 0); // Pitch-linear XR24, one layer.
+        EMIT(0x10f8, 1U << 4);           // Clear rectangle controls clipping.
+        EMIT(0x0d6c, r.x0 | r.x1 << 16, r.y0 | r.y1 << 16);
+        EMIT(0x0d80, unorm(rgb >> 16), unorm(rgb >> 8), unorm(rgb), UINT32_C(0x3f800000));
+    }
     EMIT(0x19d0, 0x3c);              // RGBA, no depth or stencil.
     EMIT(0x0110, 0);                 // Graphics WFI, then make writes visible.
     EMIT(0x0050, 0);                 // Volta host reference / system flush.
@@ -487,7 +490,8 @@ static void check_surface(const volatile uint32_t *allocation, unsigned round)
     for (unsigned y = 0; y < SIDE; ++y) {
         for (unsigned x = 0; x < SIDE; ++x) {
             uint32_t expected = border;
-            if (round == 2 && inside(second_rect, x, y))
+            if (round >= 2 && inside(second_rect, x, y)
+                && (round != 3 || !inside(first_rect, x, y)))
                 expected = second_color;
             else if (inside(first_rect, x, y))
                 expected = first_color;
@@ -505,14 +509,22 @@ static void check_surface(const volatile uint32_t *allocation, unsigned round)
            round, changed, SIDE * SIDE - changed);
 }
 
-static void render(int fd)
+static void render(int fd, bool alternate)
 {
+    uint32_t other = alternate ? alloc_channel(fd) : 0;
     uint32_t channel = alloc_channel(fd);
     struct nvif_new object = {
         .header = {.type = 2, .route = 0xff, .token = channel},
         .token = object_id, .object = object_id, .handle = 0xbeef003d, .class_id = VOLTA_A,
     };
     call(fd, NVIF_NEW, &object, "NVIF_NEW(Volta A)");
+    if (alternate) {
+        struct nvif_new peer = object;
+        peer.token = peer.object = object_id + 1;
+        peer.handle += 1;
+        peer.header.token = other;
+        call(fd, NVIF_NEW, &peer, "NVIF_NEW(Volta A peer)");
+    }
 
     const size_t target_bytes = SURFACE + 2 * PAGE_BYTES;
     struct gem_info commands = new_bo(fd, PAGE_BYTES);
@@ -537,11 +549,11 @@ static void render(int fd)
     printf("render-check command VA=%#" PRIx64 " color VA=%#" PRIx64 "\n",
            command_va, surface_va + PAGE_BYTES);
 
-    for (unsigned round = 1; round <= 2; ++round) {
+    for (unsigned round = 1; round <= (alternate ? 3U : 2U); ++round) {
         cpu_prep(fd, commands.handle, true);
         const uint32_t bytes = clear_packet(pushbuffer, surface_va + PAGE_BYTES,
                                              round == 1 ? first_rect : second_rect,
-                                             round == 1 ? first_color : second_color);
+                                             round == 1 ? first_color : second_color, round == 3);
         cpu_fini(fd, commands.handle);
         uint32_t handle = sync_create(fd, 0);
         struct sync_wait poll = {
@@ -553,7 +565,7 @@ static void render(int fd)
         const struct push push = {.va = command_va, .len = bytes};
         const struct sync_point signal = {.handle = handle};
         struct exec request = {
-            .channel = channel, .push_count = 1, .signal_count = 1,
+            .channel = alternate && round == 2 ? other : channel, .push_count = 1, .signal_count = 1,
             .signals = pointer(&signal), .pushes = pointer(&push),
         };
         call(fd, EXEC, &request, "NOUVEAU_EXEC");
@@ -577,17 +589,22 @@ static void render(int fd)
 
     struct nvif_header remove = {.type = 3, .owner = 0xff, .object = object_id};
     call(fd, NVIF_DEL, &remove, "NVIF_DEL");
+    if (alternate) {
+        remove.object = object_id + 1;
+        call(fd, NVIF_DEL, &remove, "NVIF_DEL(peer)");
+        free_channel(fd, other);
+    }
     free_channel(fd, channel);
 }
 
 static void usage(FILE *stream)
 {
-    fputs("usage: render-check [--discovery | --buffers | --bindings] [render-node]\n", stream);
+    fputs("usage: render-check [--discovery | --buffers | --bindings | --switch] [render-node]\n", stream);
 }
 
 int main(int argc, char **argv)
 {
-    enum { ALL, DISCOVERY, BUFFERS, BINDINGS } mode = ALL;
+    enum { ALL, DISCOVERY, BUFFERS, BINDINGS, SWITCH } mode = ALL;
     const char *node = "/dev/dri/renderD128";
     bool selected_node = false;
     for (int i = 1; i < argc; ++i) {
@@ -605,6 +622,8 @@ int main(int argc, char **argv)
             mode = BUFFERS;
         else if (mode == ALL && !strcmp(arg, "--bindings"))
             mode = BINDINGS;
+        else if (mode == ALL && !strcmp(arg, "--switch"))
+            mode = SWITCH;
         else {
             usage(stderr);
             return 2;
@@ -623,8 +642,8 @@ int main(int argc, char **argv)
         buffers(fd);
     if (mode == BINDINGS)
         bindings(fd);
-    if (mode == ALL)
-        render(fd);
+    if (mode == ALL || mode == SWITCH)
+        render(fd, mode == SWITCH);
     if (close(fd) < 0)
         system_fail("close render node");
     puts("render-check PASS");
