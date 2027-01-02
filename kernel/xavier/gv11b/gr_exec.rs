@@ -362,7 +362,16 @@ impl Stream {
             return Ok(Events::default());
         }
         let s = self.queue.snapshot(hw);
-        let Some(events) = s.events(submitted).filter(|_| {
+        // GR uses ILLEGAL_METHOD for driver-handled configuration too.
+        // Only peel it off during this lane's submission. Leave every
+        // other fault fatal before servicing any method or event.
+        const METHOD: u32 = 0x10;
+        let software = submitted && s.gr_intr & METHOD != 0;
+        let mut pending = s;
+        if software {
+            pending.gr_intr &= !METHOD;
+        }
+        let Some(events) = pending.events(submitted).filter(|_| {
             s.fifo_intr == 0
                 && s.channel & (3 << 22) == 0
                 && s.engine_status & (1 << 30) == 0
@@ -418,6 +427,20 @@ impl Stream {
             return Err(Error::Fault);
         };
         hub::clean(hw).map_err(Error::Sync)?;
+        if software && self.queue.handle_software(hw).is_err() {
+            let addr = hw.read(super::BASE + 0x400704);
+            let subchannel = (addr >> 16) & 7;
+            let class = if subchannel < 4 {
+                hw.read(super::BASE + 0x404200 + subchannel as usize * 4) & 0xffff
+            } else {
+                0
+            };
+            log(
+                "GR EXEC unhandled class/method/subchannel/interrupt",
+                [class, addr & 0x3ffc, subchannel, s.gr_intr],
+            );
+            return Err(Error::Fault);
+        }
         if self.queue.acknowledge_events(hw, events).is_err() {
             log(
                 "GR EXEC event instance/current/stall/nonstall",
@@ -753,6 +776,39 @@ pub(super) mod tests {
         assert_eq!(b.userd[channel::USERD_GP_GET], 1u32.to_le());
         assert_eq!(a.memory.fence[0], 22u32.to_le());
         assert_eq!(b.memory.fence[0], 17u32.to_le());
+    }
+
+    #[test]
+    fn compute_software_method_is_serviced_alongside_the_owning_gr_notification() {
+        let (mut s, p) = setup(0x9000_0000);
+        let ptr = &raw mut *s;
+        let mut hw = Mock::new(ptr);
+        let mut stream = Stream::new(&p, 5).unwrap();
+        unsafe { stream.bind(&mut hw, |_, _| {}).unwrap() };
+        hw.on_release.extend([
+            (0x400100, 0x12),
+            (0x409b00, p.instance()),
+            (0x400500, 0x10001),
+            (0x404204, 0xc3c0),
+            (0x400704, 0x1023c),
+            (0x400708, 1),
+            (0x407024, 0x0200_0004),
+        ]);
+        assert_eq!(
+            unsafe { stream.issue(&mut hw, ptr, &[], SubmitOptions::default(), |_, _| {}) },
+            Ok(5)
+        );
+        assert_eq!(hw.regs[&0x407024], 4);
+        assert_eq!(hw.regs[&0x400500], 0x10001);
+        assert_eq!(hw.acknowledged, [(0x400100, 0x10), (0x400100, 0x2)]);
+        assert_eq!(
+            stream.take_events(),
+            Events {
+                semaphore: true,
+                nonstall: false
+            }
+        );
+        stream.stop(&mut hw, |_, _| {}).unwrap();
     }
 
     #[test]

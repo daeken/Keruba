@@ -15,10 +15,24 @@ const GR_ENGINE_STATUS: usize = 0x2640;
 // R32 hw_gr_gv11b.h and gr_gk20a.c's GR stall/nonstall handlers.
 const GR_INTR: usize = 0x400100;
 const GR_SEMAPHORE: u32 = 0x2;
+const GR_ILLEGAL_METHOD: u32 = 0x10;
+const GR_GPFIFO_CTL: usize = 0x400500;
+const GR_FIFO_ACCESS: u32 = (1 << 16) | 1;
+const GR_TRAPPED_ADDR: usize = 0x400704;
+const GR_TRAPPED_DATA: usize = 0x400708;
+const TRAPPED_METHOD: u32 = 0x3ffc;
+const TRAPPED_PRIV_OR_DATAHIGH: u32 = (1 << 28) | (1 << 24);
+const FE_OBJECT_TABLE: usize = 0x404200;
 const GR_INTR_NONSTALL: usize = 0x400120;
 const GR_NONSTALL_TRAP: u32 = 0x2;
 const FECS_CURRENT_CTX: usize = 0x409b00;
 const FECS_CONTEXT_PTR: u32 = 0x0fff_ffff;
+const SKED_ESR_EN: usize = 0x407024;
+const SKEDCHECK_18: u32 = 1 << 25;
+const SM_L1TAG_CTRL: usize = 0x419bf0;
+const ALWAYS_CUT_COLLECTOR: u32 = 1 << 28;
+const SM_WARP_REPORT: usize = 0x419ea8;
+const SM_GLOBAL_REPORT: usize = 0x419eac;
 const PBDMA_MAP: usize = 0x2390;
 const GR_RUNLIST_BIT: u32 = 1;
 const RUNLIST_PTR: u32 = 0x0fff_ffff;
@@ -184,9 +198,7 @@ impl Queue {
         }
         // R32 gk20a_gr_get_channel_from_ctx matches the instance pointer
         // even when unloading has cleared the FECS valid bit.
-        if !self.owns_active(hw)
-            || hw.read(BASE + FECS_CURRENT_CTX) & FECS_CONTEXT_PTR != self.ramin >> 12
-        {
+        if !self.owns_context(hw) {
             return Err(Error::NotOwned);
         }
         if events.semaphore {
@@ -195,6 +207,78 @@ impl Queue {
         if events.nonstall {
             hw.write(BASE + GR_INTR_NONSTALL, GR_NONSTALL_TRAP);
         }
+        hw.barrier();
+        Ok(())
+    }
+
+    /// Service one R32 GR software-method trap from the active submission.
+    /// The caller has rung this GR queue and verified all unrelated faults.
+    /// https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gv11b/gr_gv11b.c#L1265-L1384
+    pub fn handle_software(&self, hw: &mut impl Io) -> Result<(), Error> {
+        self.check_software_trap(hw)?;
+        // R32 gk20a_gr_isr stops FIFO method and semaphore access while it
+        // samples the trapped method, then resumes both after handling it.
+        let control = hw.read(BASE + GR_GPFIFO_CTL);
+        hw.write(BASE + GR_GPFIFO_CTL, control & !GR_FIFO_ACCESS);
+        hw.barrier();
+        let result = self.handle_paused_software(hw);
+        let paused = hw.read(BASE + GR_GPFIFO_CTL);
+        hw.write(
+            BASE + GR_GPFIFO_CTL,
+            (paused & !GR_FIFO_ACCESS) | (control & GR_FIFO_ACCESS),
+        );
+        hw.barrier();
+        if hw.read(BASE + GR_GPFIFO_CTL) & GR_FIFO_ACCESS != control & GR_FIFO_ACCESS {
+            return Err(Error::BindReadback);
+        }
+        result
+    }
+
+    fn check_software_trap(&self, hw: &mut impl Io) -> Result<(), Error> {
+        if !self.owns_context(hw) {
+            return Err(Error::NotOwned);
+        }
+        let intr = hw.read(BASE + GR_INTR);
+        if intr & GR_ILLEGAL_METHOD == 0 || intr & !(GR_ILLEGAL_METHOD | GR_SEMAPHORE) != 0 {
+            return Err(Error::InvalidQueue);
+        }
+        Ok(())
+    }
+
+    fn handle_paused_software(&self, hw: &mut impl Io) -> Result<(), Error> {
+        if hw.read(BASE + GR_GPFIFO_CTL) & GR_FIFO_ACCESS != 0 {
+            return Err(Error::BindReadback);
+        }
+        self.check_software_trap(hw)?;
+        let addr = hw.read(BASE + GR_TRAPPED_ADDR);
+        let subchannel = ((addr >> 16) & 7) as usize;
+        if subchannel >= 4 || addr & TRAPPED_PRIV_OR_DATAHIGH != 0 {
+            return Err(Error::InvalidQueue);
+        }
+        let class = hw.read(BASE + FE_OBJECT_TABLE + 4 * subchannel) & 0xffff;
+        let data = hw.read(BASE + GR_TRAPPED_DATA);
+        match (class, addr & TRAPPED_METHOD) {
+            (0xc3c0, 0x23c) | (0xc397, 0x10c0) => match data & 3 {
+                1 => set_field(hw, SKED_ESR_EN, SKEDCHECK_18, false),
+                2 => set_field(hw, SKED_ESR_EN, SKEDCHECK_18, true),
+                _ => {}
+            },
+            (0xc3c0, 0x250) | (0xc397, 0x10c8) => {
+                set_field(hw, SM_L1TAG_CTRL, ALWAYS_CUT_COLLECTOR, data & 1 != 0);
+            }
+            // NVC397_SET_SHADER_EXCEPTIONS in gv11b/gr_gv11b.h and
+            // NVC0C0_SET_SHADER_EXCEPTIONS in gp10b/gr_gp10b.h.
+            (0xc397 | 0xc3c0, 0x1528) => {
+                // Same reporting masks as enable_reporting. Preserve the
+                // ESR latches so this method cannot hide other faults.
+                let (warp, global) = if data == 0 { (0, 0) } else { (0x04c5eb76, 4) };
+                hw.write(BASE + SM_WARP_REPORT, warp);
+                hw.write(BASE + SM_GLOBAL_REPORT, global);
+            }
+            _ => return Err(Error::InvalidQueue),
+        }
+        hw.barrier();
+        hw.write(BASE + GR_INTR, GR_ILLEGAL_METHOD);
         hw.barrier();
         Ok(())
     }
@@ -327,6 +411,11 @@ impl Queue {
         }
     }
 
+    fn owns_context(&self, hw: &mut impl Io) -> bool {
+        self.owns_active(hw)
+            && hw.read(BASE + FECS_CURRENT_CTX) & FECS_CONTEXT_PTR == self.ramin >> 12
+    }
+
     fn owns_active(&self, hw: &mut impl Io) -> bool {
         self.state == State::Active
             && hw.read(BASE + GR_INSTANCE) & INSTANCE_FIELDS == self.instance()
@@ -354,6 +443,12 @@ impl Queue {
         let page = descriptor & RUNLIST_PTR;
         page == self.ramin >> 12 || page == self.runlist >> 12
     }
+}
+
+fn set_field(hw: &mut impl Io, offset: usize, mask: u32, enabled: bool) {
+    let addr = BASE + offset;
+    let value = hw.read(addr) & !mask;
+    hw.write(addr, value | if enabled { mask } else { 0 });
 }
 
 fn set_scheduler_blocked(hw: &mut impl Io, block: bool) -> bool {
@@ -398,7 +493,7 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     extern crate std;
-    use self::std::{collections::BTreeMap, vec::Vec};
+    use self::std::{collections::BTreeMap, vec, vec::Vec};
     use super::*;
 
     const RAMIN: u32 = 0x8201_0000;
@@ -414,6 +509,10 @@ mod tests {
         hold_runlist: bool,
         reject_instance: bool,
         reject_enable: bool,
+        barriers: usize,
+        write_barriers: Vec<usize>,
+        fail_pause: bool,
+        change_on_pause: Option<(usize, u32)>,
     }
 
     impl Mock {
@@ -436,6 +535,10 @@ mod tests {
                 hold_runlist: false,
                 reject_instance: false,
                 reject_enable: false,
+                barriers: 0,
+                write_barriers: Vec::new(),
+                fail_pause: false,
+                change_on_pause: None,
             }
         }
 
@@ -467,7 +570,19 @@ mod tests {
         fn write(&mut self, pa: usize, value: u32) {
             let offset = pa - BASE;
             self.writes.push((offset, value));
+            self.write_barriers.push(self.barriers);
             match offset {
+                GR_INTR => {
+                    *self.regs.entry(GR_INTR).or_default() &= !value;
+                }
+                GR_GPFIFO_CTL if value & GR_FIFO_ACCESS == 0 => {
+                    if !self.fail_pause {
+                        self.regs.insert(offset, value);
+                    }
+                    if let Some((reg, value)) = self.change_on_pause.take() {
+                        self.regs.insert(reg, value);
+                    }
+                }
                 GR_INSTANCE if self.reject_instance => {}
                 GR_CHANNEL => {
                     let channel = self.regs.entry(GR_CHANNEL).or_default();
@@ -499,13 +614,166 @@ mod tests {
             }
         }
 
-        fn barrier(&mut self) {}
+        fn barrier(&mut self) {
+            self.barriers += 1;
+        }
 
         fn delay_us(&mut self, us: u32) {
             self.delay += us;
             if self.disable_at != 0 && self.delay >= self.disable_at {
                 *self.regs.entry(GR_CHANNEL).or_default() &= !CHANNEL_ENABLE;
             }
+        }
+    }
+
+    const FIFO_CTL: u32 = GR_FIFO_ACCESS | 0x8000_0080;
+
+    fn software_trap(class: u32, addr: u32, data: u32) -> (Mock, Queue) {
+        let mut hw = Mock::with_ce();
+        let mut queue = Queue::new(RAMIN, RUNLIST).unwrap();
+        queue.bind(&mut hw).unwrap();
+        queue.ring(&mut hw).unwrap();
+        hw.writes.clear();
+        hw.write_barriers.clear();
+        hw.barriers = 0;
+        let object = FE_OBJECT_TABLE + 4 * (((addr >> 16) & 7) as usize);
+        hw.regs.extend([
+            (FECS_CURRENT_CTX, queue.instance()),
+            (GR_TRAPPED_ADDR, addr),
+            (GR_TRAPPED_DATA, data),
+            (GR_INTR, GR_ILLEGAL_METHOD | GR_SEMAPHORE),
+            (GR_GPFIFO_CTL, FIFO_CTL),
+            (object, 0x9000_0000 | class),
+        ]);
+        (hw, queue)
+    }
+
+    #[test]
+    fn software_skedcheck_decodes_both_classes_and_leaves_semaphore_pending() {
+        for (class, addr) in [(0xc3c0, 0x1023c), (0xc397, 0x310c0)] {
+            for (data, expected) in [
+                (0, None),
+                (1, Some(0)),
+                (0x102, Some(SKEDCHECK_18)),
+                (3, None),
+            ] {
+                let (mut hw, queue) = software_trap(class, addr, data);
+                let other = 0x10c0;
+                let before = if expected == Some(SKEDCHECK_18) {
+                    0
+                } else {
+                    SKEDCHECK_18
+                };
+                hw.regs.insert(SKED_ESR_EN, other | before);
+                assert_eq!(queue.handle_software(&mut hw), Ok(()));
+                assert_eq!(hw.regs[&SKED_ESR_EN], other | expected.unwrap_or(before));
+                assert_eq!(hw.regs[&GR_INTR], GR_SEMAPHORE);
+                assert_eq!(hw.regs[&GR_GPFIFO_CTL], FIFO_CTL);
+                assert_eq!(
+                    hw.writes.first(),
+                    Some(&(GR_GPFIFO_CTL, FIFO_CTL & !GR_FIFO_ACCESS))
+                );
+                assert_eq!(hw.writes.last(), Some(&(GR_GPFIFO_CTL, FIFO_CTL)));
+                assert_eq!(hw.writes[hw.writes.len() - 2], (GR_INTR, GR_ILLEGAL_METHOD));
+                assert_eq!(
+                    hw.write_barriers,
+                    if expected.is_none() {
+                        vec![0, 2, 3]
+                    } else {
+                        vec![0, 1, 2, 3]
+                    }
+                );
+                assert_eq!(hw.barriers, 4);
+            }
+        }
+    }
+
+    #[test]
+    fn software_cut_collector_restores_fifo_fields_on_both_classes() {
+        for (class, addr) in [(0xc3c0, 0x20250), (0xc397, 0x110c8)] {
+            for (data, expected) in [(0x20, 0), (0x21, ALWAYS_CUT_COLLECTOR)] {
+                let (mut hw, queue) = software_trap(class, addr, data);
+                let changes = (FIFO_CTL & !GR_FIFO_ACCESS) | 0x100;
+                hw.change_on_pause = Some((GR_GPFIFO_CTL, changes));
+                hw.regs
+                    .insert(SM_L1TAG_CTRL, 0xa416 | (ALWAYS_CUT_COLLECTOR ^ expected));
+                assert_eq!(queue.handle_software(&mut hw), Ok(()));
+                assert_eq!(
+                    hw.writes,
+                    [
+                        (GR_GPFIFO_CTL, FIFO_CTL & !GR_FIFO_ACCESS),
+                        (SM_L1TAG_CTRL, 0xa416 | expected),
+                        (GR_INTR, GR_ILLEGAL_METHOD),
+                        (GR_GPFIFO_CTL, FIFO_CTL | 0x100),
+                    ],
+                );
+                assert_eq!(hw.regs[&GR_INTR], GR_SEMAPHORE);
+            }
+        }
+    }
+
+    #[test]
+    fn software_shader_exceptions_change_only_reporting_masks() {
+        for class in [0xc397, 0xc3c0] {
+            for (data, warp, global) in [(0, 0, 0), (1, 0x04c5eb76, 4)] {
+                let (mut hw, queue) = software_trap(class, 0x1528, data);
+                assert_eq!(queue.handle_software(&mut hw), Ok(()));
+                assert_eq!(
+                    hw.writes,
+                    [
+                        (GR_GPFIFO_CTL, FIFO_CTL & !GR_FIFO_ACCESS),
+                        (SM_WARP_REPORT, warp),
+                        (SM_GLOBAL_REPORT, global),
+                        (GR_INTR, GR_ILLEGAL_METHOD),
+                        (GR_GPFIFO_CTL, FIFO_CTL),
+                    ]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn software_rejects_foreign_and_mixed_faults_without_writes() {
+        for (reg, bad, result) in [
+            (FECS_CURRENT_CTX, 0xa008_2011, Error::NotOwned),
+            (GR_INSTANCE, 0xa008_2011, Error::NotOwned),
+            (GR_RUNLIST_BASE, 0x2008_2010, Error::NotOwned),
+            (GR_INTR, GR_ILLEGAL_METHOD | 0x20, Error::InvalidQueue),
+            (GR_INTR, GR_SEMAPHORE, Error::InvalidQueue),
+        ] {
+            let (mut hw, queue) = software_trap(0xc3c0, 0x1023c, 1);
+            hw.regs.insert(reg, bad);
+            assert_eq!(queue.handle_software(&mut hw), Err(result));
+            assert!(hw.writes.is_empty());
+        }
+    }
+
+    #[test]
+    fn software_unknown_methods_and_failed_pause_restore_fifo_without_ack() {
+        for (class, addr, fail_pause, new_ctx, error) in [
+            (0xc3c0, 0x0238, false, false, Error::InvalidQueue),
+            (0xc397, 0x023c, false, false, Error::InvalidQueue),
+            (0xc3b5, 0x023c, false, false, Error::InvalidQueue),
+            (0xc3c0, 0x4023c, false, false, Error::InvalidQueue),
+            (0xc3c0, 0x1000023c, false, false, Error::InvalidQueue),
+            (0xc3c0, 0x023c, true, false, Error::BindReadback),
+            (0xc3c0, 0x023c, false, true, Error::NotOwned),
+        ] {
+            let (mut hw, queue) = software_trap(class, addr, 1);
+            hw.fail_pause = fail_pause;
+            if new_ctx {
+                hw.change_on_pause = Some((FECS_CURRENT_CTX, 0xa008_2011));
+            }
+            assert_eq!(queue.handle_software(&mut hw), Err(error));
+            assert_eq!(
+                hw.writes,
+                [
+                    (GR_GPFIFO_CTL, FIFO_CTL & !GR_FIFO_ACCESS),
+                    (GR_GPFIFO_CTL, FIFO_CTL)
+                ]
+            );
+            assert_eq!(hw.regs[&GR_INTR], GR_ILLEGAL_METHOD | GR_SEMAPHORE);
+            assert_eq!(hw.regs[&GR_GPFIFO_CTL], FIFO_CTL);
         }
     }
 
