@@ -2,7 +2,9 @@
 
 This arm64 add-on uses the stock Debian trixie `glmark2-es2-wayland` binary and full scene data from `2023.01+dfsg-2`. It also includes `vkcube` from `vulkan-tools 1.4.304.0+dfsg1-1`. Debian builds Wayland into its unified `vkcube` binary as `--wsi wayland`.
 
-The add-on uses Mesa 26.1.6 from `/opt/zink` and client libraries from the existing [Weston kit](../weston/README.md). It installs under `/opt/wayland-demos`. The launcher pins the Nouveau Vulkan ICD, selects Zink for EGL Wayland and checks the program's renderer identity before printing `GV11B_NVK_WAYLAND_PASS`. Stock Wayland EGL and Vulkan WSI exercise native client buffer sharing. The Orbital Dawn SHM demo exercises a separate buffer path.
+The add-on uses Mesa 26.1.6 from `/opt/zink` and client libraries from the existing [Weston kit](../weston/README.md). It installs under `/opt/wayland-demos`. The launcher pins the Nouveau Vulkan ICD, selects Zink for EGL Wayland and checks the program's renderer identity, exit status and Wayland diagnostics before printing `GV11B_NVK_WAYLAND_PASS`. Stock Wayland EGL and Vulkan WSI exercise native client buffer sharing. The Orbital Dawn SHM demo exercises a separate buffer path.
+
+On Boot 153 the compositor rejected a DMA-BUF from glmark2. The client still printed a score and exited zero. The launcher now rejects that protocol error. The pass marker by itself cannot establish that a frame made it to the monitor. For display results, check the compositor log and HDMI capture as well.
 
 ## Run on the Xavier
 

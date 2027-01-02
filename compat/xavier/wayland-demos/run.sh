@@ -81,6 +81,12 @@ wait "$child" || status=$?
 child=
 cat "$log"
 [ "$status" -eq 0 ] || exit "$status"
+# A compositor can reject an import after the renderer was identified.
+# glmark2 2023.01 still prints a score and exits zero on this path.
+if grep -Eiq '(: error [0-9]+:|protocol error|fatal display error|importing the supplied dmabufs failed|connection to (the )?wayland display (lost|failed))' "$log"; then
+    echo "$demo reported a Wayland failure" >&2
+    exit 2
+fi
 if ! grep -Eq "$identity" "$log"; then
     echo "$demo did not report a GV11B NVK renderer" >&2
     exit 2
