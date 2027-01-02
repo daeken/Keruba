@@ -16,6 +16,7 @@ Build from the checkout root with the published Jetson Linux headers. Use gcc on
     ./user-submit --platform-atomic
     ./user-submit --cached
     ./user-submit --watchdog
+    ./user-submit --multi
 
 With `--power-cycle`, the driver must also advertise deterministic options and deterministic fast submission. After setting up its own channel, the probe allows and then disallows railgating with one channel descriptor per SET_DETERMINISTIC_OPTS request. Both requests must report one processed channel before the probe submits its single HOST release. This checks the channel's power policy permissions. Physical power state is outside the measurement. [R32 option flags and argument layout](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L834-L866) · [R32 policy implementation](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_ctrl.c#L1555-L1661)
 
@@ -56,3 +57,13 @@ Expected output includes the following lines.
 
     watchdog=pass disable=accepted enable_ms=500 dump=disabled invalid_status=EINVAL
     PASS channel setup=usermode submit=host-release entries=1
+
+## Five channels sharing an address space
+
+`--multi` opens one control fd, one GPU address space and two TSGs. Lanes 0 through 3 join the first TSG. Lane 4 joins the second. Each has its own channel fd, USERD, GPFIFO and two-page job buffer. All five use the same mapped control notification page, each with its own returned submission token. Before submission the probe checks that the five job VA ranges are disjoint and all queue cursors are zero.
+
+Two rounds interleave the five lanes. Each submission sends one ordinary C36F 32-bit HOST release with a payload unique to its lane and turn. It waits up to five seconds for that release and GP_GET before publishing the next entry. After every submission it reads every lane's GP_GET, GP_PUT, latest report and all report-page guards. It then closes lane 2, opens a fresh channel in the first TSG and checks that the other four lanes retain their results. Finally it submits to the replacement and to lane 4. This tests channel selection, shared-AS addressing and channel lifetime with one outstanding submission at a time. [R32 TSG bind and unbind](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/common/fifo/tsg.c#L103-L187) · [NVIDIA C36F HOST release](https://github.com/NVIDIA/open-gpu-doc/blob/master/classes/host/clc36f.h#L200-L241)
+
+Expected success after all channel, buffer and shared-resource cleanup
+
+    PASS channel setup=usermode submit=multi-host-release lanes=5 tsgs=2 entries=12 reopened=1

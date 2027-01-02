@@ -35,6 +35,7 @@ enum {
     JOB_PAGES = 2,
     JOB_BYTES = JOB_PAGES * PAGE_BYTES,
     QUEUE_ENTRIES = 64,
+    LANES = 5,
     GP_GET = 0x88 / 4,
     GP_PUT = 0x8c / 4,
     NOTIFY_CHANNEL_PENDING = 0x90 / 4,
@@ -78,6 +79,12 @@ struct probe {
     struct buffer userd, ring, job;
 };
 
+static const struct probe empty_probe = {
+    .ctrl = -1, .as = -1, .tsg = -1, .channel = -1, .nvmap = -1, .doorbell = MAP_FAILED,
+    .userd = {.fd = -1, .cpu = MAP_FAILED}, .ring = {.fd = -1, .cpu = MAP_FAILED},
+    .job = {.fd = -1, .cpu = MAP_FAILED},
+};
+
 static bool call(int fd, unsigned long request, void *arg, const char *name)
 {
     int rc = ioctl(fd, request, arg);
@@ -108,7 +115,7 @@ static bool new_fd(const struct probe *p, uint32_t raw, int *target)
     return true;
 }
 
-static bool open_channel(struct probe *p, bool power_cycle, uint64_t *flags)
+static bool open_space(struct probe *p, bool power_cycle, uint64_t *flags)
 {
     p->ctrl = open("/dev/nvhost-ctrl-gpu", O_RDWR | O_CLOEXEC);
     if (p->ctrl < 0) {
@@ -141,13 +148,19 @@ static bool open_channel(struct probe *p, bool power_cycle, uint64_t *flags)
     *flags = gpu.flags;
 
     struct nvgpu_alloc_as_args as = {.as_fd = -1};
+    return CALL(p->ctrl, NVGPU_GPU_IOCTL_ALLOC_AS, &as) && new_fd(p, (uint32_t)as.as_fd, &p->as);
+}
+
+static bool open_tsg(const struct probe *p, int *fd)
+{
     struct nvgpu_gpu_open_tsg_args tsg = {.tsg_fd = UINT32_MAX};
+    return CALL(p->ctrl, NVGPU_GPU_IOCTL_OPEN_TSG, &tsg) && new_fd(p, tsg.tsg_fd, fd);
+}
+
+static bool bind_channel(struct probe *p)
+{
     struct nvgpu_gpu_open_channel_args channel = {.in.runlist_id = -1};
-    if (!CALL(p->ctrl, NVGPU_GPU_IOCTL_ALLOC_AS, &as) ||
-        !new_fd(p, (uint32_t)as.as_fd, &p->as) ||
-        !CALL(p->ctrl, NVGPU_GPU_IOCTL_OPEN_TSG, &tsg) ||
-        !new_fd(p, tsg.tsg_fd, &p->tsg) ||
-        !CALL(p->ctrl, NVGPU_GPU_IOCTL_OPEN_CHANNEL, &channel) ||
+    if (!CALL(p->ctrl, NVGPU_GPU_IOCTL_OPEN_CHANNEL, &channel) ||
         !new_fd(p, (uint32_t)channel.out.channel_fd, &p->channel))
         return false;
     struct nvgpu_tsg_bind_channel_ex_args group = {.channel_fd = p->channel};
@@ -230,13 +243,18 @@ static uint32_t increment(uint32_t method, uint32_t words)
     return (UINT32_C(1) << 29) | (words << 16) | (method / 4);
 }
 
-static bool activate_queue(struct probe *p, uint64_t flags, uint32_t *token)
+static bool open_nvmap(struct probe *p)
 {
     p->nvmap = open("/dev/nvmap", O_RDWR | O_CLOEXEC);
     if (p->nvmap < 0) {
         perror("open /dev/nvmap");
         return false;
     }
+    return true;
+}
+
+static bool activate_queue(struct probe *p, uint64_t flags, uint32_t *token)
+{
     if (!alloc_buffer(p, &p->userd, PAGE_BYTES) ||
         !alloc_buffer(p, &p->ring, PAGE_BYTES) ||
         !alloc_buffer(p, &p->job, (p->platform_atomic || p->cached) ? PAGE_BYTES : JOB_BYTES) ||
@@ -270,10 +288,12 @@ static bool activate_queue(struct probe *p, uint64_t flags, uint32_t *token)
     struct nvgpu_alloc_obj_ctx_args object = {.class_num = VOLTA_COMPUTE_A};
     if (!CALL(p->channel, NVGPU_IOCTL_CHANNEL_ALLOC_OBJ_CTX, &object))
         return false;
-    p->doorbell = mmap(NULL, PAGE_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, p->ctrl, 0);
     if (p->doorbell == MAP_FAILED) {
-        perror("mmap nvgpu control notification page");
-        return false;
+        p->doorbell = mmap(NULL, PAGE_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, p->ctrl, 0);
+        if (p->doorbell == MAP_FAILED) {
+            perror("mmap nvgpu control notification page");
+            return false;
+        }
     }
     *token = setup.work_submit_token;
     printf("setup=pass entries=%d deterministic=%s\n", QUEUE_ENTRIES, deterministic ? "yes" : "no");
@@ -480,10 +500,9 @@ static bool finish(bool ok, int rc, const char *name)
     return false;
 }
 
-static bool cleanup(struct probe *p, bool ok)
+// Channel resources can be released while other channels still use the AS.
+static bool cleanup_lane(struct probe *p, bool ok)
 {
-    if (p->doorbell != MAP_FAILED)
-        ok = finish(ok, munmap(p->doorbell, PAGE_BYTES), "munmap control page");
     if (p->bound && !CALL(p->tsg, NVGPU_TSG_IOCTL_UNBIND_CHANNEL, &p->channel))
         ok = false;
     if (p->channel >= 0)
@@ -507,10 +526,137 @@ static bool cleanup(struct probe *p, bool ok)
         if (buffers[i].fd >= 0)
             ok = finish(ok, close(buffers[i].fd), "close dma-buf");
     }
+    return ok;
+}
+
+static bool cleanup(struct probe *p, bool ok)
+{
+    if (p->doorbell != MAP_FAILED)
+        ok = finish(ok, munmap(p->doorbell, PAGE_BYTES), "munmap control page");
+    ok = cleanup_lane(p, ok);
     const int fds[] = {p->nvmap, p->tsg, p->as, p->ctrl};
     for (size_t i = 0; i < sizeof(fds) / sizeof(fds[0]); ++i)
         if (fds[i] >= 0)
             ok = finish(ok, close(fds[i]), "close GPU descriptor");
+    return ok;
+}
+
+struct lane {
+    struct probe channel;
+    uint32_t token, cursor, report;
+};
+
+// The shared probe owns ctrl, AS, NvMap, TSG 0 and the sole notification mapping.
+// A lane borrows those resources and owns its channel, buffers and GPU VA.
+static bool setup_lane(struct lane *lane, struct probe *shared, int tsg, uint64_t flags)
+{
+    *lane = (struct lane){.channel = empty_probe, .report = guard};
+    struct probe *p = &lane->channel;
+    p->ctrl = shared->ctrl;
+    p->as = shared->as;
+    p->nvmap = shared->nvmap;
+    p->tsg = tsg;
+    p->doorbell = shared->doorbell;
+    if (!bind_channel(p) || !activate_queue(p, flags, &lane->token))
+        return false;
+    shared->doorbell = p->doorbell;
+    memset(p->job.cpu, 0xa5, p->job.bytes);
+    return cache_region(p, &p->job, 0, p->job.bytes, NVMAP_CACHE_OP_WB_INV);
+}
+
+static bool check_lanes(const struct lane lanes[static LANES])
+{
+    for (size_t i = 0; i < LANES; ++i) {
+        const struct probe *p = &lanes[i].channel;
+        const volatile uint32_t *userd = p->userd.cpu;
+        const volatile uint32_t *report = (const uint32_t *)p->job.cpu + PAGE_BYTES / 4;
+        if (!cache_region(p, &p->userd, 0, PAGE_BYTES, NVMAP_CACHE_OP_INV) ||
+            !cache_region(p, &p->job, PAGE_BYTES, PAGE_BYTES, NVMAP_CACHE_OP_INV))
+            return false;
+        if (userd[GP_GET] != lanes[i].cursor || userd[GP_PUT] != lanes[i].cursor) {
+            fprintf(stderr, "FAIL lane=%zu expected cursor=%" PRIu32 " get=%" PRIu32 " put=%" PRIu32 "\n",
+                    i, lanes[i].cursor, userd[GP_GET], userd[GP_PUT]);
+            return false;
+        }
+        for (size_t j = 0; j < PAGE_BYTES / sizeof(*report); ++j) {
+            uint32_t expected = j == REPORT_WORD ? lanes[i].report : guard;
+            if (report[j] != expected) {
+                fprintf(stderr, "FAIL lane=%zu word=%zu expected=%#" PRIx32 " got=%#" PRIx32 "\n",
+                        i, j, expected, report[j]);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static bool distinct_jobs(const struct lane lanes[static LANES])
+{
+    for (size_t i = 0; i < LANES; ++i) {
+        uint64_t a = lanes[i].channel.job_va;
+        for (size_t j = 0; j < i; ++j) {
+            uint64_t b = lanes[j].channel.job_va;
+            // map_job checked both exclusive ends against the 40-bit limit.
+            if (a < b + JOB_BYTES && b < a + JOB_BYTES) {
+                fprintf(stderr, "FAIL overlapping job mappings for lanes %zu and %zu\n", i, j);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static bool run_lane(struct lane lanes[static LANES], size_t i, uint32_t sequence)
+{
+    struct lane *lane = &lanes[i];
+    uint32_t payload = UINT32_C(0x4d550000) | (sequence << 8) | (uint32_t)i;
+    printf("lane=%zu tsg=%u slot=%" PRIu32 " payload=%#" PRIx32 "\n",
+           i, i == LANES - 1 ? 1u : 0u, lane->cursor, payload);
+    if (!submit_one(&lane->channel, lane->token, lane->cursor, payload))
+        return false;
+    ++lane->cursor;
+    lane->report = payload;
+    return check_lanes(lanes);
+}
+
+static bool multi(void)
+{
+    struct probe shared = empty_probe;
+    struct lane lanes[LANES];
+    for (size_t i = 0; i < LANES; ++i)
+        lanes[i] = (struct lane){.channel = empty_probe};
+    int second_tsg = -1;
+    uint64_t flags;
+    bool ok = open_space(&shared, false, &flags) && open_tsg(&shared, &shared.tsg) &&
+              open_tsg(&shared, &second_tsg) && open_nvmap(&shared);
+    for (size_t i = 0; ok && i < LANES; ++i)
+        ok = setup_lane(&lanes[i], &shared, i == LANES - 1 ? second_tsg : shared.tsg, flags);
+    if (ok)
+        ok = distinct_jobs(lanes) && check_lanes(lanes);
+
+    const size_t order[] = {0, 4, 1, 3, 2, 4, 0, 3, 1, 2};
+    for (size_t i = 0; ok && i < sizeof(order) / sizeof(order[0]); ++i)
+        ok = run_lane(lanes, order[i], (uint32_t)i + 1);
+
+    // Retire one idle member of the four-channel TSG and start a fresh channel
+    // there. The other four keep their exact reports and cursors across this.
+    if (ok) {
+        struct lane *replacement = &lanes[2];
+        ok = cleanup_lane(&replacement->channel, ok);
+        replacement->channel = empty_probe;
+        if (ok)
+            ok = setup_lane(replacement, &shared, shared.tsg, flags) &&
+                 distinct_jobs(lanes) && check_lanes(lanes) &&
+                 run_lane(lanes, 2, 11) && run_lane(lanes, 4, 12);
+    }
+
+    for (size_t i = LANES; i > 0; --i)
+        ok = cleanup_lane(&lanes[i - 1].channel, ok);
+    if (second_tsg >= 0)
+        ok = finish(ok, close(second_tsg), "close second TSG");
+    ok = cleanup(&shared, ok);
+    if (ok)
+        puts("PASS channel setup=usermode submit=multi-host-release lanes=5 tsgs=2 entries=12 reopened=1");
     return ok;
 }
 
@@ -520,25 +666,25 @@ int main(int argc, char **argv)
     bool platform_atomic = argc == 2 && strcmp(argv[1], "--platform-atomic") == 0;
     bool cached = argc == 2 && strcmp(argv[1], "--cached") == 0;
     bool watchdog = argc == 2 && strcmp(argv[1], "--watchdog") == 0;
-    if (argc != 1 && !power_cycle && !platform_atomic && !cached && !watchdog) {
+    bool multi_mode = argc == 2 && strcmp(argv[1], "--multi") == 0;
+    if (argc != 1 && !power_cycle && !platform_atomic && !cached && !watchdog && !multi_mode) {
         if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-            puts("usage: user-submit [--power-cycle | --platform-atomic | --cached | --watchdog]");
+            puts("usage: user-submit [--power-cycle | --platform-atomic | --cached | --watchdog | --multi]");
             return EXIT_SUCCESS;
         }
-        fputs("usage: user-submit [--power-cycle | --platform-atomic | --cached | --watchdog]\n", stderr);
+        fputs("usage: user-submit [--power-cycle | --platform-atomic | --cached | --watchdog | --multi]\n", stderr);
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
-    struct probe p = {
-        .ctrl = -1, .as = -1, .tsg = -1, .channel = -1, .nvmap = -1,
-        .doorbell = MAP_FAILED, .platform_atomic = platform_atomic, .cached = cached,
-        .userd = {.fd = -1, .cpu = MAP_FAILED}, .ring = {.fd = -1, .cpu = MAP_FAILED},
-        .job = {.fd = -1, .cpu = MAP_FAILED},
-    };
+    if (multi_mode)
+        return multi() ? EXIT_SUCCESS : EXIT_FAILURE;
+    struct probe p = empty_probe;
+    p.platform_atomic = platform_atomic;
+    p.cached = cached;
     uint64_t flags;
     uint32_t token;
-    bool ok = open_channel(&p, power_cycle, &flags) && (!watchdog || exercise_watchdog(&p)) &&
-              activate_queue(&p, flags, &token) &&
+    bool ok = open_space(&p, power_cycle, &flags) && open_tsg(&p, &p.tsg) && bind_channel(&p) &&
+              (!watchdog || exercise_watchdog(&p)) && open_nvmap(&p) && activate_queue(&p, flags, &token) &&
               (!power_cycle || exercise_power_policy(&p)) && submit_one(&p, token, 0, release_value) &&
               (!cached || submit_one(&p, token, 1, second_release));
     ok = cleanup(&p, ok);
