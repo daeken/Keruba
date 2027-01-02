@@ -233,7 +233,7 @@ fn failed_maps_do_not_consume_a_frame_or_publish_a_prefix() {
         m.map(&mut s, 0x0a00_0000, 0x0a00_1000, Perm::Write, &[]),
         Err(22)
     );
-    for device in [0x0800_0000, 0x0900_0000, 0x0a00_0000] {
+    for device in (keruba_linux::elf::MAIN_END..INTERP_BASE).step_by(1 << 21) {
         assert_eq!(
             m.protect(&mut s, device, device + PAGE, Perm::Read),
             Err(22)
@@ -244,6 +244,37 @@ fn failed_maps_do_not_consume_a_frame_or_publish_a_prefix() {
     assert_eq!(m.available(), FRAMES - 1);
     assert!(!m.mapped(&s, VA - PAGE));
     m.destroy(s);
+}
+
+#[test]
+fn main_memory_must_stop_before_the_first_possible_mmio_page() {
+    let mut m = bank();
+    let mut s = m.space().unwrap();
+    let end = keruba_linux::elf::MAIN_END;
+    assert_eq!(
+        m.map(&mut s, end - PAGE, end + PAGE, Perm::Read, &[]),
+        Err(22)
+    );
+    for va in [
+        0x0800_0000,
+        0x0900_0000,
+        end - PAGE,
+        end,
+        INTERP_BASE - PAGE,
+    ] {
+        let result = m.map(&mut s, va, va + PAGE, Perm::Read, b"here");
+        if va < end {
+            result.unwrap();
+            m.activate(&s);
+            let mut bytes = [0; 4];
+            m.read(&s, va, &mut bytes).unwrap();
+            assert_eq!(&bytes, b"here");
+        } else {
+            assert_eq!(result, Err(22));
+        }
+    }
+    m.destroy(s);
+    m.assert_drained();
 }
 
 #[test]

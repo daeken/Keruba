@@ -10,7 +10,15 @@ segment. The [proof](proof.rs) and kernel compile the same Rust bodies.
 | --- | ---: | --- |
 | AArch64 or x86-64 `ET_EXEC` | `0` | `[0x00010000, 0x08000000)` |
 | AArch64 or x86-64 main `ET_DYN`, including direct musl execution | `0x00400000` | `[0x00400000, 0x08000000)` |
-| AArch64 or x86-64 `ET_DYN` interpreter | `0x0c000000` | `[0x0c000000, 0x10000000)` |
+| Xavier `ET_EXEC` | `0` | `[0x00010000, 0x0a000000)` |
+| Xavier main `ET_DYN` | `0x00400000` | `[0x00400000, 0x0a000000)` |
+| All profiles, `ET_DYN` interpreter | `0x0c000000` | `[0x0c000000, 0x10000000)` |
+
+The first two rows describe the default builds. Even during QEMU rehearsal,
+the Xavier build maps the interrupt controller and console through privileged
+aliases above the user range. Its main image and [heap](../heap/README.md)
+stop before the VirtIO MMIO table at 160 MiB. The interpreter stays fixed.
+Compile-time checks tie these bounds together in the VM and platform code.
 
 Verus checks exact acceptance and error classification against the mathematical
 model. An accepted header has checked rebasing, a nonempty memory range and
@@ -36,5 +44,6 @@ Rust on `PATH`.
 VERUS=/absolute/path/to/verus python3 -B verification/elf-load/verify.py
 ```
 
-The runner uses `--no-cheating` and requires eleven private changes to the
-linked source to fail verification.
+The runner uses `--no-cheating` and requires twelve private changes to the
+linked source to fail verification for each window. The parser tests run
+on the default AArch64, x86-64 and Xavier profiles.

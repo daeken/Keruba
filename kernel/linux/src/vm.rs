@@ -74,6 +74,7 @@ mod heap;
 use heap::{HEAP_END, rounded_end};
 const _: () = {
     assert!(PAGE == heap::PAGE && HEAP_END <= INTERP_BASE);
+    assert!(HEAP_END == keruba_linux::elf::MAIN_END);
     assert!(MAP32_END <= crate::exec::STACK_TOP - crate::exec::STACK_SIZE);
     assert!(MAP32_END <= 1 << 31);
 };

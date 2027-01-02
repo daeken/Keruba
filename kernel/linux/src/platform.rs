@@ -185,6 +185,7 @@ impl Table {
     }
     #[cfg(not(keruba_xavier))]
     fn devices(&mut self) {
+        const _: () = assert!(keruba_linux::elf::MAIN_END <= 0x0800_0000);
         for base in [0x0800_0000usize, 0x0900_0000] {
             self.set(base / BLOCK, base as u64 | DEVICE);
         }
@@ -454,6 +455,7 @@ impl Tables {
                 // Only the 32 fixed MMIO slots. All remain privileged Device-nGnRnE
                 // with PXN and UXN in every address space, including the idle one.
                 const BASE: usize = 0x0a00_0000;
+                const _: () = assert!(keruba_linux::elf::MAIN_END <= BASE);
                 const _: () = assert!(BASE + BLOCK <= keruba_linux::elf::INTERP_BASE);
                 for i in 0..4 {
                     self.transports

@@ -793,7 +793,7 @@ impl Memory {
             && matches!(range::plan(start, end - start), range::Plan::Pages(_))
             && start.is_multiple_of(PAGE)
             && end.is_multiple_of(PAGE)
-            && (end <= 0x0800_0000 || start >= INTERP_BASE)
+            && (end <= keruba_linux::elf::MAIN_END || start >= INTERP_BASE)
     }
     fn ensure_region(&mut self, s: &mut Space, va: usize) -> usize {
         match s.region(va) {

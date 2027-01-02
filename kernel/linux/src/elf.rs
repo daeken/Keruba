@@ -3,8 +3,8 @@
 #[path = "elf_load.rs"]
 mod load;
 
-#[cfg(test)]
-use load::HIGH;
+/// End of the main executable and brk window, before the first possible device.
+pub const MAIN_END: usize = load::HIGH;
 pub use load::{Error, INTERP_BASE, INTERP_END, Segment};
 use load::{LoadHeader, MAX_SEGMENTS, biased, check_fit, load_geometry, placement};
 #[cfg(test)]
@@ -400,6 +400,21 @@ mod tests {
         assert!(matches!(parse(&bytes), Err(Error::Unsupported)));
     }
     #[test]
+    fn main_load_can_reach_but_never_cross_first_device() {
+        let limit = if cfg!(keruba_xavier) { 160 } else { 128 } << 20;
+        assert_eq!(MAIN_END, limit);
+        for mut v in [image(), pie(), fixed_dynamic(), shared_object()] {
+            // The pinned AArch64 musl rust-lld ends in the former GIC window.
+            w64(&mut v, 104, 0x0845_4338 - 0x400000);
+            assert_eq!(parse(&v).is_ok(), cfg!(keruba_xavier));
+            w64(&mut v, 104, (limit - 0x400000) as u64);
+            assert_eq!(parse(&v).unwrap().brk, limit);
+            w64(&mut v, 104, (limit - 0x400000 + 1) as u64);
+            assert!(matches!(parse(&v), Err(Error::Unsupported)));
+        }
+    }
+
+    #[test]
     fn rejects_unsafe_mapping_and_truncation() {
         let mut v = image();
         w32(&mut v, 68, 7);
@@ -408,7 +423,7 @@ mod tests {
         w64(&mut v, 104, 1);
         assert!(matches!(parse(&v), Err(Error::Invalid)));
         let mut v = image();
-        w64(&mut v, 80, 0x8000000);
+        w64(&mut v, 80, MAIN_END as u64);
         assert!(matches!(parse(&v), Err(Error::Unsupported)));
         let mut v = image();
         w64(&mut v, 24, 0x500000);
@@ -674,7 +689,7 @@ mod tests {
         w64(&mut v, 24, u64::MAX);
         assert!(matches!(parse(&v), Err(Error::Overflow)));
         let mut v = pie();
-        w64(&mut v, 104, (HIGH - PIE_BASE + 1) as u64);
+        w64(&mut v, 104, (MAIN_END - PIE_BASE + 1) as u64);
         assert!(matches!(parse(&v), Err(Error::Unsupported)));
     }
 }

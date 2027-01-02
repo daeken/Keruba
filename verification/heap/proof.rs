@@ -22,6 +22,12 @@ mod checked {
     heap_source!(checked_data, checked_step);
 
     verus! {
+    #[cfg(keruba_xavier)]
+    spec fn main_limit() -> usize { 167_772_160 }
+
+    #[cfg(not(keruba_xavier))]
+    spec fn main_limit() -> usize { 134_217_728 }
+
     spec fn page_ceiling(addr: int) -> int {
         ((addr + 4095) / 4096) * 4096
     }
@@ -38,7 +44,7 @@ mod checked {
     }
 
     spec fn covered(floor: usize, top: usize, start: usize, bytes: usize) -> bool {
-        &&& 65536 <= floor <= start < top <= 0x0800_0000
+        &&& 65536 <= floor <= start < top <= main_limit()
         &&& floor as int % 4096 == 0
         &&& start as int % 4096 == 0
         &&& bytes > 0
@@ -52,7 +58,7 @@ mod checked {
                  at as int % 4096 == 0,
                  start <= at < start as int + bytes as int,
         ensures floor <= at < top,
-                at as int + 4096 <= page_ceiling(top as int) <= 0x0800_0000,
+                at as int + 4096 <= page_ceiling(top as int) <= main_limit(),
     {}
 
     proof fn composition(floor: usize, top: usize, addr: usize, len: usize, end: usize)

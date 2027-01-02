@@ -19,8 +19,9 @@ specification calculates byte and page ends using unbounded integers.
 * Given a page-aligned floor, the live byte break, a start and a byte
   count, the predicate accepts exactly nonempty page ranges wholly
   inside the supported heap. The floor must be at least 64 KiB and
-  the break at most 128 MiB. Every page in an accepted range starts
-  below that break.
+  the break at most 128 MiB on the standard profiles or 160 MiB on
+  the [Xavier profile](../elf-load/README.md). Every page in an accepted
+  range starts below that break.
 * Combining the operations covers all requested bytes and includes
   no trailing page past the last requested byte.
 
@@ -41,7 +42,7 @@ root.
 python3 -B verification/heap/verify.py
 ```
 
-The runner checks 17 separate alterations in a temporary tree. It
+The runner checks 17 separate alterations for each window in a temporary tree. It
 requires a Verus contract failure on each, then runs the range and
 syscall tests through both ABI configurations. The host range tests
 also compare against Rust's checked arithmetic and enumerate every

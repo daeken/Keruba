@@ -5,7 +5,13 @@ macro_rules! elf_load_source {
         $data! {
             pub(super) const PAGE: usize = 4096;
             const LOW: usize = 0x10000;
-            pub(super) const HIGH: usize = 0x8000000;
+            // The Xavier profile maps the interrupt controller and console
+            // through privileged scratch aliases, even under QEMU. The
+            // first possible low MMIO mapping there is the VirtIO table.
+            #[cfg(keruba_xavier)]
+            pub(super) const HIGH: usize = 0x0a00_0000;
+            #[cfg(not(keruba_xavier))]
+            pub(super) const HIGH: usize = 0x0800_0000;
             pub(super) const PIE_BASE: usize = 0x0040_0000;
             // The interpreter window follows the AArch64 device blocks and
             // the VirtIO transport table and ends at the mmap arena.

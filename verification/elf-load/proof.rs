@@ -39,14 +39,20 @@ mod checked {
 
 verus! {
 
+#[cfg(keruba_xavier)]
+spec fn main_limit() -> usize { 167_772_160 }
+
+#[cfg(not(keruba_xavier))]
+spec fn main_limit() -> usize { 134_217_728 }
+
 spec fn placement_spec(kind: u16, interpreter: bool) -> Result<Window, Error> {
     if kind == 2 && !interpreter {
-        Ok(Window { base: 0, low: 0x10000, high: 0x0800_0000 })
+        Ok(Window { base: 0, low: 0x10000, high: main_limit() })
     } else if kind == 3 {
         if interpreter {
             Ok(Window { base: 0x0c00_0000, low: 0x0c00_0000, high: 0x1000_0000 })
         } else {
-            Ok(Window { base: 0x0040_0000, low: 0x0040_0000, high: 0x0800_0000 })
+            Ok(Window { base: 0x0040_0000, low: 0x0040_0000, high: main_limit() })
         }
     } else {
         Err(Error::Unsupported)

@@ -8,11 +8,12 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from linked_checks import ROOT, check_mutations, pinned, verus_timeout
+from linked_checks import ROOT, check_mutations, pinned, verify, verus_timeout
 
 SOURCE = Path("kernel/linux/src/elf_load.rs")
 PROOF = Path("verification/elf-load/proof.rs")
 MUTATIONS = tuple((SOURCE, *edit) for edit in (
+    ("place the default main image in the GIC block", "0x0800_0000", "0x0800_1000"),
     ("place the loader on VirtIO", "INTERP_BASE: usize = 0x0c00_0000",
      "INTERP_BASE: usize = 0x0a00_0000"),
     ("omit the load bias", "base.checked_add(va).ok_or(Error::Overflow)", "Ok(va)"),
@@ -43,7 +44,7 @@ def main():
     with TemporaryDirectory(prefix="keruba-elf-load-") as directory:
         scratch = Path(directory)
         check_mutations(command, env, scratch, inputs, MUTATIONS)
-        for profile, minimum in (("AArch64", 13), ("x86-64", 13)):
+        for profile, minimum in (("AArch64", 16), ("x86-64", 16)):
             native_env = dict(env, CARGO_TARGET_DIR=str(scratch / profile))
             native_env.pop("KERUBA_X86_TEST", None)
             if profile == "x86-64":
@@ -57,6 +58,10 @@ def main():
             count = re.search(r"test result: ok\. (\d+) passed;", result)
             if count is None or int(count[1]) < minimum:
                 raise ValueError(f"missing native ELF tests for {profile}")
+
+    xavier = ((SOURCE, "place the Xavier main image in the VirtIO table", "0x0a00_0000", "0x0a00_1000"),)
+    verify(SOURCE, PROOF, xavier + MUTATIONS[1:], "elf::tests::", 16, cfg="keruba_xavier",
+           profile=("--features", "xavier", "--lib"))
 
 
 if __name__ == "__main__":

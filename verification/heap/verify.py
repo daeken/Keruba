@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from linked_checks import verify_both_abis
+from linked_checks import verify, verify_both_abis
 
 SOURCE = Path('kernel/linux/src/vm/heap.rs')
 PROOF = Path('verification/heap/proof.rs')
@@ -33,3 +33,8 @@ MUTATIONS = tuple((SOURCE, *edit) for edit in (
 
 if __name__ == '__main__':
     verify_both_abis(SOURCE, PROOF, MUTATIONS, {'vm::heap::tests::': 2, 'process::tests::heap::': 4})
+    xavier = tuple((path, name, '0x0a00_0000', '0x09ff_f000') if old == '0x0800_0000'
+                   else (path, name, old, new) for path, name, old, new in MUTATIONS)
+    verify(SOURCE, PROOF, xavier, 'vm::heap::tests::', 3, cfg='keruba_xavier',
+           profile=('--features', 'xavier', '--bin', 'keruba-linux'),
+           extra_filters=('memory::tests::main_memory_must_stop_before_the_first_possible_mmio_page',))

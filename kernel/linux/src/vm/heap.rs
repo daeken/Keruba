@@ -4,6 +4,9 @@ macro_rules! heap_source {
     ($data:ident, $step:ident) => {
         $data! {
             pub(super) const PAGE: usize = 4096;
+            #[cfg(keruba_xavier)]
+            pub(super) const HEAP_END: usize = 0x0a00_0000;
+            #[cfg(not(keruba_xavier))]
             pub(super) const HEAP_END: usize = 0x0800_0000;
         }
 
