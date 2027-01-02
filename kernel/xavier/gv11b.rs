@@ -3,10 +3,16 @@
 use super::bpmp::{self, Channel, GPU_POWER, Io};
 use super::storage_map::gpu::{BASE, FUSE_CLOCK, GPC_CLOCK, POWER_CLOCK};
 
+#[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gv11b/acr.rs"]
+mod acr;
 #[path = "gv11b/arena.rs"]
 pub mod arena;
 #[path = "gv11b/channel.rs"]
 mod channel;
+#[cfg(test)]
+#[path = "gv11b/clear3d.rs"]
+mod clear3d;
 #[path = "gv11b/copy.rs"]
 mod copy;
 #[path = "gv11b/cursor.rs"]
@@ -15,6 +21,18 @@ mod cursor;
 mod fabric;
 #[path = "gv11b/fifo.rs"]
 mod fifo;
+#[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gv11b/firmware.rs"]
+mod firmware;
+#[cfg(test)]
+#[path = "gv11b/gr_buffers.rs"]
+mod gr_buffers;
+#[cfg(test)]
+#[path = "gv11b/gr_methods.rs"]
+mod gr_methods;
+#[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gv11b/gr_topology.rs"]
+mod gr_topology;
 #[cfg(any(test, keruba_gv11b_firmware))]
 #[path = "gv11b/gr_tables.rs"]
 pub mod gr_tables;
