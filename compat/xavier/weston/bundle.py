@@ -17,6 +17,8 @@ def main():
     parser.add_argument("--zink-work", type=Path, required=True,
                         help="verified Mesa 26.1.6 arm64 or x86 reference Zink build")
     parser.add_argument("--reference", action="store_true", help="build an amd64 test add-on")
+    parser.add_argument("--desktop", action="store_true",
+                        help="include desktop shell, launchers, terminal and DejaVu fonts")
     parser.add_argument("--zink-builder", type=Path,
                         default=Path(__file__).resolve().parents[1] / "zink/bundle.py")
     parser.add_argument("--keyring", type=Path, default=Path("/usr/share/keyrings/debian-archive-keyring.gpg"))
@@ -97,6 +99,25 @@ def main():
         if source.is_file():
             shutil.copyfile(source,top/"data"/name)
 
+    if args.desktop:
+        install(pkg_weston/archlib/"weston/desktop-shell.so", top/"modules/desktop-shell.so")
+        install(pkg_weston/"usr/libexec/weston-desktop-shell", top/"bin/weston-desktop-shell")
+        install(pkg_weston/"usr/bin/weston-terminal", top/"bin/weston-terminal")
+        # The toy toolkit loads frame buttons as well as the launcher icons.
+        data = pkg_weston/"usr/share/weston"
+        for name in ("terminal.png", "icon_ivi_simple-egl.png",
+                     "sign_close.png", "sign_minimize.png", "sign_maximize.png"):
+            shutil.copyfile(data/name, top/"data"/name)
+        (top/"fonts").mkdir()
+        for pkg, family in (("fonts-dejavu-core", "DejaVuSans"), ("fonts-dejavu-mono", "DejaVuSansMono")):
+            for suffix in (".ttf", "-Bold.ttf"):
+                name = family + suffix
+                shutil.copyfile(package(pkg)/"usr/share/fonts/truetype/dejavu"/name, top/"fonts"/name)
+        here = Path(__file__).resolve().parent
+        shutil.copyfile(here/"fonts.conf", top/"fonts.conf")
+        for script in ("desktop-client", "terminal", "triangle", "session"):
+            install(here/script, top/script)
+
     def needed(path):
         if not re.search(r"Machine:\s*"+machine+r"\s*$",run("readelf","-hW",path),re.M):
             raise ValueError(f"wrong ELF target {path}")
@@ -146,7 +167,7 @@ def main():
         queue.extend(needed(dst))
     shutil.copyfile(Path(__file__).with_name("run.sh"),top/"run")
     (top/"run").chmod(0o755)
-    info = {"signed_releases":releases, "packages":used, "needed":edges, "zink_dependencies":inherited}
+    info = {"desktop":args.desktop, "signed_releases":releases, "packages":used, "needed":edges, "zink_dependencies":inherited}
     (args.work/"provenance.json").write_text(json.dumps(info,indent=2,sort_keys=True)+"\n")
     (args.work/"FILES.sha256").write_text("".join(f"{digest(x)}  {x.relative_to(args.work/'stage')}\n"
             for x in sorted(top.rglob("*")) if x.is_file()))

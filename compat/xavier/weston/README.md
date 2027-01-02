@@ -47,7 +47,26 @@ seatd_pid=$!
 
 Use the same client commands once the DRM backend logs an enabled HDMI output. Stop the compositor and use `kill -TERM "$seatd_pid"` if you started the daemon. The launcher selects Mesa's GBM DRI backend and kmsro for the split render/display devices. Both `dri_gbm.so` and its matching libgallium are required. The add-on carries the former in `/opt/weston/gbm` and uses the latter from the verified Zink base. [GBM module discovery](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.1.6/src/gbm/main/backend.c#L104-165) · [Seat daemon startup](https://sources.debian.org/src/seatd/0.9.1-1/seatd/seatd.c/#L156) · [VT binding](https://sources.debian.org/src/seatd/0.9.1-1/seatd/server.c/#L42)
 
-The DRM backend still initializes libseat, libudev and libinput with `--continue-without-input`. Explicit card0 selection requires a discoverable DRM sysfs device and a working udev monitor on NETLINK_KOBJECT_UEVENT. Seatd must open the real DRM node, acquire master and send the device descriptor over its Unix socket. Weston requires the universal-planes client capability, a usable primary plane with its properties and formats, a connector/encoder/CRTC, framebuffer registration and vblank/flip events. Atomic KMS is optional when the legacy path works. Display/renderer sharing uses the same PRIME bridge as kmscube. The DRM path still requires physical HDMI validation. [Device selection](https://sources.debian.org/src/weston/14.0.2-1/libweston/backend-drm/drm.c/#L3705) · [udev monitor setup](https://sources.debian.org/src/weston/14.0.2-1/libweston/backend-drm/drm.c/#L4127) · [libinput seat](https://sources.debian.org/src/weston/14.0.2-1/libweston/libinput-seat.c/#L371) · [Required and optional KMS capabilities](https://sources.debian.org/src/weston/14.0.2-1/libweston/backend-drm/kms.c/#L1872)
+The DRM backend still initializes libseat, libudev and libinput with `--continue-without-input`. Explicit card0 selection requires a discoverable DRM sysfs device and a working udev monitor on NETLINK_KOBJECT_UEVENT. Seatd must open the real DRM node, acquire master and send the device descriptor over its Unix socket. Weston requires the universal-planes client capability, a usable primary plane with its properties and formats, a connector/encoder/CRTC, framebuffer registration and vblank/flip events. Atomic KMS is optional when the legacy path works. Display/renderer sharing uses the same PRIME bridge as kmscube. The [Xavier runs](../../results/xavier-20270101/gpu/) include physical HDMI captures with kiosk shell. [Device selection](https://sources.debian.org/src/weston/14.0.2-1/libweston/backend-drm/drm.c/#L3705) · [udev monitor setup](https://sources.debian.org/src/weston/14.0.2-1/libweston/backend-drm/drm.c/#L4127) · [libinput seat](https://sources.debian.org/src/weston/14.0.2-1/libweston/libinput-seat.c/#L371) · [Required and optional KMS capabilities](https://sources.debian.org/src/weston/14.0.2-1/libweston/backend-drm/kms.c/#L1872)
+
+## Windowed desktop
+
+Add `--desktop` to the build command below to include the unmodified Debian desktop shell module, its helper, weston-terminal, DejaVu Sans and Mono, and the toolkit's panel and window icons. The default build remains kiosk only. Use simple absolute paths without spaces for the bundle. The desktop launcher writes its own weston.ini to the private runtime directory. Give each desktop a separate directory.
+
+Start with the same seatd and runtime directory as for DRM above. Check that /dev/ptmx is present and devpts is mounted on /dev/pts before starting a terminal. Run these in one guest shell.
+
+```sh
+/opt/weston/run desktop > "$XDG_RUNTIME_DIR/desktop.log" 2>&1 &
+weston_pid=$!
+# Wait for desktop-client to launch and check the GL renderer in desktop.log.
+/opt/weston/run terminal --shell=/opt/weston/session &
+terminal_pid=$!
+/opt/weston/run egl
+```
+
+The optional session script prints live system information on the terminal's PTY and then starts an interactive shell. Omit the shell argument to run a normal terminal. Stop the EGL client with Ctrl-C, then stop the terminal and compositor with `kill -TERM "$terminal_pid" "$weston_pid"`. Stop your test seatd last. The desktop uses the same input-independent DRM startup as kiosk. A visible terminal does not establish that physical keyboard or mouse input works.
+
+For the amd64 software reference below, build with both `--reference --desktop` and use `run --reference desktop-headless`. This runs the same shell with a 1920×1080 headless output. Launch `run --reference terminal` and `run --reference egl` from the same runtime directory. On a headless system with no DRM devices, Mesa can report that the device allocator is unavailable and render through the software ICD.
 
 ## Reproduce and verify
 

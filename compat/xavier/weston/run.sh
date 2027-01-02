@@ -5,11 +5,11 @@ z=${WESTON_ZINK_ROOT:-/opt/zink}
 if [ "${1:-}" = "--reference" ]; then
     shift
     [ -f "$z/lib/libvulkan_lvp.so" ] || { echo "Reference mode requires the reference Zink base" >&2; exit 2; }
-    export LIBGL_ALWAYS_SOFTWARE=1
+    export LIBGL_ALWAYS_SOFTWARE=1 WESTON_RUNTIME_FLAG=--reference
     echo "mode=SOFTWARE_REFERENCE" >&2
 else
     [ -f "$z/lib/libvulkan_nouveau.so" ] || { echo "Hardware mode requires the NVK base" >&2; exit 2; }
-    unset LIBGL_ALWAYS_SOFTWARE D3D_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE
+    unset WESTON_RUNTIME_FLAG LIBGL_ALWAYS_SOFTWARE D3D_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE
     echo "mode=GV11B_HARDWARE" >&2
 fi
 if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
@@ -37,23 +37,78 @@ launch() {
 }
 mode=${1:-headless}
 [ "$#" -eq 0 ] || shift
+desktop_env() {
+    [ -x "$w/desktop-client" ] || { echo "Build the add-on with --desktop" >&2; exit 2; }
+    export WESTON_ZINK_ROOT="$z" WESTON_RUNTIME_ROOT="$w"
+    export WESTON_RUNTIME_LOADER="$z/lib/$loader" WESTON_RUNTIME_LIBS="$z/lib:$w/lib"
+    export FONTCONFIG_FILE="$w/fonts.conf" XDG_CACHE_HOME="$XDG_RUNTIME_DIR/cache"
+    export WESTON_CONFIG_FILE="$XDG_RUNTIME_DIR/keruba-weston.ini"
+}
+case "$mode" in
+    desktop|desktop-headless)
+        desktop_env
+        cat > "$WESTON_CONFIG_FILE" <<EOF
+[shell]
+client=$w/desktop-client
+locking=false
+animation=none
+startup-animation=none
+close-animation=none
+background-color=0xff17304c
+panel-color=0xff0b1424
+clock-format=seconds-24h
+
+[input-method]
+path=
+
+[terminal]
+font=DejaVu Sans Mono
+font-size=16
+
+[launcher]
+icon=$w/data/terminal.png
+path=$w/terminal
+displayname=Terminal
+
+[launcher]
+icon=$w/data/icon_ivi_simple-egl.png
+path=$w/triangle
+displayname=OpenGL ES
+EOF
+        set -- --config="$WESTON_CONFIG_FILE" --shell=desktop-shell.so "$@"
+        if [ "$mode" = desktop ]; then
+            mode=drm
+        else
+            mode=headless
+            set -- --width=1920 --height=1080 "$@"
+        fi
+        ;;
+    headless|drm)
+        set -- --no-config --shell=kiosk-shell.so "$@"
+        [ "$mode" = drm ] || set -- --width=640 --height=480 "$@"
+        ;;
+esac
 case "$mode" in
     headless)
         export EGL_PLATFORM=surfaceless GALLIUM_DRIVER=zink MESA_LOADER_DRIVER_OVERRIDE=zink
-        launch weston --no-config --backend=headless --renderer=gl --shell=kiosk-shell.so \
-            --width=640 --height=480 --idle-time=0 --socket="$WAYLAND_DISPLAY" "$@"
+        launch weston --backend=headless --renderer=gl \
+            --idle-time=0 --socket="$WAYLAND_DISPLAY" "$@"
         ;;
     drm)
         unset GALLIUM_DRIVER
         export MESA_LOADER_DRIVER_OVERRIDE=kmsro GBM_BACKEND=dri EGL_PLATFORM=drm
         export GBM_BACKENDS_PATH="$w/gbm" LIBGL_DRIVERS_PATH="$w/dri:$z/dri"
         export LIBSEAT_BACKEND=seatd SEATD_SOCK="${SEATD_SOCK:-/run/seatd.sock}"
-        launch weston --no-config --backend=drm --renderer=gl --shell=kiosk-shell.so \
+        launch weston --backend=drm --renderer=gl \
             --drm-device=card0 --continue-without-input --idle-time=0 --socket="$WAYLAND_DISPLAY" "$@"
         ;;
     seatd)
         export SEATD_VTBOUND=0
         launch seatd "$@"
+        ;;
+    terminal)
+        desktop_env
+        launch weston-terminal "$@"
         ;;
     info) launch wayland-info "$@" ;;
     shm) launch weston-simple-shm "$@" ;;
@@ -61,5 +116,5 @@ case "$mode" in
         export EGL_PLATFORM=wayland GALLIUM_DRIVER=zink MESA_LOADER_DRIVER_OVERRIDE=zink
         launch weston-simple-egl "$@"
         ;;
-    *) echo "Use headless, drm, seatd, info, shm or egl" >&2; exit 2 ;;
+    *) echo "Use desktop, desktop-headless, terminal, headless, drm, seatd, info, shm or egl" >&2; exit 2 ;;
 esac

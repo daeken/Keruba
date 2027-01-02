@@ -1,0 +1,20 @@
+#!/bin/sh
+# Run in a real PTY. Leave an interactive shell after the live system summary.
+printf '\033]0;Keruba  /  %s\007' "$(uname -m)"
+printf '\n  \033[1;36mKERUBA\033[0m   /   \033[1mWayland session\033[0m\n\n'
+printf '  \033[36mSystem\033[0m     %s %s  (%s)\n' "$(uname -s)" "$(uname -r)" "$(uname -m)"
+if [ -r /etc/os-release ]; then
+    . /etc/os-release
+    printf '  \033[36mUserspace\033[0m  %s\n' "$PRETTY_NAME"
+fi
+printf '  \033[36mTerminal\033[0m   %s   %s\n' "$(tty)" "$TERM"
+printf '  \033[36mDisplay\033[0m    %s\n' "$WAYLAND_DISPLAY"
+show() {
+    printf '\n  \033[1;32m%s\033[0m\n' "$*"
+    "$@"
+}
+show uname -a
+show uptime
+show ls -l /dev/dri
+printf '\n'
+exec /bin/sh -i

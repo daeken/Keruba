@@ -1,0 +1,5 @@
+#!/bin/sh
+# Keep the compositor-provided WAYLAND_SOCKET open across exec.
+set -eu
+exec "$WESTON_RUNTIME_LOADER" --inhibit-cache --library-path "$WESTON_RUNTIME_LIBS" \
+    "$WESTON_RUNTIME_ROOT/bin/weston-desktop-shell" "$@"

@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+exec "$WESTON_RUNTIME_ROOT/run" ${WESTON_RUNTIME_FLAG:+"$WESTON_RUNTIME_FLAG"} terminal "$@"
