@@ -37,6 +37,7 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         window.contentMinSize = NSSize(width: 746, height: 460)
         window.isReleasedWhenClosed = false
         window.delegate = self
+        window.acceptsMouseMovedEvents = true
         window.backgroundColor = NSColor(srgbRed: 0.115, green: 0.127, blue: 0.133, alpha: 1)
         buildContent()
         if let url = Bundle.main.url(forResource: "last-session", withExtension: "png"),
@@ -126,6 +127,14 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         preview.setAccessibilityElement(true)
         preview.setAccessibilityRole(.image)
         preview.setAccessibilityLabel("Xavier display")
+        preview.performPointer = { [weak self] event in
+            guard let self, self.relay?.sendPointer(event) == true else { return }
+            if case .down = event {
+                self.firstCommand = false
+                self.demoButton.isEnabled = false
+            }
+        }
+        preview.releaseButtons = { [weak self] in self?.relay?.releasePointer() }
         preview.perform = { [weak self] action in
             switch action {
             case .bytes(let bytes): self?.shortcut(bytes)
@@ -171,7 +180,7 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
 
     @objc private func showHelp() {
         if help.isShown { help.performClose(nil); return }
-        let pairs = [
+        var pairs = [
             ["⌘ Return", "Open a terminal"],
             ["⌘ ←  ↑  →  ↓", "Focus a window"],
             ["⌘ F", "Toggle Wayland fullscreen"],
@@ -183,6 +192,9 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             ["⌃ ]  then  P", "Capture 1080p to RAM on the Xavier"],
             ["⌃ ]  then  X", "Stop session"]
         ]
+        if preview.pointerEnabled {
+            pairs.insert(["Mouse / trackpad", "Point, click, drag or scroll inside the video"], at: 0)
+        }
         let rows: [[NSView]] = pairs.map { pair in
             let key = NSTextField(labelWithString: pair[0]), detail = NSTextField(labelWithString: pair[1])
             key.font = .monospacedSystemFont(ofSize: 11.5, weight: .medium)
@@ -281,6 +293,7 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
 
     private func setKeyboard(_ enabled: Bool) {
         preview.keyboardEnabled = enabled
+        if !enabled { preview.pointerEnabled = false }
         terminalButton.isEnabled = enabled
         fullscreenButton.isEnabled = enabled
         demoButton.isEnabled = enabled && firstCommand
@@ -337,8 +350,10 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             sampleStart = now
         }
         let hasFrames = state.frameCount > 0
-        let fresh = hasFrames && now - state.lastFrameTime < 3 && !state.videoEnded
+        let fresh = state.hasFreshVideo(at: now)
         setKeyboard(fresh && state.ready)
+        preview.pointerEnabled = preview.keyboardEnabled && state.pointerSupported
+        if preview.pointerEnabled { preview.flushPointerMotion() }
         if hasFrames {
             preview.caption = fresh ? nil : "Last frame"
             let rate = fps.map { String(format: "%.1f fps", $0) } ?? "Measuring fps"
@@ -360,6 +375,9 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         bootButton.isHidden = false
         setKeyboard(false)
     }
+
+    func windowDidResignKey(_ notification: Notification) { preview.cancelPointer() }
+    func windowWillBeginSheet(_ notification: Notification) { preview.cancelPointer() }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if relay == nil { return true }

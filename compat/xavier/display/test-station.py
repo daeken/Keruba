@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Offline checks for serial state changes, input boundaries and the boot menu."""
+import io
 import os
 from pathlib import Path
+import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import Mock, call, patch
 
 import station as s
+
+with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]), *sys.path]):
+    import ssh_peer as peer
 
 
 BOOT = b'new boot\r\n[1]: "primary kernel"\r\n[8]: "Keruba desktop"\r\nEnter choice: '
@@ -94,9 +100,53 @@ class StateTest(unittest.TestCase):
             ctrl.boot()
         ctrl.board_action.assert_called_once_with('check')
 
+    def test_optional_pointer_bundle(self):
+        with self.assertRaises(ValueError):
+            peer.bundle(b'launch', b'pub', pointer=b'mouse')
+        members = {'authorized_keys': (0o600, b'pub'), 'ssh-once': (0o700, b'launch')}
+        for display, pointer in ((None, None), (b'capture', None), (b'capture', b'mouse')):
+            if display:
+                members['display-capture'] = (0o700, display)
+            if pointer:
+                members['keruba-seat-pixel'] = (0o700, pointer)
+            files = peer.bundle(b'launch', b'pub', display, pointer)
+            with tarfile.open(fileobj=io.BytesIO(files)) as archive:
+                self.assertEqual(archive.getnames(), list(members))
+                for item in archive:
+                    self.assertTrue(item.isfile())
+                    self.assertEqual((item.mode, archive.extractfile(item).read()), members[item.name])
+
+    def test_pointer_requires_session_acknowledgement(self):
+        ack = b'Keruba virtual pointer ready 1920x1080\r\n'
+        events = [b'\x1b[<0;1;', b'1M', b'\x1b[<0;1920;1080m', s.STOP, b'ignored']
+        for enabled, earlier, new, active in (
+                (True, b'', ack, True), (False, b'', ack, False),
+                (True, ack, b'', False), (True, b'', b'echo ' + ack, False)):
+            ctrl = object.__new__(s.Controller)
+            ctrl.pointer = 'pixel' if enabled else None
+            ctrl.host, ctrl.board = '192.0.2.1', '192.0.2.7'
+            ctrl.cancelled = False
+            ctrl.stopping = Mock(return_value=False)
+            ctrl.client = Mock()
+            ctrl.client.poll.return_value = None
+            ctrl.input = Mock(side_effect=events if active else [s.STOP])
+            ctrl.serial = Mock()
+            ctrl.serial.data = SESSION.replace(s.DESKTOP, s.DESKTOP + new)
+            ctrl.serial.read.side_effect = [earlier] + [ctrl.serial.data] * len(events)
+            ctrl.serial.command.return_value = b'pixel-args=6\nhost-sent\nviewer=12\n'
+            with patch.object(s, 'report') as log, patch.object(s.time, 'sleep'):
+                ctrl.console()
+            control = [k for k in log.call_args_list if k in (call('POINTER'), call('READY'))]
+            self.assertEqual(control, [call('POINTER'), call('READY')] if active else [call('READY')])
+            self.assertEqual(ctrl.serial.send.call_args_list[1:],
+                             [call(b, s.console_open) for b in events[:3]] if active else [])
+            program = b'"$@"' if enabled else b'keruba-desktop console'
+            self.assertIn(program, ctrl.serial.send.call_args_list[0].args[0])
+
     def test_no_bytes_after_stop(self):
         for events in ([b'a', s.STOP, b'echo'], [b'a', b'\x1d', b'xecho']):
             ctrl = object.__new__(s.Controller)
+            ctrl.pointer = None
             ctrl.host, ctrl.board = '192.0.2.1', '192.0.2.7'
             ctrl.cancelled = False
             ctrl.stopping = Mock(return_value=False)

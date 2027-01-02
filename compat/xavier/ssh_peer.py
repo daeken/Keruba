@@ -30,11 +30,15 @@ printf 'Keruba physical SSH OK\\n'
 """
 
 
-def bundle(launcher, public, display=None):
+def bundle(launcher, public, display=None, pointer=None):
     """Only the public key and test executables cross the wire."""
     files = [('authorized_keys', 0o600, public), ('ssh-once', 0o700, launcher)]
     if display is not None:
         files.append(('display-capture', 0o700, display))
+    if pointer is not None:
+        if display is None:
+            raise ValueError('the pixel pointer requires a display session')
+        files.append(('keruba-seat-pixel', 0o700, pointer))
     tar = io.BytesIO()
     with tarfile.open(fileobj=tar, mode='w') as archive:
         for name, mode, data in files:
@@ -153,7 +157,8 @@ def run(args, work):
     subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'keruba-test',
                     '-f', client], check=True, stdin=subprocess.DEVNULL, timeout=15)
     display = args.display.read_bytes() if args.display else None
-    data = bundle(args.launcher.read_bytes(), client.with_suffix('.pub').read_bytes(), display)
+    pointer = args.pointer.read_bytes() if args.pointer else None
+    data = bundle(args.launcher.read_bytes(), client.with_suffix('.pub').read_bytes(), display, pointer)
     host = exchange(args, data)
     known.write_bytes(f'[{args.board}]:{PORT} '.encode() + host)
     print('Host public key matched serial digest', flush=True)
@@ -212,7 +217,11 @@ def main():
     mode.add_argument('--display', type=Path, metavar='DISPLAY_CAPTURE',
                       help='send compressed HDMI until the local serial console ends')
     parser.add_argument('--half', action='store_true', help='send 960x540 with --display')
+    parser.add_argument('--pointer', type=Path, help='optional serial controller with Wayland pointer support')
     args = parser.parse_args()
+    if args.pointer and (not args.display or not args.pointer.is_file()
+                         or not 0 < args.pointer.stat().st_size <= 2 * 1024 * 1024):
+        parser.error('--pointer requires --display and a serial controller program')
     if args.half and not args.display:
         parser.error('--half requires --display')
     if args.display and (sys.stdout.isatty() or not args.display.is_file()

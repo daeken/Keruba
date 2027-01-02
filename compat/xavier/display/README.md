@@ -4,7 +4,7 @@ On the development Jetson AGX Xavier, Sway renders to the HDMI port.
 The board's PCIe capture card sees that output over a real HDMI cable.
 The [camera reader](capture.c) opens `/dev/video0`, checks the V4L2
 format and sends the picture through a single authenticated SSH session.
-A Mac can show that feed in a native AppKit window. Its keyboard goes
+A Mac can show that feed in a native AppKit window. Its keyboard and mouse events go
 through the carrier serial adapter and [the existing Sway seat](../sway/README.md#control-sway-over-serial).
 The board needs neither a desktop sharing server nor a USB keyboard.
 
@@ -19,7 +19,7 @@ bound to a specific serial host. A stock build has no board address.
    The controller checks the boot files and storage, selects the alternate
    Keruba entry and starts Alpine, Sway and the terminal. Ubuntu remains
    the default. This took about 90 seconds in our native app test.
-3. Wait for **Live**. Before typing anything, choose **GPU demo** to run
+3. Wait for **Live**. Before typing or clicking in the video, choose **GPU demo** to run
    `/opt/sway/showcase --cuda`. It needs an untouched session with one
    terminal. CUDA draws Tide, Vulkan draws a cube, and glmark2 renders
    the jellyfish with OpenGL ES. Allow about two minutes for the report.
@@ -29,8 +29,15 @@ bound to a specific serial host. A stock build has no board address.
    about 30 minutes. Files in `/opt` and `/run` disappear at shutdown.
 
 The guest shell is root on an experimental writable system. The app
-accepts US ASCII and navigation keys. Click the video to focus the keyboard.
-Use **Shortcuts** for the full list.
+accepts US ASCII and navigation keys. Use **Shortcuts** for the full list.
+
+When **Shortcuts** shows **Mouse / trackpad**, move over the
+picture to point, click in a window to focus it, drag to select
+text or scroll vertically. Left, middle and right buttons work.
+A click in the video goes to the guest and disables **GPU demo**
+for this session. Opening a sheet, switching to another app or
+losing the feed releases held buttons. A drag past the edge stops
+at the last display pixel. The letterbox bars ignore new clicks.
 
 | Keys | What happens |
 | --- | --- |
@@ -46,7 +53,7 @@ Use **Shortcuts** for the full list.
 | Ctrl+] then x | End the session |
 
 If no new frame arrives for three seconds the app labels the last frame
-and suspends keyboard input. It also gates input on the current boot,
+and suspends keyboard and mouse input. It also gates input on the current boot,
 the console's ready signal and a live video connection. Check the
 physical serial console if a session fails to return to Ubuntu.
 Only one operator should use the board at a time.
@@ -149,6 +156,21 @@ bytes of the local programs and the three installed guest programs.
   }
 }
 ```
+
+For direct mouse input, also build the [optional pixel controller](../input/README.md#absolute-pointer-for-the-mac-viewer)
+and place it on the serial host. Add `"pointer": "keruba-seat-pixel"`
+to the fixture. In the `sha256` object, add `pointer` with the digest
+of that binary and `coldplug` with the digest of the installed
+`/usr/local/share/keruba-desktop/coldplug.sh`. Pin the matching version
+of the SSH peer. Omit these three new fields for keyboard-only sessions.
+
+The controller is unpacked under `/run/board` and runs with the Mesa
+bundle's dynamic loader. It leaves the NVMe installation unchanged.
+After the Sway connection succeeds, the station reports `POINTER`
+followed by `READY`. The viewer maps both resolutions to 1920 × 1080
+using the same rectangle it draws on screen. It sends absolute
+pointing events at most once per display refresh in the viewer (24 Hz).
+Buttons and scroll steps travel separately with their own positions.
 
 The station waits for one fresh CBoot menu with Ubuntu primary at 1 and
 Keruba desktop at 8. It checks for the expected hardware, storage marker,

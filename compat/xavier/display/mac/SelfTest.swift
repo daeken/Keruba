@@ -73,7 +73,55 @@ enum SelfTest {
         try check(keys.translate(code: 30, characters: "\u{1d}", plain: "]", flags: .control) == .consumed, "leader")
         try check(keys.translate(code: 34, characters: "i", plain: "i", flags: []) == .bytes([29,105]), "pointer")
         try check(keys.translate(code: 12, characters: "q", plain: "q", flags: .command) == .unhandled, "macOS shortcut")
+        try testPointer()
         try testRelay(frame: first)
+    }
+
+    private static func testPointer() throws {
+        for scale: CGFloat in [1, 2] {
+            let bounds = CGRect(x: 0, y: 0, width: 800 * scale, height: 600 * scale)
+            for (w, h) in [(640, 360), (960, 540), (1920, 1080)] {
+                let r = PreviewGeometry.imageRect(in: bounds, width: w, height: h)
+                try check(r == CGRect(x: 0, y: 75 * scale, width: 800 * scale, height: 450 * scale), "letterbox fit")
+                func at(_ x: CGFloat, _ y: CGFloat, clamp: Bool = false) -> GuestPixel? {
+                    PreviewGeometry.guest(at: CGPoint(x: x * scale, y: y * scale), in: r, clamping: clamp)
+                }
+                try check(at(0, 525) == GuestPixel(x: 1, y: 1), "top-left guest pixel")
+                try check(at(400, 300) == GuestPixel(x: 961, y: 541), "center at either backing scale")
+                try check(at(800, 75) == GuestPixel(x: 1920, y: 1080), "bottom-right guest pixel")
+                try check(at(50, 74) == nil && at(800.5, 100) == nil, "reject margins")
+                try check(at(-5, -10, clamp: true) == GuestPixel(x: 1, y: 1080), "clamped drag")
+            }
+        }
+        let wide = PreviewGeometry.imageRect(in: CGRect(x: 10, y: 4, width: 2001, height: 900), width: 960, height: 540)
+        try check(wide == CGRect(x: 211, y: 4, width: 1600, height: 900), "pixel-aligned pillarbox with offset")
+
+        var pointer = GuestPointer()
+        let a = GuestPixel(x: 1, y: 1), b = GuestPixel(x: 1680, y: 715)
+        func packet(_ event: PointerEvent) -> String? { pointer.encode(event).map { String(decoding: $0, as: UTF8.self) } }
+        try check(packet(.motion(nil, a)) == "\u{1b}[<35;1;1M", "hover")
+        for button in [GuestButton.left, .middle, .right] {
+            try check(packet(.motion(button, a)) == nil && packet(.up(button, a)) == nil, "ignore unowned drag/release")
+            try check(packet(.down(button, a)) == "\u{1b}[<\(button.rawValue);1;1M", "press")
+            try check(packet(.down(button, a)) == nil && packet(.motion(nil, b)) == nil, "no duplicate down or hover during drag")
+            try check(packet(.motion(button, b)) == "\u{1b}[<\(32 + button.rawValue);1680;715M", "drag")
+            try check(packet(.up(button, b)) == "\u{1b}[<\(button.rawValue);1680;715m", "release")
+        }
+        try check(packet(.wheel(up: true, a)) == "\u{1b}[<64;1;1M" && packet(.wheel(up: false, a)) == "\u{1b}[<65;1;1M", "scroll")
+        _ = packet(.down(.left, a))
+        _ = packet(.down(.right, b))
+        let releases = pointer.releaseAll().map { String(decoding: $0, as: UTF8.self) }
+        try check(releases == ["\u{1b}[<2;1680;715m", "\u{1b}[<0;1680;715m"] && pointer.releaseAll().isEmpty, "cancel every held button once")
+        var sample = RelayState()
+        sample.pointerSupported = true
+        sample.frameCount = 1
+        sample.lastFrameTime = 100
+        try check(!sample.acceptsInput(at: 101, pointer: true), "fresh pointer needs READY")
+        sample.ready = true
+        try check(sample.acceptsInput(at: 102.99, pointer: true) && !sample.acceptsInput(at: 103, pointer: true), "stale-frame cut-off")
+        var wheel = WheelSteps()
+        try check(wheel.take(delta: 6, precise: true) == 0 && wheel.take(delta: 10, precise: true) == 1, "trackpad accumulation")
+        try check(wheel.take(delta: -2, precise: false) == -2, "discrete wheel ticks")
     }
 
     private static func testRelay(frame: Data) throws {
@@ -110,6 +158,8 @@ enum SelfTest {
         try Data().write(to: dir.appendingPathComponent("gate"))
         let live = try wait(ready) { $0.ready && $0.frameCount > 0 }
         try check(live.status == "Test started", "relay stderr status")
+        let corner = GuestPixel(x: 1, y: 1)
+        try check(!ready.sendPointer(.down(.left, corner)), "legacy relay ignores pointer input")
         ready.send([0x41])
         ready.stop()
         ready.stop()
@@ -124,6 +174,40 @@ enum SelfTest {
         startup.stop()
         let early = try wait(startup) { $0.exited != nil }
         try check(early.exited == 0, "stop during startup sends EOF")
+
+        try install("""
+        printf 'READY\\nPOINTER\\n' >&2
+        while [ ! -f begin-frame ]; do sleep 0.02; done
+        cat frame
+        while [ ! -f end-video ]; do sleep 0.02; done
+        exec 1>&-
+        cat >pointer-bytes
+        """)
+        let interactive = try Relay(executable: script)
+        defer { interactive.stop() }
+        _ = try wait(interactive) { $0.ready && $0.pointerSupported }
+        try check(!interactive.sendPointer(.down(.right, corner)), "capability before video")
+        try Data().write(to: dir.appendingPathComponent("begin-frame"))
+        _ = try wait(interactive) { $0.frameCount > 0 }
+        // Exceed pipe capacity while the fixture is deliberately not reading.
+        // Edges, earlier keyboard data and the stop chord must arrive in order.
+        let bulk = [UInt8](repeating: 65, count: 512)
+        for _ in 0..<320 { interactive.send(bulk) }
+        try check(interactive.sendPointer(.motion(nil, corner)), "admit hover")
+        try check(interactive.sendPointer(.down(.right, corner)), "admit press")
+        let far = GuestPixel(x: 1920, y: 1080)
+        try check(interactive.sendPointer(.down(.middle, far)), "admit second press")
+        try Data().write(to: dir.appendingPathComponent("end-video"))
+        _ = try wait(interactive) { $0.videoEnded }
+        try check(!interactive.sendPointer(.motion(.right, far)), "no new motion after video ends")
+        try check(interactive.sendPointer(.up(.middle, far)), "allow paired release after video ends")
+        interactive.stop()  // Also releases right before the stop chord.
+        let done = try wait(interactive) { $0.exited != nil }
+        try check(done.exited == 0 && done.error == nil, "pointer relay ended normally")
+        let actual = try Data(contentsOf: dir.appendingPathComponent("pointer-bytes"))
+        let suffix = "\u{1b}[<35;1;1M\u{1b}[<2;1;1M\u{1b}[<1;1920;1080M\u{1b}[<1;1920;1080m\u{1b}[<2;1920;1080m"
+        let expected = Data(repeating: 65, count: 320 * 512) + Data(suffix.utf8) + Data([0x1d, 0x78])
+        try check(actual == expected, "ordered delivery under backpressure, stale release and stop cleanup")
 
         try install("""
         printf 'ERROR Video unavailable' >&2

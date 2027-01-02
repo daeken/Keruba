@@ -156,6 +156,7 @@ class Controller:
         self.peer = verified(config['peer'], self.pin['peer'])
         self.capture = verified(config['capture'], self.pin['capture'])
         self.launcher = verified(config['launcher'], self.pin['launcher'])
+        self.pointer = verified(config['pointer'], self.pin['pointer']) if 'pointer' in config else None
         self.serial = Serial(config)
         self.cancelled = False
         self.started = False
@@ -238,7 +239,8 @@ class Controller:
         # The child inherits only the video pipe. Keep its log private.
         self.client = subprocess.Popen(
             [sys.executable, '-Bu', self.peer, self.host, self.board, pin[0].decode(), self.launcher,
-             '--display', self.capture] + (['--half'] if self.half else []),
+             '--display', self.capture] + (['--half'] if self.half else [])
+            + (['--pointer', self.pointer] if self.pointer else []),
             stdin=subprocess.DEVNULL, stderr=diagnostics)
         # pread leaves the diagnostic writer's offset unchanged.
         deadline = time.monotonic() + 8
@@ -255,14 +257,29 @@ class Controller:
             f'wget -q -O once.tar http://{self.host}:18458/once && '
             f'echo "{digest}  once.tar" |sha256sum -c - && tar xf once.tar && echo display-unpacked')
         require(b'display-unpacked' in receipt.splitlines(), 'Display transfer did not verify.')
-        receipt = self.serial.command('cd /run/board && sha256sum display-capture ssh-once')
-        for pin_name, filename in [('capture', 'display-capture'), ('launcher', 'ssh-once')]:
+        files = [('capture', 'display-capture'), ('launcher', 'ssh-once')]
+        if self.pointer:
+            files.extend([('pointer', 'keruba-seat-pixel'),
+                          ('coldplug', '/usr/local/share/keruba-desktop/coldplug.sh')])
+        names = ' '.join(filename for _, filename in files)
+        receipt = self.serial.command('cd /run/board && sha256sum ' + names)
+        for pin_name, filename in files:
             line = f'{self.pin[pin_name]}  {filename}'.encode()
             require(line in receipt.splitlines(), 'Unexpected Xavier display executable.')
 
     def console(self):
         serial = self.serial
         status('Starting the GPU and Wayland keyboard…')
+        launch = b'keruba-desktop console'
+        if self.pointer:
+            # The persistent desktop remains usable without the optional
+            # controller. This copy and its arguments last for one boot.
+            response = serial.command(
+                'lib=/opt/zink/lib;set -- "$lib/ld-linux-aarch64.so.1" --inhibit-cache '
+                '--library-path "$lib" /run/board/keruba-seat-pixel '
+                '/usr/local/share/keruba-desktop/coldplug.sh;echo pixel-args=$#')
+            require(b'pixel-args=6' in response.splitlines(), 'Pixel mouse setup failed.')
+            launch = b'"$@"'
         response = serial.command(
             f'cd /run/board && nc -n -w 5 {self.host} 18458 <host.pub && echo host-sent;'
             f'./ssh-once {self.board} {self.host} --display >/opt/owner.log 2>&1 </dev/null & '
@@ -270,7 +287,7 @@ class Controller:
         require(b'host-sent' in response.splitlines() and re.search(rb'^viewer=\d+$', response, re.M),
                 'Could not start the single-session viewer.')
         self.session_start = len(serial.read())
-        serial.send(b'cd /opt;export TMPDIR=/opt;stty -g >beforetty.log;date -u;keruba-desktop console;'
+        serial.send(b'cd /opt;export TMPDIR=/opt;stty -g >beforetty.log;date -u;' + launch + b';'
                     b'echo seat-exit=$?;stty -g >aftertty.log;wait $sp;echo viewer-exit=$?;date -u\r', prompt)
         serial.wait(self.session_start, lambda b: READY in b.replace(b'\r', b'') or PROMPT in b,
                     95, 'Sway')
@@ -278,6 +295,8 @@ class Controller:
         if self.stopping():
             return
         status('Connected to Keruba')
+        if self.pointer and b'Keruba virtual pointer ready 1920x1080' in serial.data[self.session_start:].splitlines():
+            report('POINTER')
         report('READY')
         # End before the server's hard limit. Never forward anything beyond
         # the exit chord, even when it and another key arrive in one read.

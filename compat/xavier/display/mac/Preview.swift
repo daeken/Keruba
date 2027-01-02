@@ -8,13 +8,97 @@ final class Preview: NSView {
     var keyboardEnabled = false { didSet { if !keyboardEnabled { keyboard.expectingChord = false } } }
     var perform: ((KeyAction) -> Void)?
     private var keyboard = Keyboard()
+    var pointerEnabled = false { didSet { if oldValue && !pointerEnabled { cancelPointer() } } }
+    var performPointer: ((PointerEvent) -> Void)?
+    var releaseButtons: (() -> Void)?
+    private var pointerArea: NSTrackingArea?
+    private var pendingMotion: PointerEvent?
+    private var wheel = WheelSteps()
+
+    private var imageRect: CGRect {
+        guard let image = frameImage else { return .zero }
+        return PreviewGeometry.imageRect(in: convertToBacking(bounds), width: image.width, height: image.height)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerArea { removeTrackingArea(pointerArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        pointerArea = area
+    }
+
+    private func pixel(_ event: NSEvent, clamp: Bool = false) -> GuestPixel? {
+        guard pointerEnabled, window?.isKeyWindow == true, window?.attachedSheet == nil else { return nil }
+        let backing = convertToBacking(convert(event.locationInWindow, from: nil))
+        return PreviewGeometry.guest(at: backing, in: imageRect, clamping: clamp)
+    }
+
+    func cancelPointer() {
+        pendingMotion = nil
+        wheel = WheelSteps()
+        releaseButtons?()
+    }
+
+    func flushPointerMotion() {
+        if let pendingMotion { performPointer?(pendingMotion) }
+        pendingMotion = nil
+    }
+
+    private func press(_ event: NSEvent, _ button: GuestButton) {
+        window?.makeFirstResponder(self)
+        guard let p = pixel(event) else { return }
+        pendingMotion = nil
+        performPointer?(.down(button, p))
+    }
+
+    private func release(_ event: NSEvent, _ button: GuestButton) {
+        guard let p = pixel(event, clamp: true) else { return }
+        // A release carries the final coordinates, including when outside the image.
+        flushPointerMotion()
+        performPointer?(.up(button, p))
+    }
+
+    private func move(_ event: NSEvent, _ button: GuestButton? = nil) {
+        pendingMotion = pixel(event, clamp: button != nil).map { .motion(button, $0) }
+    }
+
+    override func mouseMoved(with event: NSEvent) { move(event) }
+    override func mouseExited(with event: NSEvent) {
+        if case .motion(nil, _) = pendingMotion { pendingMotion = nil }
+    }
+    override func mouseDragged(with event: NSEvent) { move(event, .left) }
+    override func rightMouseDragged(with event: NSEvent) { move(event, .right) }
+    override func otherMouseDragged(with event: NSEvent) {
+        if event.buttonNumber == 2 { move(event, .middle) } else { super.otherMouseDragged(with: event) }
+    }
+    override func mouseUp(with event: NSEvent) { release(event, .left) }
+    override func rightMouseDown(with event: NSEvent) {
+        if pointerEnabled { press(event, .right) } else { super.rightMouseDown(with: event) }
+    }
+    override func rightMouseUp(with event: NSEvent) { release(event, .right) }
+    override func otherMouseDown(with event: NSEvent) {
+        if pointerEnabled && event.buttonNumber == 2 { press(event, .middle) } else { super.otherMouseDown(with: event) }
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        if event.buttonNumber == 2 { release(event, .middle) } else { super.otherMouseUp(with: event) }
+    }
+    override func scrollWheel(with event: NSEvent) {
+        guard let p = pixel(event) else { super.scrollWheel(with: event); return }
+        if event.phase.contains(.began) { wheel = WheelSteps() }
+        let count = wheel.take(delta: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas)
+        if count != 0 { pendingMotion = nil }
+        for _ in 0..<abs(count) { performPointer?(.wheel(up: count > 0, p)) }
+    }
 
     override var acceptsFirstResponder: Bool { true }
     override var isOpaque: Bool { true }
 
-    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+    override func mouseDown(with event: NSEvent) { press(event, .left) }
     override func resignFirstResponder() -> Bool {
         keyboard.expectingChord = false
+        cancelPointer()
         return super.resignFirstResponder()
     }
     override func keyDown(with event: NSEvent) { _ = handle(event) }
@@ -36,12 +120,8 @@ final class Preview: NSView {
         NSColor(srgbRed: 0.042, green: 0.049, blue: 0.052, alpha: 1).setFill()
         bounds.fill()
         if let image = frameImage, let context = NSGraphicsContext.current?.cgContext {
-            let backing = convertToBacking(bounds)
-            let scale = min(backing.width / CGFloat(image.width), backing.height / CGFloat(image.height))
-            let w = (CGFloat(image.width) * scale).rounded(), h = (CGFloat(image.height) * scale).rounded()
-            let destination = CGRect(x: (backing.midX - w / 2).rounded(), y: (backing.midY - h / 2).rounded(),
-                                     width: w, height: h)
-            context.interpolationQuality = scale >= 1 ? .none : .high
+            let destination = imageRect
+            context.interpolationQuality = destination.width >= CGFloat(image.width) ? .none : .high
             context.draw(image, in: convertFromBacking(destination))
             if let caption {
                 let text = NSAttributedString(string: caption, attributes: [

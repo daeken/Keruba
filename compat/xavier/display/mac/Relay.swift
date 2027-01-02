@@ -6,6 +6,7 @@ import Foundation
 /// Two pipe readers publish to a single slot. The UI samples it at display cadence.
 struct RelayState {
     var ready = false
+    var pointerSupported = false
     var status = "Starting relay…"
     var error: String?
     var latestFrame: CGImage?
@@ -15,6 +16,14 @@ struct RelayState {
     var videoEnded = false
     var exited: Int32?
     var signalled = false
+
+    func hasFreshVideo(at now: TimeInterval) -> Bool {
+        frameCount > 0 && !videoEnded && now - lastFrameTime < 3
+    }
+
+    func acceptsInput(at now: TimeInterval, pointer: Bool) -> Bool {
+        ready && (!pointer || pointerSupported) && error == nil && !stopRequested && hasFreshVideo(at: now)
+    }
 }
 
 final class Relay {
@@ -23,6 +32,12 @@ final class Relay {
     private let lock = NSLock()
     private var state = RelayState()
     private var inputClosed = false  // Input and stop are owned by the UI thread.
+
+    private var pointer = GuestPointer()
+    private let writer = DispatchQueue(label: "Keruba.Display.Input")
+    private let inputSlots = DispatchSemaphore(value: 512)
+    private let motionSlot = DispatchSemaphore(value: 1)
+    private var writerFailed = false  // Accessed only on writer.
 
     init(executable: URL, half: Bool = false) throws {
         let output = Pipe(), errors = Pipe()
@@ -121,6 +136,8 @@ final class Relay {
         let line = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .controlCharacters)
         if line == "READY" {
             update { $0.ready = true }
+        } else if line == "POINTER" {
+            update { $0.pointerSupported = true }
         } else if line.hasPrefix("STATUS ") {
             update { $0.status = String(line.dropFirst(7)) }
         } else if line.hasPrefix("ERROR ") {
@@ -146,41 +163,90 @@ final class Relay {
         return copy
     }
 
-    func send(_ bytes: [UInt8]) {
-        guard !inputClosed, !bytes.isEmpty, bytes.count <= 512, process.isRunning else { return }
-        let eligible = lock.withLock {
-            state.ready && state.frameCount > 0 && state.error == nil && !state.videoEnded &&
-                ProcessInfo.processInfo.systemUptime - state.lastFrameTime < 3
+    private func acceptsInput(requirePointer: Bool) -> Bool {
+        guard !inputClosed, process.isRunning else { return false }
+        return lock.withLock {
+            state.acceptsInput(at: ProcessInfo.processInfo.systemUptime, pointer: requirePointer)
         }
-        if eligible && !write(bytes) { recordError(DisplayError("The relay stopped accepting keyboard input.")) }
     }
 
-    private func write(_ bytes: [UInt8]) -> Bool {
-        bytes.withUnsafeBytes { buffer in
-            var sent: Int
-            repeat {
-                sent = Darwin.write(input.fileHandleForWriting.fileDescriptor, buffer.baseAddress, buffer.count)
-            } while sent == -1 && errno == EINTR
-            return sent == buffer.count
+    func send(_ bytes: [UInt8]) {
+        guard !bytes.isEmpty, bytes.count <= 512, acceptsInput(requirePointer: false) else { return }
+        _ = enqueue(bytes)
+    }
+
+    @discardableResult
+    func sendPointer(_ event: PointerEvent) -> Bool {
+        // Only outstanding, previously admitted presses can generate a release.
+        // Allow their matching releases even when the image has since gone stale.
+        guard !inputClosed, event.kind == .release || acceptsInput(requirePointer: true) else { return false }
+        var next = pointer
+        guard let bytes = next.encode(event), enqueue(bytes, kind: event.kind) else { return false }
+        pointer = next
+        return true
+    }
+
+    func releasePointer() {
+        guard !inputClosed else { return }
+        for bytes in pointer.releaseAll() { _ = enqueue(bytes, kind: .release) }
+    }
+
+    /// Keep event order across keyboard and mouse input. Only motion can be
+    /// superseded during a slow read. Each held button has a reserved release.
+    private func enqueue(_ bytes: [UInt8], kind: InputKind = .normal) -> Bool {
+        let slot = kind == .motion ? motionSlot : inputSlots
+        let reservedSlot = kind != .release && slot.wait(timeout: .now()) == .success
+        if kind != .release && !reservedSlot {
+            if kind == .motion { return false }
+            recordError(DisplayError("Relay input queue is full."))
+            // Admit the triggering press and its subsequent release. The latched
+            // error closes admission for new input until the relay is restarted.
+            if kind != .press { return false }
+        }
+        writer.async { [self] in
+            defer { if reservedSlot { slot.signal() } }
+            if !writerFailed && !writePacket(bytes) {
+                writerFailed = true
+                recordError(DisplayError("The relay stopped accepting input."))
+                try? input.fileHandleForWriting.close()
+            }
+        }
+        return true
+    }
+
+    private func writePacket(_ bytes: [UInt8]) -> Bool {
+        let fd = input.fileHandleForWriting.fileDescriptor
+        // All packets fit PIPE_BUF. A full pipe accepts the whole packet or none.
+        let deadline = ProcessInfo.processInfo.systemUptime + 8
+        return bytes.withUnsafeBytes { buffer in
+            while process.isRunning {
+                let n = Darwin.write(fd, buffer.baseAddress, buffer.count)
+                if n == buffer.count { return true }
+                if n >= 0 { return false }
+                if errno == EINTR { continue }
+                guard errno == EAGAIN || errno == EWOULDBLOCK else { return false }
+                let seconds = deadline - ProcessInfo.processInfo.systemUptime
+                guard seconds > 0 else { return false }
+                var request = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                let result = poll(&request, 1, Int32(ceil(seconds * 1000)))
+                if result <= 0 && !(result == -1 && errno == EINTR) { return false }
+            }
+            return false
         }
     }
 
     func stop() {
         guard !inputClosed else { return }
+        releasePointer()
         inputClosed = true
         let ready = lock.withLock {
             state.stopRequested = true
             return state.ready
         }
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+        writer.async { [self] in
+            guard !writerFailed else { return }
             defer { try? input.fileHandleForWriting.close() }
-            guard ready, process.isRunning else { return }
-            let chord: [UInt8] = [0x1d, 0x78]
-            if !write(chord) && (errno == EAGAIN || errno == EWOULDBLOCK) {
-                // Input writes fit PIPE_BUF, so an EAGAIN leaves the entire chord unsent.
-                var request = pollfd(fd: input.fileHandleForWriting.fileDescriptor, events: Int16(POLLOUT), revents: 0)
-                if poll(&request, 1, 2_000) > 0 { _ = write(chord) }
-            }
+            if ready && process.isRunning { _ = writePacket([0x1d, 0x78]) }
         }
         // Give the relay and the board time to restore the default boot path.
         DispatchQueue.main.asyncAfter(deadline: .now() + 150) { [weak self] in

@@ -4,7 +4,7 @@ import AppKit
 if CommandLine.arguments.dropFirst().elementsEqual(["--self-test"]) {
     do {
         try SelfTest.run()
-        print("Passed Y4M framing, BT.709 rendering, keyboard and relay lifecycle checks.")
+        print("Passed Y4M framing, BT.709 rendering, keyboard, pointer and relay lifecycle checks.")
     } catch {
         FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
         exit(1)
