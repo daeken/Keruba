@@ -39,6 +39,11 @@ MARKER = b'keruba-xavier-ext4-persistence-v1\n'
 INIT = br'''#!/bin/sh
 set -eu
 /bin/mount -t proc proc /proc
+# execveat passes scripts to /bin/sh as /dev/fd/N. Set this up after
+# boot since Linux can mount devtmpfs over the image's /dev directory.
+if [ ! -e /dev/fd ] && [ ! -L /dev/fd ]; then
+    /bin/ln -s /proc/self/fd /dev/fd
+fi
 /bin/sh /usr/local/sbin/keruba-resolver || echo 'xavier-ext4: resolver setup failed' >&2
 if /bin/mount -t sysfs sysfs /sys; then
     echo 'xavier-ext4: sysfs mounted'

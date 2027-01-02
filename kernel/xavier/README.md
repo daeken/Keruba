@@ -1,4 +1,22 @@
-# First serial probe for Jetson AGX Xavier
+# Jetson AGX Xavier
+
+Keruba boots Alpine on the Tegra194 development kit from an alternate
+CBoot entry. The serial, RAM, storage and network builds below are
+different images. The table describes what we have run on the kit.
+
+## Hardware status
+
+| Device | Running on the physical kit | Remaining work |
+| --- | --- | --- |
+| Boot and console | L4T R32 CBoot, firmware device tree, EL2 to EL1, two-way serial over the Tegra Combined UART and PSCI reset | The USB serial adapter belongs to the carrier. Keruba has no native USB host or device driver. |
+| CPUs and memory | [Four Carmel cores](../../compat/results/xavier-20270101/smp/README.md), GICv2, per-core timers, MMU and [30 GiB written and checked twice](../../compat/results/xavier-20270101/memory/README.md) | The four other cores and their clusters still need bring-up. |
+| PCIe and NVMe | PCIe C0, Gen 3 ×4, 512 GB SSD, [read-only partition devices](../../compat/results/xavier-20270101/alpine-drives/README.md) and [writable ext4 root](../../compat/results/xavier-20270101/nvme-root/README.md) in a guarded 64 MiB file | Other PCIe ports and the HDMI capture card need their own driver work. No routine whole-partition writes. |
+| eMMC | SDMMC4 reads the 31.3 GB user area, both GPT copies and [42 partition entries](../../compat/results/xavier-20270101/alpine-drives/README.md) | The [guarded write path](#alpine-on-a-guarded-emmc-extent) awaits a physical run. |
+| Ethernet | [Gigabit EQOS](../../compat/results/xavier-20270101/ethernet/README.md), Marvell PHY, DHCPv4, DNS, ping, TCP, UDP, HTTPS and [SSH](../../compat/results/xavier-20270101/ethernet/ssh/README.md) | One polled queue per direction. No Wi-Fi or Bluetooth driver. |
+| Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1 random bytes, Tegra RTC readout | The on-chip seconds counter reset on boot. The PMIC calendar path still needs a hardware check. Power and thermal policy remain with firmware. |
+| Video and peripherals | Serial is the working user interface | HDMI input and output, GPU, cameras, audio, accelerator and general expansion bus drivers remain open. |
+
+## First serial probe
 
 This is a small freestanding Keruba image for the Tegra194 development
 kit. It starts on CPU 0 at EL2, reads the firmware device tree, prints
@@ -434,6 +452,33 @@ buffer in batches. When a read fails, the kernel removes the new
 pages. Replacing live pages still requires staging all the file bytes
 before changing the mapping. The [mapping tests](../linux/src/vm/snapshot.rs)
 exercise both paths, including a read failure after two full batches.
+
+### Executing files larger than the cache
+
+A dynamic disk build can read an ELF file's headers and load the segments
+in batches. It no longer needs a cached copy of the entire executable or
+its interpreter. The RAM budget for the mapped segments and the ELF address
+windows still apply. A new image only replaces the running program after
+all reads and mappings succeed.
+
+Build the [same static test](../../compat/xavier/exec-disk.c) for Linux
+and Keruba and copy it to the test guest. Pass a directory on writable
+ext4. The shell case needs procfs mounted at `/proc` and `/dev/fd`
+pointing at `/proc/self/fd`, as set up by the current Alpine fixture.
+
+```sh
+python3 -B scripts/xavier_alpine.py --exec-disk exec-disk
+chmod +x exec-disk
+./exec-disk /tmp
+```
+
+The program creates two sparse 145 MiB files and removes them afterward.
+It checks arguments, the environment, zeroed memory, exit codes and scripts
+run through file descriptors. The close-on-exec script case expects
+`ENOENT`, since the shell cannot reopen the closed descriptor. All five
+checks passed under Linux 6.12.121 and Keruba in Arm QEMU on separate
+copies of the same 64 MiB ext4 image. The previous kernel returned
+`ENOSPC` on the first ELF launch.
 
 ### Build Keruba under Alpine on the Xavier
 

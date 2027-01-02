@@ -561,6 +561,8 @@ def main():
     standalone = cli.add_mutually_exclusive_group()
     standalone.add_argument('--mmap-file', type=Path, metavar='OUTPUT',
                             help='build the file mapping test for a mounted filesystem')
+    standalone.add_argument('--exec-disk', type=Path, metavar='OUTPUT',
+                            help='build the large executable test for a mounted filesystem')
     standalone.add_argument('--mmap-placement', type=Path, metavar='OUTPUT',
                             help='build the standalone mmap placement and timing test')
     standalone.add_argument('--cpu-timing', type=Path, metavar='OUTPUT',
@@ -581,9 +583,9 @@ def main():
     args = cli.parse_args()
     programs = {'ssh-once': args.ssh_launcher, 'stream-copy': args.stream_copy,
                 'cpu-timing': args.cpu_timing, 'mmap-placement': args.mmap_placement,
-                'mmap-file': args.mmap_file}
+                'mmap-file': args.mmap_file, 'exec-disk': args.exec_disk}
     selected = [(name, dest) for name, dest in programs.items() if dest is not None]
-    if args.probe_image and (not selected or args.ssh_launcher or args.mmap_file):
+    if args.probe_image and (not selected or args.ssh_launcher or args.mmap_file or args.exec_disk):
         cli.error('--probe-image needs --stream-copy, --cpu-timing or --mmap-placement')
     if selected:
         (program, output), = selected

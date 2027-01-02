@@ -8,7 +8,9 @@ and gives you a local Bash prompt with Python 3.14.4. Alpine starts
 OpenRC, lets you log in over SSH and installs packages with `apk`.
 Both distributions boot from writable ext4 disks.
 
-**Alpine 3.25.1 boots on a physical Jetson AGX Xavier.** Four CPUs
+**Alpine 3.25.1 boots on a physical Jetson AGX Xavier.** See the
+[hardware table](kernel/xavier/README.md#hardware-status) for the devices
+we have tested on the board and the ones still missing. Four CPUs
 ran all six musl thread tests. We installed four local packages with
 `apk`, ran `jq` and `tree`, and verified **30 GiB twice**
 in one process. Each unmap restored the exact free-memory count.
@@ -71,6 +73,12 @@ That first build targeted QEMU Arm. The board used a manually set clock,
 a DNS override on its first clone and Alpine's linker. After we saved the
 DHCP resolver settings in a regular file, an ordinary GitHub clone and
 `git fsck` succeeded on the same boot.
+
+We also tested the [large executable loader](kernel/xavier/README.md#executing-files-larger-than-the-cache)
+in Arm QEMU. Keruba ran Rust’s 157 MB linker directly from ext4 and
+compiled, linked and ran a small Rust program. Linux and Keruba each
+passed the same five checks with two sparse 145 MiB files on a 64 MiB
+filesystem.
 
 We saved the [first serial output](compat/results/xavier-20270101/README.md),
 the [first BusyBox shell](compat/results/xavier-20270101/kernel/README.md),
