@@ -14,10 +14,18 @@ use keruba_linux::{
 };
 use transport::Disk::Nvme;
 
+#[path = "root_window.rs"]
+mod window;
+use window::Window;
+
 const EIO: i32 = 5;
 const EINVAL: i32 = 22;
 const EROFS: i32 = 30;
-const SECTORS: u64 = (BLOCK_SIZE / gpt::SECTOR_BYTES) as u64;
+// Bind the transport's sector and request sizes to the linked proof.
+const _: () = {
+    assert!(BLOCK_SIZE == 4096 && gpt::SECTOR_BYTES == 512);
+    assert!(window::SECTORS as usize * gpt::SECTOR_BYTES == BLOCK_SIZE);
+};
 const PREFIX: &[u8] = b"keruba.nvme=";
 const MAGIC: &[u8; 16] = b"KerubaNVMeRoot01";
 
@@ -129,42 +137,6 @@ impl Request {
             }
         }
         Ok(window)
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct Window {
-    data: u64,
-    blocks: u32,
-}
-
-impl Window {
-    fn within(head: u64, blocks: u32, first: u64, last: u64, total: u64) -> Option<Self> {
-        // Include the complete head and tail pages in the capacity test.
-        if blocks == 0
-            || first == 0
-            || head <= first
-            || !head.is_multiple_of(SECTORS)
-            || last >= total
-            || head.checked_add((u64::from(blocks) + 2) * SECTORS)? > last + 1
-        {
-            return None;
-        }
-        Some(Self {
-            data: head + SECTORS,
-            blocks,
-        })
-    }
-
-    fn tail(&self) -> u64 {
-        self.data + u64::from(self.blocks) * SECTORS
-    }
-
-    fn lba(&self, block: u32) -> Result<u64> {
-        if block >= self.blocks {
-            return Err(EIO);
-        }
-        Ok(self.data + u64::from(block) * SECTORS)
     }
 }
 

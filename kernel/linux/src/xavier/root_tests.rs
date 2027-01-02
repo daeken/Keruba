@@ -165,6 +165,19 @@ fn rejects_ambiguous_placement_overflow_and_escaped_tail() {
 }
 
 #[test]
+fn full_block_requests_at_the_largest_aligned_end_are_exact() {
+    let end = u64::MAX - 7;
+    let blocks = u32::MAX;
+    let head = end - (u64::from(blocks) + 2) * 8;
+    let window = Window::within(head, blocks, 1, end - 1, end).unwrap();
+    assert_eq!(window.lba(0), Ok(head + 8));
+    assert_eq!(window.tail(), end - 8);
+    assert_eq!(window.lba(blocks - 1), Ok(end - 16));
+    assert_eq!(window.lba(blocks), Err(EIO));
+    assert!(Window::within(head, blocks, 1, end - 2, end).is_none());
+}
+
+#[test]
 fn readonly_boot_issues_no_write_or_flush_and_flush_failure_still_stops() {
     let mut ro = Volume::open(sample(), CMD, true).unwrap();
     assert_eq!(ro.write(0, &[0; BLOCK_SIZE]), Err(EROFS));
