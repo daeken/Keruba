@@ -1,0 +1,61 @@
+tree 35604941044b25a424de96bbfcd72b1c2d859b6b
+first-serial.bin sha256 e9b1357647b3685e31b9d03723bbae7586020d1fdfd4b1617b2e1fc642083715
+Keruba GPU GR package FECS=22725/4496 GPCCS=11382/2308 instruction/data bytes
+Keruba GPU GR preflight nonctx/ctx/method/bundle(1) ops=Ok([325, 789, 1775, 2194])
+Keruba GPU kind=0x0 instance=0 engine=0 runlist=0 intr=12 reset=12 base=0x400000 fault=Some(64)
+Keruba GPU kind=0x13 instance=0 engine=2 runlist=0 intr=5 reset=6 base=0x104000 fault=Some(15)
+Keruba GPU kind=0x13 instance=1 engine=3 runlist=0 intr=6 reset=7 base=0x104000 fault=Some(16)
+Keruba GPU kind=0x13 instance=2 engine=1 runlist=1 intr=7 reset=21 base=0x104000 fault=Some(17)
+Keruba GPU GR runlist=0 async CE2 runlist=1
+Keruba GPU GR start MC/PMU engine=[40200100, 0, 0, 0]
+Keruba GPU GR enabled MC/PMU engine=[58201100, 0, 0, 0]
+Keruba GPU GR HWCFG PMU/FECS/GPCCS=[400cc060, 40204080, 40102840, 0]
+Keruba GPU GR GPC/PES0/PES1/LTC=[40004, 5, a, 2]
+Keruba GPU GR TPC/SM masks and ZCULL/FS writes=[f, ff, 5, 4a]
+Keruba GPU GR GPCCS/FECS/PMU offsets and bytes=[1000, 5000, c000, 23a00]
+Keruba GPU GR staged instance/BL bytes/ACR VA/argv=[82a4b000, 200, 100000, 5fc4]
+Keruba GPU GR ACR before CPU/mailboxes/IRQ=[10, 0, 0, 0]
+Keruba GPU GR ACR halted CPU/mailboxes/IRQ=[50, 0, 0, 10]
+Keruba GPU GR PMU message tail/head/header/type=[4d2c, 4d5c, 43007, 0]
+Keruba GPU GR PMU INIT first queue index/base/head/tail=[0, 4c2c, 4c2c, 4c2c]
+Keruba GPU GR PMU INIT HPQ/LPQ sizes and message offset=[80, 80, 4d2c, 4d5c]
+Keruba GPU GR PMU INIT trailing sizes and managed base=[0, 0, 80, 4dac]
+Keruba GPU GR PMU INIT command and message ranges=[4c2c, 4cac, 4d2c, 4dac]
+Keruba GPU GR PMU command queue offset/end/head/tail=[4c2c, 4cac, 4c2c, 4c2c]
+Keruba GPU GR PMU message tail/head/header/type=[4d5c, 4d68, 10c0a, 0]
+Keruba GPU GR PMU region acknowledged=[0, 4c2c, 4d5c, 4d68]
+Keruba GPU GR prepared writes/engine/fifo/intr=[145, 0, 10011114, 0]
+Keruba GPU GR FECS arbiter instance/current/command/status=[82a7e000, b0082a7e, 0, 300]
+Keruba GPU GR PMU command queue offset/end/head/tail=[4c2c, 4cac, 4c3c, 4c3c]
+Keruba GPU GR PMU message tail/head/header/type=[4d68, 4d74, 1010c0a, 3]
+Keruba GPU GR PMU FECS and GPCCS acknowledged=[c, 4c3c, 4d68, 4d74]
+Keruba GPU GR FECS ready mailboxes and intr=[1, 0, 0, b0082a7e]
+Keruba GPU GR FECS golden/ZCULL/PM bytes=[37d00, 28200, 1600, 0]
+Keruba GPU GR ECC units/PCE mask/FB MMU/GR intr=[0, 1, 8208001, 0]
+Keruba GPU GR device prepared intr/exception/status/engine=[0, 0, 0, 0]
+Keruba GPU GR device tables intr/exception/status/engine=[0, 0, 0, 0]
+Keruba GPU GR channel PDB/instance/runlist/VEID header=[82a80000, a0082c53, 82c55000, 201000]
+Keruba GPU GR FECS bound current/new/mailbox/intr=[a0082c53, a0082c53, 10, 0]
+Keruba GPU GR golden tables intr/exception/status/engine=[0, 0, 0, 0]
+Keruba GPU GR golden magic/GPC/bytes/nonzero words=[600dc0de, 1, 37d00, 1386]
+Keruba GPU GR context intr/exception/status/engine=[0, 0, 0, 0]
+Keruba GPU GR C397 command/target/words/token=[3ae000, 3b5000, 39, 795b6b7d]
+Keruba GPU GR C397 incomplete GET/PUT/report/token=[0, 1, 86a49482, 795b6b7d]
+Keruba GPU GR GR queue instance/channel/base/status=[a0082c53, 15000003, 20082c55, 2]
+Keruba GPU GR GR queue engine/FIFO intr/GR intr/MMU=[10011114, 0, 0, 0]
+Keruba GPU GR GR PBDMA0 status/GP fetch/intr=[10013001, 0, 1000000, 0]
+Keruba GPU GR GR PBDMA1 status/GP fetch/intr=[10021090, 0, 0, 0]
+Keruba GPU GR GR queue instance/channel/base/status=[a0082c53, 15000002, 20082c55, 2]
+Keruba GPU GR GR queue engine/FIFO intr/GR intr/MMU=[10011114, 0, 0, 0]
+Keruba GPU GR GR PBDMA0 status/GP fetch/intr=[1001d001, 0, 1000000, 0]
+Keruba GPU GR GR PBDMA1 status/GP fetch/intr=[10021090, 0, 0, 0]
+Keruba GPU GR restored MC/PMU engine=[40200100, 0, 0, 0]
+Keruba GPU GR management=Err(Draw(Stop(PreemptTimeout)))
+Keruba GPU released State { powered: false, clocks: [true, false, false] }
+Keruba GPU stopped Stop(PreemptTimeout)
+Keruba HDMI saved /dev/hdmi-boot.y4m live /dev/video0
+Keruba SMP online=8
+Alpine Linux 3.25.1 / aarch64 (ext4 root)
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  initial.y4m
+Keruba SMP parked=7 migrations=165 overlap_ns=22720
+Keruba power down

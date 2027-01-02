@@ -114,11 +114,13 @@ With two pictures drawn ahead of time, the application received about
 display refresh](compat/results/xavier-20270101/gpu/vblank/README.md).
 Copies can still tear.
 
-**The Xavier's 3D engine is the next step.** [Keruba started the GPU
-management processor and both graphics controllers](compat/results/xavier-20270101/gpu/controllers/README.md).
-The front-end controller reported that a graphics context needs 228,608
-bytes. These are the first replies from the hardware that will run 3D
-work. The cube above still uses the CPU for its shaders.
+**The Xavier's 3D engine has drawn its first pixels.** Keruba
+[started the graphics controllers](compat/results/xavier-20270101/gpu/controllers/README.md),
+saved a 228,608-byte graphics context and [cleared a rectangle in
+hardware](compat/results/xavier-20270101/gpu/clear/README.md). Exactly
+1,702 pixels changed and all 4,096 passed the check. That operation
+uses fixed-function hardware. The next test is getting Mesa's Vulkan
+driver to run vertex and fragment shaders on the GPU.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP

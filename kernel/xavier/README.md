@@ -91,7 +91,12 @@ controller IDs, the FECS ready handshake and three size replies.
 The front-end controller reported a 228,608-byte context, 164,352
 bytes for ZCULL and 5,632 bytes for performance monitoring.
 The boot CPU polls the controllers with interrupt delivery masked.
-They run once at inventory time and release their power and clock votes.
+[Four more hardware tests](../../compat/results/xavier-20270101/gpu/clear/README.md)
+covered device setup, saving and restoring the initial GR context and
+a C397 clear. The first submission stalled with PBDMA0 reporting
+`ENG_RESET`. Runlist 0 needs both logical copy engines enabled alongside
+GR. With those votes, the hardware wrote the expected report and all
+4,096 pixels matched. The boot test then releases power and clocks.
 CE2 and the Linux display interface remain available afterwards.
 
 The shared-page directory now lives in the boot metadata arena.
