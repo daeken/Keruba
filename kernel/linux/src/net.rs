@@ -7,6 +7,8 @@ mod client;
 #[cfg(keruba_net_client)]
 pub(crate) use client::ConnectWait;
 mod link;
+pub(crate) mod route;
+mod route_wire;
 pub(crate) use link::{Devices, LinkStats};
 #[cfg(feature = "xavier-ethernet")]
 pub(crate) use link::{Ethernet, RandomSource};
@@ -62,6 +64,7 @@ pub struct Storage<'a> {
     tcp_transmit: [[u8; BUFFER]; STREAMS],
     datagrams: [[[u8; BUFFER]; 2]; DATAGRAMS],
     packets: [[[udp::PacketMetadata; 8]; 2]; DATAGRAMS],
+    routes: route::Ports,
     unix: unix::Buffers,
 }
 impl Storage<'_> {
@@ -74,6 +77,7 @@ impl Storage<'_> {
             tcp_transmit: [[0; BUFFER]; STREAMS],
             datagrams: [[[0; BUFFER]; 2]; DATAGRAMS],
             packets: [[[udp::PacketMetadata::EMPTY; 8]; 2]; DATAGRAMS],
+            routes: route::Ports::empty(),
             unix: [[0; unix::BUFFER]; unix::SOCKETS],
         }
     }
@@ -167,6 +171,7 @@ pub struct Network<'a> {
     next_port: u16,
     #[cfg(keruba_net_client)]
     next_connect: u64,
+    pub(crate) routes: &'a mut route::Ports,
     pub(crate) unix: unix::Unix<'a>,
 }
 
@@ -244,6 +249,7 @@ impl<'a> Network<'a> {
             next_port: 49152 + (u16::from_le_bytes([seed[0], seed[1]]) & 0x3fff),
             #[cfg(keruba_net_client)]
             next_connect: 1,
+            routes: &mut storage.routes,
             unix: unix::Unix::new(&mut storage.unix),
         }
     }
@@ -447,6 +453,10 @@ impl<'a> Network<'a> {
         Ok(i)
     }
     pub fn close(&mut self, i: usize) {
+        if let Some(slot) = route::slot(i) {
+            self.routes.close(slot);
+            return;
+        }
         if let Some(slot) = unix_slot(i) {
             self.unix.close(slot);
             return;
@@ -473,7 +483,7 @@ impl<'a> Network<'a> {
         self.entries[i] = Entry::default()
     }
     pub fn datagram(&self, i: usize) -> bool {
-        i >= STREAMS
+        (STREAMS..COUNT).contains(&i)
     }
     fn in_use(&self, i: usize, port: u16) -> bool {
         self.entries.iter().enumerate().any(|(j, e)| {
@@ -583,6 +593,9 @@ impl<'a> Network<'a> {
         }
     }
     pub fn ready(&self, i: usize) -> u16 {
+        if let Some(slot) = route::slot(i) {
+            return self.routes.ready(slot);
+        }
         if let Some(slot) = unix_slot(i) {
             return self.unix.ready(slot);
         }
@@ -636,6 +649,9 @@ impl<'a> Network<'a> {
         result
     }
     pub fn queued(&mut self, i: usize) -> Result<usize> {
+        if let Some(slot) = route::slot(i) {
+            return Ok(self.routes.queued(slot));
+        }
         if let Some(slot) = unix_slot(i) {
             return Ok(self.unix.queued(slot));
         }
@@ -693,6 +709,9 @@ impl<'a> Network<'a> {
         Ok((n, peer))
     }
     pub fn read(&mut self, i: usize, out: &mut [u8], peek: bool) -> Result<usize> {
+        if let Some(slot) = route::slot(i) {
+            return self.routes.read(slot, out, peek);
+        }
         if let Some(slot) = unix_slot(i) {
             return self
                 .unix
@@ -767,6 +786,9 @@ impl<'a> Network<'a> {
         pid: i32,
         now: keruba_linux::vfs::Timespec,
     ) -> Result<usize> {
+        if let Some(slot) = route::slot(i) {
+            return self.route_request(slot, pid, bytes);
+        }
         if let Some(slot) = unix_slot(i) {
             self.unix.maybe_autobind(slot)?;
             return self.unix.send_with_rights(

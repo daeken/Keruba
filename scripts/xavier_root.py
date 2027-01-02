@@ -17,7 +17,16 @@ FOLDER = OUT / 'root-alpine'
 ARGS = ('console=ttyAMA0 root=/dev/vda rootfstype=ext4 rw init=/sbin/init '
         'keruba.audit=memory keruba.cpus=4')
 SCRIPT = (b'uname -a\ncat /sys/devices/system/cpu/online\n'
-          b'cat /var/lib/xavier-ext4-marker\nexit\n')
+          b'cat /var/lib/xavier-ext4-marker\n'
+          b'ifconfig eth0\n'
+          b'cat /proc/net/route\n'
+          b'ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up\n'
+          b'ip link show\n'
+          b'ip addr show\n'
+          b'ip route show\n'
+          b'route -n\n'
+          b'cat /proc/net/route /proc/net/pnp\n'
+          b'exit\n')
 
 
 def digest(path):
@@ -36,8 +45,14 @@ def verify(data, second):
                   b'xavier-ext4: sysfs mounted', b'xavier-ext4: ' + marker,
                   b'xavier-ext4: ready', b'Alpine Linux 3.25.1 / aarch64 (ext4 root)',
                   b'\n0-3\n', b'\nkeruba-xavier-ext4-persistence-v1\n',
+                  b'inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0',
+                  b'10.0.2.0/24 dev eth0 scope link  src 10.0.2.15',
+                  b'Kernel IP routing table', b'eth0\t0002000A\t00000000\t0001\t',
+                  b'\n#MANUAL\n',
                   b'Keruba SMP outstanding_at_stop=0', b'Keruba power down\n'):
         check(text.count(value) == 1, f'missing or repeated {value!r}')
+    for value in (b'link/ether 52:54:00:12:34:56', b'mtu 1500 state UP'):
+        check(text.count(value) == 2, f'ip link and ip addr disagree on {value!r}')
     for value in (b'Keruba initrd ', b'panic', b'failed', b'errno', b'Keruba boot refused'):
         check(value not in text, f'unexpected {value!r}')
 

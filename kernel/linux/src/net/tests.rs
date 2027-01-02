@@ -96,6 +96,51 @@ fn network<'a>(nic: Nic, storage: &'a mut Storage<'a>) -> Network<'a> {
     provider
 }
 
+#[test]
+fn netlink_dump_snapshots_interface_state_and_poll_readiness() {
+    let (nic, peer) = Nic::pair();
+    let mut storage = Storage::empty();
+    let mut net = network(nic, &mut storage);
+    let id = net.routes.open(3).unwrap();
+    let mut request = [0; 20];
+    request[..4].copy_from_slice(&20u32.to_ne_bytes());
+    request[4..6].copy_from_slice(&22u16.to_ne_bytes()); // RTM_GETADDR
+    request[6..8].copy_from_slice(&0x301u16.to_ne_bytes());
+    request[8..12].copy_from_slice(&12u32.to_ne_bytes());
+    let send = |net: &mut Network<'_>, data: &[u8]| {
+        net.write(id, data, 7, keruba_linux::vfs::Timespec::default())
+    };
+    assert_eq!(net.ready(id), POLLOUT);
+    assert_eq!(send(&mut net, &request), Ok(20));
+    assert_eq!(send(&mut net, &request), Err(16));
+    assert_eq!(net.ready(id), POLLOUT | POLLIN);
+    let len = net.queued(id).unwrap();
+    assert!(len > 20 && len <= route::REPLY);
+    let mut out = [0; route::REPLY];
+    assert_eq!(net.read(id, &mut out[..16], true), Ok(16));
+    assert_eq!(out[4..6], 20u16.to_ne_bytes()); // RTM_NEWADDR
+    assert_eq!(out[8..12], 12u32.to_ne_bytes());
+    assert_eq!(out[12..16], 7u32.to_ne_bytes());
+    assert_eq!(net.queued(id), Ok(len));
+    net.configure(LOCAL_IP, MASK, false).unwrap();
+    assert_eq!(net.read(id, &mut out, false), Ok(len));
+    assert!(out[..len].windows(4).any(|v| v == LOCAL_IP));
+    assert_eq!(net.read(id, &mut out, false), Err(AGAIN));
+    assert_eq!(net.ready(id), POLLOUT);
+    assert_eq!(send(&mut net, &request), Ok(20));
+    assert_eq!(net.queued(id), Ok(20)); // only NLMSG_DONE when down
+    assert_eq!(net.read(id, &mut out[..2], false), Ok(2));
+    assert_eq!(net.queued(id), Ok(0));
+    assert_eq!(send(&mut net, &[0; route::REQUEST + 1]), Err(90));
+    request[4] = 24; // RTM_NEWROUTE is not a query
+    assert_eq!(send(&mut net, &request), Err(95));
+    assert_eq!(net.queued(id), Ok(0));
+    assert!(peer.incoming.borrow().is_empty());
+    net.close(id);
+    assert_eq!(net.routes.open(2), Ok(id));
+    assert_eq!(net.queued(id), Ok(0));
+}
+
 struct Peer<'a> {
     iface: Interface,
     sockets: SocketSet<'a>,

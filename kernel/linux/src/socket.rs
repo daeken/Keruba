@@ -4,6 +4,7 @@
 #[cfg(feature = "bootstrap")]
 mod datagram;
 mod local;
+mod route;
 
 use crate::{
     Kernel, RETRY,
@@ -173,6 +174,9 @@ impl Kernel<'_> {
         if a[0] as i32 == 1 {
             return self.create_unix(a);
         }
+        if a[0] as i32 == i32::from(net::route::FAMILY) {
+            return self.create_route(a);
+        }
         if a[0] as i32 != i32::from(AF_INET) {
             return Err(97);
         }
@@ -303,6 +307,8 @@ impl Kernel<'_> {
             || matches!(num, 211 | 212) && a[2] as u32 & DONTWAIT != 0;
         let result = if let Some(slot) = net::unix_slot(id) {
             self.unix_call(num, slot, a)
+        } else if let Some(slot) = net::route::slot(id) {
+            self.route_call(num, slot, a)
         } else {
             match num {
                 200 => {
@@ -395,7 +401,7 @@ impl Kernel<'_> {
         }
         if !matches!(
             req,
-            0x8913..=0x8916 | 0x8919 | 0x891b | 0x891c | 0x8921 | 0x8927 | 0x8933
+            0x8913..=0x8916 | 0x8919 | 0x891b | 0x891c | 0x8921 | 0x8927 | 0x8933 | 0x8942
         ) {
             return Err(25);
         }
@@ -448,6 +454,8 @@ impl Kernel<'_> {
                 data[2..8].copy_from_slice(&self.net.mac()?)
             }
             0x8933 => data[..4].copy_from_slice(&1i32.to_le_bytes()),
+            // SIOCGIFTXQLEN. The stack has no software queuing discipline.
+            0x8942 => data[..4].copy_from_slice(&0i32.to_le_bytes()),
             _ => unreachable!(),
         }
         self.copyout(ptr, &ifreq)?;
