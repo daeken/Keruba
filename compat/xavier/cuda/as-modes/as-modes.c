@@ -73,12 +73,17 @@ static int alloc_dma(int nvmap, int previous)
     return (int)create.handle;
 }
 
-static void map_page(int as, int dma, uint64_t va, uint64_t offset)
+enum {
+    FIXED_KIND = NVGPU_AS_MAP_BUFFER_FLAGS_FIXED_OFFSET | NVGPU_AS_MAP_BUFFER_FLAGS_DIRECT_KIND_CTRL,
+    SM_FLAGS = FIXED_KIND | NVGPU_AS_MAP_BUFFER_FLAGS_CACHEABLE | NVGPU_AS_MAP_BUFFER_FLAGS_IO_COHERENT,
+};
+_Static_assert(SM_FLAGS == 0x115 && NV_KIND_INVALID == -1 && GPU_PAGE == 4096,
+               "R32 SM message mapping ABI");
+
+static void map_kind(int as, int dma, uint64_t va, uint64_t offset, uint32_t flags, int16_t kind)
 {
     struct nvgpu_as_map_buffer_ex_args map = {
-        .flags = NVGPU_AS_MAP_BUFFER_FLAGS_FIXED_OFFSET |
-                 NVGPU_AS_MAP_BUFFER_FLAGS_DIRECT_KIND_CTRL,
-        .compr_kind = NV_KIND_INVALID, .incompr_kind = 0,
+        .flags = flags, .compr_kind = NV_KIND_INVALID, .incompr_kind = kind,
         .dmabuf_fd = (uint32_t)dma, .page_size = GPU_PAGE,
         .buffer_offset = offset, .mapping_size = GPU_PAGE, .offset = va,
     };
@@ -86,10 +91,36 @@ static void map_page(int as, int dma, uint64_t va, uint64_t offset)
     require(map.offset == va, "mapping kept its fixed VA");
 }
 
+static void map_page(int as, int dma, uint64_t va, uint64_t offset)
+{
+    map_kind(as, dma, va, offset, FIXED_KIND, 0);
+}
+
 static void unmap_page(int as, uint64_t va)
 {
     struct nvgpu_as_unmap_buffer_args unmap = {.offset = va};
     CALL(as, NVGPU_AS_IOCTL_UNMAP_BUFFER, &unmap);
+}
+
+static void sm_message_mode(int ctrl, int nvmap)
+{
+    static const int16_t kinds[] = {0xca, 0xcb};
+    int dma = alloc_dma(nvmap, -1);
+    int as = as_open(ctrl, false);
+    uint64_t va = alloc_space(as, small_region(as), 1, false, 0);
+    for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); ++i) {
+        printf("sm-message kind=0x%x flags=0x%x page=%u\n",
+               (unsigned)kinds[i], (unsigned)SM_FLAGS, (unsigned)GPU_PAGE);
+        map_kind(as, dma, va, 0, SM_FLAGS, kinds[i]);
+        unmap_page(as, va);
+        puts("sm-message map_unmap=pass checking_pitch_reuse");
+        map_kind(as, dma, va, 0, SM_FLAGS, 0);
+        unmap_page(as, va);
+        puts("sm-message pitch_reuse=pass");
+    }
+    release_4k(as, va, 1);
+    close_fd(as);
+    close_fd(dma);
 }
 
 static void basic_mode(int ctrl, int first, int other, bool managed)
@@ -145,8 +176,9 @@ int main(int argc, char **argv)
 {
     bool managed_only = argc == 2 && strcmp(argv[1], "--managed") == 0;
     bool sparse_only = argc == 2 && strcmp(argv[1], "--sparse") == 0;
-    if (argc != 1 && !managed_only && !sparse_only) {
-        fprintf(stderr, "usage: %s [--managed | --sparse]\n", argv[0]);
+    bool sm_message = argc == 2 && strcmp(argv[1], "--sm-message") == 0;
+    if (argc != 1 && !managed_only && !sparse_only && !sm_message) {
+        fprintf(stderr, "usage: %s [--managed | --sparse | --sm-message]\n", argv[0]);
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -163,6 +195,15 @@ int main(int argc, char **argv)
         .gpu_characteristics_buf_size = sizeof(gpu),
     };
     CALL(ctrl, NVGPU_GPU_IOCTL_GET_CHARACTERISTICS, &query);
+    if (sm_message) {
+        require(gpu.arch == NVGPU_GPU_ARCH_GV110 && gpu.impl == NVGPU_GPU_IMPL_GV11B,
+                "GV11B GPU for Volta SM message kinds");
+        sm_message_mode(ctrl, nvmap);
+        close_fd(nvmap);
+        close_fd(ctrl);
+        puts("PASS sm-message");
+        return 0;
+    }
     printf("advertised user_managed=%d sparse=%d\n",
            !!(gpu.flags & NVGPU_GPU_FLAGS_SUPPORT_USERSPACE_MANAGED_AS),
            !!(gpu.flags & NVGPU_GPU_FLAGS_SUPPORT_SPARSE_ALLOCS));

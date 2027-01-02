@@ -1,6 +1,6 @@
 # Xavier R32.6.1 GPU address-space modes
 
-The probe opens fresh address spaces and allocates two two-page IOVMM dma-bufs. It checks ordinary and sparse GPU VA allocation, fixed mappings, unmapping, and VA reuse. It never binds a channel or submits GPU commands. Its results measure the ioctl contract. Sparse PTE contents are covered separately by the page-table builder tests. [Address-space and NvMap baseline probes](../memory/README.md)
+The default run opens fresh address spaces and allocates two two-page IOVMM dma-bufs. It checks ordinary and sparse GPU VA allocation, fixed mappings, unmapping, and VA reuse. It never binds a channel or submits GPU commands. Its results measure the ioctl contract. Sparse PTE contents are covered separately by the page-table builder tests. [Address-space and NvMap baseline probes](../memory/README.md)
 
 Build from the checkout root with the published Jetson Linux headers. Use gcc on Linux arm64 or the cross compiler below. [Header sources and checksums](../discovery/README.md#published-headers-and-build)
 
@@ -10,8 +10,13 @@ Build from the checkout root with the published Jetson Linux headers. Use gcc on
     ./as-modes
     ./as-modes --managed
     ./as-modes --sparse
+    ./as-modes --sm-message
 
 The default run covers ordinary fixed maps in both kinds of address space, an allocator-chosen sparse area in a kernel-managed space, and a fixed sparse area in a userspace-managed space. The narrower modes exercise the features independently. The probe prints the advertised capabilities and attempts the requested mode even while its capability bit is withheld. It ends with PASS address-space modes only after freeing the reservations and closing the descriptors.
+
+## Volta SM message mappings
+
+On GV11B, `--sm-message` reserves one 4 KiB GPU VA. It maps the first 4 KiB of its own IOVMM dma-buf there with uncompressed kind `0xca`, unmaps it, then maps and unmaps pitch kind `0` at the same VA with the same backing. It repeats the sequence with kind `0xcb`. Each map requests `compr_kind = -1` and flags `0x115` for a fixed, cacheable, I/O-coherent map with direct kind control. Each successful map must return the exact reserved VA. The probe checks every unmap and prints `PASS sm-message` after cleanup. This measures mapping acceptance and VA reuse without submitting a GPU command or accessing the message pages. [Volta MMU kinds](https://github.com/NVIDIA/open-gpu-doc/blob/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/manuals/volta/gv100/dev_mmu.ref.txt#L266-L267) · [R32 map flags and kind fields](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L1906-L2050)
 
 ## R32 contract and Keruba integration
 
