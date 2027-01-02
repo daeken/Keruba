@@ -136,6 +136,10 @@ driver read each pinned page saved 0.907 ms per frame at the median.
 The GPU copy took about 2.60 ms in both runs. Direct KMS throughput
 rose 12.6% at the median of five runs per boot. The seven reference
 images, two paced flip trials and Weston terminal check passed on both.
+[Boot 171](../compat/results/xavier-20270101/gpu/sway-showcase/README.md)
+ran the faster path under Sway with Vulkan, OpenGL ES and CUDA. The
+HDMI samples showed all three moving. The compositor still logged
+six layout timeouts and an input delay of 44 ms.
 
 ## Building inside Keruba
 

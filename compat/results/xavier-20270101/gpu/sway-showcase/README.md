@@ -1,5 +1,30 @@
 # Packaged Sway showcase on Xavier
 
+## Repeating the desktop test with direct PRIME conversion
+
+On [boot 171](board-171.txt), the Jetson ran the same packaged Sway
+session with [one-pass color conversion](../scanout/README.md) on
+kernel `e32acf1c`. The terminal showed `Linux 6.12.121-keruba`. A
+virtual keyboard and pointer provided the input. The cube attached
+420 Vulkan buffers and glmark2 reported 10 fps over 60 seconds.
+Tide produced 240 CUDA frames in 38.648 seconds. All 120 repeated
+views matched byte for byte. Wayland returned all 240 buffers.
+
+The HDMI recorder sampled 64 frames over eight seconds. 61 were
+distinct. The [same four regions](../sway-trio/README.md) showed
+motion in all three graphics windows at once on 24 of 63 transitions.
+The terminal sample stayed fixed. This is a motion check at 8 Hz.
+The capture rate does not measure application throughput.
+
+The compositor logged six transaction timeouts while arranging windows,
+one input delay of 44 ms, two EGL device query errors and one EDID
+parse failure. The Wayland client printed two primary node diagnostics.
+The clients finished, the desktop stayed open and the 956 GPU copies
+passed the final data and guard checks. Closing Sway restored the
+original HDMI image. The [same boot tested a larger write to eMMC](../../emmc-first-write/README.md).
+
+## Original packaged run
+
 Physical Jetson AGX Xavier boot 160 used kernel `25cbeec8` and the
 [showcase runner at `4ba8cd11`](../../../../xavier/sway/README.md#run-the-gpu-demo).
 Sway 1.10.1 used Mesa 26.1.6 Zink and NVK with the GV11B renderer. The
@@ -51,9 +76,10 @@ guards and completed the ext4 filesystem check.
 ```sh
 p=compat/results/xavier-20270101/gpu/sway-showcase
 python3 "$p/check.py" --git .
-python3 "$p/check.py" --raw "$BOOT_160_ARCHIVE"
+python3 "$p/check.py" --raw "$BOOT_160_ARCHIVE" --prime "$BOOT_171_ARCHIVE"
 ```
 
-Raw replay accepts the capture directory or the original sealed ZIP
-with SHA-256
-`c41a21d67a58f2937de5ea48859176ccced8365d022a58b328f6e58740fd0998`.
+The public check needs only the repository. Each optional replay
+argument accepts a private capture directory or its original sealed
+ZIP. The checker verifies the ZIP digest before reading the logs.
+Use either argument on its own to replay one boot.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay the Boot 160 packaged Sway showcase without extracting its archive."""
+"""Replay the packaged Sway showcase and the subsequent direct PRIME run."""
 import argparse
 import gzip
 from hashlib import sha256
@@ -59,6 +59,21 @@ SMOKE = "PASS Sway HDMI-A-1 Zink on NVK GV11B, IPC, Wayland globals and terminal
 TIDE_HASH = "4cdf3a10ab90e3d9"
 
 
+PRIME_TREE = "eab38d510fbc3809e799241b2efab26e706348b2"
+PRIME_LOGS = {
+    "logs": "62084f39ca0ad3106072cb0ec10f007bade13cc7a92f6a88f330a0c687074b60",
+    "kitlogs": "19000b58d06661430044360c0f7a965effb6b31f038e736fb9ec291ed05723ec",
+    "cams": "e307d2435e21e275cd27394e4d2df8bb66cb68a0f6dac50e170219cbd7a2ec87",
+}
+PRIME_CLIP = (
+    "3e3161888a5d22b8b61ffbd492332f3c632a045d3a528ed6ff699ef8fd1ef141",
+    "e0d42157706019261e3abedf0cdb414c391c1a4dcf33f5e2710cc90167d05b55",
+    61, (1, 41, 38, 46), (0, 40, 37, 45), 24,
+)
+PRIME_TIMEOUTS = 6
+PRIME_ZIP = "d522d99ae6b6424af08a6fafe144ba9f73cd0feba01a375869a825ffba7f9de3"
+
+
 def require(ok, label):
     if not ok:
         raise ValueError(label)
@@ -84,19 +99,20 @@ def git_sources(repo):
     def git(*args):
         return subprocess.check_output(["git", "-C", repo, *args])
 
-    for rev, tree in (("25cbeec8", KERNEL_TREE), ("4ba8cd11", RUNNER_TREE)):
+    for rev, tree in (("25cbeec8", KERNEL_TREE), ("4ba8cd11", RUNNER_TREE), ("e32acf1c", PRIME_TREE)):
         require(git("rev-parse", rev + "^{tree}").decode().strip() == tree, f"{rev} source tree")
-    require(sha256(git("show", "4ba8cd11:compat/xavier/sway/showcase")).hexdigest() == RUNNER, "runner source")
+    for rev in ("4ba8cd11", "e32acf1c"):
+        require(sha256(git("show", f"{rev}:compat/xavier/sway/showcase")).hexdigest() == RUNNER, "runner source")
     require(b"CLOSE_FB =>" in git("show", "25cbeec8:kernel/linux/src/drm/abi.rs"), "kernel CLOSEFB handler")
     recipe = git("show", "4ba8cd11:compat/xavier/sway/bundle.py")
     require(all(name in recipe for name in (b"libc6", b"libdl.so.2", b"libpthread.so.0", b"librt.so.1")),
             "matching libc compatibility DSOs in bundle recipe")
 
 
-def read_logs(root, serial):
+def read_logs(root, serial, boot=160, archives=ARCHIVES, count=80):
     logs = {}
-    for stem, digest in ARCHIVES.items():
-        name = f"{stem}-160.tgz"
+    for stem, digest in archives.items():
+        name = f"{stem}-{boot}.tgz"
         packed = (root / name).read_bytes()
         require(sha256(packed).hexdigest() == digest and f"{digest}  {name}" in serial, f"{stem} archive digest")
         with tarfile.open(fileobj=io.BytesIO(packed), mode="r:gz") as bundle:
@@ -106,10 +122,10 @@ def read_logs(root, serial):
                 with bundle.extractfile(member) as stream:
                     data = stream.read()
                 tag = member[:-4]
-                path = root / f"{tag}-160.log"
+                path = root / f"{tag}-{boot}.log"
                 require(not path.exists() or path.read_bytes() == data, f"{tag} loose log")
                 logs[tag] = data.decode("utf-8", errors="replace")
-    require(len(logs) == 80, "80 archived logs")
+    require(len(logs) == count, f"{count} archived logs")
     return logs
 
 
@@ -124,54 +140,62 @@ def windows(log):
     return dict(visit(json.loads(log)))
 
 
+def check_desktop(logs, session, timeouts):
+    version, inputs, outputs = (json.loads(logs[session + name + "json"]) for name in ("version", "inputs", "outputs"))
+    log = logs[session + "swaylog"]
+    info = logs[session + "infoerr"]
+    expected = [] if session == "em" else ["keyboard", "pointer"]
+    require(version["human_readable"] == "1.10.1" and sorted(i["type"] for i in inputs) == expected,
+            f"{session} Sway version and input seat")
+    active = [out["current_mode"] for out in outputs if out["active"]]
+    require([(m["width"], m["height"], m["refresh"]) for m in active] == [(1920, 1080, 59940)]
+            and RENDERER in log and list(windows(logs[session + "treejson"])) == ["term"],
+            f"{session} hardware display and terminal IPC")
+    require("Failed to close FB" not in log and len(re.findall(r"Transaction .* timed out", log)) == timeouts
+            and info.count("Device has no primary node") == 2, f"{session} desktop diagnostics")
+
+
 def desktop(logs):
     require(SMOKE in logs["strict"].splitlines() and 'set_title("Keruba' in logs["smterminallog"]
             and re.search(r"wl_buffer#\d+\.release\(", logs["smterminallog"]), "input-equipped desktop smoke")
     for session, timeouts in (("sm", 1), ("fg", 7), ("pkdesk", 6), ("em", 6)):
-        version, inputs, outputs = (json.loads(logs[session + name + "json"]) for name in ("version", "inputs", "outputs"))
-        log = logs[session + "swaylog"]
-        info = logs[session + "infoerr"]
-        expected = [] if session == "em" else ["keyboard", "pointer"]
-        require(version["human_readable"] == "1.10.1" and sorted(i["type"] for i in inputs) == expected,
-                f"{session} Sway version and input seat")
-        active = [out["current_mode"] for out in outputs if out["active"]]
-        require([(m["width"], m["height"], m["refresh"]) for m in active] == [(1920, 1080, 59940)]
-                and RENDERER in log and list(windows(logs[session + "treejson"])) == ["term"],
-                f"{session} hardware display and terminal IPC")
-        require("Failed to close FB" not in log and len(re.findall(r"Transaction .* timed out", log)) == timeouts
-                and info.count("Device has no primary node") == 2, f"{session} desktop diagnostics")
+        check_desktop(logs, session, timeouts)
     require("PASS drm-clients" in logs["clients"] and "PASS uinput desktop devices=2 destroyed=2" in logs["uidev"]
             and "syncobjs live=1027" in logs["sync"], "DRM, input cleanup and syncobj probes")
 
 
-def showcases(logs):
+def check_clients(logs, name, result, fps, render=None, wayland=None):
     trio = {"term": (8, 8, 949, 529), "tide": (963, 37, 949, 500),
             "cube": (8, 572, 949, 500), "jelly": (963, 572, 949, 500)}
     duo = {**trio, "jelly": (963, 37, 949, 1035)}
     del duo["tide"]
-    for name, result, fps in (("sh", "show", 10), ("pk", "kit", 10), ("du", "pair", 12)):
-        cuda = name != "du"
-        require(windows(logs[name + "before"]) == {"term": (8, 37, 1904, 1035)}
-                and windows(logs[name + "together"]) == (trio if cuda else duo)
-                and windows(logs[name + "after"]) == {"term": (8, 8, 1904, 1064)},
-                f"{name} before, concurrent and restored window trees")
-        flags = f"CUDA={int(cuda)} HDMI_capture={int(cuda)}"
-        require(f"PASS Sway Vulkan and OpenGL ES, {flags}" in logs[result].splitlines(), f"{name} runner")
-        gl, vk = logs[name + "gl"], logs[name + "vk"]
-        require(RENDERER in gl and f"[jellyfish] duration=60: FPS: {fps} " in gl
-                and gl.rstrip().endswith("GV11B_NVK_WAYLAND_PASS glmark"), f"{name} GLES")
-        require("Selected GPU 0: GV11B Tegra (NVK GV11B), type: IntegratedGpu" in vk
-                and vk.count("wl_surface#3.attach(wl_buffer#") == 420 and vk.count("wl_surface#3.commit(") == 421
-                and vk.rstrip().endswith("GV11B_NVK_WAYLAND_PASS vkcube"), f"{name} hardware Vulkan")
-        require(logs[name + "layout"].count('"success": true') == (7 if cuda else 5), f"{name} layout IPC")
-        if cuda:
-            render, wayland = ("39.790", 40913) if name == "sh" else ("38.305", 39290)
-            ordered(logs[name + "tide"], "^wayland_direct_configure=945x1033 destination=944x531$",
-                    "^wayland_direct_configure=945x498 destination=880x495$",
-                    f"^wayland_commits=240 frame_callbacks=240 buffer_releases=240 peak_busy=2 elapsed_ms={wayland}$",
-                    "^loop=pass unique_phases=120 repeated_frames=120 comparison=bytes$",
-                    f"^PASS tide frames=240 rgba=960x540 elapsed_s={re.escape(render)} "
-                    f"stream_fnv1a64={TIDE_HASH} guards=pass alpha=pass$")
+    cuda = name != "du"
+    require(windows(logs[name + "before"]) == {"term": (8, 37, 1904, 1035)}
+            and windows(logs[name + "together"]) == (trio if cuda else duo)
+            and windows(logs[name + "after"]) == {"term": (8, 8, 1904, 1064)},
+            f"{name} before, concurrent and restored window trees")
+    flags = f"CUDA={int(cuda)} HDMI_capture={int(cuda)}"
+    require(f"PASS Sway Vulkan and OpenGL ES, {flags}" in logs[result].splitlines(), f"{name} runner")
+    gl, vk = logs[name + "gl"], logs[name + "vk"]
+    require(RENDERER in gl and f"[jellyfish] duration=60: FPS: {fps} " in gl
+            and gl.rstrip().endswith("GV11B_NVK_WAYLAND_PASS glmark"), f"{name} GLES")
+    require("Selected GPU 0: GV11B Tegra (NVK GV11B), type: IntegratedGpu" in vk
+            and vk.count("wl_surface#3.attach(wl_buffer#") == 420 and vk.count("wl_surface#3.commit(") == 421
+            and vk.rstrip().endswith("GV11B_NVK_WAYLAND_PASS vkcube"), f"{name} hardware Vulkan")
+    require(logs[name + "layout"].count('"success": true') == (7 if cuda else 5), f"{name} layout IPC")
+    if cuda:
+        ordered(logs[name + "tide"], "^wayland_direct_configure=945x1033 destination=944x531$",
+                "^wayland_direct_configure=945x498 destination=880x495$",
+                f"^wayland_commits=240 frame_callbacks=240 buffer_releases=240 peak_busy=2 elapsed_ms={wayland}$",
+                "^loop=pass unique_phases=120 repeated_frames=120 comparison=bytes$",
+                f"^PASS tide frames=240 rgba=960x540 elapsed_s={re.escape(render)} "
+                f"stream_fnv1a64={TIDE_HASH} guards=pass alpha=pass$")
+
+
+def showcases(logs):
+    check_clients(logs, "sh", "show", 10, "39.790", 40913)
+    check_clients(logs, "pk", "kit", 10, "38.305", 39290)
+    check_clients(logs, "du", "pair", 12)
     require(logs["absent"].strip() == "showcase: missing /opt/tide/tide-dmabuf", "CUDA opt-in preflight")
 
 
@@ -216,22 +240,27 @@ def video_metrics(stream, frames):
     return digest.hexdigest(), len(seen), tuple(map(len, regions)), changes, together
 
 
+def check_capture(root, serial, logs, name, boot, expected):
+    packed, original, distinct, region, moving, together = expected
+    path = root / f"{name}-{boot}.y4m.gz"
+    require(file_digest(path) == packed and f"{packed}  {name}.gz" in serial, f"{name} compressed transfer")
+    rows = logs[name + "times"].splitlines()
+    require(len(rows) == 9 and rows[-1] == "clip frames=64 bytes=199066049", f"{name} clip count")
+    arrivals = []
+    for i, row in enumerate(rows[:8]):
+        fields = row.split()
+        require(len(fields) == 11 and fields[:3] == ["clip", f"{i * 8:02}", "us"], f"{name} clip timings")
+        arrivals.extend(map(int, fields[3:]))
+    require(0 <= arrivals[0] < arrivals[-1] < 8_100_000 and all(a < b for a, b in zip(arrivals, arrivals[1:])),
+            f"{name} arrival order")
+    with path.open("rb") as source, gzip.GzipFile(fileobj=source) as stream:
+        require(video_metrics(stream, len(arrivals)) == (original, distinct, region, moving, together)
+                and f"{original}  {name}.y4m" in serial, f"{name} full-frame digest and motion")
+
+
 def captures(root, serial, logs):
-    for name, (packed, original, distinct, region, moving, together) in CLIPS.items():
-        path = root / f"{name}-160.y4m.gz"
-        require(file_digest(path) == packed and f"{packed}  {name}.gz" in serial, f"{name} compressed transfer")
-        rows = logs[name + "times"].splitlines()
-        require(len(rows) == 9 and rows[-1] == "clip frames=64 bytes=199066049", f"{name} clip count")
-        arrivals = []
-        for i, row in enumerate(rows[:8]):
-            fields = row.split()
-            require(len(fields) == 11 and fields[:3] == ["clip", f"{i * 8:02}", "us"], f"{name} clip timings")
-            arrivals.extend(map(int, fields[3:]))
-        require(0 <= arrivals[0] < arrivals[-1] < 8_100_000 and all(a < b for a, b in zip(arrivals, arrivals[1:])),
-                f"{name} arrival order")
-        with path.open("rb") as source, gzip.GzipFile(fileobj=source) as stream:
-            require(video_metrics(stream, len(arrivals)) == (original, distinct, region, moving, together)
-                    and f"{original}  {name}.y4m" in serial, f"{name} full-frame digest and motion")
+    for name, expected in CLIPS.items():
+        check_capture(root, serial, logs, name, 160, expected)
     require(f"{BOOT}  initial.y4m" in serial, "original display digest")
     for name, digest in (("dpoff", OFF), ("dpon", BOOT), ("post", BOOT)):
         path = root / f"{name}-160.y4m"
@@ -257,6 +286,48 @@ def raw(root):
             and "Pass 5: Checking group summary information" in post.read_text(), "Ubuntu eMMC verification")
 
 
+def raw_prime(root):
+    require((root / "source-tree").read_text().strip() == PRIME_TREE, "Boot 171 source tree")
+    serial = (root / "first-serial.bin").read_bytes().decode("utf8", errors="replace").replace("\r", "")
+    logs = read_logs(root, serial, 171, PRIME_LOGS, 27)
+    ordered(serial, "^PASS Xavier eMMC write 8389156 bytes$", f"^{KIT}  sway-desk160b\\.tgz$",
+            f"^{RUNNER}  .*sway/showcase$", "^CUDA-KIT-READY$",
+            "^Keruba DRM NEON checked_bytes=8294400 wrong_pages=0 source=PRIME$",
+            "^Keruba DRM first blit checked_bytes=8294400 wrong_u64=0$",
+            "^Sway desktop ready on wayland-1 with Zink on NVK GV11B$",
+            "^COMPLETED uinput desktop=1 mouse_reports=2 keys=9 keyboard_reports=18$",
+            "^kit-exit=0$", "^desk-up$", r"  pk\.y4m$",
+            r"^Keruba GPU CE2 stream closed=956 .*data_and_guards=true$", "^final-exit=143$", "^ui-exit=0$",
+            f"^{BOOT}  post\\.y4m$", r"^Keruba HDMI frames=67 slots=0xf late=0 stop=Ok\(\(\)\)$",
+            "^Keruba SMP outstanding_at_stop=0$", "^Keruba SMP parked=7 ",
+            r"^Keruba eMMC root .* stop=Ok\(\(\)\)$", "^Keruba power down$")
+    require(f"{BOOT}  initial.y4m" in serial and file_digest(root / "post-171.y4m") == BOOT,
+            "Boot 171 HDMI restoration")
+    require("PASS uinput desktop devices=2 destroyed=2" in logs["uidev"], "input cleanup")
+    check_desktop(logs, "pkdesk", PRIME_TIMEOUTS)
+    log = logs["pkdeskswaylog"]
+    require(log.count("event processing lagging behind by 44ms") == 1
+            and log.count("Failed to parse EDID") == 1 and log.count("EGL_BAD_PARAMETER") == 2,
+            "Boot 171 input and display diagnostics")
+    check_clients(logs, "pk", "kit", 10, "38.648", 39584)
+    check_capture(root, serial, logs, "pk", 171, PRIME_CLIP)
+
+
+def prime_receipt():
+    return (
+        "boot=171 kernel=e32acf1c sway=1.10.1 renderer=Zink/NVK-GV11B mode=1920x1080@59.940\n"
+        "seat=virtual keyboard_reports=18 mouse_reports=2 input_delay_ms=44\n"
+        "upload=PRIME neon_checked_bytes=8294400 wrong_pages=0 blit_checked_bytes=8294400 wrong_u64=0\n"
+        "cube_attaches=420 gles_reported_fps=10 cuda_commits=240 callbacks=240 releases=240\n"
+        f"tide_stream_fnv1a64={TIDE_HASH} phases=120 repeats=120 comparison=bytes render_s=38.648 wayland_ms=39584\n"
+        f"hdmi samples=64 distinct={PRIME_CLIP[2]} roi_distinct=1,41,38,46 joint_motion={PRIME_CLIP[5]}/63\n"
+        f"transaction_timeouts={PRIME_TIMEOUTS} framebuffer_close_errors=0 primary_node_diagnostics=2 "
+        "edid_parse_diagnostics=1 egl_query_errors=2\n"
+        "hdmi_late=0 shutdown_outstanding=0 secondaries_parked=7 emmc_stop=ok\n"
+        f"recording_sha256={PRIME_CLIP[1]}\nrestored_sha256={BOOT}\n"
+    )
+
+
 def receipt():
     return (
         "boot=160 kernel=25cbeec8 runners=4ba8cd11 sway=1.10.1 Mesa=26.1.6 renderer=Zink/NVK-GV11B\n"
@@ -280,9 +351,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--git", metavar="REPO")
     parser.add_argument("--raw", type=Path, metavar="CAPTURE")
+    parser.add_argument("--prime", type=Path, metavar="CAPTURE", help="replay Boot 171")
     args = parser.parse_args()
     try:
         require((HERE / "board-160.txt").read_bytes() == receipt().encode("ascii"), "public receipt")
+        require((HERE / "board-171.txt").read_bytes() == prime_receipt().encode("ascii"), "Boot 171 receipt")
         if args.git:
             git_sources(args.git)
         if args.raw and args.raw.is_dir():
@@ -291,10 +364,16 @@ def main():
             require(file_digest(args.raw) == ZIP, "sealed Boot 160 ZIP digest")
             with zipfile.ZipFile(args.raw) as archive:
                 raw(zipfile.Path(archive))
+        if args.prime and args.prime.is_dir():
+            raw_prime(args.prime)
+        elif args.prime:
+            require(file_digest(args.prime) == PRIME_ZIP, "sealed Boot 171 ZIP digest")
+            with zipfile.ZipFile(args.prime) as archive:
+                raw_prime(zipfile.Path(archive))
     except (OSError, ValueError, KeyError, EOFError, subprocess.CalledProcessError,
             tarfile.TarError, zipfile.BadZipFile) as error:
         parser.exit(1, f"FAIL {error}\n")
-    print("PASS Boot 160 packaged Sway showcase receipt")
+    print("PASS packaged Sway showcase receipts for boots 160 and 171")
 
 
 if __name__ == "__main__":

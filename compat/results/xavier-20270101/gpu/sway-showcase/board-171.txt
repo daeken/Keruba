@@ -1,0 +1,10 @@
+boot=171 kernel=e32acf1c sway=1.10.1 renderer=Zink/NVK-GV11B mode=1920x1080@59.940
+seat=virtual keyboard_reports=18 mouse_reports=2 input_delay_ms=44
+upload=PRIME neon_checked_bytes=8294400 wrong_pages=0 blit_checked_bytes=8294400 wrong_u64=0
+cube_attaches=420 gles_reported_fps=10 cuda_commits=240 callbacks=240 releases=240
+tide_stream_fnv1a64=4cdf3a10ab90e3d9 phases=120 repeats=120 comparison=bytes render_s=38.648 wayland_ms=39584
+hdmi samples=64 distinct=61 roi_distinct=1,41,38,46 joint_motion=24/63
+transaction_timeouts=6 framebuffer_close_errors=0 primary_node_diagnostics=2 edid_parse_diagnostics=1 egl_query_errors=2
+hdmi_late=0 shutdown_outstanding=0 secondaries_parked=7 emmc_stop=ok
+recording_sha256=e0d42157706019261e3abedf0cdb414c391c1a4dcf33f5e2710cc90167d05b55
+restored_sha256=eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32
