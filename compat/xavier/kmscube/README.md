@@ -9,11 +9,12 @@ Use a quiet terminal for stdin. The program watches fd 0 for interruption on eac
 ```sh
 tar -C / -xzf kmscube-addon.tgz
 /opt/kmsc/run
+KMSCUBE_FRAMES=419 /opt/kmsc/run
 ```
 
 The add-on includes the Debian Mesa 26 GBM plugin `/opt/kmsc/gbm/dri_gbm.so` and the packaged Tegra, Nouveau and Zink DRI loader aliases. Its launcher sets `GBM_BACKENDS_PATH` before opening card0. The stock GBM library opens this module at runtime, so checking only the executable’s ELF dependencies misses it. Boot 111 exposed this omission in the first add-on. [GBM module loading](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.1.6/src/gbm/main/backend.c#L104-165)
 
-The launcher passes `-D /dev/dri/card0 -f XR24 -m 0 -c 61` to the original binary. It uses the legacy modeset/flip interface, a linear XRGB8888 GBM window surface and Mesa's `kmsro` winsys. It selects the GLVND Mesa vendor and the bundled Nouveau Vulkan ICD. It prints the application's output after exit. A pass requires an exit status of zero, the Zink renderer string containing `NVK GV11B` and `(MESA_NVK)`, and the final 60 measured frames. Kmscube excludes the first frame from its measurement. The success line is `PASS GV11B_HARDWARE_KMSCUBE`. Visual confirmation is the smooth shaded cube rotating on the physical HDMI output. [Frame loop and event handling](https://sources.debian.org/src/kmscube/0.0.0~git20210103-1/drm-legacy.c/#L43)
+The default launcher passes `-D /dev/dri/card0 -f XR24 -m 0 -c 61` to the original binary. It uses the legacy modeset/flip interface, a linear XRGB8888 GBM window surface and Mesa's `kmsro` winsys. It selects the GLVND Mesa vendor and the bundled Nouveau Vulkan ICD. It prints the application's output after exit. A pass requires an exit status of zero, the Zink renderer string containing `NVK GV11B` and `(MESA_NVK)`, and a final count matching the requested number of measured frames (60 by default). Kmscube excludes the first frame from its measurement. The success line is `PASS GV11B_HARDWARE_KMSCUBE`. Visual confirmation is the smooth shaded cube rotating on the physical HDMI output. [Frame loop and event handling](https://sources.debian.org/src/kmscube/0.0.0~git20210103-1/drm-legacy.c/#L43)
 
 ## The split-device path
 
