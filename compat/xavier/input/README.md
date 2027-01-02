@@ -40,6 +40,48 @@ done
 sh coldplug-test.sh
 ```
 
+## Absolute pointer for the Mac viewer
+
+The [Mac viewer](../display/README.md) can use an optional build of
+the seat helper. It needs a single Sway output at 1920 × 1080 with
+scale 1. The Wayland client opens the desktop socket after Sway has
+started. It binds version 1 of the wlroots virtual pointer manager.
+The keyboard and Ctrl+] shortcuts still use the two uinput devices.
+If Sway does not advertise the extension the helper keeps those controls.
+
+Build on ARM64 Linux with the Wayland client development files,
+`wayland-scanner` and [the wlroots protocol XML](https://github.com/swaywm/wlr-protocols/blob/master/unstable/wlr-virtual-pointer-unstable-v1.xml).
+Use a glibc compatible with the Mesa bundle. The XML used in the first run
+had SHA-256 `3ff6d540be0bc5228195bf072bde42117ea17945a5c2061add5d3cf97d6bb524`.
+
+```sh
+make check
+make pixel VIRTUAL_POINTER_XML=/path/to/wlr-virtual-pointer-unstable-v1.xml
+strip build/keruba-seat-pixel
+```
+
+The serial host can stage this executable in RAM for a single boot.
+The standalone `keruba-desktop console` command still uses the static
+keyboard build. Run `make calibration` with `wayland-protocols` installed
+to build the [fullscreen coordinate check](calibration/README.md).
+
+Once ready, the helper accepts SGR-style pixel reports of the form
+`ESC [ < Cb ; X ; Y M` with no spaces. The top left is (1, 1) and the
+bottom right is (1920, 1080), independent of preview size. A button
+release uses lowercase `m`. Motion targets each pixel's center.
+
+| Cb | Action |
+| --- | --- |
+| 0, 1, 2 | Left, middle or right button |
+| 32, 33, 34 | Drag with the corresponding button down |
+| 35 | Move with no buttons held |
+| 64, 65 | Scroll a vertical wheel up or down |
+
+A button or wheel packet also carries the pointer position. Motion
+can be coalesced without losing the coordinates of a click. The helper
+releases held buttons on a hover or before shutting down the pointer.
+The Mac sends releases when the window loses focus or the video stalls.
+
 ## Input fixture
 
 Build with stock Linux input headers. Run the default test only in the disposable guest with its compositor stopped. The caller needs the guest's existing access to `/dev/uinput` and the new `/dev/input` nodes.

@@ -17,6 +17,10 @@
 #include <unistd.h>
 #include "seat-events.h"
 #include "uinput-devices.h"
+#ifdef KERUBA_PIXEL_MOUSE
+#include "virtual-pointer.h"
+static struct pixel_pointer *pointer;
+#endif
 
 static volatile sig_atomic_t stopping;
 
@@ -181,6 +185,9 @@ static bool send_action(const int *fds, struct seat_action action)
 static bool interact(pid_t *child, const int *fds)
 {
     struct seat_decoder keys = {0};
+#ifdef KERUBA_PIXEL_MOUSE
+    keys.pixel_mouse = pointer != NULL;
+#endif
     struct pollfd tty = {.fd = STDIN_FILENO, .events = POLLIN};
     unsigned keys_sent = 0, pointer_sent = 0, saved = 0;
     help();
@@ -210,6 +217,17 @@ static bool interact(pid_t *child, const int *fds)
             if (!seat_byte(&keys, c, &a)) continue;
         }
         if (a.kind == SEAT_EXIT) break;
+#ifdef KERUBA_PIXEL_MOUSE
+        if (a.kind == SEAT_PIXEL) {
+            if (!pixel_send(pointer, &a)) {
+                fputs("Wayland pointer disconnected. Keyboard still available.\n", stderr);
+                pixel_close(pointer);
+                pointer = NULL;
+                keys.pixel_mouse = false;
+            }
+            continue;
+        }
+#endif
         if (a.kind == SEAT_HELP) help();
         else if (a.kind == SEAT_SNAPSHOT) saved += snapshot();
         else if (a.kind == SEAT_UNKNOWN) fputc('\a', stderr);
@@ -266,6 +284,10 @@ int main(int argc, char **argv)
     }
     publishing = true;
     if (!metadata(argv[1], "publish") || stopping || !start_session(&child)) goto out;
+#ifdef KERUBA_PIXEL_MOUSE
+    pointer = pixel_open("/opt/xdg/wayland-1");
+    if (!pointer) fputs("No Wayland virtual pointer. Use the serial shortcuts.\n", stderr);
+#endif
     struct termios raw = original;
     cfmakeraw(&raw);
     raw.c_oflag = original.c_oflag;
@@ -279,6 +301,9 @@ int main(int argc, char **argv)
     while (restored && errno == EINTR);
     if (restored) ok = system_failure("restore tty");
 out:
+#ifdef KERUBA_PIXEL_MOUSE
+    pixel_close(pointer);
+#endif
     if (child > 0) {
         int status;
         bool requested = kill(child, SIGTERM) == 0;

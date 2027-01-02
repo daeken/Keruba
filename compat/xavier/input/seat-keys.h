@@ -26,25 +26,30 @@ enum {
 
 enum seat_kind {
     SEAT_UNKNOWN, SEAT_KEY, SEAT_MOVE, SEAT_CLICK,
-    SEAT_EXIT, SEAT_HELP, SEAT_SNAPSHOT,
+    SEAT_EXIT, SEAT_HELP, SEAT_SNAPSHOT, SEAT_PIXEL,
 };
 
 enum {
     SEAT_SHIFT = 1u << 0, SEAT_CTRL = 1u << 1,
     SEAT_ALT = 1u << 2, SEAT_META = 1u << 3,
     SEAT_PREFIX_BYTE = 0x1d, SEAT_TIMEOUT_MS = 180,
+    SEAT_PIXEL_WIDTH = 1920, SEAT_PIXEL_HEIGHT = 1080,
 };
 
 struct seat_action {
     enum seat_kind kind;
+    /* SEAT_PIXEL uses key for the SGR button code and mods for release (0 or 1). */
     unsigned key, mods;
     int x, y;
 };
 
 struct seat_decoder {
-    enum { SEAT_IDLE, SEAT_ESC, SEAT_CSI, SEAT_SS3, SEAT_ESC_OTHER } state;
-    bool prefixed;
+    enum { SEAT_IDLE, SEAT_ESC, SEAT_CSI, SEAT_SS3, SEAT_ESC_OTHER, SEAT_PIXEL_CSI } state;
+    bool pixel_mouse;
+    bool prefixed, exit_prefix;
     unsigned char parameter;
+    unsigned char pixel_field, pixel_digits;
+    unsigned pixel_values[3];
 };
 
 static inline bool seat_pending(const struct seat_decoder *s)
@@ -154,11 +159,56 @@ static inline struct seat_action seat_escape_key(const struct seat_decoder *s,
     return (struct seat_action){.kind = SEAT_UNKNOWN};
 }
 
+static inline void seat_pixel_parameter(struct seat_decoder *s, unsigned char b)
+{
+    unsigned field = s->pixel_field;
+    unsigned max_digits = field == 0 ? 2 : 4;
+    if (b == ';' && s->pixel_digits && field < 2) {
+        ++s->pixel_field;
+        s->pixel_digits = 0;
+    } else if (b >= '0' && b <= '9' && s->pixel_digits < max_digits) {
+        s->pixel_values[field] = 10 * s->pixel_values[field] + (b - '0');
+        ++s->pixel_digits;
+    } else {
+        /* Drain to the CSI final without interpreting any more parameters. */
+        s->state = SEAT_CSI;
+        s->parameter = 0xff;
+    }
+}
+
+static inline struct seat_action seat_pixel_action(const struct seat_decoder *s,
+                                                   unsigned char final)
+{
+    unsigned cb = s->pixel_values[0], x = s->pixel_values[1], y = s->pixel_values[2];
+    bool release = final == 'm';
+    bool motion_or_wheel = (cb >= 32 && cb <= 35) || cb == 64 || cb == 65;
+    if ((final != 'M' && !release) || s->pixel_field != 2 || !s->pixel_digits ||
+        x == 0 || x > SEAT_PIXEL_WIDTH || y == 0 || y > SEAT_PIXEL_HEIGHT ||
+        (cb > 2 && (!motion_or_wheel || release)))
+        return (struct seat_action){.kind = SEAT_UNKNOWN};
+    return (struct seat_action){.kind = SEAT_PIXEL, .key = cb, .mods = release,
+                                .x = (int)x - 1, .y = (int)y - 1};
+}
+
+static inline bool seat_finish(struct seat_decoder *s, struct seat_action *out,
+                               struct seat_action action)
+{
+    *s = (struct seat_decoder){.pixel_mouse = s->pixel_mouse};
+    *out = action;
+    return true;
+}
+
 /* False leaves out untouched. Invalid sequences are consumed through their final. */
 static inline bool seat_byte(struct seat_decoder *s, unsigned char b,
                              struct seat_action *out)
 {
     struct seat_action action = {.kind = SEAT_UNKNOWN};
+    /* The bridge can stop the session even if a packet was interrupted. */
+    if (s->pixel_mouse && s->state != SEAT_IDLE) {
+        if (s->exit_prefix && b == 'x')
+            return seat_finish(s, out, (struct seat_action){.kind = SEAT_EXIT});
+        s->exit_prefix = b == SEAT_PREFIX_BYTE;
+    }
     switch (s->state) {
     case SEAT_IDLE:
         if (b == 0x1b) {
@@ -185,16 +235,26 @@ static inline bool seat_byte(struct seat_decoder *s, unsigned char b,
     case SEAT_CSI:
     case SEAT_SS3:
         if (b < 0x40 || b > 0x7e) {
+            if (b == '<' && s->pixel_mouse && !s->prefixed &&
+                s->state == SEAT_CSI && !s->parameter) {
+                s->state = SEAT_PIXEL_CSI;
+                return false;
+            }
             s->parameter = s->state == SEAT_CSI && !s->parameter &&
                            b >= '0' && b <= '9' ? b : 0xff;
             return false;
         }
         action = seat_escape_key(s, b);
         break;
+    case SEAT_PIXEL_CSI:
+        if (b < 0x40 || b > 0x7e) {
+            seat_pixel_parameter(s, b);
+            return false;
+        }
+        action = seat_pixel_action(s, b);
+        break;
     }
-    *s = (struct seat_decoder){0};
-    *out = action;
-    return true;
+    return seat_finish(s, out, action);
 }
 
 /* Call after SEAT_TIMEOUT_MS of silence when seat_pending is true. */
@@ -202,9 +262,7 @@ static inline bool seat_flush(struct seat_decoder *s, struct seat_action *out)
 {
     if (!seat_pending(s))
         return false;
-    *out = seat_key(s->state == SEAT_ESC && !s->prefixed ? KEY_ESC : 0, 0);
-    *s = (struct seat_decoder){0};
-    return true;
+    return seat_finish(s, out, seat_key(s->state == SEAT_ESC && !s->prefixed ? KEY_ESC : 0, 0));
 }
 
 #endif

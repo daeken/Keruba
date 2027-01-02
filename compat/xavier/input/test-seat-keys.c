@@ -11,17 +11,24 @@ static void expect(struct seat_action a, enum seat_kind kind,
     assert(a.x == x && a.y == y);
 }
 
+static struct seat_action feed(struct seat_decoder *decoder, const char *bytes)
+{
+    struct seat_action action = {.kind = SEAT_HELP};
+    for (; *bytes; ++bytes) {
+        bool final = bytes[1] == '\0';
+        assert(seat_byte(decoder, (unsigned char)*bytes, &action) == final);
+        assert(seat_pending(decoder) != final);
+        if (!final)
+            expect(action, SEAT_HELP, 0, 0, 0, 0);
+    }
+    assert(!seat_flush(decoder, &action));
+    return action;
+}
+
 static struct seat_action decode(const char *bytes)
 {
     struct seat_decoder decoder = {0};
-    struct seat_action action = {0};
-    for (; *bytes; ++bytes) {
-        bool final = bytes[1] == '\0';
-        assert(seat_byte(&decoder, (unsigned char)*bytes, &action) == final);
-        assert(seat_pending(&decoder) != final);
-    }
-    assert(!seat_flush(&decoder, &action));
-    return action;
+    return feed(&decoder, bytes);
 }
 
 static void test_ascii(void)
@@ -167,12 +174,106 @@ static void test_flush(void)
     expect(action, SEAT_KEY, KEY_X, 0, 0, 0);
 }
 
+static void test_pixel_buttons(void)
+{
+    static const bool press_codes[100] = {
+        [0] = true, [1] = true, [2] = true, [32] = true, [33] = true,
+        [34] = true, [35] = true, [64] = true, [65] = true,
+    };
+    struct seat_decoder decoder = {.pixel_mouse = true};
+    for (unsigned cb = 0; cb < sizeof(press_codes) / sizeof(press_codes[0]); ++cb) {
+        for (unsigned release = 0; release < 2; ++release) {
+            char packet[32];
+            int length = snprintf(packet, sizeof(packet), "\x1b[<%u;1920;1080%c",
+                                  cb, release ? 'm' : 'M');
+            assert(length > 0 && (unsigned)length < sizeof(packet));
+            struct seat_action action = feed(&decoder, packet);
+            if (release ? cb <= 2 : press_codes[cb])
+                expect(action, SEAT_PIXEL, cb, release, 1919, 1079);
+            else
+                expect(action, SEAT_UNKNOWN, 0, 0, 0, 0);
+        }
+    }
+    expect(feed(&decoder, "\x1b[<0;1;1M"), SEAT_PIXEL, 0, 0, 0, 0);
+    expect(feed(&decoder, "\x1b[<01;1920;1m"), SEAT_PIXEL, 1, 1, 1919, 0);
+    expect(feed(&decoder, "\x1b[<2;1;1080M"), SEAT_PIXEL, 2, 0, 0, 1079);
+    expect(feed(&decoder, "\x1b[<35;0960;0540M"), SEAT_PIXEL, 35, 0, 959, 539);
+    expect(feed(&decoder, "\x1b[<65;10;100M"), SEAT_PIXEL, 65, 0, 9, 99);
+    expect(decode("\x1b[<0;1;1M"), SEAT_UNKNOWN, 0, 0, 0, 0);
+    expect(feed(&decoder, "\x1b[A"), SEAT_KEY, KEY_UP, 0, 0, 0);
+    expect(feed(&decoder, "\x1d\x1bOD"), SEAT_KEY, KEY_LEFT, SEAT_META, 0, 0);
+    expect(feed(&decoder, "\x1d "), SEAT_CLICK, BTN_LEFT, 0, 0, 0);
+    expect(feed(&decoder, "\x1d\x1d"), SEAT_KEY, KEY_RIGHTBRACE, SEAT_CTRL, 0, 0);
+    expect(feed(&decoder, "\x1dx"), SEAT_EXIT, 0, 0, 0, 0);
+}
+
+static void test_pixel_malformed(void)
+{
+    static const char *const invalid[] = {
+        "\x1b[<M", "\x1b[<;1;1M", "\x1b[<0;;1M", "\x1b[<0;1;M",
+        "\x1b[<0M", "\x1b[<0;1M", "\x1b[<0;1;1;1M", "\x1b[<0;1;1;M",
+        "\x1b[<0;0;1M", "\x1b[<0;1;0M", "\x1b[<0;1921;1M", "\x1b[<0;1;1081M",
+        "\x1b[<000;1;1M", "\x1b[<100;1;1M", "\x1b[<0;00001;1M",
+        "\x1b[<0;1;999999999999999999999999999999999999999999999M",
+        "\x1b[<0;+1;1M", "\x1b[<0;1;-1M", "\x1b[<0; 1;1M", "\x1b[<0;1;\t1M",
+        ("\x1b[<0;1;\xff" "1M"), "\x1b[<0;1;1~", "\x1b[<0;1;1A", "\x1b[<0;1;1z",
+        "\x1b[<<0;1;1M", "\x1b[1<0;1;1M", "\x1b[?0;1;1M", "\x1bO<0;1;1M",
+        "\x1d\x1b[<0;1;1M", "\x1b[<0;1;\x1dq",
+    };
+    struct seat_decoder decoder = {.pixel_mouse = true};
+    for (unsigned i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        expect(feed(&decoder, invalid[i]), SEAT_UNKNOWN, 0, 0, 0, 0);
+        expect(feed(&decoder, "x"), SEAT_KEY, KEY_X, 0, 0, 0);
+        expect(feed(&decoder, "\x1b[<34;1;2M"), SEAT_PIXEL, 34, 0, 0, 1);
+    }
+    const unsigned char with_nul[] = {0x1b, '[', '<', '0', ';', '1', ';', 0, '1'};
+    struct seat_action action = {.kind = SEAT_HELP};
+    for (unsigned i = 0; i < sizeof(with_nul); ++i)
+        assert(!seat_byte(&decoder, with_nul[i], &action));
+    expect(action, SEAT_HELP, 0, 0, 0, 0);
+    assert(seat_byte(&decoder, 'M', &action));
+    expect(action, SEAT_UNKNOWN, 0, 0, 0, 0);
+}
+
+static void test_pixel_interrupted(void)
+{
+    static const char *const partial[] = {
+        "\x1b", "\x1b[", "\x1b[1", "\x1bO", "\x1b(",
+        "\x1b[<", "\x1b[<64;", "\x1b[<0;1920;", "\x1b[<0;1920;1080",
+        "\x1b[<0;999999999;", "\x1b[<0;1;\xff",
+    };
+    struct seat_decoder decoder = {.pixel_mouse = true};
+    for (unsigned flush = 0; flush < 2; ++flush) {
+        for (unsigned i = 0; i < sizeof(partial) / sizeof(partial[0]); ++i) {
+            struct seat_action action = {.kind = SEAT_HELP};
+            for (const char *p = partial[i]; *p; ++p) {
+                assert(!seat_byte(&decoder, (unsigned char)*p, &action));
+                assert(seat_pending(&decoder));
+            }
+            expect(action, SEAT_HELP, 0, 0, 0, 0);
+            if (flush) {
+                assert(seat_flush(&decoder, &action));
+                if (i == 0)
+                    expect(action, SEAT_KEY, KEY_ESC, 0, 0, 0);
+                else
+                    expect(action, SEAT_UNKNOWN, 0, 0, 0, 0);
+                assert(!seat_pending(&decoder));
+            }
+            expect(feed(&decoder, "\x1dx"), SEAT_EXIT, 0, 0, 0, 0);
+            expect(feed(&decoder, "\x1b[<1;2;3m"), SEAT_PIXEL, 1, 1, 1, 2);
+        }
+    }
+}
+
 int main(void)
 {
     test_ascii();
     test_sequences();
     test_shortcuts();
     test_flush();
+    test_pixel_buttons();
+    test_pixel_malformed();
+    test_pixel_interrupted();
     puts("seat keys: ok");
     return 0;
 }
