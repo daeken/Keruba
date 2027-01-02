@@ -222,6 +222,10 @@ unsafe fn render(uart: &Uart, hz: u64, output: Output) -> bool {
                 r.graphics.runlist, r.copy.instance, r.copy.runlist
             )),
             Event::Register(offset, value) => uart.write_args(format_args!("Keruba GPU reg[{offset:#08x}]={value:#010x}\n")),
+            #[cfg(keruba_gv11b_gr)]
+            Event::Graphics(name, values) => uart.write_args(format_args!("Keruba GPU GR {name}={values:x?}\n")),
+            #[cfg(keruba_gv11b_gr)]
+            Event::GraphicsResult(result) => uart.write_args(format_args!("Keruba GPU GR staging={result:?}\n")),
             Event::Reservation(bounds) => {
                 uart.write_args(format_args!("Keruba GPU firmware WPR1={bounds:x?} R32_bytes={:?}\n",
                    bounds.and_then(|r| r.usable_bytes())));

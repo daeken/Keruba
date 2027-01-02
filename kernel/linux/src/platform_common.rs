@@ -21,7 +21,11 @@ use user_leaf::{
 #[cfg(not(keruba_runtime))]
 static mut LEDGER: Ledger = Ledger::EMPTY;
 #[cfg_attr(feature = "bootstrap", unsafe(link_section = ".bss.keruba_bootstrap"))]
+#[cfg(not(keruba_runtime))]
 static mut SHARED_TABLES: super::shared::Tables = super::shared::Tables::EMPTY;
+#[cfg(keruba_runtime)]
+static mut SHARED_TABLES: core::mem::MaybeUninit<super::shared::Tables> =
+    core::mem::MaybeUninit::uninit();
 #[cfg_attr(feature = "bootstrap", unsafe(link_section = ".bss.keruba_bootstrap"))]
 #[cfg(not(keruba_runtime))]
 static mut RESERVATIONS: super::ReservationTable = [super::Reservations::EMPTY; SPACES];
@@ -200,10 +204,18 @@ unsafe fn start_personality(
     let reservations = unsafe { &mut *addr_of_mut!(RESERVATIONS) };
     #[cfg(keruba_runtime)]
     let reservations = pages.reservations;
-    // SAFETY: one boot invocation and a disjoint zero-initialized alias table.
+    // SAFETY: one boot invocation and a disjoint initial alias table.
+    #[cfg(not(keruba_runtime))]
     let shared = unsafe { &mut *addr_of_mut!(SHARED_TABLES) };
     #[cfg(keruba_runtime)]
-    shared.install_frames(pages.shared_frames);
+    // SAFETY: the small handle lives in BSS. The boot arena transferred
+    // ownership of its initialized, disjoint backing tables exactly once.
+    let shared = unsafe {
+        (&mut *addr_of_mut!(SHARED_TABLES)).write(super::shared::Tables::new(
+            pages.shared_frames,
+            pages.shared_directories,
+        ))
+    };
     let memory = Memory::new(
         Mmu {
             tables,

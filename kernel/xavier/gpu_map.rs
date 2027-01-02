@@ -4,7 +4,7 @@ use super::{Board, Visitor, board, cells, spans};
 
 pub const BASE: usize = 0x1700_0000;
 // Keep the TOP, status and diagnostic pages read-only on the boot CPU.
-pub const PAGES: [usize; 13] = [
+const COMMON: [usize; 13] = [
     BASE,
     BASE + 0x1000,
     BASE + 0x2000,
@@ -19,9 +19,31 @@ pub const PAGES: [usize; 13] = [
     BASE + 0x800000,
     BASE + 0x810000,
 ];
+#[cfg(keruba_gv11b_gr)]
+const GR: &[usize] = &[0x10a000, 0x409000, 0x41a000, 0x500000, 0x502000];
+#[cfg(not(keruba_gv11b_gr))]
+const GR: &[usize] = &[];
+
+pub const PAGES: [usize; COMMON.len() + GR.len()] = {
+    let mut pages = [0; COMMON.len() + GR.len()];
+    let mut i = 0;
+    while i < pages.len() {
+        pages[i] = if i < COMMON.len() {
+            COMMON[i]
+        } else {
+            BASE + GR[i - COMMON.len()]
+        };
+        i += 1;
+    }
+    pages
+};
 
 pub fn read_only(pa: usize) -> bool {
-    PAGES.contains(&pa) && matches!(pa - BASE, 0x3000 | 0x22000 | 0x44000 | 0x104000)
+    PAGES.contains(&pa)
+        && matches!(
+            pa - BASE,
+            0x3000 | 0x22000 | 0x44000 | 0x104000 | 0x409000 | 0x41a000 | 0x500000 | 0x502000
+        )
 }
 pub const FUSE_CLOCK: u16 = 40;
 pub const GPC_CLOCK: u16 = 41;

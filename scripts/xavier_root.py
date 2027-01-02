@@ -141,6 +141,44 @@ def check_existing(args, folder):
     check(digest(args.kernel) == sha256(payload).hexdigest(), 'input kernel changed')
 
 
+# Private, unmodified NVIDIA R32.6.1 files from this Xavier. Never fetch
+# these during a build or add them to a checkout or public result.
+NETLIST = {
+    'NETD_img.bin': (98720, 'c5eccf6ecfe0e1eaa60edbdbb2b75f0da262ba8f15bc74dbd443618dc103bb67'),
+}
+GRAPHICS = {
+    'acr_ucode.bin': (20992, '5fd7cae9bdb9f1b12f45d1467ae23039137d46f2d1c9ff5389f4acd86c2768b5'),
+    'fecs.bin': (528, 'db7262128a8627bc6444af8f7efad0d76d4d2d6b788e291a60c4adb7cebfe1b1'),
+    'fecs_sig.bin': (108, '0b1c8aa1c8ee225fe095ab574d0d9d0902301dca9617673c9ce4261e6d34bd95'),
+    'gpccs.bin': (528, '06d61e7b8cc74aaeb804d444082a3c52ebfbaaec9bdad74de2b9f90c8a33c27c'),
+    'gpccs_sig.bin': (108, '8554b34f7716511f092ea00d2fc81916eadb13b77f3ed33c1f493538c7754d81'),
+    'gpmu_ucode_desc.bin': (656, 'e589519026b1918f01a1dbd4ba64945068a864e8b3d307976f1d7a2dd713afac'),
+    'gpmu_ucode_image.bin': (96512, 'a2f23c837412523c89d758a0ee7b9042e79d25567e6e433bed846b1901c2e68c'),
+    'pmu_bl.bin': (1280, 'dcee20bfa564da6a8fadc21dd9e0087d45f630b8b18f8e296954a3b8f0e28173'),
+    'pmu_sig.bin': (108, 'fdc3f446e4f5d6414c6baf1311dc4e09912ed401e7f19674f1eeff255fc16b5e'),
+}
+
+
+def configure_firmware(parser, args):
+    for key in ('KERUBA_GV11B_FIRMWARE', 'KERUBA_GV11B_GR'):
+        os.environ.pop(key, None)
+    if args.gpu_gr and not args.gpu_firmware:
+        parser.error('--gpu-gr requires --gpu-firmware')
+    if not args.gpu_firmware:
+        return
+    if not args.gpu:
+        parser.error('--gpu-firmware requires --gpu')
+    folder = args.gpu_firmware.resolve()
+    for name, (size, digest) in (NETLIST | (GRAPHICS if args.gpu_gr else {})).items():
+        fw = folder / name
+        if (not fw.is_file() or fw.stat().st_size != size or
+                sha256(fw.read_bytes()).hexdigest() != digest):
+            parser.error(f'--gpu-firmware needs the original Xavier R32.6.1 {name}')
+    os.environ['KERUBA_GV11B_FIRMWARE'] = str(folder)
+    if args.gpu_gr:
+        os.environ['KERUBA_GV11B_GR'] = '1'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--smoke', type=Path, metavar='IMAGE', help='fresh Alpine ext4 fixture')
@@ -153,6 +191,8 @@ def main():
                         help='temporarily show a moving test card or, with --gpu, a GPU-drawn sunset')
     parser.add_argument('--gpu-firmware', type=Path, metavar='DIR',
                         help='include the installed R32.6.1 GV11B production netlist in a private --gpu image')
+    parser.add_argument('--gpu-gr', action='store_true',
+                        help='opt in to GV11B graphics bring-up with the private R32.6.1 firmware')
     parser.add_argument('--kms', action='store_true',
                         help='expose the fixed HDMI mode through /dev/dri/card0 with --gpu')
     parser.add_argument('--gpu', action='store_true',
@@ -166,18 +206,7 @@ def main():
     args = parser.parse_args()
     if args.hdmi_loopback and not args.capture:
         parser.error('--hdmi-loopback requires --capture')
-    os.environ.pop('KERUBA_GV11B_FIRMWARE', None)
-    if args.gpu_firmware:
-        if not args.gpu:
-            parser.error('--gpu-firmware requires --gpu')
-        fw = args.gpu_firmware.resolve() / 'NETD_img.bin'
-        # Pin the file installed by this kit's NVIDIA BSP. The firmware
-        # itself is never part of the repository or a default build.
-        if (not fw.is_file() or fw.stat().st_size != 98720 or
-                sha256(fw.read_bytes()).hexdigest() !=
-                'c5eccf6ecfe0e1eaa60edbdbb2b75f0da262ba8f15bc74dbd443618dc103bb67'):
-            parser.error('--gpu-firmware needs the NETA–NETD directory from the Xavier R32.6.1 kit')
-        os.environ['KERUBA_GV11B_FIRMWARE'] = str(fw.parent)
+    configure_firmware(parser, args)
     if args.kms and (not args.gpu or args.hdmi_loopback):
         parser.error('--kms requires --gpu and cannot be combined with --hdmi-loopback')
     if args.gpu and (args.kernel or args.storage_only):

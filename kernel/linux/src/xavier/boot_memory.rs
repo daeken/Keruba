@@ -15,6 +15,7 @@ use crate::memory::{
     retirement::Record,
     runtime_plan::{self, MAX_METADATA_DIRS},
     runtime_shared_frames::SharedFrames,
+    shared::Directories,
 };
 #[cfg(not(keruba_x86))]
 use core::arch::asm;
@@ -172,6 +173,7 @@ pub(in crate::memory::platform) struct BootPages {
     pub(in crate::memory::platform) reservations: &'static mut ReservationTable,
     pub(in crate::memory::platform) ledger: &'static mut Ledger,
     pub(in crate::memory::platform) shared_frames: SharedFrames,
+    pub(in crate::memory::platform) shared_directories: &'static mut Directories,
 }
 
 /// Only the boot CPU, once, after validating the FDT and activating the
@@ -184,7 +186,11 @@ pub(in crate::memory::platform) unsafe fn initialize(
     const RESERVE_BYTES: usize = size_of::<ReservationTable>().next_multiple_of(PAGE);
     const REGION_COUNT: usize = SPACES * REGIONS;
     const REGION_BYTES: usize = (REGION_COUNT * size_of::<Region>()).next_multiple_of(PAGE);
-    let plan = Plan::new(map.usable_bytes(), RESERVE_BYTES + REGION_BYTES)?;
+    const ALIAS_BYTES: usize = size_of::<Directories>().next_multiple_of(PAGE);
+    let plan = Plan::new(
+        map.usable_bytes(),
+        RESERVE_BYTES + REGION_BYTES + ALIAS_BYTES,
+    )?;
     let total = map.total_bytes();
     let reserved = map.reserved_bytes();
     #[cfg(not(keruba_x86))]
@@ -204,11 +210,17 @@ pub(in crate::memory::platform) unsafe fn initialize(
     // Keep the directory bank out of the bootstrap stack.
     const {
         assert!(align_of::<ReservationTable>() <= PAGE);
+        assert!(align_of::<Directories>() <= PAGE);
     }
     let storage = arena.array(RESERVE_BYTES, 0u8);
     // SAFETY: the complete allocation is page aligned, zeroed, disjoint,
     // and transferred once. No byte borrow survives the conversion.
     let reservations = unsafe { &mut *storage.as_mut_ptr().cast::<ReservationTable>() };
+    let storage = arena.array(ALIAS_BYTES, 0u8);
+    // SAFETY: the shared bank consists entirely of RegionPages, each an
+    // array of Option<NonNull<_>>. All-zero initializes every slot to None.
+    // This separate page-aligned arena allocation is handed off only once.
+    let shared_directories = unsafe { &mut *storage.as_mut_ptr().cast::<Directories>() };
     let region_storage = arena.array(REGION_COUNT, UNUSED);
     let records = arena.array(frames.len(), Record::EMPTY);
     let pool = Pool::new(arena.array(frames.len(), 0));
@@ -255,5 +267,6 @@ pub(in crate::memory::platform) unsafe fn initialize(
         reservations,
         region_storage,
         shared_frames,
+        shared_directories,
     })
 }

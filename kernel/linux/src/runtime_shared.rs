@@ -33,9 +33,14 @@ pub(crate) enum SharedWord {
     File(Node, usize),
 }
 
+// One directory per space, with demand-allocated leaves. Keep the pointer
+// bank in the same firmware-admitted metadata arena as the reservations.
+type Directory = RegionPages<[Entry; PAGES]>;
+pub(super) type Directories = [Directory; SPACES];
+
 pub(super) struct Tables {
-    entries: [RegionPages<[Entry; PAGES]>; SPACES],
-    frames: Option<SharedFrames>,
+    entries: &'static mut Directories,
+    frames: SharedFrames,
     #[cfg(feature = "server-root")]
     text: TextCache,
     #[cfg(keruba_file_alias)]
@@ -45,27 +50,25 @@ pub(super) struct Tables {
 }
 
 impl Tables {
-    pub(super) const EMPTY: Self = Self {
-        entries: [const { RegionPages::EMPTY }; SPACES],
-        frames: None,
-        #[cfg(feature = "server-root")]
-        text: TextCache::EMPTY,
-        #[cfg(keruba_file_alias)]
-        file: Cache::EMPTY,
-        #[cfg(keruba_file_alias)]
-        pending: false,
-    };
-
-    pub(super) fn install_frames(&mut self, frames: SharedFrames) {
-        assert!(self.frames.replace(frames).is_none());
+    pub(super) fn new(frames: SharedFrames, entries: &'static mut Directories) -> Self {
+        Self {
+            entries,
+            frames,
+            #[cfg(feature = "server-root")]
+            text: TextCache::EMPTY,
+            #[cfg(keruba_file_alias)]
+            file: Cache::EMPTY,
+            #[cfg(keruba_file_alias)]
+            pending: false,
+        }
     }
 
     fn frames(&self) -> &SharedFrames {
-        self.frames.as_ref().expect("shared frames initialized")
+        &self.frames
     }
 
     fn frames_mut(&mut self) -> &mut SharedFrames {
-        self.frames.as_mut().expect("shared frames initialized")
+        &mut self.frames
     }
 
     pub(super) fn claim_region(&mut self, slot: usize, region: usize) {

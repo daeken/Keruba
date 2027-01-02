@@ -30,12 +30,15 @@ mod gr_buffers;
 #[cfg(test)]
 #[path = "gv11b/gr_methods.rs"]
 mod gr_methods;
-#[cfg(any(test, keruba_gv11b_gr))]
-#[path = "gv11b/gr_topology.rs"]
-mod gr_topology;
 #[cfg(any(test, keruba_gv11b_firmware))]
 #[path = "gv11b/gr_tables.rs"]
 pub mod gr_tables;
+#[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gv11b/gr_topology.rs"]
+mod gr_topology;
+#[cfg(keruba_gv11b_gr)]
+#[path = "gv11b/graphics.rs"]
+mod graphics;
 #[path = "gv11b/hub.rs"]
 mod hub;
 #[cfg(any(test, keruba_gv11b_firmware))]
@@ -113,6 +116,10 @@ pub enum Event {
     Register(usize, u32),
     Dma(u8),
     Reservation(Option<reservation::Bounds>),
+    #[cfg(keruba_gv11b_gr)]
+    Graphics(&'static str, [u32; 4]),
+    #[cfg(keruba_gv11b_gr)]
+    GraphicsResult(core::result::Result<(), graphics::Error>),
     Arena(arena::Addresses, u32),
     Bar(u32),
     Queue(&'static str, fifo::Snapshot),
@@ -295,6 +302,16 @@ pub fn execute(
 ) -> Result<u32> {
     let mut s = Session::open(hw, fw, job.inventory, job.dma, job.token, &mut report)?;
     let issued = s.issue(hw, job.memory, &mut report);
+    #[cfg(keruba_gv11b_gr)]
+    if job.inventory && issued.is_ok() {
+        let result = graphics::run(hw, &mut report);
+        let restore_failed = result == Err(graphics::Error::Restore);
+        report(Event::GraphicsResult(result));
+        if restore_failed {
+            s.close(hw, fw, &mut report)?;
+            return Err(Error::Restore);
+        }
+    }
     let boot = s.close(hw, fw, &mut report)?;
     issued.map(|_| boot)
 }
