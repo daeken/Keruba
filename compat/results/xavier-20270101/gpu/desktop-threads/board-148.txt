@@ -1,0 +1,15 @@
+boot=148 kernel=ec20b2fd pthread_fixture=dde69509
+pthread rounds=2 task_counts=5,64,5 parked=59 next_create=EAGAIN joined=59 proc_tids=match
+weston hardware=GV11B renderer=Zink/NVK Mesa=26.1.6 glthread=default sessions=1
+input evdev_reports=4 seat=keyboard_then_pointer_and_keyboard terminal_keys=18 fixture_destroyed=2
+egl_duo egl_exit=0,0 tide_exit=0 task_sample=38 former_limit=32
+trio_first jellyfish_exit=0 vulkan_exit=0 vulkan_frames=144 tide_exit=0
+trio_second jellyfish_exit=0 vulkan_exit=0 vulkan_frames=172 tide_exit=0
+tide per_launch=240_commits,240_callbacks,240_releases phases=120 repeated=120 comparison=bytes stream_fnv1a64=4cdf3a10ab90e3d9
+trio_second_hdmi samples=64 nominal_hz=8 distinct=57
+luma_patch x y width height distinct adjacent_changes
+jelly 392 331 410 193 57 56
+cube 601 534 498 369 35 34
+tide 1122 505 556 361 35 34
+wallpaper 12 400 288 229 1 0
+triple_patch_changes=34 transitions=63

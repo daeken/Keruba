@@ -16,7 +16,8 @@ different images. The table describes what we have run on the kit.
 | Board services | BPMP mailbox, selected clocks, resets and PHY GPIO, RNG1, Tegra RTC and [MAX20024 wall time](#wall-time) | Long-term drift and retention without power need testing. Firmware controls thermal and power policy. |
 | HDMI input | [C5 and the Elgato HD60 Pro](#hdmi-input) captured the boot screen and Keruba’s moving test card at 1080p through `/dev/video0` | One fixed RGB input. No V4L2 streaming queue, hot-plug support or HDMI audio. |
 | Integrated GPU | [GV11B](#integrated-gpu) power and queues, CE2 blits, [Vulkan shaders](#linux-render-interface) on Volta | [DRM/KMS](#linux-display-interface) presents mapped buffers. Weston, Mesa EGL and CUDA share the GPU. The NVK driver is experimental. |
-| Video and peripherals | Serial is the working user interface | Native display output, cameras, audio, accelerator and general expansion bus drivers remain open. |
+| Desktop and input | [Weston on HDMI](../../compat/xavier/weston/DESKTOP.md), an Alpine terminal, a virtual keyboard and mouse through libinput | CBoot sets the HDMI mode. USB input and device hotplug remain open. Serial still controls the test guest. |
+| Other peripherals | PCIe supports the tested SSD and HDMI capture card | Cameras, audio and general expansion bus drivers remain open. |
 
 ## Integrated GPU
 
@@ -204,6 +205,14 @@ This tests coldplug only. USB and input hotplug remain open. The strict
 launcher now stops before DRM if the seat has no event nodes. An earlier
 run reached Weston’s empty-seat error path and exited with status 139.
 That shutdown issue remains unresolved.
+
+[Boot 148](../../compat/results/xavier-20270101/gpu/desktop-threads/README.md)
+filled all 64 task slots twice and joined all 59 test workers after
+each round. The original two-EGL and CUDA test completed with Mesa’s
+default settings, virtual input and the terminal still running. One
+sample counted 38 tasks. The same session ran Vulkan, OpenGL ES and
+CUDA clients together twice. The recording shows all three windows
+moving. The kernel still serializes GPU submissions.
 
 ## Tegra CUDA interface
 

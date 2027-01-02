@@ -16,6 +16,17 @@ passed eleven times each. All eight CPUs took timer interrupts, and
 the [busy shutdown test](kernel/xavier/README.md#multicore-test)
 parked all seven secondary cores before reset.
 
+**Vulkan, OpenGL ES and CUDA run together on a Wayland desktop.**
+The Xavier recorded its own HDMI output while Weston composited
+a Vulkan cube, glmark2’s jellyfish and a knot rendered by CUDA.
+[Watch the recording](compat/results/xavier-20270101/gpu/desktop-threads/keruba-gpu-trio.mp4)
+or [check the frame and thread counts](compat/results/xavier-20270101/gpu/desktop-threads/README.md).
+Keruba submits one GPU batch at a time. The
+[desktop launcher](compat/xavier/weston/DESKTOP.md) starts Weston
+and an Alpine terminal on a prepared Xavier test image.
+
+![Three GPU applications sharing the Xavier’s desktop](compat/results/xavier-20270101/gpu/desktop-threads/keruba-gpu-trio.png)
+
 We installed four local packages with
 `apk`, ran `jq` and `tree`, and verified **30 GiB twice**
 in one process. Each unmap restored the exact free-memory count.
