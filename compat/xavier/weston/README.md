@@ -66,7 +66,9 @@ terminal_pid=$!
 
 The optional session script prints live system information on the terminal's PTY and then starts an interactive shell. Omit the shell argument to run a normal terminal. Stop the EGL client with Ctrl-C, then stop the terminal and compositor with `kill -TERM "$terminal_pid" "$weston_pid"`. Stop your test seatd last. By default both DRM modes allow unattended startup. To require input, run
 `WESTON_REQUIRE_INPUT=1 /opt/weston/run desktop` with devices already registered
-on the seat. For the isolated [virtual keyboard and mouse](../input/README.md),
+on the seat. When no evdev node exists, the launcher stops with status
+69 before opening the graphics device. Weston and libinput still check
+the seat and capabilities of any nodes they do find. For the isolated [virtual keyboard and mouse](../input/README.md),
 run the fixture in desktop mode and [publish its seat metadata](../input/coldplug.md)
 before starting Weston. The desktop includes the X11 UTF-8 Compose table
 and selects it with `XCOMPOSEFILE` for the shell and terminal.

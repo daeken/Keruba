@@ -105,7 +105,19 @@ case "$mode" in
         export LIBSEAT_BACKEND=seatd SEATD_SOCK="${SEATD_SOCK:-/run/seatd.sock}"
         case "${WESTON_REQUIRE_INPUT:-0}" in
             0) set -- --continue-without-input "$@" ;;
-            1) ;;
+            1)
+                # A completely empty seat cannot start the DRM backend.
+                # Check before taking DRM master. Leave seat assignment and
+                # capability checks to the actual backend and libinput.
+                found=0
+                for device in /dev/input/event*; do
+                    if [ -c "$device" ]; then found=1; break; fi
+                done
+                if [ "$found" = 0 ]; then
+                    echo "Weston needs an input device. No /dev/input/event* nodes found." >&2
+                    exit 69
+                fi
+                ;;
             *) echo "WESTON_REQUIRE_INPUT must be 0 or 1" >&2; exit 2 ;;
         esac
         launch weston --backend=drm --renderer=gl \
