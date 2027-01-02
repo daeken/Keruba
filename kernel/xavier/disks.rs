@@ -92,10 +92,7 @@ pub fn mmc(c: &Console, hw: &mut Bus, rate: u64) -> Option<()> {
             hw.read(MMC + 0x104) as u64,
         ],
     )?;
-    let mut host = Mmc {
-        bus: hw,
-        last_command: None,
-    };
+    let mut host = Mmc::new(hw);
     c.text(b"eMMC identification\n")?;
     let rate = u32::try_from(rate).ok()?;
     let card = match emmc::Card::from_firmware(&mut host, rate) {

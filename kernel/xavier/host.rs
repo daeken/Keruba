@@ -77,6 +77,19 @@ mod access {
     pub struct Mmc<'a> {
         pub bus: &'a mut Bus,
         pub last_command: Option<u8>,
+        #[cfg(feature = "xavier-storage-write")]
+        pub write_setup: Option<(emmc::WriteSetup, u32)>,
+    }
+
+    impl<'a> Mmc<'a> {
+        pub fn new(bus: &'a mut Bus) -> Self {
+            Self {
+                bus,
+                last_command: None,
+                #[cfg(feature = "xavier-storage-write")]
+                write_setup: None,
+            }
+        }
     }
 
     impl emmc::Io for Mmc<'_> {
@@ -112,6 +125,10 @@ mod access {
         fn trace(&mut self, event: emmc::Event) {
             if let emmc::Event::Command(cmd) = event {
                 self.last_command = Some(cmd);
+            }
+            #[cfg(feature = "xavier-storage-write")]
+            if let emmc::Event::WritePrepared(setup, status) = event {
+                self.write_setup = Some((setup, status));
             }
         }
     }

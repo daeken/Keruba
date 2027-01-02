@@ -76,10 +76,7 @@ impl Ports {
         });
         match rate {
             Ok(rate) if (1..=u32::MAX as u64).contains(&rate) => {
-                let mut host = Mmc {
-                    bus: &mut self.bus,
-                    last_command: None,
-                };
+                let mut host = Mmc::new(&mut self.bus);
                 let result = match root {
                     // CBoot already read our kernel from this card. Keep
                     // its trained timing and require addressed status before
@@ -180,10 +177,7 @@ impl Media for Ports {
         }
         match disk {
             Disk::Mmc => {
-                let mut host = Mmc {
-                    bus: &mut self.bus,
-                    last_command: None,
-                };
+                let mut host = Mmc::new(&mut self.bus);
                 let card = self.card.as_ref().ok_or(ENXIO)?;
                 for (i, sector) in out.chunks_exact_mut(512).enumerate() {
                     let sector_lba = lba + i as u64;
@@ -250,23 +244,30 @@ impl crate::xavier_root::Controller for Ports {
             }
             Disk::Mmc => {
                 let card = self.card.as_mut().ok_or(ENXIO)?;
-                let mut host = Mmc {
-                    bus: &mut self.bus,
-                    last_command: None,
-                };
+                let mut host = Mmc::new(&mut self.bus);
                 let (sectors, _) = page.as_chunks::<{ emmc::SECTOR_BYTES }>();
                 for (i, sector) in sectors.iter().enumerate() {
                     let sector_lba = lba + i as u64;
                     let started = super::nanos();
-                    card.write_sector(&mut host, sector_lba, sector)
-                        .map_err(|error| {
-                            super::runtime::driver_log(format_args!(
-                                "Keruba SDMMC4 write lba={sector_lba} cmd={:?} elapsed_us={} error={error:?}\n",
-                                host.last_command,
-                                super::nanos().saturating_sub(started) / 1000
-                            ));
-                            EIO
-                        })?;
+                    let result = card.write_sector(&mut host, sector_lba, sector);
+                    let elapsed = super::nanos().saturating_sub(started) / 1000;
+                    if let Some((setup, status)) = host.write_setup.take() {
+                        super::runtime::driver_log(format_args!(
+                            "Keruba SDMMC4 first write autocal={status:#x} control={:#x}/{:#x} system={:#x} clock={:#x} lba={sector_lba} elapsed_us={elapsed} ok={}\n",
+                            setup.control,
+                            setup.control2,
+                            setup.system,
+                            setup.clock,
+                            result.is_ok()
+                        ));
+                    }
+                    result.map_err(|error| {
+                        super::runtime::driver_log(format_args!(
+                            "Keruba SDMMC4 write lba={sector_lba} cmd={:?} elapsed_us={elapsed} error={error:?}\n",
+                            host.last_command
+                        ));
+                        EIO
+                    })?;
                 }
                 Ok(())
             }
@@ -281,10 +282,7 @@ impl crate::xavier_root::Controller for Ports {
             }
             Disk::Mmc => {
                 let card = self.card.as_mut().ok_or(ENXIO)?;
-                let mut host = Mmc {
-                    bus: &mut self.bus,
-                    last_command: None,
-                };
+                let mut host = Mmc::new(&mut self.bus);
                 card.flush(&mut host).map_err(|error| {
                     super::runtime::driver_log(format_args!(
                         "Keruba SDMMC4 flush cmd={:?} error={error:?}\n",

@@ -46,6 +46,11 @@ struct Host {
     cqe: u32,
     reset: u8,
     reset_stuck: bool,
+    lose_mode_on_cal: bool,
+    calibrations: usize,
+    cal_busy: u32,
+    cal_config: u32,
+    pad: u32,
     clock_unstable: bool,
     present: u32,
     intr: u32,
@@ -103,6 +108,11 @@ impl Host {
             cqe: 0,
             reset: 0,
             reset_stuck: false,
+            lose_mode_on_cal: false,
+            calibrations: 0,
+            cal_busy: 3,
+            cal_config: 0x2038_7778,
+            pad: 0x47,
             clock_unstable: false,
             present: DAT0_HIGH | INHIBIT_CMD | INHIBIT_DAT | BUFFER_READ,
             intr: CMD_DONE | TRANSFER_DONE | READ_READY,
@@ -163,7 +173,7 @@ impl Host {
         assert_eq!(self.clock & CLOCK_CARD_ENABLE, CLOCK_CARD_ENABLE);
         if self.control == 0x20 {
             assert!(matches!(cmd, 6 | 8 | 13 | 17 | 24));
-            assert_eq!(self.control2, 3);
+            assert_eq!(self.control2, 0x3005);
         } else {
             assert_eq!(self.control & WIDTH_SPEED_DMA, 0);
             assert_eq!(self.control2 & MODE_TUNING_PRESET_V4, 0);
@@ -360,6 +370,14 @@ impl Io for Host {
         match offset {
             PRESENT => self.present,
             CAPABILITIES => self.caps,
+            VENDOR_SYS_SW_CTRL => 0xb860_0002,
+            0x1e0 => self.pad,
+            0x1e4 => self.cal_config,
+            0x1ec if self.calibrations != 0 && self.cal_busy > 0 => {
+                self.cal_busy -= 1;
+                1 << 31
+            }
+            0x1ec => 0x2211,
             CQE_CONFIG => self.cqe,
             INT_STATUS => self.intr & self.enabled,
             INT_ENABLE => self.enabled,
@@ -451,6 +469,24 @@ impl Io for Host {
                 if self.intr & 0xffff_0000 == 0 {
                     self.intr &= !(1 << 15);
                 }
+            }
+            0x1e0 => {
+                assert_eq!(self.clock & CLOCK_CARD_ENABLE, 0);
+                assert_eq!(self.pad & 0x7fff_ffff, value & 0x7fff_ffff);
+                self.pad = value;
+            }
+            0x1e4 => {
+                assert_eq!(self.clock & CLOCK_CARD_ENABLE, 0);
+                assert_eq!(self.pad, 0x8000_0047);
+                assert_eq!(self.cal_config & 0x5fff_ffff, value & 0x5fff_ffff);
+                if value & 0x8000_0000 != 0 {
+                    assert_eq!(value, 0xa038_7778);
+                    self.calibrations += 1;
+                    if self.lose_mode_on_cal {
+                        self.control2 ^= 1;
+                    }
+                }
+                self.cal_config = value & 0x7fff_ffff;
             }
             ARG => self.argument = value,
             BLOCK_SIZE_COUNT => self.block = value,
@@ -727,7 +763,7 @@ fn selected() -> Host {
     let mut io = Host::firmware();
     io.state = State::Transfer;
     io.control = 0x20;
-    io.control2 = 3;
+    io.control2 = 0x3005; // CBoot handoff on the Xavier
     io.partition = BOOT_CONFIG;
     io.present = DAT0_HIGH;
     io
@@ -742,7 +778,7 @@ fn keeps_selected_card_timing_and_proves_user_area_before_read() {
     let mut block = [0; 512];
     c.read_sector(&mut io, 40, &mut block).unwrap();
     assert_eq!(block, sector(40));
-    assert_eq!((io.control, io.control2, io.clock), (0x20, 3, 7));
+    assert_eq!((io.control, io.control2, io.clock), (0x20, 0x3005, 7));
     assert_eq!(io.commands.iter().map(|t| t.0).collect::<Vec<_>>(), [8, 17]);
 }
 
@@ -801,10 +837,141 @@ fn root_can_keep_firmware_timing_only_after_an_addressed_status() {
         assert_eq!(io.flushes, usize::from(cache));
         assert_eq!(
             (io.control, io.control2, io.clock, io.partition),
-            (0x20, 3, 7, BOOT_CONFIG)
+            (0x20, 0x3005, 7, BOOT_CONFIG)
         );
         assert_eq!(io.written, [(41, sample)]);
     }
+}
+
+fn reset_count(io: &Host) -> usize {
+    io.snapshot_accesses
+        .iter()
+        .filter(|&&reg| reg == RESET)
+        .count()
+}
+
+#[test]
+fn firmware_root_calibrates_once_between_reads_and_the_first_transmit() {
+    let mut io = selected();
+    let mut card = Card::firmware_root(&mut io, 102_000_000).unwrap();
+    let data = sector(11);
+    for lba in 0..32 {
+        card.read_sector(&mut io, lba, &mut [0; SECTOR_BYTES])
+            .unwrap();
+    }
+    card.flush(&mut io).unwrap();
+    assert_eq!(
+        card.write_sector(&mut io, u64::from(SECTORS), &data),
+        Err(WriteError::Io(Error::OutOfRange))
+    );
+    assert_eq!(reset_count(&io), 0);
+    assert_eq!(io.calibrations, 0);
+    let first = io.events.len();
+    card.write_sector(&mut io, 51, &data).unwrap();
+    assert_eq!(io.calibrations, 1);
+    assert!(matches!(
+        io.events[first..],
+        [
+            Event::WritePrepared(
+                WriteSetup {
+                    control: 0x20,
+                    control2: 0x3005,
+                    system: 0xb860_0002,
+                    clock: 7,
+                    ..
+                },
+                0x2211
+            ),
+            Event::Command(13),
+            Event::Command(24),
+            Event::Command(13)
+        ]
+    ));
+    let mut read = [0; SECTOR_BYTES];
+    card.read_sector(&mut io, 51, &mut read).unwrap();
+    assert_eq!(read, data);
+    card.write_sector(&mut io, 52, &data).unwrap();
+    assert_eq!(io.written, [(51, data), (52, data)]);
+    assert_eq!(io.calibrations, 1);
+}
+
+#[test]
+fn first_write_never_resets_an_active_host_or_retries_after_failure() {
+    for present in [
+        0,
+        DAT0_HIGH | INHIBIT_CMD,
+        DAT0_HIGH | INHIBIT_DAT,
+        DAT0_HIGH | (1 << 2),
+        DAT0_HIGH | (1 << 8),
+        DAT0_HIGH | (1 << 9),
+        DAT0_HIGH | BUFFER_READ,
+        0x01fb_01f6,
+    ] {
+        let mut io = selected();
+        let mut card = Card::firmware_root(&mut io, 102_000_000).unwrap();
+        io.present = present;
+        let count = io.commands.len();
+        assert_eq!(
+            card.write_sector(&mut io, 8, &sector(8)),
+            Err(WriteError::Io(Error::Timeout(Wait::Busy)))
+        );
+        assert_eq!(io.delay, u64::from(DATA_TIMEOUT_US));
+        io.present = DAT0_HIGH;
+        assert!(!card.writable());
+        assert_eq!(
+            card.write_sector(&mut io, 8, &sector(8)),
+            Err(WriteError::Unavailable)
+        );
+        assert_eq!(card.flush(&mut io), Err(WriteError::Unavailable));
+        assert_eq!(reset_count(&io), 0);
+        assert_eq!(io.calibrations, 0);
+        assert_eq!(io.commands.len(), count);
+        assert_eq!(io.words_written, 0);
+    }
+}
+
+#[test]
+fn stuck_calibration_or_lost_mode_rejects_first_write_before_cmd24() {
+    for stuck in [false, true] {
+        let mut io = selected();
+        let mut card = Card::firmware_root(&mut io, 102_000_000).unwrap();
+        if stuck {
+            io.cal_busy = 100_000;
+        }
+        io.lose_mode_on_cal = !stuck;
+        let error = if stuck {
+            Error::Timeout(Wait::Calibration)
+        } else {
+            Error::WriteSetupChanged
+        };
+        let count = io.commands.len();
+        assert_eq!(
+            card.write_sector(&mut io, 5, &sector(5)),
+            Err(WriteError::Io(error))
+        );
+        assert_eq!(io.events.last(), Some(&Event::Failure(error)));
+        assert_eq!(io.calibrations, 1);
+        assert_eq!(reset_count(&io), 0);
+        assert_eq!((io.pad, io.clock), (0x47, 7));
+        assert_eq!(io.cal_config, if stuck { 0x0038_7778 } else { 0x2038_7778 });
+        assert_eq!(io.commands.len(), count);
+        assert_eq!(io.words_written, 0);
+        assert!(!card.writable());
+    }
+}
+
+#[test]
+fn first_write_still_requires_card_ready_after_calibration() {
+    let mut io = selected();
+    let mut card = Card::firmware_root(&mut io, 102_000_000).unwrap();
+    io.fault = Fault::NoInterrupt(13);
+    assert_eq!(
+        card.write_sector(&mut io, 1, &sector(1)),
+        Err(WriteError::Io(Error::Timeout(Wait::Command)))
+    );
+    assert!(!card.writable());
+    assert_eq!(io.commands.last().unwrap().0, 13);
+    assert_eq!(io.words_written, 0);
 }
 
 #[test]

@@ -38,6 +38,8 @@ const INT_SIGNAL: usize = 0x38;
 const HOST_CONTROL2: usize = 0x3e;
 const CAPABILITIES: usize = 0x40;
 const VERSION: usize = 0xfe;
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const VENDOR_SYS_SW_CTRL: usize = 0x104;
 const CQE_CONFIG: usize = 0xf008;
 
 const INHIBIT_CMD: u32 = 1 << 0;
@@ -140,6 +142,8 @@ pub enum Wait {
     CardReady,
     #[cfg(any(test, feature = "xavier-storage-write"))]
     WriteBuffer,
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    Calibration,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -152,6 +156,8 @@ pub enum Error {
     Timeout(Wait),
     #[cfg(any(test, feature = "xavier-storage-write"))]
     WriteTransferTimeout(WriteTimeout),
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    WriteSetupChanged,
     Interrupt(u32),
     CardStatus {
         command: u8,
@@ -200,6 +206,8 @@ pub enum Event {
     Clock(u32),
     Command(u8),
     Ready(u32),
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    WritePrepared(WriteSetup, u32),
     Failure(Error),
 }
 
@@ -261,6 +269,7 @@ pub struct Card {
 struct Writable {
     rca: u32,
     cache_enabled: bool,
+    calibrate_before_write: bool,
 }
 
 #[cfg(any(test, feature = "xavier-storage-write"))]
@@ -279,7 +288,11 @@ impl Writable {
             }
             _ => return None,
         };
-        Some(Self { rca, cache_enabled })
+        Some(Self {
+            rca,
+            cache_enabled,
+            calibrate_before_write: false,
+        })
     }
 }
 
@@ -303,9 +316,10 @@ impl Card {
     pub fn firmware_root(io: &mut impl Io, input_clock_hz: u32) -> Result<Self, Error> {
         let mut ext = [0; SECTOR_BYTES];
         let mut card = Self::selected(io, input_clock_hz, &mut ext)?;
-        if let Some(state) = Writable::new(&ext, CBOOT_RCA_ARG) {
+        if let Some(mut state) = Writable::new(&ext, CBOOT_RCA_ARG) {
             wait_data_idle(io, DATA_TIMEOUT_US)?;
             wait_card_ready(io, state.rca)?;
+            state.calibrate_before_write = true;
             card.writable = Some(state);
         }
         Ok(card)
@@ -400,8 +414,8 @@ impl Card {
         Ok(())
     }
 
-    /// Write one 512-byte sector to a card selected by [Self::initialize]
-    /// or [Self::initialize_at] on the same exclusive host. The LBA is
+    /// Write one 512-byte sector on this exclusive host after identification
+    /// or a verified [Self::firmware_root] handoff. The LBA is
     /// checked against the 32-bit EXT_CSD sector count before issuing a
     /// command. SDMMC4 is non-removable and does not use the SD socket
     /// write-protect pin. Card write protection is reported in R1.
@@ -417,6 +431,23 @@ impl Card {
     ) -> Result<(), WriteError> {
         if lba >= u64::from(self.sectors) {
             return Err(WriteError::Io(Error::OutOfRange));
+        }
+        // CBoot left the card running at its trained speed. Refresh
+        // the drive calibration on the idle host when switching from
+        // reads to the first transmit. A setup failure revokes writes
+        // without issuing CMD24 or resetting a possibly busy controller.
+        if let Some(card) = &mut self.writable
+            && card.calibrate_before_write
+        {
+            match prepare_write(io) {
+                Ok((setup, status)) => io.trace(Event::WritePrepared(setup, status)),
+                Err(error) => {
+                    self.writable = None;
+                    io.trace(Event::Failure(error));
+                    return Err(WriteError::Io(error));
+                }
+            }
+            card.calibrate_before_write = false;
         }
         self.modify(io, |io, card| {
             wait_card_ready(io, card.rca)?;
@@ -747,6 +778,121 @@ fn read_block(
         word.copy_from_slice(&io.read32(DATA_PORT).to_le_bytes());
     }
     wait_interrupt(io, TRANSFER_DONE, Wait::Transfer, DATA_TIMEOUT_US)
+}
+
+#[cfg(any(test, feature = "xavier-storage-write"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WriteSetup {
+    pub control: u8,
+    pub control2: u16,
+    pub system: u32,
+    pub clock: u16,
+    power: u8,
+    timeout: u8,
+    enable: u32,
+}
+
+#[cfg(any(test, feature = "xavier-storage-write"))]
+fn idle_write_setup(io: &mut impl Io) -> Result<WriteSetup, Error> {
+    const DAT_ACTIVE: u32 = 1 << 2;
+    const TX_ACTIVE: u32 = 1 << 8;
+    const RX_ACTIVE: u32 = 1 << 9;
+    const ACTIVE: u32 =
+        INHIBIT_CMD | INHIBIT_DAT | DAT_ACTIVE | TX_ACTIVE | RX_ACTIVE | BUFFER_READ;
+    for _ in 0..DATA_TIMEOUT_US / POLL_US {
+        checked_interrupt_status(io)?;
+        let present = io.read32(PRESENT);
+        if present == u32::MAX {
+            return Err(Error::HostUnavailable);
+        }
+        if present & (ACTIVE | DAT0_HIGH) == DAT0_HIGH {
+            let host = powered_host(io)?;
+            if host.present & (ACTIVE | DAT0_HIGH) != DAT0_HIGH {
+                return Err(Error::Timeout(Wait::Busy));
+            }
+            let setup = WriteSetup {
+                control: host.host_control,
+                control2: host.host_control2,
+                system: io.read32(VENDOR_SYS_SW_CTRL),
+                clock: host.clock,
+                power: host.power,
+                timeout: io.read8(TIMEOUT),
+                enable: io.read32(INT_ENABLE),
+            };
+            let clocks = CLOCK_INT_ENABLE | CLOCK_INT_STABLE | CLOCK_CARD_ENABLE;
+            let interrupts = INT_EVENTS | INT_CMD_DAT_ERRORS;
+            if setup.control == u8::MAX
+                || setup.control2 == u16::MAX
+                || setup.system == u32::MAX
+                || setup.clock == u16::MAX
+                || setup.clock & clocks != clocks
+                || setup.timeout != 0x0e
+                || setup.enable == u32::MAX
+                || setup.enable & interrupts != interrupts
+            {
+                return Err(Error::WriteSetupChanged);
+            }
+            return Ok(setup);
+        }
+        io.delay_us(POLL_US);
+    }
+    Err(Error::Timeout(Wait::Busy))
+}
+
+#[cfg(any(test, feature = "xavier-storage-write"))]
+fn prepare_write(io: &mut impl Io) -> Result<(WriteSetup, u32), Error> {
+    // Tegra194 pad calibration sequence. Keep CBoot's pull-up/down
+    // offsets, voltage, tap, trim, strobe mode and frequency unchanged.
+    // See tegra_sdhci_pad_autocalib in the Tegra SDHCI reference above.
+    const PAD_CTRL: usize = 0x1e0;
+    const CAL_CONFIG: usize = 0x1e4;
+    const CAL_STATUS: usize = 0x1ec;
+    const PAD_POWER: u32 = 1 << 31;
+    const START: u32 = 1 << 31;
+    const ENABLE: u32 = 1 << 29;
+    const ACTIVE: u32 = 1 << 31;
+
+    let setup = idle_write_setup(io)?;
+    let pad = io.read32(PAD_CTRL);
+    let config = io.read32(CAL_CONFIG);
+    if pad == u32::MAX || config == u32::MAX || io.read32(CAL_STATUS) & ACTIVE != 0 {
+        return Err(Error::WriteSetupChanged);
+    }
+    let gated = setup.clock & !CLOCK_CARD_ENABLE;
+    io.write16(CLOCK, gated);
+    if io.read16(CLOCK) != gated {
+        io.write16(CLOCK, setup.clock);
+        return Err(Error::WriteSetupChanged);
+    }
+    io.write32(PAD_CTRL, pad | PAD_POWER);
+    io.delay_us(2);
+    io.write32(CAL_CONFIG, config | START | ENABLE);
+    io.delay_us(2);
+    let mut status = io.read32(CAL_STATUS);
+    for _ in 0..10_000 / POLL_US {
+        if status & ACTIVE == 0 || status == u32::MAX {
+            break;
+        }
+        io.delay_us(POLL_US);
+        status = io.read32(CAL_STATUS);
+    }
+    // Restore the pad and card clock on every exit, including timeout.
+    // Do not guess fixed drive strengths or proceed with an uncertain link.
+    if status & ACTIVE != 0 {
+        io.write32(CAL_CONFIG, config & !(START | ENABLE));
+    }
+    io.write32(PAD_CTRL, pad);
+    io.write16(CLOCK, setup.clock);
+    if status == u32::MAX {
+        return Err(Error::HostUnavailable);
+    }
+    if status & ACTIVE != 0 {
+        return Err(Error::Timeout(Wait::Calibration));
+    }
+    if idle_write_setup(io)? != setup || io.read32(PAD_CTRL) != pad {
+        return Err(Error::WriteSetupChanged);
+    }
+    Ok((setup, status))
 }
 
 fn reset_lines(io: &mut impl Io) -> Result<(), Error> {
