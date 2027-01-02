@@ -213,6 +213,18 @@ each graphics scheduling group kept its address space and saved engine
 method page even when the last channel closed. NVIDIA’s cuBLAS library
 passed both single and strided batched SGEMM on the board.
 
+[Boot 143](../../compat/results/xavier-20270101/gpu/cuda-tide/README.md#direct-cuda-writes-on-boot-143)
+added NvMap registration of existing shared memfd pages. A CUDA
+client wrote into two Wayland buffers. Both the shared-memory and
+DMA-BUF versions ran 240 frames under native Weston. The latter
+exported linear ABGR8888 planes through `NVMAP_IOC_FROM_VA`. The
+driver holds the original file cache frames through the GPU lease
+and counts those pins as writable aliases. Closing the source fd
+or reusing the user address cannot redirect an existing lease.
+See the [lifetime tests](../../compat/xavier/cuda/memory/README.md)
+and the [registration arithmetic proof](../../verification/nvmap-registration/README.md).
+The CPU still checks the rendered bytes and stages the final scanout.
+
 The board remains a trusted local development target. Use its installed
 libraries privately as described in the [CUDA probe](../../compat/xavier/cuda/README.md).
 For detailed Tegra ioctl traces, set `KERUBA_GV11B_TRACE_ABI=1` in the

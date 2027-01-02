@@ -111,3 +111,74 @@ The [Boot 139 checker](check-viewport.py) validates the [new record](record-139.
 python3 -B compat/results/xavier-20270101/gpu/cuda-tide/check-viewport.py --git . --media
 python3 -B compat/results/xavier-20270101/gpu/cuda-tide/check-viewport.py --media --raw-viewport BOOT139
 ```
+
+## Direct CUDA writes on Boot 143
+
+[Watch the DMA-BUF capture](cuda-dmabuf.mp4) ·
+[Watch the registered shared-memory capture](cuda-mapped.mp4) ·
+[Build both clients](../../../../xavier/cuda/tide/README.md)
+
+![Six HDMI samples of the CUDA pixel planes imported by Weston](cuda-dmabuf.png)
+
+[Boot 143](https://github.com/daeken/Keruba/commit/dbaf4724) gave
+NVIDIA’s CUDA driver a way to register existing memory with the GPU.
+The original attempt on boot 142 returned `CUDA_ERROR_OUT_OF_MEMORY`.
+The underlying NvMap request, `NVMAP_IOC_FROM_VA`, was missing.
+The [lifetime test](../../../../xavier/cuda/memory/README.md) now
+matches Jetson Linux for the imported subrange. Keruba also keeps
+a writable dma-buf view in its count of file writers.
+
+Both [presenters](../../../../xavier/wayland-client/README.md) let
+CUDA write the original pixels directly to two 960 × 540 ABGR8888
+buffers. Weston used its native DRM backend and Mesa Zink/NVK for
+the 1920 × 1080 output. This test used NVIDIA's Jetson Linux R32.6.1
+driver and the same PTX as the first recording.
+
+| How Weston receives a frame | What the client does | Render loop | Wayland elapsed | Distinct HDMI samples |
+| --- | --- | ---: | ---: | ---: |
+| [Shared memory](mapped-143.txt) | Register both shared mappings and submit the completed slot | 23.835 s | 23.956 s | [63 of 64](frames-mapped-143.tsv) |
+| [DMA-BUF](dmabuf-143.txt) | Export both linear pixel planes for GPU import | 23.476 s | 23.630 s | [63 of 64](frames-dmabuf-143.tsv) |
+
+Each run made **240 commits, received 240 callbacks and retired 240
+buffers**. The DMA-BUF run reached about 10.2 frames/s. The small
+timing difference between single runs is insufficient to claim a
+speedup. The capture card sampled independently at a nominal 8 Hz.
+The sample tables share **38 identical full-frame I420 hashes**.
+They do not pair samples by index.
+
+The DMA-BUF path skips the CUDA readback, client color conversion
+and Weston's shared-memory upload. CUDA synchronizes before commit.
+Weston can still be using a displayed plane when another frame is
+due. The first 12-frame diagnostic received only 11 releases.
+An empty buffer attachment timed out waiting for the last one.
+[Destroying the surface first](https://github.com/daeken/Keruba/commit/25b8cf35)
+kept both buffers alive for the final release. A protocol trace
+confirmed that each subsequent attach used an available slot.
+
+The shared-memory client is [revision c9cece02](https://github.com/daeken/Keruba/commit/c9cece02).
+Its separate offscreen run produced the [same 497,664,000 bytes](linux-stream.txt)
+by SHA-256 as Jetson Linux. Both live clients checked guards, alpha,
+sample hashes, the stream hash and a bytewise repeat of all 120 phases.
+These checks still touch the pixels on the CPU. The display driver
+still stages and converts the composited frame for the inherited
+scanout. Direct scanout remains open.
+
+One Weston session stayed alive through the [CUDA Runtime](../cuda-runtime/README.md)
+and [cuBLAS](../cuda-blas/README.md) checks. After those programs
+exited, the original, mapped and DMA-BUF paths each completed another
+12 frames. Weston exited successfully and the captured HDMI output
+matched the boot picture byte for byte.
+
+### Check the registered buffer results
+
+The public check validates [the record](record-143.json), Git revisions,
+receipts, sample hashes, videos and previews. The optional private check
+also replays the short protocol trace, compares both original captures
+to their encodes, checks the Linux controls and verifies display restore.
+Use the repository root as the working directory.
+
+```sh
+check=compat/results/xavier-20270101/gpu/cuda-tide/check-registered.py
+python3 -B "$check" --git . --media
+python3 -B "$check" --git . --media --raw "$BOOT143_ZIP"
+```

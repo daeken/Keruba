@@ -212,11 +212,16 @@ disk cache disabled.
 CUDA traces a rotating knot and its reflection in the water. Weston
 uses the same GPU to composite the window on HDMI. A separate render
 of all 240 source frames matched Ubuntu’s SHA-256 across nearly 498 MB.
-The direct client averaged **10.9 frames per second** in the rendering
-loop. It copies pixels through system RAM. Letting [Weston scale the
-images](compat/results/xavier-20270101/gpu/cuda-tide/README.md#native-wayland-buffers-on-boot-139)
-cut each Wayland buffer from 8.29 MB to 2.07 MB. That run averaged
-9.7 frames per second. These two programs use NVIDIA’s Driver API.
+The [latest client](compat/results/xavier-20270101/gpu/cuda-tide/README.md#direct-cuda-writes-on-boot-143)
+lets CUDA write the pixels directly into two buffers that Weston
+imports on the GPU. It presented all **240 frames at about 10.2
+frames per second** and received every buffer back. The application
+still checks the pixels on the CPU and the kernel stages the final
+display image.
+
+[Watch the CUDA and Wayland HDMI capture](compat/results/xavier-20270101/gpu/cuda-tide/cuda-dmabuf.mp4)
+
+![Six samples of the CUDA buffers imported by Weston](compat/results/xavier-20270101/gpu/cuda-tide/cuda-dmabuf.png)
 
 **CUDA C++ programs can coordinate two streams.** A program built with
 `nvcc` multiplies two matrices using shared memory and thread barriers.
@@ -231,8 +236,6 @@ and the matching Vulkan run. These tests use Jetson Linux R32.6.1 CUDA
 of three gave [884 exact results](compat/results/xavier-20270101/gpu/cuda-blas/README.md).
 The test checks every output, both inputs and the padding around them.
 All four runs printed the same results as Jetson Linux.
-
-![Six samples of Tide captured from the board’s HDMI output](compat/results/xavier-20270101/gpu/cuda-tide/cuda-tide.png)
 
 The [first comparison](compat/results/xavier-20270101/gpu/cuda/README.md)
 used the same executable on Ubuntu and Keruba. Initially Keruba stopped
