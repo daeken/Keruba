@@ -13,6 +13,7 @@ pub(crate) const FRAME_BYTES: usize = PITCH as usize * HEIGHT as usize;
 const _: () = assert!(FRAME_BYTES.is_multiple_of(PAGE));
 
 const ENOENT: i32 = 2;
+const EBUSY: i32 = 16;
 const EINVAL: i32 = 22;
 const ENOSPC: i32 = 28;
 const EOVERFLOW: i32 = 75;
@@ -284,10 +285,15 @@ impl Buffers {
     }
 
     fn framebuffer_slot(&self, id: u32) -> Result<usize> {
-        self.framebuffers
-            .iter()
-            .position(|framebuffer| framebuffer.is_some_and(|framebuffer| framebuffer.id == id))
-            .ok_or(ENOENT)
+        let mut i = 0;
+        while i < self.framebuffers.len() {
+            let slot = self.framebuffers[i];
+            if matches!(slot, Some(framebuffer) if framebuffer.id == id) {
+                return Ok(i);
+            }
+            i += 1;
+        }
+        Err(ENOENT)
     }
 
     pub(crate) fn framebuffer(&self, id: u32) -> Result<Framebuffer> {
@@ -295,12 +301,10 @@ impl Buffers {
     }
 
     pub(super) fn active_framebuffer(&self, id: u32) -> Result<Framebuffer> {
-        if let Some(framebuffer) = self.closed_active
-            && framebuffer.id == id
-        {
-            return Ok(framebuffer);
+        match self.closed_active {
+            Some(framebuffer) if framebuffer.id == id => Ok(framebuffer),
+            _ => self.framebuffer(id),
         }
-        self.framebuffer(id)
     }
 
     pub(super) fn close_fb(&mut self, fs: &mut Vfs<'_>, id: u32, active: bool) -> Result<()> {
@@ -308,7 +312,10 @@ impl Buffers {
             return self.remove_fb(fs, id);
         }
         let slot = self.framebuffer_slot(id)?;
-        debug_assert!(self.closed_active.is_none());
+        // Preserve the obligation to release the previously selected backing.
+        if self.closed_active.is_some() {
+            return Err(EBUSY);
+        }
         self.closed_active = self.framebuffers[slot].take();
         Ok(())
     }
@@ -374,6 +381,41 @@ mod tests {
         buffers
             .add_fb(fs, handle, WIDTH, HEIGHT, PITCH, FORMAT)
             .unwrap()
+    }
+
+    #[test]
+    fn closefb_keeps_one_backing_pin_through_a_failed_release_and_retry() {
+        let mut ram = vec![0; FRAME_BYTES + PAGE];
+        let mut fs = Vfs::new(&mut ram);
+        let mut buffers = Buffers::new();
+        let buffer = dumb(&mut buffers, &mut fs);
+        let first = framebuffer(&mut buffers, &mut fs, buffer.handle);
+        let other = framebuffer(&mut buffers, &mut fs, buffer.handle);
+        let frame = buffers.framebuffer(first).unwrap();
+        buffers.destroy(&mut fs, buffer.handle).unwrap();
+        buffers.close_fb(&mut fs, first, true).unwrap();
+        assert_eq!(buffers.framebuffer(first), Err(ENOENT));
+        assert_eq!(buffers.active_framebuffer(first), Ok(frame));
+        assert_eq!(buffers.close_fb(&mut fs, first, true), Err(ENOENT));
+        assert_eq!(buffers.close_fb(&mut fs, other, true), Err(EBUSY));
+        let mut ids = [0; FB_SLOTS];
+        assert_eq!(buffers.framebuffer_ids(&mut ids), 1);
+        assert_eq!(ids[0], other);
+        buffers.remove_fb(&mut fs, other).unwrap();
+
+        // A fresh VFS has no such inode. Its failed release exercises the
+        // error path without consuming the real backing reference.
+        let mut unused = [0; PAGE];
+        let mut empty = Vfs::new(&mut unused);
+        assert!(empty.stat(frame.node).is_err());
+        assert_eq!(buffers.release_closed_active(&mut empty), Err(ENOENT));
+        assert_eq!(buffers.active_framebuffer(first), Ok(frame));
+        assert_eq!(fs.stat(frame.node).unwrap().size, FRAME_BYTES as u64);
+        buffers.release_closed_active(&mut fs).unwrap();
+        assert_eq!(buffers.active_framebuffer(first), Err(ENOENT));
+        assert!(matches!(fs.stat(frame.node), Err(ENOENT)));
+        buffers.release_closed_active(&mut fs).unwrap();
+        fs.assert_drained();
     }
 
     #[test]

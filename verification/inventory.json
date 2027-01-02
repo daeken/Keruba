@@ -1544,6 +1544,23 @@
       ]
     },
     {
+      "id": "XAVIER-DRM-CLOSEFB",
+      "profiles": ["xavier-gpu", "xavier-gpu-capture"],
+      "call_sites": [
+        {"path": "kernel/linux/src/drm.rs", "anchor": "Action::CloseFb { fb } => self.buffers.close_fb(fs, fb, self.active == Some(fb))?,"},
+        {"path": "kernel/linux/src/drm.rs", "anchor": "self.buffers.release_closed_active(fs)?;"},
+        {"path": "kernel/linux/src/drm/buffers.rs", "anchor": "self.closed_active = self.framebuffers[slot].take();"}
+      ],
+      "use": "A selected framebuffer can lose its public ID while the display retains one backing reference until a successful selection change or cleanup.",
+      "scope": "kernel/linux/src/drm/buffers.rs public and retained slots, the primary CLOSEFB dispatch arm and Device::select_active in kernel/linux/src/drm.rs",
+      "status": "verified",
+      "claim": "For distinct registered IDs and serialized access, selected CLOSEFB transfers the original descriptor, hides its public slot and makes no release call. A failed release on selection change preserves the slot and selection. A successful retry releases that backing once and clears the slot. The VFS boundary records attempts and their supplied results. Refcount internals, final OFD teardown and display hardware are outside the proof.",
+      "check": "python3 -B verification/drm-closefb/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "XAVIER-DRM-SYNCOBJ-HANDLES",
       "profiles": ["xavier-gpu", "xavier-gpu-capture"],
       "call_sites": [

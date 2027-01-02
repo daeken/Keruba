@@ -1,0 +1,210 @@
+// The runner inserts the actual records, signatures and bodies.
+#![no_std]
+#![allow(dead_code)]
+use vstd::prelude::*;
+
+verus! {
+// The records include the actual Xavier inode index and nonzero generation.
+@decls@
+
+// Instrument only the VFS boundary. The caller cannot constrain its result.
+type Attempt = (Node, Result<()>);
+struct Vfs<'a> {
+    outcome: Result<()>,
+    calls: Ghost<Seq<Attempt>>,
+    lifetime: &'a (),
+}
+
+impl Vfs<'_> {
+    fn release(&mut self, node: Node) -> (r: Result<()>)
+        ensures r == old(self).outcome, final(self).outcome == old(self).outcome,
+                final(self).calls@ == old(self).calls@.push((node, old(self).outcome)),
+    {
+        self.calls = Ghost(self.calls@.push((node, self.outcome)));
+        self.outcome
+    }
+}
+
+spec fn matches_id(f: Option<Framebuffer>, id: u32) -> bool {
+    match f { Some(fb) => fb.id == id, None => false }
+}
+spec fn hit(s: Seq<Option<Framebuffer>>, i: int, id: u32) -> bool {
+    0 <= i < s.len() && matches_id(s[i], id)
+}
+spec fn public(s: Seq<Option<Framebuffer>>, id: u32) -> bool {
+    exists|i:int| #[trigger] hit(s, i, id)
+}
+spec fn index(s: Seq<Option<Framebuffer>>, id: u32) -> int {
+    choose|i:int| #[trigger] hit(s, i, id)
+}
+// Registration issues monotonic IDs; distinct IDs may name the same node.
+spec fn unique(s: Seq<Option<Framebuffer>>) -> bool {
+    forall|i:int,j:int,id:u32| #[trigger] hit(s,i,id) && #[trigger] hit(s,j,id) ==> i == j
+}
+proof fn erase_slot(s: Seq<Option<Framebuffer>>, i: int, id: u32)
+    requires unique(s), hit(s, i, id),
+    ensures unique(s.update(i, None)), !public(s.update(i, None), id),
+{
+    let after = s.update(i, None);
+    assert forall|j:int,k:int,h:u32| #[trigger] hit(after,j,h) && #[trigger] hit(after,k,h)
+        implies j == k by {
+        assert(hit(s,j,h) && hit(s,k,h));
+    }
+    assert forall|j:int| !#[trigger] hit(after,j,id) by {
+        if hit(after,j,id) {
+            assert(hit(s,j,id));
+            assert(j == i);
+        }
+    }
+}
+
+spec fn other(a: &Buffers, b: &Buffers) -> bool {
+    &&& a.objects@ == b.objects@
+    &&& a.next_handle == b.next_handle
+    &&& a.next_cookie == b.next_cookie
+    &&& a.next_framebuffer == b.next_framebuffer
+}
+spec fn released(f: Option<Framebuffer>, outcome: Result<()>) -> Option<Framebuffer> {
+    if outcome.is_ok() { None } else { f }
+}
+spec fn calls_after(log: Seq<Attempt>, f: Option<Framebuffer>, outcome: Result<()>) -> Seq<Attempt> {
+    match f { Some(fb) => log.push((fb.node, outcome)), None => log }
+}
+spec fn status(f: Option<Framebuffer>, outcome: Result<()>) -> Result<()> {
+    if f.is_some() { outcome } else { Ok(()) }
+}
+
+impl Buffers {
+@sig:framebuffer_slot@
+    requires unique(self.framebuffers@),
+    ensures result == if public(self.framebuffers@, id) {
+        Ok(index(self.framebuffers@, id) as usize)
+    } else { Err(ENOENT) },
+@body:framebuffer_slot@
+
+@sig:framebuffer@
+    requires unique(self.framebuffers@),
+    ensures result == if public(self.framebuffers@, id) {
+        Ok(self.framebuffers@[index(self.framebuffers@, id)].unwrap())
+    } else { Err(ENOENT) },
+@body:framebuffer@
+
+@sig:active_framebuffer@
+    requires unique(self.framebuffers@),
+    ensures result == if matches_id(self.closed_active, id) {
+        Ok(self.closed_active.unwrap())
+    } else if public(self.framebuffers@, id) {
+        Ok(self.framebuffers@[index(self.framebuffers@, id)].unwrap())
+    } else { Err(ENOENT) },
+@body:active_framebuffer@
+
+@sig:release_closed_active@
+    ensures
+        other(old(self), final(self)),
+        final(self).framebuffers@ == old(self).framebuffers@,
+        final(fs).outcome == old(fs).outcome,
+        final(fs).calls@ == calls_after(old(fs).calls@, old(self).closed_active, old(fs).outcome),
+        result == status(old(self).closed_active, old(fs).outcome),
+        final(self).closed_active == released(old(self).closed_active, old(fs).outcome),
+@body:release_closed_active@
+
+@sig:remove_fb@
+    requires unique(old(self).framebuffers@),
+    ensures
+        other(old(self), final(self)), final(self).closed_active == old(self).closed_active,
+        final(fs).outcome == old(fs).outcome,
+        ({
+            let s = old(self).framebuffers@;
+            let i = index(s, id);
+            if public(s, id) {
+                &&& result == old(fs).outcome
+                &&& final(fs).calls@ == old(fs).calls@.push((s[i].unwrap().node, old(fs).outcome))
+                &&& final(self).framebuffers@ == if result.is_ok() { s.update(i,None) } else { s }
+            } else {
+                &&& result == Err(ENOENT)
+                &&& final(fs).calls@ == old(fs).calls@
+                &&& final(self).framebuffers@ == s
+            }
+        }),
+@body:remove_fb@
+
+@sig:close_fb@
+    requires unique(old(self).framebuffers@),
+    ensures
+        other(old(self), final(self)), unique(final(self).framebuffers@),
+        final(fs).outcome == old(fs).outcome,
+        result.is_ok() ==> !public(final(self).framebuffers@, id),
+        ({
+            let s = old(self).framebuffers@;
+            let i = index(s, id);
+            let found = public(s, id);
+            let retained = old(self).closed_active;
+            &&& result == if !found { Err(ENOENT) }
+                         else if !active { old(fs).outcome }
+                         else if retained.is_some() { Err(EBUSY) }
+                         else { Ok(()) }
+            &&& final(self).framebuffers@ == if result.is_ok() { s.update(i, None) } else { s }
+            &&& final(self).closed_active == if active && result.is_ok() { s[i] } else { retained }
+            &&& final(fs).calls@ == if found && !active { old(fs).calls@.push((s[i].unwrap().node, old(fs).outcome)) }
+                                   else { old(fs).calls@ }
+        }),
+@body:close_fb@
+}
+
+// Only the fields touched by the real selection-change method are projected.
+struct Device {
+@selection_fields@
+}
+impl Device {
+@sig:select_active@
+    ensures
+        other(&old(self).buffers, &final(self).buffers),
+        final(self).buffers.framebuffers@ == old(self).buffers.framebuffers@,
+        final(fs).outcome == old(fs).outcome,
+        ({
+            let f = old(self).buffers.closed_active;
+            let change = active != old(self).active;
+            &&& result == if change { status(f, old(fs).outcome) } else { Ok(()) }
+            &&& final(self).active == if result.is_ok() { active } else { old(self).active }
+            &&& final(self).buffers.closed_active == if change { released(f, old(fs).outcome) } else { f }
+            &&& final(fs).calls@ == if change { calls_after(old(fs).calls@, f, old(fs).outcome) } else { old(fs).calls@ }
+        }),
+@body:select_active@
+
+// Compose the actual primary CLOSEFB dispatch arm with a rejected release,
+// its successful retry and final cleanup. The mock result can be any errno.
+fn selected_close_then_retry(&mut self, fs: &mut Vfs<'_>, fb: u32, errno: i32) -> (r: Result<()>)
+    requires
+        unique(old(self).buffers.framebuffers@),
+        public(old(self).buffers.framebuffers@, fb),
+        old(self).active == Some(fb),
+        old(self).buffers.closed_active.is_none(),
+    ensures
+        r == Ok(()), final(self).active.is_none(), final(self).buffers.closed_active.is_none(),
+        ({
+            let slots = old(self).buffers.framebuffers@;
+            let i = index(slots,fb);
+            let node = slots[i].unwrap().node;
+            &&& final(self).buffers.framebuffers@ == slots.update(i, None)
+            &&& final(fs).calls@ == old(fs).calls@.push((node,Err(errno))).push((node,Ok(())))
+        }),
+{
+    let ghost slots = self.buffers.framebuffers@;
+    let ghost frame = slots[index(slots,fb)].unwrap();
+    @primary_close@;
+    let lookup = self.buffers.framebuffer(fb);
+    assert(lookup == Err(ENOENT));
+    let lookup = self.buffers.active_framebuffer(fb);
+    assert(lookup == Ok(frame));
+
+    fs.outcome = Err(errno);
+    let failed = self.select_active(fs, None);
+    assert(failed == Err(errno) && self.active == Some(fb));
+    assert(self.buffers.closed_active == Some(frame));
+    fs.outcome = Ok(());
+    self.select_active(fs, None)?;
+    self.buffers.release_closed_active(fs)?;
+    Ok(())
+}
+}
+}

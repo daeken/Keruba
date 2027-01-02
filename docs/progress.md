@@ -1478,7 +1478,7 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **68 verified claims,
+The [inventory](../verification/inventory.json) has **69 verified claims,
 six conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
@@ -1509,8 +1509,12 @@ and page-table observations.
   six-pair allocator. The [DRM handle proof](../verification/drm-syncobj-handles/README.md)
   checks that growing the table or removing one sync object preserves
   the handles and fence state of other objects. Ten changes to the
-  implementation each failed a contract. Display calibration, device behavior and clock
-  accuracy remain hardware tests.
+  implementation each failed a contract. The [framebuffer proof](../verification/drm-closefb/README.md)
+  checks that closing a selected ID hides it from the application and
+  keeps the same backing. A failed release preserves the selection.
+  A successful retry clears that reference once. The proof assumes
+  the VFS honors the result it returns. Display calibration, device
+  behavior and clock accuracy remain hardware tests.
 - [Memory placement](../verification/mmap-placement/README.md) checks
   how a first-fit search skips occupied pages without losing small holes.
   The caller must report the occupied pages correctly and rewind the

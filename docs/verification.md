@@ -56,6 +56,9 @@ The [DRM synchronization object proof](../verification/drm-syncobj-handles/READM
 checks the Rust operations that maintain one render file's handle table.
 It covers growth, lookup, head updates, deletion and the absence of
 retired handles. It leaves completion of the GPU work to separate tests.
+The [KMS CLOSEFB proof](../verification/drm-closefb/README.md) checks
+how closing the selected ID transfers its backing to the retained slot.
+A release error preserves the selection and reference for a retry.
 Each board suite has its own runner. The generic Arm view omits the board-specific
 claims.
 
