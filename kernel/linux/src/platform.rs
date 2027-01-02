@@ -555,7 +555,7 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         #[cfg(feature = "xavier-ethernet")]
         rng1_available,
         #[cfg(feature = "xavier-storage")]
-        rtc_available,
+        clocks,
         #[cfg(feature = "xavier-ethernet")]
         ethernet_mac,
         size,
@@ -684,7 +684,7 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
                 #[cfg(feature = "xavier-ethernet")]
                 rng1_available,
                 #[cfg(feature = "xavier-storage")]
-                rtc_available,
+                clocks,
                 #[cfg(feature = "xavier-ethernet")]
                 ethernet_mac,
                 root,
@@ -876,9 +876,37 @@ pub fn realtime_seconds() -> u64 {
 }
 
 #[cfg(feature = "xavier-storage")]
-fn rtc_offset(available: bool, uart: &Uart) -> u64 {
+fn rtc_offset(clocks: keruba_linux::xavier::Clocks, uart: &Uart) -> u64 {
     use keruba_linux::xavier::{rtc, storage_window};
-    if !available {
+    // CBoot resets the on-chip seconds counter even on a warm reboot.
+    // The separate MAX20024 calendar retains UTC if it has been set.
+    if clocks.pmic {
+        // SAFETY: the board's power I²C bus and PMIC were identified in
+        // the DT. CPU 0 has exclusive access to the mapped firmware queue
+        // and all preceding storage, Ethernet and RNG requests have ended.
+        let mut bus = unsafe {
+            ports::host::Bus::new(counter_hz(), |pa| {
+                storage_window::alias(pa).expect("BPMP register")
+            })
+        };
+        let sample = ports::bpmp::Channel::open(&mut bus)
+            .and_then(|mut channel| channel.calendar(&mut bus))
+            .and_then(|fields| rtc::calendar_ns(fields).ok_or(ports::bpmp::Error::Reply));
+        match sample {
+            Ok(ns) => {
+                let offset = ns.saturating_sub(nanos());
+                uart.write_args(format_args!(
+                    "Keruba MAX20024 RTC {} UTC seconds\n",
+                    ns / 1_000_000_000
+                ));
+                return offset;
+            }
+            Err(error) => {
+                uart.write_args(format_args!("Keruba MAX20024 RTC unavailable {error:?}\n"))
+            }
+        }
+    }
+    if !clocks.tegra {
         return 0;
     }
     let alias = storage_window::alias(rtc::BASE).expect("RTC page");
@@ -894,7 +922,8 @@ fn rtc_offset(available: bool, uart: &Uart) -> u64 {
             value
         }
     }) {
-        Some(ns) => {
+        // Treat the reset counter as uptime, never as calendar time.
+        Some(ns) if ns >= 946_684_800_000_000_000 => {
             let offset = ns.saturating_sub(nanos());
             uart.write_args(format_args!(
                 "Keruba Tegra RTC {}.{:03} UTC seconds\n",
@@ -903,8 +932,8 @@ fn rtc_offset(available: bool, uart: &Uart) -> u64 {
             ));
             offset
         }
-        None => {
-            uart.write_line("Keruba Tegra RTC unavailable");
+        _ => {
+            uart.write_line("Keruba Tegra RTC unavailable or reset");
             0
         }
     }

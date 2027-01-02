@@ -97,7 +97,7 @@ pub struct Boot {
 
 struct Inputs {
     #[cfg(feature = "xavier-storage")]
-    rtc_available: bool,
+    clocks: keruba_linux::xavier::Clocks,
     #[cfg(feature = "xavier-ethernet")]
     rng1_available: bool,
     #[cfg(feature = "xavier-ethernet")]
@@ -124,7 +124,7 @@ unsafe fn start_personality(
 ) -> ! {
     let Inputs {
         #[cfg(feature = "xavier-storage")]
-        rtc_available,
+        clocks,
         #[cfg(feature = "xavier-ethernet")]
         rng1_available,
         #[cfg(feature = "xavier-ethernet")]
@@ -316,7 +316,7 @@ unsafe fn start_personality(
     let storage = (runtime::board() == Board::Xavier).then(|| unsafe { ports::Ports::claim() });
     crate::start(Boot {
         #[cfg(feature = "xavier-storage")]
-        realtime_offset: rtc_offset(rtc_available, &uart),
+        realtime_offset: rtc_offset(clocks, &uart),
         #[cfg(keruba_xavier_raw)]
         storage,
         cmdline,

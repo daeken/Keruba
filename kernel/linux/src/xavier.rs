@@ -16,6 +16,9 @@ mod frames;
 pub mod gpt;
 #[path = "xavier/layout.rs"]
 pub mod layout;
+#[cfg(feature = "xavier-storage")]
+#[path = "xavier/pmic_map.rs"]
+mod pmic_map;
 #[path = "xavier/ram.rs"]
 mod ram;
 #[cfg(feature = "xavier-storage")]
@@ -25,7 +28,20 @@ pub mod rtc;
 #[path = "xavier/rtc_map.rs"]
 mod rtc_map;
 #[cfg(feature = "xavier-storage")]
-pub use rtc_map::rtc_available;
+pub struct Clocks {
+    pub tegra: bool,
+    pub pmic: bool,
+}
+
+#[cfg(feature = "xavier-storage")]
+impl Clocks {
+    pub fn admit(board: Board, tree: &[u8]) -> Self {
+        Self {
+            tegra: board == Board::Xavier && rtc_map::rtc_available(tree),
+            pmic: board == Board::Xavier && pmic_map::pmic_available(tree),
+        }
+    }
+}
 #[cfg(feature = "xavier-storage")]
 #[path = "../../xavier/storage_map.rs"]
 pub mod storage_map;

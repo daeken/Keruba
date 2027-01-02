@@ -8,6 +8,9 @@ const HSP: usize = 0x03c0_0000;
 const STATE: usize = 4;
 const CONSUMER: usize = 64;
 const FRAME: usize = 128;
+#[cfg(any(test, feature = "xavier-storage"))]
+#[path = "pmic_rtc.rs"]
+mod pmic_rtc;
 const SYNC: u32 = 1;
 const ACK: u32 = 2;
 
@@ -118,6 +121,19 @@ impl Channel {
     }
 
     fn request(&mut self, hw: &mut impl Io, code: u32, data: [u32; 3]) -> Result<[u32; 2], Error> {
+        self.exchange(hw, code, &data)
+    }
+
+    fn exchange<const N: usize>(
+        &mut self,
+        hw: &mut impl Io,
+        code: u32,
+        data: &[u32],
+    ) -> Result<[u32; N], Error> {
+        // The 128-byte IVC frame starts with an 8-byte header.
+        if data.len() > 30 || N > 30 {
+            return Err(Error::Reply);
+        }
         let tx = hw.read(TX);
         let rx = hw.read(RX + CONSUMER);
         if !self.ready
@@ -146,7 +162,7 @@ impl Channel {
                     return Err(Error::Reply);
                 }
                 let status = hw.read(RX + FRAME) as i32;
-                let response = [hw.read(RX + FRAME + 8), hw.read(RX + FRAME + 12)];
+                let response = core::array::from_fn(|i| hw.read(RX + FRAME + 8 + 4 * i));
                 hw.barrier();
                 hw.write(RX + CONSUMER, count);
                 self.ring(hw);
@@ -241,6 +257,9 @@ mod tests {
     struct Firmware {
         words: BTreeMap<usize, u32>,
         stalled: bool,
+        rtc_step: u8,
+        rtc_wrong_size: bool,
+        rtc_mode: Option<u32>,
     }
 
     impl Io for Firmware {
@@ -278,6 +297,45 @@ mod tests {
                     22 if data >> 24 == 6 => 1,
                     22 => 200000000,
                     66 => 2,
+                    21 => {
+                        // Check the actual IVC frame, including the packed
+                        // repeated start, BPMP bus number and zero padding.
+                        assert_eq!(data, 1);
+                        assert_eq!(self.read(TX + FRAME + 12), 5);
+                        let mut bytes = [0u8; 108];
+                        for (i, word) in bytes.chunks_exact_mut(4).enumerate() {
+                            word.copy_from_slice(&self.read(TX + FRAME + 20 + 4 * i).to_le_bytes());
+                        }
+                        let (segments, output): (&[u8], &[u8]) = match self.rtc_step {
+                            0 => (&[104, 0, 0, 0, 1, 0, 3, 104, 0, 1, 0, 1, 0], &[2]),
+                            1 => (&[104, 0, 0, 0, 2, 0, 4, 16], &[]),
+                            2 => (
+                                &[104, 0, 0, 0, 1, 0, 7, 104, 0, 1, 0, 7, 0],
+                                &[58, 59, 23, 32, 1, 27, 1],
+                            ),
+                            _ => unreachable!(),
+                        };
+                        assert_eq!(self.read(TX + FRAME + 16) as usize, segments.len());
+                        assert_eq!(&bytes[..segments.len()], segments);
+                        assert!(bytes[segments.len()..].iter().all(|b| *b == 0));
+                        let mut result = [0u8; 8];
+                        result[..output.len()].copy_from_slice(output);
+                        if self.rtc_step == 0
+                            && let Some(mode) = self.rtc_mode
+                        {
+                            result[0] = mode as u8;
+                        }
+                        self.words.insert(
+                            RX + FRAME + 12,
+                            u32::from_le_bytes(result[..4].try_into().unwrap()),
+                        );
+                        self.words.insert(
+                            RX + FRAME + 16,
+                            u32::from_le_bytes(result[4..].try_into().unwrap()),
+                        );
+                        self.rtc_step += 1;
+                        output.len() as u32 + u32::from(self.rtc_wrong_size)
+                    }
                     20 | 69 => 0,
                     _ => unreachable!(),
                 };
@@ -306,6 +364,32 @@ mod tests {
         hw.stalled = true;
         assert_eq!(channel.power(&mut hw, 21), Err(Error::Timeout));
         assert_eq!(channel.power(&mut hw, 21), Err(Error::Busy));
+    }
+
+    #[test]
+    fn calendar_latches_only_the_rtc_read_buffer_and_requires_a_complete_reply() {
+        let mut hw = Firmware::default();
+        let mut channel = Channel::open(&mut hw).unwrap();
+        assert_eq!(channel.calendar(&mut hw), Ok([58, 59, 23, 32, 1, 27, 1]));
+        assert_eq!(hw.rtc_step, 3);
+        for mut hw in [
+            Firmware {
+                rtc_wrong_size: true,
+                ..Default::default()
+            },
+            Firmware {
+                rtc_mode: Some(3),
+                ..Default::default()
+            },
+            Firmware {
+                rtc_mode: Some(0),
+                ..Default::default()
+            },
+        ] {
+            let mut channel = Channel::open(&mut hw).unwrap();
+            assert_eq!(channel.calendar(&mut hw), Err(Error::Reply));
+            assert_eq!(hw.rtc_step, 1);
+        }
     }
 
     #[test]

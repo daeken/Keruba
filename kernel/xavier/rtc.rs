@@ -109,3 +109,68 @@ mod tests {
         assert_eq!(polls, POLL_LIMIT);
     }
 }
+
+/// Binary 24-hour calendar at MAX20024 RTC offsets 0x07 through 0x0d.
+/// Years represent 2000 through 2099. The weekday is a one-hot value.
+/// Reject impossible dates instead of silently rolling into the next month.
+pub fn calendar_ns(registers: [u8; 7]) -> Option<u64> {
+    let [second, minute, hour, weekday, month, year, day] = registers;
+    let (second, minute, hour) = (second & 127, minute & 127, hour & 31);
+    let (month, year, day) = (month & 15, year & 127, day & 31);
+    if second >= 60
+        || minute >= 60
+        || hour >= 24
+        || !(weekday & 127).is_power_of_two()
+        || !(1..=12).contains(&month)
+        || year >= 100
+    {
+        return None;
+    }
+    let february = if year.is_multiple_of(4) { 29 } else { 28 };
+    let lengths = [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let i = usize::from(month - 1);
+    if day == 0 || day > lengths[i] {
+        return None;
+    }
+    let y = u64::from(year);
+    let days = 365 * y
+        + y.div_ceil(4)
+        + lengths[..i].iter().map(|&n| u64::from(n)).sum::<u64>()
+        + u64::from(day - 1);
+    let seconds = 946_684_800
+        + ((days * 24 + u64::from(hour)) * 60 + u64::from(minute)) * 60
+        + u64::from(second);
+    Some(seconds * 1_000_000_000)
+}
+
+#[cfg(test)]
+mod calendar_tests {
+    use super::*;
+    #[test]
+    fn pmic_calendar_covers_real_utc_boundaries() {
+        for (data, secs) in [
+            ([0, 0, 0, 64, 1, 0, 1], 946_684_800u64),
+            ([59, 59, 23, 4, 2, 0, 29], 951_868_799),
+            ([0, 0, 0, 8, 3, 0, 1], 951_868_800),
+            ([0, 0, 0, 64, 1, 27, 2], 1_798_848_000),
+            ([59, 59, 23, 16, 12, 99, 31], 4_102_444_799),
+        ] {
+            assert_eq!(calendar_ns(data), Some(secs * 1_000_000_000));
+        }
+        for bad in [
+            [0, 0, 0, 1, 2, 27, 29],
+            [0, 0, 0, 1, 6, 27, 31],
+            [60, 0, 0, 1, 1, 27, 1],
+            [1, 60, 0, 1, 1, 27, 1],
+            [1, 0, 24, 1, 1, 27, 1],
+            [1, 0, 0, 3, 1, 27, 1],
+            [1, 0, 0, 0, 1, 27, 1],
+            [1, 0, 0, 1, 0, 27, 1],
+            [1, 0, 0, 1, 13, 27, 1],
+            [1, 0, 0, 1, 1, 100, 1],
+            [1, 0, 0, 1, 1, 27, 0],
+        ] {
+            assert_eq!(calendar_ns(bad), None);
+        }
+    }
+}
