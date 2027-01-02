@@ -1,0 +1,37 @@
+# Orbital Dawn on Wayland
+
+`nvk-orbit-wayland` opens a standard xdg-shell window and presents the 960 × 540 Orbital Dawn scene rendered by Mesa NVK. The client turns each completed Vulkan RGBA8 readback into a native-endian XRGB8888 `wl_shm` buffer. It renders the scene on the GPU and uses shared memory for presentation. The compositor chooses its own rendering backend.
+
+The window acknowledges its initial xdg-shell configure before attaching a buffer. Each of the two buffers uses a size-sealed memfd and becomes available for writes again after its `wl_buffer.release` event. The window follows the compositor's configured dimensions while preserving the scene's aspect ratio. Frame callbacks pace commits and the test waits for the final callback before holding or exiting.
+
+## Build
+
+Use a C11 compiler, Make, pkg-config, `libvulkan-dev`, `glslc`, `libwayland-dev`, `libwayland-bin` and `wayland-protocols`. The build compiles the original Orbital Dawn sources and shaders, and generates bindings from the installed stable xdg-shell specification. The arm64 test bundle uses Debian trixie Wayland 1.23.1-3 and wayland-protocols 1.44-1.
+
+```sh
+make
+./build/nvk-orbit-wayland --frames 120 --hold-ms 3000 --ppm last.ppm
+```
+
+`--frame N` selects the first animation frame. `--frames N` defaults to one, `--hold-ms N` defaults to 3000, and `--ppm PATH` saves the last rendered frame. The executable requires an NVIDIA GPU with the Mesa NVK driver ID. Each frame reports the Vulkan readback statistics. The final summary includes Wayland commits, frame callbacks, buffer releases, peak simultaneously busy buffers and elapsed milliseconds.
+
+## Run the arm64 bundle on Keruba
+
+Extract the archive at `/`. Start an xdg-shell compositor and set `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY` to its socket. Set the directory explicitly on Keruba. The [Weston launcher](../weston/README.md) uses a private directory on the tmpfs at `/opt/xdg`. The Debian arm64 Vulkan loader and driver remain in the [NVK runtime bundle](../nvk/README.md).
+
+```sh
+export XDG_RUNTIME_DIR=/opt/xdg WAYLAND_DISPLAY=wayland-0
+/opt/wl-client/run --frames 120 --hold-ms 3000
+ORBIT_VULKAN=26 /opt/wl-client/run --frame 24 --frames 120 --hold-ms 3000
+```
+
+The default launcher uses `/opt/nvk`. `ORBIT_VULKAN=26` selects the NVK ICD in `/opt/zink/vulkan.json`. The bundle supplies the Debian `libwayland-client.so.0` and `libffi.so.8`. It uses the selected Vulkan runtime's glibc loader and other runtime libraries.
+
+## Shared pool resize check
+
+Compile the standalone client with a Linux C compiler.
+
+    cc -std=c11 -O2 -Wall -Wextra -Werror pool-resize.c -o pool-resize
+    ./pool-resize
+
+This exercises the file mapping operation used by libwayland when a client grows a shared pool. The test keeps a peer alias, closes the original descriptor and forces the kernel to move a nonzero-offset mapping. It then shrinks and grows the mapping in place, verifying both aliases and the adjacent page. It requires no GPU or compositor.

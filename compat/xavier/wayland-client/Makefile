@@ -1,0 +1,39 @@
+OUT ?= build
+ORBIT ?= ../orbit
+GLSLC ?= glslc
+PKG_CONFIG ?= pkg-config
+WAYLAND_SCANNER ?= wayland-scanner
+XDG_SHELL ?= $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+CFLAGS ?= -O2 -Wall -Wextra -Wpedantic
+WAYLAND_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags wayland-client)
+WAYLAND_LIBS ?= $(shell $(PKG_CONFIG) --libs wayland-client)
+LDLIBS ?= -lvulkan -lm
+
+SHADERS = $(OUT)/sky-vert.inc $(OUT)/sky-frag.inc $(OUT)/mesh-vert.inc $(OUT)/mesh-frag.inc
+PROTOCOL_H = $(OUT)/xdg-shell-client-protocol.h
+PROTOCOL_C = $(OUT)/xdg-shell-protocol.c
+ORBIT_SRC = $(ORBIT)/orbit.c $(ORBIT)/scene.c
+ORBIT_HEADERS = $(ORBIT)/orbit.h $(ORBIT)/scene.h
+
+all: $(OUT)/nvk-orbit-wayland
+
+$(OUT):
+	mkdir -p "$@"
+
+$(OUT)/%-vert.inc: $(ORBIT)/%.vert | $(OUT)
+	$(GLSLC) --target-env=vulkan1.0 -Os -mfmt=c "$<" -o "$@"
+
+$(OUT)/%-frag.inc: $(ORBIT)/%.frag | $(OUT)
+	$(GLSLC) --target-env=vulkan1.0 -Os -mfmt=c "$<" -o "$@"
+
+$(PROTOCOL_H): $(XDG_SHELL) | $(OUT)
+	$(WAYLAND_SCANNER) client-header "$<" "$@"
+
+$(PROTOCOL_C): $(XDG_SHELL) | $(OUT)
+	$(WAYLAND_SCANNER) private-code "$<" "$@"
+
+$(OUT)/nvk-orbit-wayland: client.c $(ORBIT_SRC) $(ORBIT_HEADERS) $(SHADERS) $(PROTOCOL_H) $(PROTOCOL_C)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WAYLAND_CFLAGS) -std=c11 -I"$(OUT)" -I"$(ORBIT)" \
+		client.c $(ORBIT_SRC) "$(PROTOCOL_C)" $(LDFLAGS) $(LDLIBS) $(WAYLAND_LIBS) -o "$@"
+
+.PHONY: all
