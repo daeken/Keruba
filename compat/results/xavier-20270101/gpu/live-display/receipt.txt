@@ -1,0 +1,16 @@
+boot=177 kernel=e32acf1c display=e3db700c desktop=b341e9d2 console=dc0a3d3f menu_in=8 menu_out=1
+live_loopback=1920x1080_I420_BT709 nominal_hz=8 transport=SSH compression=Zstandard
+connection_limit_s=120 receiver_frames=496 all_frame_hashes_match=yes decoder_rejects_truncated_tail=yes
+wire_elapsed_us=118381149 arrival_gap_median_us=153155 arrival_gap_max_us=2818293 partial_frame_bytes=2752512
+wire_unique_frames=233 roi_distinct=12,199,99,34 roi_motion_transitions=3,198,160,34
+joint_motion_transitions=18/495 terminal_roi_stable=yes first_end_index=336 last_end_index=354
+trio cuda=1 showcase_capture=0 cube_attaches=420 gles_reported_fps=9 client_completion=pass
+tide_frames=240 commits=240 callbacks=240 releases=240 render_s=40.730 wayland_ms=41769
+tide_stream_fnv1a64=4cdf3a10ab90e3d9 phases=120 repeats=120 comparison=bytes
+console_serial_stills=1 keys=124 pointer=0 exit=0 tty_restored=yes
+sway_transaction_timeouts=6 libinput_delays=1 maximum_delay_ms=73 hdmi_kernel_late=1
+post_HDMI=boot nvme_stop=ok ubuntu_fiemap_pages=31746 guards=ok ext4_check=ok
+wire_zstd_sha256=741a6d83713b61951d5dc82c8fea2eafc1df839a0552cf039d1c1df5267c6178
+receiver_stats_sha256=2469dece4a3ac460b879fd0816c60fc5718f27554df70052ce9b35d2625869fc
+post_serial_still_sha256=5040201cede062e93dd2e8586a664ee68adf7d141e46b99f1e664da541927653
+restored_sha256=eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32

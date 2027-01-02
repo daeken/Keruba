@@ -47,6 +47,12 @@ to save a still, or **Ctrl+]** then **x** to quit. The
 [interactive run](compat/results/xavier-20270101/gpu/serial-desktop/README.md)
 opened three terminals and ran both Mesa demos together.
 
+The [first live video link](compat/results/xavier-20270101/gpu/live-display/README.md)
+sent 496 complete 1080p frames to a Mac over SSH, with keyboard input
+still going over serial. All three GPU programs passed. Video slowed
+during the demo and the two-minute test connection closed mid-frame.
+The replay checks the complete frames and rejects the truncated stream.
+
 Sway and [Weston](compat/xavier/weston/DESKTOP.md) both use Mesa Zink
 and NVK on the integrated GPU.
 [Weston also ran the three applications](compat/results/xavier-20270101/gpu/desktop-threads/README.md).
