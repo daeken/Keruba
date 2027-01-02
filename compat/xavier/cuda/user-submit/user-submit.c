@@ -35,11 +35,24 @@ enum {
     GP_PUT = 0x8c / 4,
     NOTIFY_CHANNEL_PENDING = 0x90 / 4,
     REPORT_WORD = 32,
+    ATOMIC_WORD = 64,
+    SEM_WORDS = 6,
+    BASE_MAP_FLAGS = NVGPU_AS_MAP_BUFFER_FLAGS_DIRECT_KIND_CTRL |
+                     NVGPU_AS_MAP_BUFFER_FLAGS_FIXED_OFFSET,
+    ATOMIC_MAP_FLAGS = BASE_MAP_FLAGS | NVGPU_AS_MAP_BUFFER_FLAGS_IO_COHERENT |
+                       NVGPU_AS_MAP_BUFFER_FLAGS_PLATFORM_ATOMIC,
     TIMEOUT_MS = 5000,
     IOVMM = 1u << 30,
     CPU_CACHEABLE = 3,
     VOLTA_COMPUTE_A = 0xc3c0,
 };
+_Static_assert(ATOMIC_MAP_FLAGS == 0x311, "R32 coherent platform-atomic fixed mapping");
+_Static_assert(2 * SEM_WORDS <= REPORT_WORD && REPORT_WORD < ATOMIC_WORD &&
+               ATOMIC_WORD < PAGE_BYTES / 4, "single-page push and reports are disjoint");
+// C36F SEM_EXECUTE: REDUCTION, IADD, UNSIGNED, 32-bit payload.
+static const uint32_t host_iadd = 6u | (5u << 27) | (UINT32_C(1) << 31);
+static const uint32_t atomic_seed = UINT32_C(0x12345670);
+static const uint32_t atomic_addend = UINT32_C(0x29);
 static const uint32_t release_value = UINT32_C(0x93d4087b);
 static const uint32_t guard = UINT32_C(0xa5a5a5a5);
 
@@ -51,7 +64,7 @@ struct buffer {
 
 struct probe {
     int ctrl, as, tsg, channel, nvmap;
-    bool bound, mapped;
+    bool bound, mapped, platform_atomic;
     uint64_t job_va;
     void *doorbell;
     struct buffer userd, ring, job;
@@ -112,6 +125,10 @@ static bool open_channel(struct probe *p, bool power_cycle, uint64_t *flags)
         fputs("FAIL --power-cycle requires deterministic channel and policy support\n", stderr);
         return false;
     }
+    if (p->platform_atomic && !(gpu.flags & NVGPU_GPU_FLAGS_SUPPORT_IO_COHERENCE)) {
+        fputs("FAIL --platform-atomic requires IO coherence\n", stderr);
+        return false;
+    }
     *flags = gpu.flags;
 
     struct nvgpu_alloc_as_args as = {.as_fd = -1};
@@ -162,22 +179,23 @@ static bool cache_region(const struct probe *p, const struct buffer *b,
 
 static bool map_job(struct probe *p, uint64_t flags)
 {
-    struct nvgpu_as_alloc_space_args space = {.pages = JOB_PAGES, .page_size = PAGE_BYTES};
+    struct nvgpu_as_alloc_space_args space = {
+        .pages = p->job.bytes / PAGE_BYTES, .page_size = PAGE_BYTES,
+    };
     if (!CALL(p->as, NVGPU_AS_IOCTL_ALLOC_SPACE, &space))
         return false;
     p->job_va = space.o_a.offset;
-    if (!p->job_va || p->job_va % PAGE_BYTES || p->job_va > (UINT64_C(1) << 40) - JOB_BYTES) {
+    if (!p->job_va || p->job_va % PAGE_BYTES || p->job_va > (UINT64_C(1) << 40) - p->job.bytes) {
         fprintf(stderr, "FAIL invalid job GPU VA\n");
         return false;
     }
     struct nvgpu_as_map_buffer_ex_args map = {
-        .flags = NVGPU_AS_MAP_BUFFER_FLAGS_DIRECT_KIND_CTRL |
-                 NVGPU_AS_MAP_BUFFER_FLAGS_FIXED_OFFSET |
+        .flags = p->platform_atomic ? ATOMIC_MAP_FLAGS : BASE_MAP_FLAGS |
                  ((flags & NVGPU_GPU_FLAGS_SUPPORT_IO_COHERENCE) ?
                     NVGPU_AS_MAP_BUFFER_FLAGS_IO_COHERENT : 0),
         .compr_kind = NV_KIND_INVALID, .incompr_kind = 0,
         .dmabuf_fd = (uint32_t)p->job.fd, .page_size = PAGE_BYTES,
-        .mapping_size = JOB_BYTES, .offset = p->job_va,
+        .mapping_size = p->job.bytes, .offset = p->job_va,
     };
     if (!CALL(p->as, NVGPU_AS_IOCTL_MAP_BUFFER_EX, &map))
         return false;
@@ -186,6 +204,9 @@ static bool map_job(struct probe *p, uint64_t flags)
         fputs("FAIL fixed mapping was moved\n", stderr);
         return false;
     }
+    if (p->platform_atomic)
+        printf("map=pass heap=iovmm bytes=%" PRIu32 " page_size=%d flags=%#x\n",
+               p->job.bytes, PAGE_BYTES, ATOMIC_MAP_FLAGS);
     return true;
 }
 
@@ -204,7 +225,7 @@ static bool activate_queue(struct probe *p, uint64_t flags, uint32_t *token)
     }
     if (!alloc_buffer(p, &p->userd, PAGE_BYTES) ||
         !alloc_buffer(p, &p->ring, PAGE_BYTES) ||
-        !alloc_buffer(p, &p->job, JOB_BYTES) ||
+        !alloc_buffer(p, &p->job, p->platform_atomic ? PAGE_BYTES : JOB_BYTES) ||
         !map_job(p, flags))
         return false;
 
@@ -281,16 +302,17 @@ static int64_t monotonic_ms(void)
     return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
-static bool wait_for_release(const struct probe *p)
+static bool wait_for_release(const struct probe *p, const uint32_t *packet, size_t words)
 {
     const volatile uint32_t *userd = p->userd.cpu;
-    const volatile uint32_t *report = (const uint32_t *)p->job.cpu + PAGE_BYTES / sizeof(*report);
+    const uint32_t offset = p->job.bytes - PAGE_BYTES;
+    const volatile uint32_t *report = (const uint32_t *)p->job.cpu + offset / sizeof(*report);
     int64_t start = monotonic_ms();
     if (start < 0)
         return false;
     const int64_t deadline = start + TIMEOUT_MS;
     for (;;) {
-        if (!cache_region(p, &p->job, PAGE_BYTES, PAGE_BYTES, NVMAP_CACHE_OP_INV) ||
+        if (!cache_region(p, &p->job, offset, PAGE_BYTES, NVMAP_CACHE_OP_INV) ||
             !cache_region(p, &p->userd, 0, PAGE_BYTES, NVMAP_CACHE_OP_INV))
             return false;
         if (report[REPORT_WORD] == release_value && userd[GP_GET] == 1)
@@ -307,14 +329,41 @@ static bool wait_for_release(const struct probe *p)
         (void)nanosleep(&nap, NULL);
     }
     for (size_t i = 0; i < PAGE_BYTES / sizeof(*report); ++i) {
-        if (report[i] != (i == REPORT_WORD ? release_value : guard)) {
+        uint32_t expected = i == REPORT_WORD ? release_value : guard;
+        if (p->platform_atomic && i == ATOMIC_WORD) {
+            uint32_t actual = report[i];
+            if (actual != atomic_seed + atomic_addend) {
+                fprintf(stderr, "FAIL HOST IADD expected=%#" PRIx32 " actual=%#" PRIx32 "\n",
+                        atomic_seed + atomic_addend, actual);
+                return false;
+            }
+            continue;
+        }
+        if (p->platform_atomic && i < words)
+            expected = packet[i];
+        if (report[i] != expected) {
             fprintf(stderr, "FAIL report guard word %zu\n", i);
             return false;
         }
     }
+    if (p->platform_atomic)
+        printf("host_iadd=pass seed=%#" PRIx32 " addend=%#" PRIx32 " result=%#" PRIx32 "\n",
+               atomic_seed, atomic_addend, report[ATOMIC_WORD]);
     printf("release=%#" PRIx32 " gp_get=%" PRIu32 " guards=unchanged\n",
            report[REPORT_WORD], userd[GP_GET]);
     return true;
+}
+
+// NVIDIA clc36f.h SEM_ADDR_LO/HI, SEM_PAYLOAD_LO and SEM_EXECUTE.
+static void semaphore(uint32_t words[static SEM_WORDS], uint64_t address,
+                      uint32_t payload, uint32_t execute)
+{
+    words[0] = increment(0x5c, 3);
+    words[1] = (uint32_t)address;
+    words[2] = (uint32_t)(address >> 32);
+    words[3] = payload;
+    words[4] = increment(0x6c, 1);
+    words[5] = execute;
 }
 
 static bool submit_one(struct probe *p, uint32_t token)
@@ -326,19 +375,26 @@ static bool submit_one(struct probe *p, uint32_t token)
         fputs("FAIL newly allocated queue is not empty\n", stderr);
         return false;
     }
-    uint64_t report_va = p->job_va + PAGE_BYTES + REPORT_WORD * 4;
-    const uint32_t packet[] = {
-        increment(0x5c, 3), (uint32_t)report_va, (uint32_t)(report_va >> 32), release_value,
-        increment(0x6c, 1), 1 | (1u << 20),
-    };
+    const uint32_t offset = p->job.bytes - PAGE_BYTES;
+    const uint64_t report_va = p->job_va + offset;
+    uint32_t packet[2 * SEM_WORDS];
+    size_t words = 0;
+    memset(p->job.cpu, 0xa5, p->job.bytes);
+    if (p->platform_atomic) {
+        uint32_t *report = (uint32_t *)p->job.cpu + offset / sizeof(*report);
+        report[ATOMIC_WORD] = atomic_seed;
+        semaphore(packet, report_va + ATOMIC_WORD * 4, atomic_addend, host_iadd);
+        words += SEM_WORDS;
+    }
+    semaphore(packet + words, report_va + REPORT_WORD * 4, release_value, 1u | (1u << 20));
+    words += SEM_WORDS;
     const struct nvgpu_gpfifo entry = {
         .entry0 = (uint32_t)p->job_va,
-        .entry1 = (uint32_t)(p->job_va >> 32) | ((sizeof(packet) / sizeof(packet[0])) << 10),
+        .entry1 = (uint32_t)(p->job_va >> 32) | ((uint32_t)words << 10),
     };
-    memset(p->job.cpu, 0xa5, JOB_BYTES);
-    memcpy(p->job.cpu, packet, sizeof(packet));
+    memcpy(p->job.cpu, packet, words * sizeof(*packet));
     memcpy(p->ring.cpu, &entry, sizeof(entry));
-    if (!cache_region(p, &p->job, 0, JOB_BYTES, NVMAP_CACHE_OP_WB_INV) ||
+    if (!cache_region(p, &p->job, 0, p->job.bytes, NVMAP_CACHE_OP_WB_INV) ||
         !cache_region(p, &p->ring, 0, PAGE_BYTES, NVMAP_CACHE_OP_WB))
         return false;
     userd[GP_PUT] = 1;
@@ -348,7 +404,7 @@ static bool submit_one(struct probe *p, uint32_t token)
     // Publish USERD and the push before the one documented C361 store.
     __asm__ __volatile__("dsb sy" ::: "memory");
     ((volatile uint32_t *)p->doorbell)[NOTIFY_CHANNEL_PENDING] = token;
-    return wait_for_release(p);
+    return wait_for_release(p, packet, words);
 }
 
 static bool finish(bool ok, int rc, const char *name)
@@ -374,7 +430,7 @@ static bool cleanup(struct probe *p, bool ok)
     }
     if (p->job_va) {
         struct nvgpu_as_free_space_args space = {
-            .offset = p->job_va, .pages = JOB_PAGES, .page_size = PAGE_BYTES,
+            .offset = p->job_va, .pages = p->job.bytes / PAGE_BYTES, .page_size = PAGE_BYTES,
         };
         if (!CALL(p->as, NVGPU_AS_IOCTL_FREE_SPACE, &space))
             ok = false;
@@ -396,18 +452,19 @@ static bool cleanup(struct probe *p, bool ok)
 int main(int argc, char **argv)
 {
     bool power_cycle = argc == 2 && strcmp(argv[1], "--power-cycle") == 0;
-    if (argc != 1 && !power_cycle) {
+    bool platform_atomic = argc == 2 && strcmp(argv[1], "--platform-atomic") == 0;
+    if (argc != 1 && !power_cycle && !platform_atomic) {
         if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-            puts("usage: user-submit [--power-cycle]");
+            puts("usage: user-submit [--power-cycle | --platform-atomic]");
             return EXIT_SUCCESS;
         }
-        fputs("usage: user-submit [--power-cycle]\n", stderr);
+        fputs("usage: user-submit [--power-cycle | --platform-atomic]\n", stderr);
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
     struct probe p = {
         .ctrl = -1, .as = -1, .tsg = -1, .channel = -1, .nvmap = -1,
-        .doorbell = MAP_FAILED,
+        .doorbell = MAP_FAILED, .platform_atomic = platform_atomic,
         .userd = {.fd = -1, .cpu = MAP_FAILED}, .ring = {.fd = -1, .cpu = MAP_FAILED},
         .job = {.fd = -1, .cpu = MAP_FAILED},
     };
@@ -416,7 +473,9 @@ int main(int argc, char **argv)
     bool ok = open_channel(&p, power_cycle, &flags) && activate_queue(&p, flags, &token) &&
               (!power_cycle || exercise_power_policy(&p)) && submit_one(&p, token);
     ok = cleanup(&p, ok);
-    if (ok)
+    if (ok && platform_atomic)
+        puts("PASS channel setup=usermode submit=host-iadd+release entries=1");
+    else if (ok)
         puts("PASS channel setup=usermode submit=host-release entries=1");
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

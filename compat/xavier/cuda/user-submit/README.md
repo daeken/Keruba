@@ -13,9 +13,22 @@ Build from the checkout root with the published Jetson Linux headers. Use gcc on
         -static -isystem "$headers" compat/xavier/cuda/user-submit/user-submit.c -o user-submit
     ./user-submit
     ./user-submit --power-cycle
+    ./user-submit --platform-atomic
 
 With `--power-cycle`, the driver must also advertise deterministic options and deterministic fast submission. After setting up its own channel, the probe allows and then disallows railgating with one channel descriptor per SET_DETERMINISTIC_OPTS request. Both requests must report one processed channel before the probe submits its single HOST release. This checks the channel's power policy permissions. Physical power state is outside the measurement. [R32 option flags and argument layout](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L834-L866) · [R32 policy implementation](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_ctrl.c#L1555-L1661)
 
-Expected success after cleanup
+Expected success for the default and power-cycle modes after cleanup
 
     PASS channel setup=usermode submit=host-release entries=1
+
+## Platform atomic addition
+
+`--platform-atomic` requires GV11B and advertised I/O coherence. It allocates a single 4 KiB IOVMM job buffer and reserves one 4 KiB GPU page. It maps that buffer at the reserved VA with flags `0x311` (fixed offset, I/O coherent, direct kind control and platform atomic), using linear incompressible kind zero. The queue and USERD retain their own dma-bufs. [R32 mapping flags](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L1906-L1963)
+
+The CPU initializes the accumulator at byte 256 to `0x12345670` and fills the unused space with guards. One GPFIFO entry executes a 32-bit unsigned HOST semaphore IADD of `0x29`, then the existing wait-for-idle HOST release to a separate word at byte 128. The CPU waits for the release and GP_GET, checks the sum, and verifies every guard and original push word. This exercises a single GPU read-modify-write on the requested mapping. Concurrent CPU/GPU atomic operations are outside the probe. [NVIDIA C36F semaphore methods and reduction fields](https://github.com/NVIDIA/open-gpu-doc/blob/master/classes/host/clc36f.h#L200-L241)
+
+Expected output includes the following lines.
+
+    map=pass heap=iovmm bytes=4096 page_size=4096 flags=0x311
+    host_iadd=pass seed=0x12345670 addend=0x29 result=0x12345699
+    PASS channel setup=usermode submit=host-iadd+release entries=1
