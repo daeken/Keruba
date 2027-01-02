@@ -55,23 +55,22 @@ driver_dir=/usr/lib/aarch64-linux-gnu/tegra
 
 ## Kernel compatibility
 
-A stock R32.6.1 run is the baseline. The public NVIDIA nvgpu kernel
-sources expose these likely integration points. The exact subset used by
-the installed CUDA driver remains to be measured.
+We tested the following subset on a Jetson AGX Xavier under Keruba and
+Jetson Linux R32.6.1. The comparison used the same arm64 executable and
+the board's installed driver, loader and JIT compiler on both kernels.
 
-| Stage | Likely Linux interfaces |
+| Stage | Tested Linux interfaces |
 | --- | --- |
 | Initialize and enumerate | GPU control endpoint `/dev/nvhost-ctrl-gpu`, including `GET_CHARACTERISTICS` and device discovery metadata |
-| Create a context and allocate buffers | GPU address-space and channel FDs, TSG setup where requested, object context allocation, VA reserve, map and unmap, and NvMap or dma-buf backing including CPU mappings and cache behavior |
-| Launch and synchronize | Volta compute objects, GPFIFO and potentially mapped user submission state, plus the synchronization and completion mechanism selected by this driver release |
+| Create a context and allocate buffers | GPU address-space and channel FDs, TSG setup, object context allocation, VA reserve, map and unmap, and NvMap or dma-buf backing including CPU mappings and cache behavior |
+| Launch and synchronize | Volta compute objects, GPFIFO submissions, host1x synchronization counters, typed SM message mappings and compute preemption settings |
 
 The public UAPI includes `ALLOC_AS`, `OPEN_CHANNEL`, `OPEN_TSG`,
 `BIND_CHANNEL`, `MAP_BUFFER_EX`, `ALLOC_OBJ_CTX` and
-`SUBMIT_GPFIFO`. Use an authorized stock run of the probe to establish
-which endpoints, requests and mappings are needed in each phase before
-implementing the subset. Keruba's Nouveau Vulkan path supplies useful
-GPU infrastructure. The NVIDIA userspace stack expects the Tegra
-kernel interfaces described here.
+`SUBMIT_GPFIFO`. The Keruba build exposes the Tegra nodes alongside
+its Nouveau Vulkan path. NVIDIA's driver used kernel-mediated submissions
+in this test. The [mapped queue tests](user-submit/README.md) exercise
+a second submission mechanism separately.
 [NVIDIA R32.6.1 and public sources](https://developer.nvidia.com/embedded/linux-tegra-r3261) ·
 [NVIDIA nvgpu UAPI, source mirror](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h)
 
@@ -112,3 +111,22 @@ Boot 131 reached a third GPFIFO allocation. Keruba then had two
 channels per address space. The [multi-channel probe](user-submit/README.md)
 tests the five-channel layout independently of CUDA, including queue
 replacement while four other queues remain live.
+
+## First CUDA kernel execution
+
+Kernel `93e78ddd` passed the [full vector test](../../results/xavier-20270101/gpu/cuda/keruba-137.txt)
+four times on boot 137. To repeat it on the dev kit, keep the executable
+and the board's own matching AArch64 libraries in a private directory.
+Our test used `cuda-check` under `/opt/cuda` and placed the loader,
+driver, JIT compiler and their shared libraries in `/opt/cuda/lib`.
+Run on the trusted Xavier GPU image with Tegra device nodes available.
+
+```sh
+cd /opt/cuda
+CUDA_CACHE_DISABLE=1 ./lib/ld-linux-aarch64.so.1 --inhibit-cache \
+    --library-path "$PWD/lib" ./cuda-check --library "$PWD/lib/libcuda.so.1"
+```
+
+An exit status of zero and `CUDA_HARDWARE PASS vector_add=257 guard_words=2`
+require the launch, synchronization, readback, reference comparison
+and teardown to succeed. `--info` tests device discovery only.

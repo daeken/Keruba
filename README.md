@@ -201,15 +201,24 @@ driver dispatched [a vector addition on the GPU](compat/results/xavier-20270101/
 and got all 257 sums right. Both inputs and the guards around the result
 stayed intact. Three more runs passed with the shader cache disabled.
 
-**CUDA 10.2 recognizes the Xavier on Keruba.** NVIDIA’s unmodified
-driver [initialized and found the GPU](compat/results/xavier-20270101/gpu/cuda/keruba-127.txt)
-in four fresh processes. It reported one integrated Xavier with compute
-capability 7.2. The [platform atomic add, cached command rewrite and
-channel watchdog tests](compat/results/xavier-20270101/gpu/tegra-cache/README.md)
-now match NVIDIA Linux byte for byte. On boot 135, the CUDA driver
-submitted work to all four compute queues and the copy engine. Context
-creation then stopped at a request for a GPU scheduler message page.
-The full CUDA vector test has yet to pass on Keruba.
+**CUDA 10.2 runs on Keruba.** On the physical Jetson, NVIDIA’s
+unmodified driver compiled our PTX for the Xavier GPU, launched a kernel
+and copied the answers back. **All 257 sums matched and both guard words
+stayed intact.** [The first successful run](compat/results/xavier-20270101/gpu/cuda/keruba-137.txt)
+and three fresh processes produced identical output with the compiler’s
+disk cache disabled. We tested one program using the CUDA Driver API
+with Jetson Linux R32.6.1 libraries. Broader CUDA applications and newer
+driver releases remain untested.
+
+The [first comparison](compat/results/xavier-20270101/gpu/cuda/README.md)
+used the same executable on Ubuntu and Keruba. Initially Keruba stopped
+at `cuInit`. By [boot 127](compat/results/xavier-20270101/gpu/cuda/keruba-127.txt)
+the driver could identify the integrated GPU. [Platform atomics, cached
+command buffers and watchdog controls](compat/results/xavier-20270101/gpu/tegra-cache/README.md)
+followed. The final steps to a CUDA context were
+[GPU message pages and compute preemption settings](compat/results/xavier-20270101/gpu/tegra-context/README.md).
+We checked mode changes and continued queue progress. We have yet to
+measure an interruption in the middle of a running kernel.
 
 [Queue timeslices, hardware completion counters and compute setup](compat/results/xavier-20270101/gpu/tegra-submit/README.md)
 also matched Jetson Linux twice. An application can ask for a completion
@@ -223,10 +232,7 @@ other four stay open, switch between graphics work and the dedicated
 copy engine, and wake a waiting application when the 3D engine writes
 its report. The driver runs these batches one at a time.
 
-On this board, NVIDIA’s Linux driver ran
-[our CUDA vector test](compat/results/xavier-20270101/gpu/cuda/README.md)
-and got all 257 answers right. The same libraries loaded under Keruba,
-where the first attempt stopped at `cuInit`. Keruba now supports the
+Keruba supports the
 [first Tegra controls and memory mappings](compat/results/xavier-20270101/gpu/tegra-control/README.md).
 The same test programs on Linux and Keruba shared 64 KiB between two
 CPU mappings and mapped those pages into GPU address space. On the

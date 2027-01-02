@@ -1,0 +1,12 @@
+preempt tsg=0 lane=0 graphics=0 compute=2 rc=0 errno=0 expected_errno=0 match=yes
+preempt tsg=0 lane=1 graphics=0 compute=2 rc=0 errno=0 expected_errno=0 match=yes
+preempt tsg=0 lane=1 graphics=0 compute=4 rc=0 errno=0 expected_errno=0 match=yes
+preempt tsg=0 lane=0 graphics=0 compute=2 rc=-1 errno=22 expected_errno=22 match=yes
+preempt tsg=0 lane=0 graphics=0 compute=4 rc=0 errno=0 expected_errno=0 match=yes
+preempt tsg=0 lane=1 graphics=0 compute=1 rc=-1 errno=22 expected_errno=22 match=yes
+preempt tsg=0 lane=0 graphics=0 compute=0 rc=0 errno=0 expected_errno=0 match=yes
+preempt tsg=1 lane=2 graphics=0 compute=0 rc=0 errno=0 expected_errno=0 match=yes
+preempt tsg=1 lane=2 graphics=0 compute=4 rc=0 errno=0 expected_errno=0 match=yes
+preempt tsg=1 lane=2 graphics=0 compute=1 rc=-1 errno=22 expected_errno=22 match=yes
+PASS preempt=c3c0 tsgs=2 lanes=3 requests=10 guarded_releases=20
+exit=0

@@ -1,0 +1,8 @@
+sm-message kind=0xca flags=0x115 page=4096
+sm-message map_unmap=pass checking_pitch_reuse
+sm-message pitch_reuse=pass
+sm-message kind=0xcb flags=0x115 page=4096
+sm-message map_unmap=pass checking_pitch_reuse
+sm-message pitch_reuse=pass
+PASS sm-message
+exit=0

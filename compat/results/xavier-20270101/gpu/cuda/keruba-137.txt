@@ -1,0 +1,5 @@
+cuda_library=/opt/cuda/lib/libcuda.so.1
+driver_api=10.2 raw=10020 devices=1
+device=0 name="Xavier" compute=7.2 integrated=1 memory_bytes=32452784128
+selected=0 target=sm_72
+CUDA_HARDWARE PASS vector_add=257 guard_words=2

@@ -75,6 +75,20 @@ sunset](../compat/results/xavier-20270101/gpu/sunset/README.md) directly
 into the live display surface. The board checked all 2,073,600 pixels,
 captured the result over HDMI and restored the original boot picture.
 
+On the same board, Mesa drew the [first hardware Vulkan
+triangle](../compat/results/xavier-20270101/gpu/nvk/README.md). A
+[Weston session](../compat/results/xavier-20270101/gpu/wayland-refresh/README.md)
+on kernel `9cf4002` ran Wayland clients with hardware Vulkan and OpenGL ES.
+The HD60 Pro recorded 64 distinct samples of the jellyfish on HDMI.
+
+The NVIDIA libraries took another path through the Tegra interfaces.
+[Boot 127](../compat/results/xavier-20270101/gpu/cuda/keruba-127.txt)
+identified the GPU. On [boot 137](../compat/results/xavier-20270101/gpu/cuda/README.md)
+kernel `93e78ddd` ran our CUDA 10.2 vector addition four times. Each fresh
+process got every answer right. A separate Vulkan compute run passed
+afterward. The queue dispatcher still waits for each hardware batch.
+A larger CUDA workload and CUDA alongside a native compositor are next.
+
 ## Building inside Keruba
 
 The [first empty-cache cycle](../compat/results/bootstrap-20270101/cold-first/README.md)
