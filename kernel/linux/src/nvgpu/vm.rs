@@ -24,6 +24,7 @@ struct Mapping {
 pub struct Vm {
     area: AddressSpace,
     maps: Vec<Mapping>,
+    pub(super) retired_lanes: u8,
     ranges: Ranges,
 }
 
@@ -32,6 +33,7 @@ impl Vm {
         Self {
             area,
             maps: Vec::new(),
+            retired_lanes: 0,
             ranges: Ranges::new(),
         }
     }

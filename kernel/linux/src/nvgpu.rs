@@ -176,6 +176,7 @@ impl Driver {
             self.reap = true;
         }
         if let Some(i) = self.channels.iter().position(|ch| ch.ofd == ofd) {
+            self.retire_ring(ofd);
             let ch = self.channels.swap_remove(i);
             self.close_counter(ofd);
             self.reap = true;

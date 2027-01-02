@@ -15,7 +15,8 @@ use core::ops::Range;
 
 pub const PAGE_SIZE: usize = 4096;
 pub const TABLES_SIZE: usize = 5 * PAGE_SIZE;
-pub const MAX_MAPPINGS: usize = 11; // Larger of the PMU and GR bootstrap windows.
+// Four CE method pages and the twelve GR method pages fit one BAR2 leaf.
+pub const MAX_MAPPINGS: usize = 16;
 pub const SURFACE_TABLES_SIZE: usize = 5 * PAGE_SIZE;
 #[cfg(any(test, feature = "xavier-kms"))]
 pub const SOURCE_TABLES_SIZE: usize = 4 * PAGE_SIZE;

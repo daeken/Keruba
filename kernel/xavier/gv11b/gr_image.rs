@@ -226,7 +226,7 @@ mod tests {
         let mut slots = [render_vm::Slot::EMPTY; 8];
         let mut vm = render_vm::RenderVm::new(&mut pages, &dma, &mut slots).unwrap();
         let p = storage
-            .prepare_render(DMA, BYTES, &top, 1, 3, &mut vm)
+            .prepare_render(DMA, BYTES, &top, 1, arena::GR_STREAMS - 1, &mut vm)
             .unwrap();
         let bit = 0x419ea8 / 4;
         assert_ne!(
@@ -239,7 +239,10 @@ mod tests {
             assert_eq!((word(offset + 4), word(offset)), (0x24, 0xabc0_0c06));
         }
         assert_eq!((word(0x20c), word(0x208)), (0xff, u32::MAX));
-        assert_eq!(word(0x220), arena::GR_METHOD_VA + 3 * PAGE as u32);
+        assert_eq!(
+            word(0x220),
+            arena::GR_METHOD_VA + (arena::GR_STREAMS - 1) as u32 * PAGE as u32
+        );
         assert_eq!(word(0x214), 0x80);
         assert_eq!(word(0x4c) & 0xff, 0x80);
         assert_eq!(word(0x48), layout.gpfifo_va as u32);

@@ -20,9 +20,9 @@ const PMU: usize = BASE + 0x10a000;
 const FECS: usize = BASE + 0x409000;
 const GPCCS: usize = BASE + 0x41a000;
 
-pub const CLIENTS: usize = super::arena::GR_STREAMS / 2;
-type Storage = [[gr_image::Storage; 2]; CLIENTS];
-const EMPTY_STORAGE: Storage = [const { [const { gr_image::Storage::ZERO }; 2] }; CLIENTS];
+pub const PAIRS: usize = super::arena::GR_STREAMS / 2;
+type Storage = [[gr_image::Storage; 2]; PAIRS];
+const EMPTY_STORAGE: Storage = [const { [const { gr_image::Storage::ZERO }; 2] }; PAIRS];
 #[cfg(not(all(keruba_xavier, keruba_runtime, not(test))))]
 static mut STORAGE: Storage = EMPTY_STORAGE;
 #[cfg(all(keruba_xavier, keruba_runtime, not(test)))]
@@ -48,7 +48,7 @@ pub unsafe fn init_storage(region: Range<usize>) {
 }
 
 fn storage(slot: usize, channel: usize) -> *mut gr_image::Storage {
-    assert!(slot < CLIENTS && channel < 2);
+    assert!(slot < PAIRS && channel < 2);
     #[cfg(all(keruba_xavier, keruba_runtime, not(test)))]
     let base = {
         let base = STORAGE.load(Ordering::Acquire);
@@ -493,7 +493,7 @@ pub struct Renderer {
     topology: gr_topology::Topology,
     bytes: usize,
     pce: u32,
-    clients: [Option<Pair>; CLIENTS],
+    clients: [Option<Pair>; PAIRS],
     current: Option<(usize, usize)>,
 }
 
@@ -569,7 +569,7 @@ impl Renderer {
         seed: u32,
         report: &mut impl FnMut(Event),
     ) -> Result<Self, Error> {
-        if slot >= CLIENTS {
+        if slot >= PAIRS {
             return Err(Error::Owned);
         }
         let reset = enable(hw, report)?;
@@ -596,7 +596,7 @@ impl Renderer {
                 return Err(e);
             }
         };
-        let mut clients = [const { None }; CLIENTS];
+        let mut clients = [const { None }; PAIRS];
         clients[slot] = Some(pair);
         Ok(Self {
             reset,
@@ -618,7 +618,7 @@ impl Renderer {
         seed: u32,
         report: &mut impl FnMut(Event),
     ) -> Result<(), Error> {
-        if slot >= CLIENTS || self.clients[slot].is_some() || self.current.is_some() {
+        if slot >= PAIRS || self.clients[slot].is_some() || self.current.is_some() {
             return Err(Error::Owned);
         }
         let [a, b] = vms;
@@ -671,6 +671,36 @@ impl Renderer {
         for root in pair.roots {
             hub::graphics_root(hw, root).map_err(Error::Coherence)?;
         }
+        Ok(())
+    }
+
+    /// # Safety
+    /// The runlist is withdrawn and synchronized. The caller has rebuilt
+    /// only this lane's user bindings, and zeroed its BAR2 method page.
+    /// Keep the same pinned root and backings through failure or retirement.
+    pub unsafe fn reset_lane(
+        &mut self,
+        hw: &mut impl Io,
+        slot: usize,
+        idx: usize,
+        vm: &mut RenderVm<'_>,
+        seed: u32,
+    ) -> Result<(), Error> {
+        let pair = self
+            .clients
+            .get_mut(slot)
+            .and_then(Option::as_mut)
+            .ok_or(Error::Owned)?;
+        if self.current.is_some() || idx >= 2 || u64::from(pair.roots[idx]) != vm.root_dma() {
+            return Err(Error::Owned);
+        }
+        // Rebuild all private GPU pages from the pristine template. The
+        // peer's saved context, RAMIN and queue indices remain untouched.
+        let saved = unsafe { channel(slot, idx, self.bytes, &self.topology, self.pce, vm)? };
+        let stream = gr_exec::Stream::new(&saved, seed).map_err(Error::Execute)?;
+        hw.barrier();
+        hub::graphics_root(hw, pair.roots[idx]).map_err(Error::Coherence)?;
+        pair.streams[idx] = stream;
         Ok(())
     }
 
@@ -742,7 +772,7 @@ mod tests {
         let mut hw = gr_exec::tests::Mock::new(storage(0, 0));
         hw.regs.insert(0x100c80, 0x18000);
         let mut log = |_| ();
-        let mut roots = [[0; 2]; CLIENTS];
+        let mut roots = [[0; 2]; PAIRS];
         let clients = core::array::from_fn(|slot| {
             let [a, b] = core::array::from_fn(|idx| {
                 // Synthetic physical addresses. No device consumes these pages.
@@ -776,6 +806,11 @@ mod tests {
         assert_eq!(issue(&mut renderer, &mut hw, 1, 0), 17);
         assert_eq!(issue(&mut renderer, &mut hw, 0, 1), 0x8000_000b);
         assert_eq!(issue(&mut renderer, &mut hw, 1, 1), 0x8000_0011);
+        for slot in 2..PAIRS {
+            let seed = 11 + slot as u32 * 6;
+            assert_eq!(issue(&mut renderer, &mut hw, slot, 1), seed ^ 0x8000_0000);
+            assert_eq!(issue(&mut renderer, &mut hw, slot, 0), seed);
+        }
         assert_eq!(issue(&mut renderer, &mut hw, 0, 0), 22);
         assert_eq!(renderer.detach(&mut hw, 0), Err(Error::Owned));
         renderer.pause(&mut hw, &mut |_| ()).unwrap();

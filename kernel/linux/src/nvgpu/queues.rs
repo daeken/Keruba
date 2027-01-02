@@ -16,6 +16,22 @@ use crate::{
 };
 pub use user::{NOTIFY, UserIo};
 
+/// Six logical queues share one address space. Two owners can coexist,
+/// with one physical GR runlist dispatching completed batches in turn.
+pub const LANES: u32 = 6;
+pub const OWNERS: usize = 2;
+const _: () = assert!(LANES <= u8::BITS && LANES.is_multiple_of(2));
+
+/// Pairs zero and one are the two original Nouveau owners. Extra
+/// pairs extend each owner's queues without taking the other slot.
+pub fn lane_slot(owner: usize, lane: u32) -> Result<(usize, usize)> {
+    if owner >= OWNERS || !(1..=LANES).contains(&lane) {
+        return Err(22);
+    }
+    let index = (lane - 1) as usize;
+    Ok((owner + index / 2 * OWNERS, index % 2))
+}
+
 pub(super) struct Channel {
     pub(super) ofd: usize,
     pub(super) space: Option<usize>,
@@ -150,10 +166,34 @@ impl Driver {
         }
         files.unpin_open_tsg(group)?;
         c.group = None;
-        // Submission is synchronous. No hardware fetch refers to the ring.
-        c.queue = None;
+        self.retire_ring(ch);
         self.reap = true;
         Ok(())
+    }
+
+    // A successful synchronous submit has no pending hardware fetch, but
+    // RAMIN, FECS, the BAR2 method buffer and queue cursors can still be
+    // live. Mark the logical lane unavailable until the dispatcher has
+    // quiesced and reset it. A final AS close retires the whole owner.
+    pub(super) fn retire_ring(&mut self, ch: usize) {
+        let Ok(c) = self.channel(ch) else { return };
+        if let (Some(space), Some(ring)) = (c.space, c.queue.take()) {
+            let vm = self.space(space).expect("live ring pins its VM");
+            vm.retired_lanes |= 1 << (ring.lane - 1);
+        }
+    }
+
+    /// Drain while serialized against channel setup, before releasing
+    /// removed mappings. A hardware error makes that entire owner lost.
+    pub fn reap_lanes(&mut self, mut clear: impl FnMut(usize, u32, &Ranges)) {
+        for (space, vm) in &mut self.spaces {
+            let mut retired = core::mem::take(&mut vm.retired_lanes);
+            while retired != 0 {
+                let lane = retired.trailing_zeros() + 1;
+                retired &= retired - 1;
+                clear(hardware_owner(*space), lane, vm.ranges());
+            }
+        }
     }
 
     pub fn setup(&mut self, ch: usize, request: channel::Queue) -> Result<()> {
@@ -169,12 +209,14 @@ impl Driver {
         if !(2..=65536).contains(&request.entries) || !request.entries.is_power_of_two() {
             return Err(22);
         }
-        let lane = (1..=2)
+        let retired = self.space(space)?.retired_lanes;
+        let lane = (1..=LANES)
             .find(|&lane| {
-                !self.channels.iter().any(|other| {
-                    other.space == Some(space)
-                        && other.queue.as_ref().is_some_and(|q| q.lane == lane)
-                })
+                retired & (1 << (lane - 1)) == 0
+                    && !self.channels.iter().any(|other| {
+                        other.space == Some(space)
+                            && other.queue.as_ref().is_some_and(|q| q.lane == lane)
+                    })
             })
             .ok_or(28)?;
         // A synchronous submission stages at most one hardware batch.
@@ -202,15 +244,15 @@ impl Driver {
         &mut self,
         ch: usize,
         class: u16,
-        activate: impl FnOnce(usize, &Ranges) -> Result<()>,
+        activate: impl FnOnce(usize, u32, &Ranges) -> Result<()>,
     ) -> Result<()> {
         if !matches!(class, 0xc3c0 | 0xc397 | 0x902d | 0xa140 | 0xc3b5) {
             return Err(22);
         }
         let c = self.channel(ch)?;
-        c.queue.as_ref().ok_or(22)?;
+        let lane = c.queue.as_ref().ok_or(22)?.lane;
         let space = c.space.ok_or(22)?;
-        activate(hardware_owner(space), self.space(space)?.ranges())
+        activate(hardware_owner(space), lane, self.space(space)?.ranges())
     }
 
     pub fn set_notifier(
@@ -352,6 +394,64 @@ mod tests {
     }
 
     #[test]
+    fn physical_roots_are_disjoint_and_first_pair_order_is_stable() {
+        let mut seen = 0u32;
+        for owner in 0..OWNERS {
+            for lane in 1..=LANES {
+                let (pair, index) = lane_slot(owner, lane).unwrap();
+                if lane <= 2 {
+                    assert_eq!((pair, index), (owner, lane as usize - 1));
+                }
+                let bit = 1 << (2 * pair + index);
+                assert_eq!(seen & bit, 0);
+                seen |= bit;
+            }
+        }
+        assert_eq!(seen, (1 << (OWNERS as u32 * LANES)) - 1);
+        assert_eq!(lane_slot(0, 0), Err(22));
+        assert_eq!(lane_slot(0, LANES + 1), Err(22));
+        assert_eq!(lane_slot(OWNERS, 1), Err(22));
+    }
+
+    #[test]
+    fn distinct_lanes_across_groups_reuse_only_after_retirement() {
+        let mut d = driver();
+        d.add_space(1, space()).unwrap();
+        d.add_space(2, space()).unwrap();
+        for i in 0..8 {
+            let ch = 10 + i;
+            d.open_channel(ch, None).unwrap();
+            let c = d.channel(ch).unwrap();
+            c.space = Some(if i == 7 { 2 } else { 1 });
+            c.group = Some(if i < 4 {
+                4
+            } else if i < 7 {
+                5
+            } else {
+                6
+            });
+            if i != 6 {
+                d.setup(ch, request()).unwrap();
+                d.allocate_context(ch, 0xc3c0, |owner, lane, _| {
+                    assert_eq!(owner, hardware_owner(if i == 7 { 2 } else { 1 }));
+                    assert_eq!(lane, if i == 7 { 1 } else { i as u32 + 1 });
+                    Ok(())
+                })
+                .unwrap();
+            }
+        }
+        assert_eq!(d.setup(16, request()), Err(28));
+        assert_eq!(d.release(12), [Some(1), Some(4)]);
+        assert_eq!(d.setup(16, request()), Err(28));
+        let mut cleared = None;
+        d.reap_lanes(|owner, lane, _| assert_eq!(cleared.replace((owner, lane)), None));
+        assert_eq!(cleared, Some((hardware_owner(1), 3)));
+        d.reap_lanes(|_, _, _| unreachable!());
+        d.setup(16, request()).unwrap();
+        assert_eq!(d.channel(16).unwrap().queue.as_ref().unwrap().lane, 3);
+    }
+
+    #[test]
     fn queue_pins_both_parents_after_descriptor_reuse_and_retires_once() {
         let mut arena = [0; 12288];
         let mut fs = Vfs::new(&mut arena);
@@ -385,7 +485,8 @@ mod tests {
         let d = f.nvgpu.as_mut().unwrap();
         assert!(d.space(a).is_ok());
         assert_eq!(d.take_retirement(), None);
-        d.allocate_context(ch, 0xc3c0, |owner, _| {
+        d.allocate_context(ch, 0xc3c0, |owner, lane, _| {
+            assert_eq!(lane, 1);
             assert_eq!(owner, hardware_owner(a));
             Err(5)
         })
@@ -430,7 +531,7 @@ mod tests {
         d.setup(other, request()).unwrap();
         d.unbind_group(&mut f, other, g).unwrap();
         assert_eq!(
-            d.allocate_context(other, 0xc3c0, |_, _| unreachable!()),
+            d.allocate_context(other, 0xc3c0, |_, _, _| unreachable!()),
             Err(22)
         );
         f.nvgpu = Some(d);

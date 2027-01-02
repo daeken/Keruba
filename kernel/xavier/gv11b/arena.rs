@@ -15,7 +15,8 @@ const BAR2_METHOD_VA: u32 = 0x10000;
 const METHOD_PAGES: usize = 4;
 #[cfg(any(test, keruba_gv11b_gr))]
 pub const GR_METHOD_VA: u32 = BAR2_METHOD_VA + (METHOD_PAGES as u32) * 4096;
-pub const GR_STREAMS: usize = 4;
+// Two VM owners. Each may use three pairs of serialized GR queues.
+pub const GR_STREAMS: usize = 12;
 const BAR2_PAGES: usize = METHOD_PAGES + GR_STREAMS * cfg!(any(test, keruba_gv11b_gr)) as usize;
 const RING_VA: u32 = 0x10_0000;
 const PUSH_VA: u32 = RING_VA + PAGE_SIZE as u32;
@@ -130,6 +131,20 @@ impl Arena {
         unsafe {
             let first = (&raw mut (*arena).gr_method).cast::<Page>().add(2 * client);
             first.write_bytes(0, 2);
+        }
+    }
+
+    /// # Safety
+    /// This GR stream has been withdrawn and DMA synchronized. No
+    /// neighbor or live CE2 page is accessed.
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub unsafe fn clear_gr_method(arena: *mut Self, stream: usize) {
+        assert!(stream < GR_STREAMS);
+        unsafe {
+            (&raw mut (*arena).gr_method)
+                .cast::<Page>()
+                .add(stream)
+                .write_bytes(0, 1);
         }
     }
 
@@ -575,6 +590,13 @@ mod tests {
         assert!(arena.gr_method[..2].iter().flatten().all(|&v| v == 0));
         assert_eq!(arena.gr_method[2][PAGE_WORDS - 1], 3);
         assert_eq!(arena.gr_method[3][0], 4);
+        unsafe {
+            Arena::clear_gr_method(&raw mut arena, GR_STREAMS - 1);
+        }
+        for (i, page) in arena.gr_method.iter().enumerate().skip(2) {
+            let expected = if i == GR_STREAMS - 1 { 0 } else { i as u32 + 1 };
+            assert!(page.iter().all(|&word| word == expected));
+        }
         assert_eq!(arena.ce_method[0][3], 0xab);
     }
 
@@ -609,9 +631,9 @@ mod tests {
         assert!(arena.prepare(BASE, 0).is_none());
         assert!(arena.prepare(last_base + 4096, TOKEN).is_none());
         let dma = arena.prepare(last_base, TOKEN).unwrap();
-        assert_eq!(dma.fence, 0xfffd_1080);
-        assert_eq!(last_base + offset_of!(Arena, swatch) as u32, 0xffff_7000);
-        assert_eq!(last_base + offset_of!(Arena, gr_method) as u32, 0xffff_c000);
+        assert_eq!(dma.fence, 0xfffc_9080);
+        assert_eq!(last_base + offset_of!(Arena, swatch) as u32, 0xfffe_f000);
+        assert_eq!(last_base + offset_of!(Arena, gr_method) as u32, 0xffff_4000);
         assert_eq!(arena.swatches(dma), Some(41));
     }
 

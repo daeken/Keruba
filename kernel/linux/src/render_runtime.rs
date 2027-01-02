@@ -52,6 +52,11 @@ impl Kernel<'_> {
                 self.graphics.retire(owner);
                 reap = true;
             }
+            if reap {
+                driver.reap_lanes(|owner, lane, ranges| {
+                    self.graphics.reset_lane(&self.memory, owner, lane, ranges)
+                });
+            }
             driver
                 .reap_counters(|owner, ranges| self.graphics.install(&self.memory, owner, ranges));
         }

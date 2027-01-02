@@ -105,13 +105,21 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use gv11b::{
     Event, gr_push,
-    graphics::{CLIENTS, Renderer, Watchdog},
+    graphics::{PAIRS, Renderer, Watchdog},
 };
 use keruba_linux::nouveau::{PUSHES, submit::Push};
+use keruba_linux::nvgpu::queues::{LANES, OWNERS, lane_slot};
+const _: () = assert!(PAIRS * 2 == OWNERS * LANES as usize);
+
+// Keep both original renderer slots available to independent processes.
+// Additional physical pairs are provisioned only for active Tegra queues.
+fn pairs(owner: usize) -> impl Iterator<Item = usize> {
+    (owner..PAIRS).step_by(OWNERS)
+}
 
 // The invalidate register requires a low root. Subordinate tables use the
 // full GV11B DMA address width and stay pinned in their client-owned Vecs.
-static mut ROOTS: [[TablePage; 2]; CLIENTS] = [const { [const { TablePage::ZERO }; 2] }; CLIENTS];
+static mut ROOTS: [[TablePage; 2]; PAIRS] = [const { [const { TablePage::ZERO }; 2] }; PAIRS];
 
 fn bus() -> Bus {
     // SAFETY: GPU platform admission verified these mappings. Only the
@@ -173,7 +181,7 @@ struct Active {
 }
 
 fn root_ptr(slot: usize) -> *mut [TablePage; 2] {
-    assert!(slot < CLIENTS);
+    assert!(slot < PAIRS);
     unsafe { &raw mut ROOTS[slot] }
 }
 
@@ -213,7 +221,7 @@ impl Active {
 struct Running {
     power: Blitter,
     graphics: Option<Renderer>,
-    clients: [Option<Active>; CLIENTS],
+    clients: [Option<Active>; PAIRS],
 }
 
 impl Running {
@@ -264,6 +272,29 @@ impl Running {
             .map_err(gr_error)
     }
 
+    fn reset_lane(&mut self, slot: usize, idx: usize, mem: &Memory, ranges: &Ranges) -> Result<()> {
+        if self.clients[slot].is_none() {
+            return Ok(());
+        }
+        let mut hw = bus();
+        self.pause(&mut hw)?;
+        let active = self.clients[slot].as_mut().ok_or(5)?;
+        // SAFETY: DMA is idle. Leave the sibling root and RAMIN untouched.
+        // On error the owner is lost and all backing retained through stop.
+        unsafe {
+            super::Arena::clear_gr_method(&raw mut super::DMA, 2 * slot + idx);
+            let root = &mut (*root_ptr(slot))[idx];
+            let mut vm = active.pools[idx].empty(root)?;
+            populate(&mut vm, mem, ranges, active.tegra)?;
+            self.graphics
+                .as_mut()
+                .ok_or(5)?
+                .reset_lane(&mut hw, slot, idx, &mut vm, fence_seed())
+                .map_err(gr_error)?;
+        }
+        Ok(())
+    }
+
     fn detach(&mut self, slot: usize) -> Result<()> {
         let mut hw = bus();
         self.pause(&mut hw)?;
@@ -305,7 +336,7 @@ struct Engines {
     running: Option<Running>,
     // Occupied without a live Active means this OFD lost its device. Keep
     // that error sticky until its own close, even if CE2 is restarted.
-    owners: [Option<usize>; CLIENTS],
+    owners: [Option<usize>; OWNERS],
     #[cfg(feature = "xavier-kms")]
     frames: Option<Vec<u64>>,
 }
@@ -322,7 +353,7 @@ impl Engines {
             self.running = Some(Running {
                 power,
                 graphics: None,
-                clients: [const { None }; CLIENTS],
+                clients: [const { None }; PAIRS],
             });
         }
         self.running.as_mut().ok_or(5)
@@ -347,7 +378,9 @@ impl Engines {
         if let Some(running) = &mut self.running
             && running.clients[slot].is_some()
         {
-            if running.detach(slot).is_err() || running.clients.iter().all(Option::is_none) {
+            if pairs(slot).any(|i| running.clients[i].is_some() && running.detach(i).is_err())
+                || running.clients.iter().all(Option::is_none)
+            {
                 self.stop();
             }
         }
@@ -366,8 +399,12 @@ impl Engines {
             if running.clients[slot].is_none() {
                 return Err(5);
             }
-            if running.remap(slot, mem, ranges).is_err() {
-                return self.fail();
+            // Every populated root must observe VM_BIND and syncpoint
+            // changes before old backing or a counter can be recycled.
+            for i in pairs(slot) {
+                if running.clients[i].is_some() && running.remap(i, mem, ranges).is_err() {
+                    return self.fail();
+                }
             }
         }
         Ok(())
@@ -409,6 +446,32 @@ impl Engines {
         Ok(slot)
     }
 
+    fn activate_lane(
+        &mut self,
+        mem: &Memory,
+        ofd: usize,
+        channel: u32,
+        ranges: &Ranges,
+    ) -> Result<(usize, usize)> {
+        let tegra = ofd >= keruba_linux::fd::MAX_OFD;
+        if !(1..=if tegra { LANES } else { 2 }).contains(&channel) {
+            return Err(22);
+        }
+        let owner = self.activate(mem, ofd, ranges)?;
+        let (slot, idx) = lane_slot(owner, channel)?;
+        let running = self.running.as_mut().ok_or(5)?;
+        if running.clients[slot].is_none() {
+            // Allocate the pair before disturbing any active runlist.
+            let active = Active::new(slot, tegra)?;
+            running.clients[slot] = Some(active);
+            if running.attach(slot, mem, ranges).is_err() {
+                self.stop();
+                return Err(5);
+            }
+        }
+        Ok((slot, idx))
+    }
+
     fn execute(
         &mut self,
         mem: &Memory,
@@ -421,7 +484,7 @@ impl Engines {
         if pushes.is_empty() {
             return Ok(());
         }
-        if pushes.len() > PUSHES as usize || !(1..=2).contains(&channel) {
+        if pushes.len() > PUSHES as usize {
             return Err(22);
         }
         let mut entries = [[0; 2]; PUSHES as usize];
@@ -429,7 +492,7 @@ impl Engines {
             *entry =
                 gr_push::exec_entry(p.va, p.bytes, u32::from(p.no_prefetch)).map_err(|_| 22)?;
         }
-        let slot = self.activate(mem, ofd, ranges)?;
+        let (slot, idx) = self.activate_lane(mem, ofd, channel, ranges)?;
         let running = self.running.as_mut().ok_or(5)?;
         let active = running.clients[slot].as_mut().ok_or(5)?;
         let mut hw = bus();
@@ -451,7 +514,7 @@ impl Engines {
             running.graphics.as_mut().ok_or(5)?.execute(
                 &mut hw,
                 slot,
-                (channel - 1) as usize,
+                idx,
                 &entries[..pushes.len()],
                 watchdog,
                 &mut trace,
@@ -493,7 +556,7 @@ impl Hardware {
     pub(crate) fn new() -> Self {
         Self(Rc::new(RefCell::new(Engines {
             running: None,
-            owners: [None; CLIENTS],
+            owners: [None; OWNERS],
             #[cfg(feature = "xavier-kms")]
             frames: None,
         })))
@@ -555,11 +618,13 @@ impl Hardware {
             return engines.activate(mem, ofd, ranges).map(|_| ());
         }
         if let Some(slot) = engines.slot(ofd)
-            && let Some(active) = engines
-                .running
-                .as_ref()
-                .and_then(|r| r.clients[slot].as_ref())
-            && active.completions == 0
+            && let Some(running) = engines.running.as_ref()
+            && running.clients[slot].is_some()
+            && pairs(slot).all(|i| {
+                running.clients[i]
+                    .as_ref()
+                    .is_none_or(|active| active.completions == 0)
+            })
         {
             engines.retire(ofd);
         }
@@ -567,8 +632,35 @@ impl Hardware {
     }
 
     /// Allocate the actual GR context before returning ALLOC_OBJ_CTX.
-    pub(crate) fn activate(&mut self, mem: &Memory, ofd: usize, ranges: &Ranges) -> Result<()> {
-        self.0.borrow_mut().activate(mem, ofd, ranges).map(|_| ())
+    pub(crate) fn activate_lane(
+        &mut self,
+        mem: &Memory,
+        ofd: usize,
+        lane: u32,
+        ranges: &Ranges,
+    ) -> Result<()> {
+        self.0
+            .borrow_mut()
+            .activate_lane(mem, ofd, lane, ranges)
+            .map(|_| ())
+    }
+
+    pub(crate) fn reset_lane(&self, mem: &Memory, ofd: usize, lane: u32, ranges: &Ranges) {
+        let mut engines = self.0.borrow_mut();
+        let Some(owner) = engines.slot(ofd) else {
+            return;
+        };
+        let Some(running) = engines.running.as_mut() else {
+            return;
+        };
+        if lane_slot(owner, lane)
+            .and_then(|(slot, idx)| running.reset_lane(slot, idx, mem, ranges))
+            .is_err()
+        {
+            // Enter sticky device loss, including if another render client
+            // was active when its runlist could not be withdrawn.
+            engines.stop();
+        }
     }
 
     pub(crate) fn execute(

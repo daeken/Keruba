@@ -365,7 +365,7 @@ impl Kernel<'_> {
     ) -> Result<Option<i32>> {
         use channel::{Fence, FenceKind, Operation};
         use keruba_linux::fd::{EventTarget, Target};
-        if request == channel::SETUP_BIND {
+        if matches!(request, channel::SETUP_BIND | channel::ALLOC_GPFIFO_EX) {
             self.uart.write_args(format_args!(
                 "Keruba nvgpu setup entries={} jobs={} flags={:#x}\n",
                 u32::from_le_bytes(data[..4].try_into().unwrap()),
@@ -427,8 +427,9 @@ impl Kernel<'_> {
                 gfxp: false,
                 cilp: false,
             } => {
-                driver.allocate_context(ch, class, |owner, ranges| {
-                    self.graphics.activate(&self.memory, owner, ranges)
+                driver.allocate_context(ch, class, |owner, lane, ranges| {
+                    self.graphics
+                        .activate_lane(&self.memory, owner, lane, ranges)
                 })?;
             }
             Operation::SetErrorNotifier(record) => {
@@ -590,6 +591,20 @@ impl Kernel<'_> {
         // Fixed-size channel configuration words only. Do not log pointers
         // or userspace command contents while bringing up the R32 ABI.
         match (service, request) {
+            (Service::Tsg(_), channel::TSG_EVENT_ID_CTRL | channel::TSG_SET_TIMESLICE) => {
+                self.uart.write_args(format_args!(
+                    "Keruba nvgpu group {request:#010x}={}/{}\n",
+                    u32::from_le_bytes(data[..4].try_into().unwrap()),
+                    u32::from_le_bytes(data[4..8].try_into().unwrap())
+                ));
+            }
+            (Service::Channel(_), channel::SUBMIT_GPFIFO) => {
+                self.uart.write_args(format_args!(
+                    "Keruba nvgpu submit count={} flags={:#x}\n",
+                    u32::from_le_bytes(data[8..12].try_into().unwrap()),
+                    u32::from_le_bytes(data[12..16].try_into().unwrap())
+                ));
+            }
             (Service::Control(Endpoint::Gpu), channel::OPEN_CHANNEL) => {
                 self.uart.write_args(format_args!(
                     "Keruba nvgpu runlist={}\n",
@@ -636,10 +651,10 @@ impl Kernel<'_> {
                 else {
                     return Err(22);
                 };
-                // Two active contexts with two hardware lanes each.
+                // Limit the update to this renderer's total queue capacity.
                 let mut done = 0u32;
                 let mut result = Ok(());
-                if opts.count() > 4 {
+                if opts.count() > nvgpu::queues::LANES * nvgpu::queues::OWNERS as u32 {
                     result = Err(22);
                 } else {
                     for i in 0..opts.count() {
