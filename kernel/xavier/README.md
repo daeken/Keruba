@@ -101,9 +101,16 @@ Restoring the boot image or blanking stops the channel and returns the
 domain to its initial power state. The driver keeps the backing memory
 pinned until that handoff is confirmed.
 
-The fixed HDMI-A-1 mode is nominally 1080p60. Page flips are synchronous
-copies and a single pending event reports completion to read and poll.
-They can tear. Closing the last descriptor restores the saved picture.
+The fixed HDMI-A-1 mode is nominally 1080p60. With a validated live
+HDMI capture and display clocks, the driver reads the NVDisplay raster
+and timestamps. Linux clients see the [measured 59.94 Hz mode](../../compat/results/xavier-20270101/gpu/vblank/README.md)
+and can wait for absolute or relative refreshes on the first CRTC.
+The dispatcher samples the counter even with the card closed. If timing
+validation fails, the nominal mode remains and WAIT_VBLANK is unsupported.
+
+Page flips are synchronous copies and can tear. A single event slot
+shared by vblank and copy completions serves read and poll. Closing
+the last descriptor restores the saved picture.
 There is no EDID, hotplug, clock change, hardware page latch, render
 node or shader context in this path.
 

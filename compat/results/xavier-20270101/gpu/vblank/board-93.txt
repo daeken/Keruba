@@ -1,0 +1,30 @@
+Keruba GPU GR preflight nonctx/ctx/method/bundle(1) ops=Ok([325, 789, 1775, 2194])
+Keruba NVDisplay clocks=[Ok(true), Ok(true), Ok(true)] p0_hz=Ok(148350937)
+Keruba NVDisplay VSYNC_ns=Some([35551268288, 35567951712, 35584635104])
+Keruba DRM vblank kHz=148351 period_ns=16683413 bracket_ns=17312
+fa1e174ee392ecaa9d95cd5169f19580e6d8a0291a368155d69d844ecbaaeb9f  kms-gap
+idle=0
+kms-vblank: 30 relative waits, 30 frames, 16683400 ns per frame
+kms-vblank: 7 frames across 122113568 ns asleep
+kms-vblank: event sequence=1034 monotonic_ns=52835284000
+kms-vblank: idle frames=2998 elapsed_ns=50016874000 expected=2998
+kms-vblank ok
+modetest=0
+  #0 1920x1080 59.94 1920 2008 2052 2200 1080 1084 1089 1125 148351 flags: phsync, pvsync; type: preferred, driver
+132802ff96d902b9945800fe66b8dd12f1153746218bdf48f9bf89f517d7533e  vbltest
+vbl=0
+8 vbl.log
+freq: 60.29Hz
+freq: 60.03Hz
+freq: 59.87Hz
+freq: 59.95Hz
+freq: 59.92Hz
+freq: 60.04Hz
+freq: 59.92Hz
+starting count: 5290
+097bce52a9452223481b662c49f72ae0a838bb6a5b26616ee9db93cf574b2e24  kms-paced
+Keruba DRM first blit checked_bytes=8294400 wrong_u64=0
+paced=0
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  after.y4m
+Keruba SMP parked=7 migrations=2080 overlap_ns=462592
+Keruba power down

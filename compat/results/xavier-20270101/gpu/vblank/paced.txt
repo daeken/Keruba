@@ -1,0 +1,487 @@
+pass=1 connector=3 crtc=1 mode=1920x1080@60 clock_khz=148351 saved_active=1 saved_fb=4 buffers=256,257
+pass=1 stage=1 vblank=6735 edge=147.947427
+pass=1 flip=1 fb=257 sequence=1 event=147.984573
+pass=1 stage=2 vblank=6738 edge=147.997477
+pass=1 flip=2 fb=256 sequence=2 event=148.033306
+pass=1 stage=3 vblank=6741 edge=148.047527
+pass=1 flip=3 fb=257 sequence=3 event=148.081734
+pass=1 stage=4 vblank=6744 edge=148.097578
+pass=1 flip=4 fb=256 sequence=4 event=148.131878
+pass=1 stage=5 vblank=6747 edge=148.147628
+pass=1 flip=5 fb=257 sequence=5 event=148.181969
+pass=1 stage=6 vblank=6750 edge=148.197678
+pass=1 flip=6 fb=256 sequence=6 event=148.235065
+pass=1 stage=7 vblank=6753 edge=148.247728
+pass=1 flip=7 fb=257 sequence=7 event=148.283725
+pass=1 stage=8 vblank=6756 edge=148.297779
+pass=1 flip=8 fb=256 sequence=8 event=148.331807
+pass=1 stage=9 vblank=6759 edge=148.347829
+pass=1 flip=9 fb=257 sequence=9 event=148.382882
+pass=1 stage=10 vblank=6762 edge=148.397879
+pass=1 flip=10 fb=256 sequence=10 event=148.432815
+pass=1 stage=11 vblank=6765 edge=148.447929
+pass=1 flip=11 fb=257 sequence=11 event=148.482745
+pass=1 stage=12 vblank=6768 edge=148.497979
+pass=1 flip=12 fb=256 sequence=12 event=148.533004
+pass=1 stage=13 vblank=6771 edge=148.548030
+pass=1 flip=13 fb=257 sequence=13 event=148.583043
+pass=1 stage=14 vblank=6774 edge=148.598080
+pass=1 flip=14 fb=256 sequence=14 event=148.633264
+pass=1 stage=15 vblank=6777 edge=148.648130
+pass=1 flip=15 fb=257 sequence=15 event=148.683341
+pass=1 stage=16 vblank=6780 edge=148.698180
+pass=1 flip=16 fb=256 sequence=16 event=148.733347
+pass=1 stage=17 vblank=6783 edge=148.748231
+pass=1 flip=17 fb=257 sequence=17 event=148.783295
+pass=1 stage=18 vblank=6786 edge=148.798281
+pass=1 flip=18 fb=256 sequence=18 event=148.833346
+pass=1 stage=19 vblank=6789 edge=148.848331
+pass=1 flip=19 fb=257 sequence=19 event=148.883396
+pass=1 stage=20 vblank=6792 edge=148.898381
+pass=1 flip=20 fb=256 sequence=20 event=148.933516
+pass=1 stage=21 vblank=6795 edge=148.948432
+pass=1 flip=21 fb=257 sequence=21 event=148.983573
+pass=1 stage=22 vblank=6798 edge=148.998482
+pass=1 flip=22 fb=256 sequence=22 event=149.033634
+pass=1 stage=23 vblank=6801 edge=149.048532
+pass=1 flip=23 fb=257 sequence=23 event=149.083696
+pass=1 stage=24 vblank=6804 edge=149.098582
+pass=1 flip=24 fb=256 sequence=24 event=149.133780
+pass=1 stage=25 vblank=6807 edge=149.148633
+pass=1 flip=25 fb=257 sequence=25 event=149.183834
+pass=1 stage=26 vblank=6810 edge=149.198683
+pass=1 flip=26 fb=256 sequence=26 event=149.233884
+pass=1 stage=27 vblank=6813 edge=149.248733
+pass=1 flip=27 fb=257 sequence=27 event=149.283907
+pass=1 stage=28 vblank=6816 edge=149.298783
+pass=1 flip=28 fb=256 sequence=28 event=149.333953
+pass=1 stage=29 vblank=6819 edge=149.348834
+pass=1 flip=29 fb=257 sequence=29 event=149.384074
+pass=1 stage=30 vblank=6822 edge=149.398884
+pass=1 flip=30 fb=256 sequence=30 event=149.434149
+pass=1 stage=31 vblank=6825 edge=149.448934
+pass=1 flip=31 fb=257 sequence=31 event=149.486707
+pass=1 stage=32 vblank=6828 edge=149.498984
+pass=1 flip=32 fb=256 sequence=32 event=149.532834
+pass=1 stage=33 vblank=6831 edge=149.549035
+pass=1 flip=33 fb=257 sequence=33 event=149.582589
+pass=1 stage=34 vblank=6834 edge=149.599085
+pass=1 flip=34 fb=256 sequence=34 event=149.633102
+pass=1 stage=35 vblank=6837 edge=149.649135
+pass=1 flip=35 fb=257 sequence=35 event=149.683157
+pass=1 stage=36 vblank=6840 edge=149.699185
+pass=1 flip=36 fb=256 sequence=36 event=149.733115
+pass=1 stage=37 vblank=6843 edge=149.749235
+pass=1 flip=37 fb=257 sequence=37 event=149.782999
+pass=1 stage=38 vblank=6846 edge=149.799286
+pass=1 flip=38 fb=256 sequence=38 event=149.832951
+pass=1 stage=39 vblank=6849 edge=149.849336
+pass=1 flip=39 fb=257 sequence=39 event=149.882893
+pass=1 stage=40 vblank=6852 edge=149.899386
+pass=1 flip=40 fb=256 sequence=40 event=149.934863
+pass=1 stage=41 vblank=6855 edge=149.949436
+pass=1 flip=41 fb=257 sequence=41 event=149.984898
+pass=1 stage=42 vblank=6858 edge=149.999487
+pass=1 flip=42 fb=256 sequence=42 event=150.034994
+pass=1 stage=43 vblank=6861 edge=150.049537
+pass=1 flip=43 fb=257 sequence=43 event=150.085048
+pass=1 stage=44 vblank=6864 edge=150.099587
+pass=1 flip=44 fb=256 sequence=44 event=150.136161
+pass=1 stage=45 vblank=6867 edge=150.149637
+pass=1 flip=45 fb=257 sequence=45 event=150.188596
+pass=1 stage=46 vblank=6870 edge=150.199688
+pass=1 flip=46 fb=256 sequence=46 event=150.234757
+pass=1 stage=47 vblank=6873 edge=150.249738
+pass=1 flip=47 fb=257 sequence=47 event=150.284896
+pass=1 stage=48 vblank=6876 edge=150.299788
+pass=1 flip=48 fb=256 sequence=48 event=150.334985
+pass=1 stage=49 vblank=6879 edge=150.349838
+pass=1 flip=49 fb=257 sequence=49 event=150.385112
+pass=1 stage=50 vblank=6882 edge=150.399889
+pass=1 flip=50 fb=256 sequence=50 event=150.435175
+pass=1 stage=51 vblank=6885 edge=150.449939
+pass=1 flip=51 fb=257 sequence=51 event=150.485263
+pass=1 stage=52 vblank=6888 edge=150.499989
+pass=1 flip=52 fb=256 sequence=52 event=150.536352
+pass=1 stage=53 vblank=6891 edge=150.550039
+pass=1 flip=53 fb=257 sequence=53 event=150.588759
+pass=1 stage=54 vblank=6894 edge=150.600090
+pass=1 flip=54 fb=256 sequence=54 event=150.634837
+pass=1 stage=55 vblank=6897 edge=150.650140
+pass=1 flip=55 fb=257 sequence=55 event=150.685594
+pass=1 stage=56 vblank=6900 edge=150.700190
+pass=1 flip=56 fb=256 sequence=56 event=150.735675
+pass=1 stage=57 vblank=6903 edge=150.750240
+pass=1 flip=57 fb=257 sequence=57 event=150.784541
+pass=1 stage=58 vblank=6906 edge=150.800291
+pass=1 flip=58 fb=256 sequence=58 event=150.834654
+pass=1 stage=59 vblank=6909 edge=150.850341
+pass=1 flip=59 fb=257 sequence=59 event=150.885518
+pass=1 stage=60 vblank=6912 edge=150.900391
+pass=1 flip=60 fb=256 sequence=60 event=150.935659
+pass=1 stage=61 vblank=6915 edge=150.950441
+pass=1 flip=61 fb=257 sequence=61 event=150.988452
+pass=1 stage=62 vblank=6918 edge=151.000491
+pass=1 flip=62 fb=256 sequence=62 event=151.038762
+pass=1 stage=63 vblank=6921 edge=151.050542
+pass=1 flip=63 fb=257 sequence=63 event=151.085040
+pass=1 stage=64 vblank=6924 edge=151.100592
+pass=1 flip=64 fb=256 sequence=64 event=151.134947
+pass=1 stage=65 vblank=6927 edge=151.150642
+pass=1 flip=65 fb=257 sequence=65 event=151.185136
+pass=1 stage=66 vblank=6930 edge=151.200692
+pass=1 flip=66 fb=256 sequence=66 event=151.235086
+pass=1 stage=67 vblank=6933 edge=151.250743
+pass=1 flip=67 fb=257 sequence=67 event=151.285227
+pass=1 stage=68 vblank=6936 edge=151.300793
+pass=1 flip=68 fb=256 sequence=68 event=151.337438
+pass=1 stage=69 vblank=6939 edge=151.350843
+pass=1 flip=69 fb=257 sequence=69 event=151.389813
+pass=1 stage=70 vblank=6942 edge=151.400893
+pass=1 flip=70 fb=256 sequence=70 event=151.436045
+pass=1 stage=71 vblank=6945 edge=151.450944
+pass=1 flip=71 fb=257 sequence=71 event=151.485993
+pass=1 stage=72 vblank=6948 edge=151.500994
+pass=1 flip=72 fb=256 sequence=72 event=151.535923
+pass=1 stage=73 vblank=6951 edge=151.551044
+pass=1 flip=73 fb=257 sequence=73 event=151.585867
+pass=1 stage=74 vblank=6954 edge=151.601094
+pass=1 flip=74 fb=256 sequence=74 event=151.642687
+pass=1 stage=75 vblank=6957 edge=151.651145
+pass=1 flip=75 fb=257 sequence=75 event=151.691471
+pass=1 stage=76 vblank=6960 edge=151.701195
+pass=1 flip=76 fb=256 sequence=76 event=151.736136
+pass=1 stage=77 vblank=6963 edge=151.751245
+pass=1 flip=77 fb=257 sequence=77 event=151.785725
+pass=1 stage=78 vblank=6966 edge=151.801295
+pass=1 flip=78 fb=256 sequence=78 event=151.836453
+pass=1 stage=79 vblank=6969 edge=151.851346
+pass=1 flip=79 fb=257 sequence=79 event=151.886628
+pass=1 stage=80 vblank=6972 edge=151.901396
+pass=1 flip=80 fb=256 sequence=80 event=151.936523
+pass=1 stage=81 vblank=6975 edge=151.951446
+pass=1 flip=81 fb=257 sequence=81 event=151.986886
+pass=1 stage=82 vblank=6978 edge=152.001496
+pass=1 flip=82 fb=256 sequence=82 event=152.036975
+pass=1 stage=83 vblank=6981 edge=152.051547
+pass=1 flip=83 fb=257 sequence=83 event=152.086867
+pass=1 stage=84 vblank=6984 edge=152.101597
+pass=1 flip=84 fb=256 sequence=84 event=152.136827
+pass=1 stage=85 vblank=6987 edge=152.151647
+pass=1 flip=85 fb=257 sequence=85 event=152.190485
+pass=1 stage=86 vblank=6990 edge=152.201697
+pass=1 flip=86 fb=256 sequence=86 event=152.236560
+pass=1 stage=87 vblank=6993 edge=152.251747
+pass=1 flip=87 fb=257 sequence=87 event=152.286700
+pass=1 stage=88 vblank=6996 edge=152.301798
+pass=1 flip=88 fb=256 sequence=88 event=152.336771
+pass=1 stage=89 vblank=6999 edge=152.351848
+pass=1 flip=89 fb=257 sequence=89 event=152.386811
+pass=1 stage=90 vblank=7002 edge=152.401898
+pass=1 flip=90 fb=256 sequence=90 event=152.437071
+pass=1 stage=91 vblank=7005 edge=152.451948
+pass=1 flip=91 fb=257 sequence=91 event=152.487103
+pass=1 stage=92 vblank=7008 edge=152.501999
+pass=1 flip=92 fb=256 sequence=92 event=152.540483
+pass=1 stage=93 vblank=7011 edge=152.552049
+pass=1 flip=93 fb=257 sequence=93 event=152.590912
+pass=1 stage=94 vblank=7014 edge=152.602099
+pass=1 flip=94 fb=256 sequence=94 event=152.637506
+pass=1 stage=95 vblank=7017 edge=152.652149
+pass=1 flip=95 fb=257 sequence=95 event=152.687556
+pass=1 stage=96 vblank=7020 edge=152.702200
+pass=1 flip=96 fb=256 sequence=96 event=152.737560
+pass=1 stage=97 vblank=7023 edge=152.752250
+pass=1 flip=97 fb=257 sequence=97 event=152.786324
+pass=1 stage=98 vblank=7026 edge=152.802300
+pass=1 flip=98 fb=256 sequence=98 event=152.836342
+pass=1 stage=99 vblank=7029 edge=152.852350
+pass=1 flip=99 fb=257 sequence=99 event=152.886522
+pass=1 stage=100 vblank=7032 edge=152.902401
+pass=1 flip=100 fb=256 sequence=100 event=152.936502
+pass=1 stage=101 vblank=7035 edge=152.952451
+pass=1 flip=101 fb=257 sequence=101 event=152.990430
+pass=1 stage=102 vblank=7038 edge=153.002501
+pass=1 flip=102 fb=256 sequence=102 event=153.041625
+pass=1 stage=103 vblank=7041 edge=153.052551
+pass=1 flip=103 fb=257 sequence=103 event=153.087778
+pass=1 stage=104 vblank=7044 edge=153.102602
+pass=1 flip=104 fb=256 sequence=104 event=153.137589
+pass=1 stage=105 vblank=7047 edge=153.152652
+pass=1 flip=105 fb=257 sequence=105 event=153.187363
+pass=1 stage=106 vblank=7050 edge=153.202702
+pass=1 flip=106 fb=256 sequence=106 event=153.237169
+pass=1 stage=107 vblank=7053 edge=153.252752
+pass=1 flip=107 fb=257 sequence=107 event=153.286926
+pass=1 stage=108 vblank=7056 edge=153.302802
+pass=1 flip=108 fb=256 sequence=108 event=153.336696
+pass=1 stage=109 vblank=7059 edge=153.352853
+pass=1 flip=109 fb=257 sequence=109 event=153.390448
+pass=1 stage=110 vblank=7062 edge=153.402903
+pass=1 flip=110 fb=256 sequence=110 event=153.436273
+pass=1 stage=111 vblank=7065 edge=153.452953
+pass=1 flip=111 fb=257 sequence=111 event=153.488095
+pass=1 stage=112 vblank=7068 edge=153.503003
+pass=1 flip=112 fb=256 sequence=112 event=153.537924
+pass=1 stage=113 vblank=7071 edge=153.553054
+pass=1 flip=113 fb=257 sequence=113 event=153.587726
+pass=1 stage=114 vblank=7074 edge=153.603104
+pass=1 flip=114 fb=256 sequence=114 event=153.637530
+pass=1 stage=115 vblank=7077 edge=153.653154
+pass=1 flip=115 fb=257 sequence=115 event=153.689024
+pass=1 stage=116 vblank=7080 edge=153.703204
+pass=1 flip=116 fb=256 sequence=116 event=153.741537
+pass=1 stage=117 vblank=7083 edge=153.753255
+pass=1 flip=117 fb=257 sequence=117 event=153.786610
+pass=1 stage=118 vblank=7086 edge=153.803305
+pass=1 flip=118 fb=256 sequence=118 event=153.837472
+pass=1 stage=119 vblank=7089 edge=153.853355
+pass=1 flip=119 fb=257 sequence=119 event=153.892085
+pass=1 stage=120 vblank=7092 edge=153.903405
+pass=1 flip=120 fb=256 sequence=120 event=153.937665
+pass=1 restored=active
+pass=1 closed=ok
+pass=2 connector=3 crtc=1 mode=1920x1080@60 clock_khz=148351 saved_active=1 saved_fb=4 buffers=258,259
+pass=2 stage=1 vblank=7108 edge=154.170340
+pass=2 flip=1 fb=259 sequence=121 event=154.208582
+pass=2 stage=2 vblank=7111 edge=154.220390
+pass=2 flip=2 fb=258 sequence=122 event=154.247190
+pass=2 stage=3 vblank=7113 edge=154.253757
+pass=2 flip=3 fb=259 sequence=123 event=154.271586
+pass=2 stage=4 vblank=7115 edge=154.287124
+pass=2 flip=4 fb=258 sequence=124 event=154.305148
+pass=2 stage=5 vblank=7117 edge=154.320491
+pass=2 flip=5 fb=259 sequence=125 event=154.338729
+pass=2 stage=6 vblank=7119 edge=154.353858
+pass=2 flip=6 fb=258 sequence=126 event=154.372463
+pass=2 stage=7 vblank=7121 edge=154.387224
+pass=2 flip=7 fb=259 sequence=127 event=154.405891
+pass=2 stage=8 vblank=7123 edge=154.420591
+pass=2 flip=8 fb=258 sequence=128 event=154.439403
+pass=2 stage=9 vblank=7125 edge=154.453958
+pass=2 flip=9 fb=259 sequence=129 event=154.480094
+pass=2 stage=10 vblank=7127 edge=154.487325
+pass=2 flip=10 fb=258 sequence=130 event=154.521551
+pass=2 stage=11 vblank=7130 edge=154.537375
+pass=2 flip=11 fb=259 sequence=131 event=154.571207
+pass=2 stage=12 vblank=7133 edge=154.587425
+pass=2 flip=12 fb=258 sequence=132 event=154.620875
+pass=2 stage=13 vblank=7136 edge=154.637476
+pass=2 flip=13 fb=259 sequence=133 event=154.670823
+pass=2 stage=14 vblank=7139 edge=154.687526
+pass=2 flip=14 fb=258 sequence=134 event=154.722746
+pass=2 stage=15 vblank=7142 edge=154.737576
+pass=2 flip=15 fb=259 sequence=135 event=154.771351
+pass=2 stage=16 vblank=7145 edge=154.787626
+pass=2 flip=16 fb=258 sequence=136 event=154.804751
+pass=2 stage=17 vblank=7147 edge=154.820993
+pass=2 flip=17 fb=259 sequence=137 event=154.838192
+pass=2 stage=18 vblank=7149 edge=154.854360
+pass=2 flip=18 fb=258 sequence=138 event=154.871578
+pass=2 stage=19 vblank=7151 edge=154.887727
+pass=2 flip=19 fb=259 sequence=139 event=154.904944
+pass=2 stage=20 vblank=7153 edge=154.921094
+pass=2 flip=20 fb=258 sequence=140 event=154.941152
+pass=2 stage=21 vblank=7155 edge=154.954460
+pass=2 flip=21 fb=259 sequence=141 event=154.988789
+pass=2 stage=22 vblank=7158 edge=155.004511
+pass=2 flip=22 fb=258 sequence=142 event=155.038640
+pass=2 stage=23 vblank=7161 edge=155.054561
+pass=2 flip=23 fb=259 sequence=143 event=155.088472
+pass=2 stage=24 vblank=7164 edge=155.104611
+pass=2 flip=24 fb=258 sequence=144 event=155.138240
+pass=2 stage=25 vblank=7167 edge=155.154661
+pass=2 flip=25 fb=259 sequence=145 event=155.188092
+pass=2 stage=26 vblank=7170 edge=155.204712
+pass=2 flip=26 fb=258 sequence=146 event=155.240192
+pass=2 stage=27 vblank=7173 edge=155.254762
+pass=2 flip=27 fb=259 sequence=147 event=155.290280
+pass=2 stage=28 vblank=7176 edge=155.304812
+pass=2 flip=28 fb=258 sequence=148 event=155.340406
+pass=2 stage=29 vblank=7179 edge=155.354862
+pass=2 flip=29 fb=259 sequence=149 event=155.388439
+pass=2 stage=30 vblank=7182 edge=155.404913
+pass=2 flip=30 fb=258 sequence=150 event=155.438993
+pass=2 stage=31 vblank=7185 edge=155.454963
+pass=2 flip=31 fb=259 sequence=151 event=155.489036
+pass=2 stage=32 vblank=7188 edge=155.505013
+pass=2 flip=32 fb=258 sequence=152 event=155.539263
+pass=2 stage=33 vblank=7191 edge=155.555063
+pass=2 flip=33 fb=259 sequence=153 event=155.589267
+pass=2 stage=34 vblank=7194 edge=155.605114
+pass=2 flip=34 fb=258 sequence=154 event=155.639362
+pass=2 stage=35 vblank=7197 edge=155.655164
+pass=2 flip=35 fb=259 sequence=155 event=155.689433
+pass=2 stage=36 vblank=7200 edge=155.705214
+pass=2 flip=36 fb=258 sequence=156 event=155.739548
+pass=2 stage=37 vblank=7203 edge=155.755264
+pass=2 flip=37 fb=259 sequence=157 event=155.789587
+pass=2 stage=38 vblank=7206 edge=155.805314
+pass=2 flip=38 fb=258 sequence=158 event=155.839845
+pass=2 stage=39 vblank=7209 edge=155.855365
+pass=2 flip=39 fb=259 sequence=159 event=155.889926
+pass=2 stage=40 vblank=7212 edge=155.905415
+pass=2 flip=40 fb=258 sequence=160 event=155.940007
+pass=2 stage=41 vblank=7215 edge=155.955465
+pass=2 flip=41 fb=259 sequence=161 event=155.990100
+pass=2 stage=42 vblank=7218 edge=156.005515
+pass=2 flip=42 fb=258 sequence=162 event=156.043115
+pass=2 stage=43 vblank=7221 edge=156.055566
+pass=2 flip=43 fb=259 sequence=163 event=156.089377
+pass=2 stage=44 vblank=7224 edge=156.105616
+pass=2 flip=44 fb=258 sequence=164 event=156.138979
+pass=2 stage=45 vblank=7227 edge=156.155666
+pass=2 flip=45 fb=259 sequence=165 event=156.174954
+pass=2 stage=46 vblank=7229 edge=156.189033
+pass=2 flip=46 fb=258 sequence=166 event=156.206201
+pass=2 stage=47 vblank=7231 edge=156.222400
+pass=2 flip=47 fb=259 sequence=167 event=156.239219
+pass=2 stage=48 vblank=7233 edge=156.255767
+pass=2 flip=48 fb=258 sequence=168 event=156.272126
+pass=2 stage=49 vblank=7235 edge=156.289133
+pass=2 flip=49 fb=259 sequence=169 event=156.307098
+pass=2 stage=50 vblank=7237 edge=156.322500
+pass=2 flip=50 fb=258 sequence=170 event=156.347991
+pass=2 stage=51 vblank=7239 edge=156.355867
+pass=2 flip=51 fb=259 sequence=171 event=156.388964
+pass=2 stage=52 vblank=7242 edge=156.405917
+pass=2 flip=52 fb=258 sequence=172 event=156.439394
+pass=2 stage=53 vblank=7245 edge=156.455968
+pass=2 flip=53 fb=259 sequence=173 event=156.489844
+pass=2 stage=54 vblank=7248 edge=156.506018
+pass=2 flip=54 fb=258 sequence=174 event=156.539797
+pass=2 stage=55 vblank=7251 edge=156.556068
+pass=2 flip=55 fb=259 sequence=175 event=156.589155
+pass=2 stage=56 vblank=7254 edge=156.606118
+pass=2 flip=56 fb=258 sequence=176 event=156.640301
+pass=2 stage=57 vblank=7257 edge=156.656169
+pass=2 flip=57 fb=259 sequence=177 event=156.690264
+pass=2 stage=58 vblank=7260 edge=156.706219
+pass=2 flip=58 fb=258 sequence=178 event=156.739762
+pass=2 stage=59 vblank=7263 edge=156.756269
+pass=2 flip=59 fb=259 sequence=179 event=156.772752
+pass=2 stage=60 vblank=7265 edge=156.789636
+pass=2 flip=60 fb=258 sequence=180 event=156.807395
+pass=2 stage=61 vblank=7267 edge=156.823003
+pass=2 flip=61 fb=259 sequence=181 event=156.840131
+pass=2 stage=62 vblank=7269 edge=156.856370
+pass=2 flip=62 fb=258 sequence=182 event=156.872791
+pass=2 stage=63 vblank=7271 edge=156.889736
+pass=2 flip=63 fb=259 sequence=183 event=156.909623
+pass=2 stage=64 vblank=7273 edge=156.923103
+pass=2 flip=64 fb=258 sequence=184 event=156.956472
+pass=2 stage=65 vblank=7276 edge=156.973153
+pass=2 flip=65 fb=259 sequence=185 event=157.007449
+pass=2 stage=66 vblank=7279 edge=157.023204
+pass=2 flip=66 fb=258 sequence=186 event=157.057306
+pass=2 stage=67 vblank=7282 edge=157.073254
+pass=2 flip=67 fb=259 sequence=187 event=157.106179
+pass=2 stage=68 vblank=7285 edge=157.123304
+pass=2 flip=68 fb=258 sequence=188 event=157.157112
+pass=2 stage=69 vblank=7288 edge=157.173354
+pass=2 flip=69 fb=259 sequence=189 event=157.206046
+pass=2 stage=70 vblank=7291 edge=157.223405
+pass=2 flip=70 fb=258 sequence=190 event=157.257228
+pass=2 stage=71 vblank=7294 edge=157.273455
+pass=2 flip=71 fb=259 sequence=191 event=157.306266
+pass=2 stage=72 vblank=7297 edge=157.323505
+pass=2 flip=72 fb=258 sequence=192 event=157.357240
+pass=2 stage=73 vblank=7300 edge=157.373555
+pass=2 flip=73 fb=259 sequence=193 event=157.406392
+pass=2 stage=74 vblank=7303 edge=157.423606
+pass=2 flip=74 fb=258 sequence=194 event=157.457322
+pass=2 stage=75 vblank=7306 edge=157.473656
+pass=2 flip=75 fb=259 sequence=195 event=157.506214
+pass=2 stage=76 vblank=7309 edge=157.523706
+pass=2 flip=76 fb=258 sequence=196 event=157.557115
+pass=2 stage=77 vblank=7312 edge=157.573756
+pass=2 flip=77 fb=259 sequence=197 event=157.608163
+pass=2 stage=78 vblank=7315 edge=157.623807
+pass=2 flip=78 fb=258 sequence=198 event=157.657030
+pass=2 stage=79 vblank=7318 edge=157.673857
+pass=2 flip=79 fb=259 sequence=199 event=157.707953
+pass=2 stage=80 vblank=7321 edge=157.723907
+pass=2 flip=80 fb=258 sequence=200 event=157.756860
+pass=2 stage=81 vblank=7324 edge=157.773957
+pass=2 flip=81 fb=259 sequence=201 event=157.807779
+pass=2 stage=82 vblank=7327 edge=157.824008
+pass=2 flip=82 fb=258 sequence=202 event=157.856681
+pass=2 stage=83 vblank=7330 edge=157.874058
+pass=2 flip=83 fb=259 sequence=203 event=157.907698
+pass=2 stage=84 vblank=7333 edge=157.924108
+pass=2 flip=84 fb=258 sequence=204 event=157.956562
+pass=2 stage=85 vblank=7336 edge=157.974158
+pass=2 flip=85 fb=259 sequence=205 event=158.007441
+pass=2 stage=86 vblank=7339 edge=158.024208
+pass=2 flip=86 fb=258 sequence=206 event=158.058343
+pass=2 stage=87 vblank=7342 edge=158.074259
+pass=2 flip=87 fb=259 sequence=207 event=158.107235
+pass=2 stage=88 vblank=7345 edge=158.124309
+pass=2 flip=88 fb=258 sequence=208 event=158.158175
+pass=2 stage=89 vblank=7348 edge=158.174359
+pass=2 flip=89 fb=259 sequence=209 event=158.210343
+pass=2 stage=90 vblank=7351 edge=158.224409
+pass=2 flip=90 fb=258 sequence=210 event=158.264012
+pass=2 stage=91 vblank=7354 edge=158.274460
+pass=2 flip=91 fb=259 sequence=211 event=158.308664
+pass=2 stage=92 vblank=7357 edge=158.324510
+pass=2 flip=92 fb=258 sequence=212 event=158.342011
+pass=2 stage=93 vblank=7359 edge=158.357877
+pass=2 flip=93 fb=259 sequence=213 event=158.374704
+pass=2 stage=94 vblank=7361 edge=158.391244
+pass=2 flip=94 fb=258 sequence=214 event=158.409382
+pass=2 stage=95 vblank=7363 edge=158.424610
+pass=2 flip=95 fb=259 sequence=215 event=158.441982
+pass=2 stage=96 vblank=7365 edge=158.457977
+pass=2 flip=96 fb=258 sequence=216 event=158.474644
+pass=2 stage=97 vblank=7367 edge=158.491344
+pass=2 flip=97 fb=259 sequence=217 event=158.510183
+pass=2 stage=98 vblank=7369 edge=158.524711
+pass=2 flip=98 fb=258 sequence=218 event=158.559057
+pass=2 stage=99 vblank=7372 edge=158.574761
+pass=2 flip=99 fb=259 sequence=219 event=158.607864
+pass=2 stage=100 vblank=7375 edge=158.624811
+pass=2 flip=100 fb=258 sequence=220 event=158.658707
+pass=2 stage=101 vblank=7378 edge=158.674862
+pass=2 flip=101 fb=259 sequence=221 event=158.707531
+pass=2 stage=102 vblank=7381 edge=158.724912
+pass=2 flip=102 fb=258 sequence=222 event=158.758405
+pass=2 stage=103 vblank=7384 edge=158.774962
+pass=2 flip=103 fb=259 sequence=223 event=158.809453
+pass=2 stage=104 vblank=7387 edge=158.825012
+pass=2 flip=104 fb=258 sequence=224 event=158.858294
+pass=2 stage=105 vblank=7390 edge=158.875063
+pass=2 flip=105 fb=259 sequence=225 event=158.909135
+pass=2 stage=106 vblank=7393 edge=158.925113
+pass=2 flip=106 fb=258 sequence=226 event=158.957931
+pass=2 stage=107 vblank=7396 edge=158.975163
+pass=2 flip=107 fb=259 sequence=227 event=159.008880
+pass=2 stage=108 vblank=7399 edge=159.025213
+pass=2 flip=108 fb=258 sequence=228 event=159.058708
+pass=2 stage=109 vblank=7402 edge=159.075263
+pass=2 flip=109 fb=259 sequence=229 event=159.109588
+pass=2 stage=110 vblank=7405 edge=159.125314
+pass=2 flip=110 fb=258 sequence=230 event=159.158381
+pass=2 stage=111 vblank=7408 edge=159.175364
+pass=2 flip=111 fb=259 sequence=231 event=159.209251
+pass=2 stage=112 vblank=7411 edge=159.225414
+pass=2 flip=112 fb=258 sequence=232 event=159.258125
+pass=2 stage=113 vblank=7414 edge=159.275464
+pass=2 flip=113 fb=259 sequence=233 event=159.309009
+pass=2 stage=114 vblank=7417 edge=159.325515
+pass=2 flip=114 fb=258 sequence=234 event=159.359881
+pass=2 stage=115 vblank=7420 edge=159.375565
+pass=2 flip=115 fb=259 sequence=235 event=159.408693
+pass=2 stage=116 vblank=7423 edge=159.425615
+pass=2 flip=116 fb=258 sequence=236 event=159.459576
+pass=2 stage=117 vblank=7426 edge=159.475665
+pass=2 flip=117 fb=259 sequence=237 event=159.508413
+pass=2 stage=118 vblank=7429 edge=159.525716
+pass=2 flip=118 fb=258 sequence=238 event=159.559294
+pass=2 stage=119 vblank=7432 edge=159.575766
+pass=2 flip=119 fb=259 sequence=239 event=159.610177
+pass=2 stage=120 vblank=7435 edge=159.625816
+pass=2 flip=120 fb=258 sequence=240 event=159.659019
+pass=2 restored=active
+pass=2 closed=ok
+kms-demo ok

@@ -1,0 +1,5 @@
+kms-vblank: 30 relative waits, 30 frames, 16683400 ns per frame
+kms-vblank: 7 frames across 122113568 ns asleep
+kms-vblank: event sequence=1034 monotonic_ns=52835284000
+kms-vblank: idle frames=2998 elapsed_ns=50016874000 expected=2998
+kms-vblank ok

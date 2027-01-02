@@ -3,6 +3,7 @@
 // Run as the sole KMS client. Default holds the seven chart stages for capture.
 // --fast repaints 120 frames per open. --reuse alternates two prepainted
 // buffers for 260 flips per open, crossing two 128-entry queue boundaries.
+// --paced repaints and waits for a hardware vblank before each page flip.
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
 
@@ -284,7 +285,7 @@ static int hold(unsigned pass, unsigned stage, uint32_t id, bool fast)
     return 0;
 }
 
-static int exercise(unsigned pass, bool fast, bool reuse)
+static int exercise(unsigned pass, bool fast, bool reuse, bool paced)
 {
     struct buffer buffers[2] = {{.map = MAP_FAILED}, {.map = MAP_FAILED}};
     struct flip flips[REUSE_FLIPS] = {{0}};
@@ -356,12 +357,28 @@ static int exercise(unsigned pass, bool fast, bool reuse)
     configured = true;
     if (hold(pass, 0, buffers[0].id, fast))
         goto done;
+    uint32_t previous_vblank = 0;
     unsigned count = reuse ? REUSE_FLIPS : fast ? FAST_FLIPS : STAGES - 1;
     for (unsigned stage = 1; stage <= count && !interrupted; ++stage) {
         const struct buffer *back = &buffers[stage % 2];
         struct flip *flip = &flips[stage - 1];
         if (!reuse)
             paint(back, stage);
+        if (paced) {
+            drmVBlank wait = {.request = {.type = DRM_VBLANK_RELATIVE, .sequence = 1}};
+            rc = drmWaitVBlank(fd, &wait);
+            if (rc) {
+                failed("drmWaitVBlank", rc);
+                goto done;
+            }
+            if (stage > 1 && (int32_t)(wait.reply.sequence - previous_vblank) <= 0) {
+                fprintf(stderr, "Vblank counter did not advance\n");
+                goto done;
+            }
+            previous_vblank = wait.reply.sequence;
+            printf("pass=%u stage=%u vblank=%" PRIu32 " edge=%ld.%06ld\n",
+                   pass, stage, previous_vblank, wait.reply.tval_sec, wait.reply.tval_usec);
+        }
         rc = drmModePageFlip(fd, crtc, back->id, DRM_MODE_PAGE_FLIP_EVENT, flip);
         if (rc) {
             failed("drmModePageFlip", rc);
@@ -415,9 +432,10 @@ done:
 int main(int argc, char **argv)
 {
     bool reuse = argc == 2 && !strcmp(argv[1], "--reuse");
-    bool fast = reuse || (argc == 2 && !strcmp(argv[1], "--fast"));
+    bool paced = argc == 2 && !strcmp(argv[1], "--paced");
+    bool fast = reuse || paced || (argc == 2 && !strcmp(argv[1], "--fast"));
     if (argc != 1 && !fast) {
-        fprintf(stderr, "Usage: %s [--fast|--reuse]\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--fast|--reuse|--paced]\n", argv[0]);
         return EXIT_FAILURE;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -428,7 +446,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     for (unsigned pass = 1; pass <= 2 && !interrupted; ++pass)
-        if (exercise(pass, fast, reuse))
+        if (exercise(pass, fast, reuse, paced))
             return EXIT_FAILURE;
     if (interrupted)
         return EXIT_FAILURE;

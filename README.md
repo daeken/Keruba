@@ -110,8 +110,9 @@ also ran. The [rotating cube](compat/results/xavier-20270101/gpu/mesa/cube-sampl
 uses Mesa’s CPU renderer for OpenGL ES and hardware copies for output.
 Keruba now [keeps the GPU queue open across frames](compat/results/xavier-20270101/gpu/stream/README.md).
 With two pictures drawn ahead of time, the application received about
-50 completions per second. The screen refreshes at 59.94 Hz. Copies can
-still tear. Shader execution on the GPU is still ahead.
+50 completions per second. Applications can [wait for the 59.94 Hz
+display refresh](compat/results/xavier-20270101/gpu/vblank/README.md).
+Copies can still tear. Shader execution on the GPU is still ahead.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP

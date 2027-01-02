@@ -1,0 +1,45 @@
+Keruba NVDisplay clocks=[Ok(true), Ok(true), Ok(true)] p0_hz=Ok(148350937)
+Keruba NVDisplay VSYNC_ns=Some([35649359104, 35666042560, 35682725952])
+Keruba DRM vblank kHz=148351 period_ns=16683413 bracket_ns=11744
+26d081aed0e39f10897e347de20f604eabd11cc6f9c4484d25156c79369e102b  kms-vblank
+vblanka=0
+kms-vblank: 30 relative waits, 30 frames, 16683400 ns per frame
+kms-vblank: 7 frames across 120107040 ns asleep
+kms-vblank: event sequence=1079 monotonic_ns=53684129000
+kms-vblank ok
+modetest=0
+  #0 1920x1080 59.94 1920 2008 2052 2200 1080 1084 1089 1125 148351 flags: phsync, pvsync; type: preferred, driver
+Keruba DRM first blit checked_bytes=8294400 wrong_u64=0
+setting mode 1920x1080-59.94Hz on connectors 3, crtc 1
+50ca1d0fdffd3e62b55ff451ef8e5edec5500059e85b17252e76b72c5cd3d9dc  bars.y4m
+132802ff96d902b9945800fe66b8dd12f1153746218bdf48f9bf89f517d7533e  vbltest
+vbl=0
+8 vbl.log
+freq: 59.92Hz
+freq: 59.98Hz
+freq: 59.88Hz
+freq: 59.94Hz
+freq: 59.98Hz
+freq: 59.96Hz
+freq: 59.94Hz
+starting count: 3442
+vblankb=0
+kms-vblank: 30 relative waits, 30 frames, 16683433 ns per frame
+kms-vblank: 7 frames across 126343488 ns asleep
+kms-vblank: event sequence=4001 monotonic_ns=102433062000
+kms-vblank ok
+lifetime=0
+reuse=0
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  after.y4m
+vblankc=0
+kms-vblank: 30 relative waits, 30 frames, 16683433 ns per frame
+kms-vblank: 7 frames across 120132768 ns asleep
+kms-vblank: event sequence=4046 monotonic_ns=147011144000
+kms-vblank ok
+vblankd=0
+kms-vblank: 30 relative waits, 30 frames, 16683400 ns per frame
+kms-vblank: 7 frames across 120148576 ns asleep
+kms-vblank: event sequence=5860 monotonic_ns=177274856000
+kms-vblank ok
+Keruba SMP parked=7 migrations=2556 overlap_ns=830304
+Keruba power down
