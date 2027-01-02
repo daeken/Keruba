@@ -1,0 +1,187 @@
+{
+  "commit": "fc296505b64e0aafcf899efccaade426280b4c07",
+  "source_tree": "f2bdf10a6d3322e2dadc3ce93a943bc61f1c23c3",
+  "excerpt_sha256": "4f5280a41d30aca77f5b3f399337977c646e31e2a0ad06e94c51573540fa61ba",
+  "archive": {
+    "menu77-in.txt": {
+      "bytes": 156,
+      "sha256": "ae7dd74e70d9ca65fc4ec1318e68bfcd69e3f941dc6a04793176dcd51b1199ef"
+    },
+    "menu77-out.txt": {
+      "bytes": 156,
+      "sha256": "369649e8487273075ae2fae51361bdecd4310eabcdb48de291ff1a0baaddc34e"
+    },
+    "first-prompt.bin": {
+      "bytes": 2425,
+      "sha256": "2021f58af08fb734433ed6d08a42ead0a0f400a9874ed844082d484a3210720c"
+    },
+    "first-prompt.rx": {
+      "bytes": 46058,
+      "sha256": "88e5efccc76ee6c66ba2916fb9b73c69b3a0721265e2edfdfcebd5d8224a2ba1"
+    },
+    "first-read.bin": {
+      "bytes": 4888,
+      "sha256": "f420bfc1a9a23cc584dfd68da377eae77a03dd8ee1e0104c48abfd37c9fc4840"
+    },
+    "first-read.rx": {
+      "bytes": 48521,
+      "sha256": "a4e8741de9c82da860d3b0d5a068b4da2d1e471327f94a7011df680cf49a45e6"
+    },
+    "first-serial.bin": {
+      "bytes": 7943,
+      "sha256": "8459f7ef83ff2a65d4f51d8959f1f95f471fd23a2b3f58634e62b9ab208c7ec4"
+    },
+    "first-serial.rx": {
+      "bytes": 51576,
+      "sha256": "7216b3f008f516432cf8f60f147221e11a9d558af798d26cddb504b62e829f88"
+    },
+    "first-read.y4m": {
+      "bytes": 3110472,
+      "sha256": "eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32"
+    },
+    "studio-receipt.txt": {
+      "bytes": 133,
+      "sha256": "2afbbfbfef97a054370362fca3dcbed36c943a26066bd3daffe3634cce9584f4"
+    },
+    "source-tree": {
+      "bytes": 41,
+      "sha256": "89826cb8a8c05bf49d8a7ad8cd09b60250f2f725d8ee4e5adceb13c0870f0bf2"
+    },
+    "source.tar.gz": {
+      "bytes": 12765231,
+      "sha256": "bf15fa2de77b5b6e49077949c5857bb89fb362e499eed655a37284de5092e350"
+    },
+    "hdmi-read": {
+      "bytes": 600128,
+      "sha256": "d5fc1be2f6263c5190a1314ed0f7fc326e25c29b21caab848f55c0b793e134e9"
+    },
+    "hdmi-read.c": {
+      "bytes": 11842,
+      "sha256": "8ca8b9fc08834cfc84e6b87559b3742eca3c03229ae216846f0ef19cb4fb347e"
+    },
+    "KerubaHD77.Image": {
+      "bytes": 12509296,
+      "sha256": "86b78c03420a29d3c73c7206fee46354424b5a9982bd0b04f6788a7984af6d93"
+    },
+    "KerubaHD77.elf": {
+      "bytes": 12796136,
+      "sha256": "a8bd110379d82b2772d02e23c64123fd496bec3760d437d8a4bb85fe9a798fb2"
+    },
+    "wall77.json": {
+      "bytes": 970,
+      "sha256": "bebc1784dcd1edf96de70f1eaa47daf7974393ebb6c9c629ed236fed2b2b78f0"
+    },
+    "postboot-ubuntu.txt": {
+      "bytes": 2505,
+      "sha256": "a3a83fb163d8c3b7004ba660333a158544b6008488ec011aab9812728cef5eaa"
+    },
+    "after.ext4.gz": {
+      "bytes": 4523113,
+      "sha256": "ee8c16d44d8ebc54d7656e6737cdbbe6810fc43a9a0660b44229166ccc402c58"
+    },
+    "rehearsal/record.json": {
+      "bytes": 753,
+      "sha256": "610cfc7f2752283cb90727c9e5c1a09e143355c1c8388738b6d4e0769fc7c69f"
+    },
+    "rehearsal/boot-1.bin": {
+      "bytes": 4899,
+      "sha256": "914113e22a35121857556f044718a28d1e3e7171a737f679c2677e312f5085b7"
+    },
+    "rehearsal/boot-2.bin": {
+      "bytes": 4887,
+      "sha256": "69a4e1dd5e1ddb684df23096e5658c7629804ae5c09c092dccd0daaf386b5a1a"
+    }
+  },
+  "serial": {
+    "rtc_seconds": 1798862833,
+    "boot_file_mtime": 1798862835,
+    "first_guest_utc": "2027-01-02T04:07:23Z",
+    "clients_frames_and_ms": {
+      "live": [
+        12,
+        227
+      ],
+      "minute": [
+        3600,
+        71929
+      ]
+    },
+    "published_frames": 3616,
+    "slots_mask": 15,
+    "late_candidates": 142
+  },
+  "evidence": {
+    "selected_ns": 1798862817295873000,
+    "returned_ns": 1798862993298238000,
+    "wall_samples": [
+      [
+        1798862953485199000,
+        1798862953575959000,
+        1798862952
+      ],
+      [
+        1798862953812753000,
+        1798862953912804000,
+        1798862953
+      ],
+      [
+        1798862954144109000,
+        1798862954232240000,
+        1798862953
+      ],
+      [
+        1798862954457691000,
+        1798862954824688000,
+        1798862954
+      ],
+      [
+        1798862955060917000,
+        1798862955160754000,
+        1798862954
+      ],
+      [
+        1798862955385780000,
+        1798862955481596000,
+        1798862954
+      ],
+      [
+        1798862955716178000,
+        1798862955818458000,
+        1798862955
+      ],
+      [
+        1798862956044143000,
+        1798862956138854000,
+        1798862955
+      ],
+      [
+        1798862956375794000,
+        1798862956474632000,
+        1798862955
+      ]
+    ],
+    "wall_offset_ns": [
+      -818458000,
+      -485199000
+    ],
+    "ubuntu": {
+      "inner_sha256": "8f76127f2d32f34ac88bcd4c1a8bc8f0bcb4e7d69a33d66631d3a0d437a49be7",
+      "guards_sha256": "023bdd7fac2da3bd88925e22bea958327ecd8aa25d68d0a4e248000ebeabfdd7",
+      "whole_file_sha256": "85d299343e4d2934d1adbaa525da86876ef1471e667e7b184e75815045ab2b0a",
+      "e2fsck_used_files": 545,
+      "e2fsck_used_blocks": 4100
+    },
+    "qemu": [
+      {
+        "boot": 1,
+        "serial": "914113e22a35121857556f044718a28d1e3e7171a737f679c2677e312f5085b7",
+        "disk_after": "f86fe8459a7b4f52434a9f1c701ac5588ff57def657e618cb51ac3b381391627"
+      },
+      {
+        "boot": 2,
+        "serial": "69a4e1dd5e1ddb684df23096e5658c7629804ae5c09c092dccd0daaf386b5a1a",
+        "disk_after": "bae3a8df43f41ee3f96ff0d6e3cacbe577d0561363d5bb891e4d2d3009183d80"
+      }
+    ]
+  }
+}

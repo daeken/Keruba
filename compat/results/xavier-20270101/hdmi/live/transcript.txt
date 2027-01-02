@@ -1,0 +1,40 @@
+Keruba MAX20024 RTC 1798862833 UTC seconds
+Keruba PCIe C5 DMA on Ok(())
+Keruba HDMI frame=1 slot=1 I420 bytes=3110400 bound_us=8279
+Keruba HDMI saved /dev/hdmi-boot.y4m live /dev/video0
+Sat Jan  2 04:07:23 UTC 2027
+-r--------    1 root     root       3110472 Jan  2 04:07 /dev/hdmi-boot.y4m
+crw-------    1 root     root       81,   0 Jan  2 04:07 /dev/video0
+1798862835
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+Sat Jan  2 04:07:28 UTC 2027
+video0 1920x1080p60 I420 bytes=3110400 ioctls=ok
+frame 1 luma=17..227 dark=154933 bright=1916068
+zero/read/poll/idle-select/readv/short/ESPIPE/reopen=ok
+frame 12 luma=17..227 dark=154933 bright=1916068
+saved=live.y4m frames=12 elapsed_ms=227
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  live.y4m
+hdmi=0
+sent=0
+Sat Jan  2 04:07:55 UTC 2027
+video0 1920x1080p60 I420 bytes=3110400 ioctls=ok
+frame 1 luma=17..227 dark=154933 bright=1916068
+zero/read/poll/idle-select/readv/short/ESPIPE/reopen=ok
+frame 3600 luma=17..227 dark=154933 bright=1916068
+saved=minute.y4m frames=3600 elapsed_ms=71929
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  live.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  minute.y4m
+minute=0
+Sat Jan  2 04:09:07 UTC 2027
+3110400 plain.i420
+59f73ef7392849d098354cd77ebcddca3c7049aca5f02461a860a96faadf6bcb  plain.i420
+59f73ef7392849d098354cd77ebcddca3c7049aca5f02461a860a96faadf6bcb  -
+Sat Jan  2 04:09:25 UTC 2027
+tmpfs=0
+Keruba PCIe C5 DMA off Ok(())
+Keruba HD60 stopped 0xf0801 0x0 0x0
+Keruba HDMI frames=3616 slots=0xf late=142 stop=Ok(())
+Keruba eMMC root reads=2100 writes=20 flushes=12 stop=Ok(())
+Keruba power down

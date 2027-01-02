@@ -1,7 +1,16 @@
-use super::{Bus, Card, Command, Error, Mode};
+use super::{Bus, Card, Command, Dma, Error, Format, Mode};
 use std::collections::BTreeMap;
 
 const BAR: usize = 0x4800_0000;
+const RING: usize = 0x8200_0000;
+
+#[derive(Debug, PartialEq, Eq)]
+enum DmaStep {
+    Command(u32),
+    Master(bool),
+    FrameAck(u8),
+    Request,
+}
 const MODE_1080P60: Mode = Mode {
     width: 1920,
     height: 1080,
@@ -12,7 +21,15 @@ const MODE_1080P60: Mode = Mode {
 /// An endpoint with a virtual clock. It latches the mailbox on the
 /// doorbell and delivers I²C data separately from the completion event.
 struct FakeBus {
-    mailbox: [u32; 13],
+    mailbox: [u32; 24],
+    dma_steps: Vec<DmaStep>,
+    mastering: bool,
+    master_enable_fails: bool,
+    lost_completion: Option<u32>,
+    start_slot: Option<u8>,
+    next_slot: Option<u8>,
+    frame_at: Option<(u64, u8)>,
+    frame_pending: bool,
     commands: Vec<(u32, [u32; 10])>,
     elapsed_us: u64,
     completion_at: Option<u64>,
@@ -37,7 +54,15 @@ struct FakeBus {
 impl Default for FakeBus {
     fn default() -> Self {
         Self {
-            mailbox: [0; 13],
+            mailbox: [0; 24],
+            dma_steps: Vec::new(),
+            mastering: false,
+            master_enable_fails: false,
+            lost_completion: None,
+            start_slot: Some(2),
+            next_slot: None,
+            frame_at: None,
+            frame_pending: false,
             commands: Vec::new(),
             elapsed_us: 0,
             completion_at: None,
@@ -89,6 +114,14 @@ impl FakeBus {
         self.regs.get(&(self.bank, reg)).copied().unwrap_or(0)
     }
 
+    fn frame(&mut self, slot: u8) {
+        assert!(self.mastering);
+        assert!(!self.frame_pending, "previous frame was not acknowledged");
+        self.frame_pending = true;
+        self.mailbox[0x40 / 4] = 0x2345_6780 | u32::from(slot);
+        self.mailbox[0x30 / 4] |= 1;
+    }
+
     fn post(&mut self) {
         assert_eq!(self.mailbox[0x30 / 4], 0, "previous event still pending");
         assert!(
@@ -98,7 +131,7 @@ impl FakeBus {
         let opcode = self.mailbox[1];
         let words: [u32; 10] = self.mailbox[2..12].try_into().unwrap();
         self.commands.push((opcode, words));
-        let completion_at = self.elapsed_us + 1000;
+        let mut completion_at = self.elapsed_us + 1000;
         match opcode {
             // Synthetic wide request for the transport test. Leave argument
             // ten in the shared word even after the eventual completion.
@@ -113,6 +146,18 @@ impl FakeBus {
                     return;
                 }
                 self.mailbox[11] = 0xdddd_dddd;
+            }
+            0x02 | 0x03 => {
+                assert!(!self.mastering, "ring registered with mastering enabled");
+                self.dma_steps.push(DmaStep::Command(opcode));
+            }
+            0x06 | 0x07 | 0x29 | 0x2a | 0x31 => {
+                assert!(self.mastering, "stream command before DMA enable");
+                self.dma_steps.push(DmaStep::Command(opcode));
+                if opcode == 0x06 {
+                    self.frame_at = self.start_slot.map(|slot| (completion_at, slot));
+                    completion_at += 1000;
+                }
             }
             0x0a => {
                 self.mailbox[11] = 0xbbbb_bbbb;
@@ -152,7 +197,9 @@ impl FakeBus {
             }
             other => panic!("unexpected mailbox opcode {other:#04x}"),
         }
-        self.completion_at = Some(completion_at);
+        if self.lost_completion != Some(opcode) {
+            self.completion_at = Some(completion_at);
+        }
     }
 }
 
@@ -168,8 +215,17 @@ impl Bus for FakeBus {
     fn write(&mut self, offset: usize, value: u32) {
         assert_eq!(offset % 4, 0);
         self.mailbox[offset / 4] = value;
-        if (offset, value) == (0, 0x800) {
-            self.post();
+        match (offset, value) {
+            (0, 0x800) => self.post(),
+            (0, 0x400) if self.frame_pending => {
+                assert_eq!(self.mailbox[0x30 / 4], 0);
+                let slot = (self.mailbox[0x40 / 4] & 15) as u8;
+                self.dma_steps.push(DmaStep::FrameAck(slot));
+                // After acknowledgement the old payload is no longer valid.
+                self.mailbox[0x40 / 4] = u32::MAX;
+                self.frame_pending = false;
+            }
+            _ => (),
         }
     }
 
@@ -193,6 +249,10 @@ impl Bus for FakeBus {
     fn delay_us(&mut self, us: u32) {
         self.elapsed_us += u64::from(us);
         assert!(self.elapsed_us < 20_000_000, "unbounded MMIO wait");
+        if let Some((_, slot)) = self.frame_at.filter(|(at, _)| self.elapsed_us >= *at) {
+            self.frame_at = None;
+            self.frame(slot);
+        }
         if self.completion_at.is_some_and(|at| self.elapsed_us >= at) {
             self.mailbox[0x30 / 4] |= 1 << 11;
             self.completion_at = None;
@@ -213,6 +273,31 @@ impl Bus for FakeBus {
     }
 
     fn trace(&mut self, _: &'static str, _: u32, _: u32, _: u32) {}
+}
+
+impl Dma for FakeBus {
+    fn master(&mut self, enabled: bool) -> bool {
+        self.dma_steps.push(DmaStep::Master(enabled));
+        if enabled && self.master_enable_fails {
+            return false;
+        }
+        self.mastering = enabled;
+        true
+    }
+
+    fn request_preview(&mut self) {
+        assert!(self.mastering);
+        self.dma_steps.push(DmaStep::Request);
+        if let Some(slot) = self.next_slot.take() {
+            self.frame(slot);
+        }
+    }
+}
+
+fn prepared(bus: &mut FakeBus) -> Card<'_, FakeBus> {
+    let mut card = Card::connect(bus, BAR).unwrap();
+    assert_eq!(card.prepare(MODE_1080P60, RING), Ok(Format::FullHd));
+    card
 }
 
 #[test]
@@ -393,4 +478,111 @@ fn raw_payload_and_header_cover_one_frame_and_exclude_dma_padding() {
         );
         assert_eq!(frame.header(), expected.as_bytes());
     }
+}
+
+#[test]
+fn registers_buffers_before_mastering_and_keeps_the_preview_during_start() {
+    use DmaStep::*;
+    let mut bus = FakeBus::default();
+    let mut card = prepared(&mut bus);
+    assert_eq!(card.start(MODE_1080P60), Ok(()));
+    assert!(card.bus.mastering);
+    assert_eq!(card.completed(), Ok(Some(2)));
+    assert_eq!(card.completed(), Ok(None));
+    assert_eq!(card.stop(), Ok(()));
+    assert!(!bus.mastering);
+    let mut expected = vec![Command(2)];
+    expected.extend((0..8).map(|_| Command(3)));
+    expected.extend([
+        Master(true),
+        Command(0x29),
+        Command(0x2a),
+        Command(0x31),
+        Command(6),
+        FrameAck(2),
+        Command(7),
+        Master(false),
+    ]);
+    assert_eq!(bus.dma_steps, expected);
+}
+
+#[test]
+fn request_discards_the_stale_event_and_delivers_each_new_slot_once() {
+    use DmaStep::*;
+    let mut bus = FakeBus::default();
+    let mut card = prepared(&mut bus);
+    card.start(MODE_1080P60).unwrap();
+    for slot in [0, 1, 2, 3] {
+        card.bus.frame(3);
+        card.bus.next_slot = Some(slot);
+        card.request().unwrap();
+        assert_eq!(card.completed(), Ok(Some(usize::from(slot))));
+        assert_eq!(card.completed(), Ok(None));
+        assert!(
+            card.bus
+                .dma_steps
+                .ends_with(&[FrameAck(3), Request, FrameAck(slot)])
+        );
+    }
+    card.request().unwrap();
+    assert_eq!(card.completed(), Ok(None));
+    card.bus.frame(15);
+    assert_eq!(card.completed(), Err(Error::Slot(15)));
+    assert_eq!(card.completed(), Ok(None));
+    assert_eq!(card.stop(), Ok(()));
+}
+
+#[test]
+fn preview_can_arrive_even_when_start_has_no_command_completion() {
+    let mut bus = FakeBus {
+        lost_completion: Some(0x06),
+        ..FakeBus::default()
+    };
+    let mut card = prepared(&mut bus);
+    assert_eq!(card.start(MODE_1080P60), Ok(()));
+    assert_eq!(card.completed(), Ok(Some(2)));
+    assert_eq!(card.stop(), Ok(()));
+}
+
+#[test]
+fn lost_stop_completion_still_disables_mastering() {
+    use DmaStep::*;
+    let mut bus = FakeBus {
+        lost_completion: Some(0x07),
+        ..FakeBus::default()
+    };
+    let mut card = prepared(&mut bus);
+    card.start(MODE_1080P60).unwrap();
+    let before = card.bus.elapsed_us;
+    assert_eq!(card.stop(), Err(Error::Timeout(7, 0)));
+    assert!((3_000_000..3_200_000).contains(&(bus.elapsed_us - before)));
+    assert!(!bus.mastering);
+    assert!(bus.dma_steps.ends_with(&[Command(7), Master(false)]));
+}
+
+#[test]
+fn failed_starts_unwind_mastering_even_if_stop_cannot_complete() {
+    use DmaStep::*;
+    for (start_slot, lost_completion, error) in [
+        (Some(2), Some(0x29), Error::Timeout(0x29, 0)),
+        (None, None, Error::NoFrame(1 << 11)),
+        (None, Some(0x07), Error::Timeout(7, 0)),
+    ] {
+        let mut bus = FakeBus {
+            start_slot,
+            lost_completion,
+            ..FakeBus::default()
+        };
+        assert_eq!(prepared(&mut bus).start(MODE_1080P60), Err(error));
+        assert!(!bus.mastering);
+        assert!(bus.dma_steps.ends_with(&[Command(7), Master(false)]));
+    }
+
+    let mut bus = FakeBus {
+        master_enable_fails: true,
+        ..FakeBus::default()
+    };
+    assert_eq!(prepared(&mut bus).start(MODE_1080P60), Err(Error::Master));
+    assert!(!bus.mastering);
+    assert!(bus.dma_steps.ends_with(&[Master(true), Master(false)]));
 }

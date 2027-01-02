@@ -193,3 +193,6 @@ impl Kernel<'_> {
         result
     }
 }
+
+#[cfg(test)]
+mod tests;

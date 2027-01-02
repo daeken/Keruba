@@ -92,7 +92,8 @@ It discards candidates if the time since the previous poll reaches
 40 ms, ahead of the expected slot reuse at 60 Hz. Shutdown stops the
 card and checks both PCI bus-master enables.
 
-The first longer run delivered 3,600 complete pictures in 71.929 s
+The [first longer run](../../compat/results/xavier-20270101/hdmi/live/README.md)
+delivered 3,600 complete pictures in 71.929 s
 (50.05 per second). In the entire boot, the driver accepted 3,616
 pictures across all four slots and discarded 142 late candidates.
 The first and last saved images showed the same CBoot splash. The kit
