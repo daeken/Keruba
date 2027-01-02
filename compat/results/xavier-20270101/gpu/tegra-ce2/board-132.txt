@@ -1,0 +1,33 @@
+running=./user-submit132 --multi
+setup=pass entries=64 deterministic=yes
+setup=pass entries=64 deterministic=yes
+setup=pass entries=64 deterministic=yes
+setup=pass entries=64 deterministic=yes
+setup=pass entries=64 deterministic=yes
+lane=0 tsg=0 slot=0 payload=0x4d550100
+release=0x4d550100 gp_get=1 guards=unchanged
+lane=4 tsg=1 slot=0 payload=0x4d550204
+release=0x4d550204 gp_get=1 guards=unchanged
+lane=1 tsg=0 slot=0 payload=0x4d550301
+release=0x4d550301 gp_get=1 guards=unchanged
+lane=3 tsg=0 slot=0 payload=0x4d550403
+release=0x4d550403 gp_get=1 guards=unchanged
+lane=2 tsg=0 slot=0 payload=0x4d550502
+release=0x4d550502 gp_get=1 guards=unchanged
+lane=4 tsg=1 slot=1 payload=0x4d550604
+release=0x4d550604 gp_get=2 guards=unchanged
+lane=0 tsg=0 slot=1 payload=0x4d550700
+release=0x4d550700 gp_get=2 guards=unchanged
+lane=3 tsg=0 slot=1 payload=0x4d550803
+release=0x4d550803 gp_get=2 guards=unchanged
+lane=1 tsg=0 slot=1 payload=0x4d550901
+release=0x4d550901 gp_get=2 guards=unchanged
+lane=2 tsg=0 slot=1 payload=0x4d550a02
+release=0x4d550a02 gp_get=2 guards=unchanged
+setup=pass entries=64 deterministic=yes
+lane=2 tsg=0 slot=0 payload=0x4d550b02
+release=0x4d550b02 gp_get=1 guards=unchanged
+lane=4 tsg=1 slot=2 payload=0x4d550c04
+release=0x4d550c04 gp_get=3 guards=unchanged
+PASS channel setup=usermode submit=multi-host-release lanes=5 tsgs=2 entries=12 reopened=1
+exit=0

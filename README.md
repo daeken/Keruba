@@ -206,9 +206,16 @@ driver [initialized and found the GPU](compat/results/xavier-20270101/gpu/cuda/k
 in four fresh processes. It reported one integrated Xavier with compute
 capability 7.2. The [platform atomic add, cached command rewrite and
 channel watchdog tests](compat/results/xavier-20270101/gpu/tegra-cache/README.md)
-now match NVIDIA Linux byte for byte. CUDA is still in context setup.
-On boot 131 it opened two queues and stopped at the third. The full
-CUDA vector test has yet to pass on Keruba.
+now match NVIDIA Linux byte for byte. CUDA opened all five queues on
+boot 133 and reached its first compute submission. The driver rejected
+that submission during context setup. The full CUDA vector test has yet
+to pass on Keruba.
+
+[Five live queues, dedicated GPU copies and 3D notifications](compat/results/xavier-20270101/gpu/tegra-ce2/README.md)
+also matched Jetson Linux twice. Keruba can replace one queue while the
+other four stay open, switch between graphics work and the dedicated
+copy engine, and wake a waiting application when the 3D engine writes
+its report. The driver runs these batches one at a time.
 
 On this board, NVIDIA’s Linux driver ran
 [our CUDA vector test](compat/results/xavier-20270101/gpu/cuda/README.md)

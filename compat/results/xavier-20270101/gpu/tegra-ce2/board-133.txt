@@ -1,0 +1,30 @@
+running=./user-submit133b --copy
+setup=pass entries=64 deterministic=yes
+release=0x93d4087b gp_get=1 guards=unchanged
+copy=pass runlist=1 slot=0 bytes=128 ce_fence=0x6c2bf784 guards=unchanged
+release=0x64b19ea3 gp_get=2 guards=unchanged
+copy=pass runlist=1 slot=1 bytes=128 ce_fence=0x9b4e615c guards=unchanged
+PASS channel setup=usermode submit=copy runlist=1 class=0xc3b5 entries=2 mixed=no
+exit=0
+running=./user-submit133b --copy --mixed
+setup=pass entries=64 deterministic=yes
+setup=pass entries=64 deterministic=yes
+release=0xd486087b gp_get=1 guards=unchanged
+release=0x93d4087b gp_get=1 guards=unchanged
+copy=pass runlist=1 slot=0 bytes=128 ce_fence=0x6c2bf784 guards=unchanged
+release=0x23e39ea3 gp_get=2 guards=unchanged
+release=0x64b19ea3 gp_get=2 guards=unchanged
+copy=pass runlist=1 slot=1 bytes=128 ce_fence=0x9b4e615c guards=unchanged
+PASS channel setup=usermode submit=copy runlist=1 class=0xc3b5 entries=2 mixed=yes
+exit=0
+running=./user-submit133b --awaken
+setup=pass entries=64 deterministic=yes
+before_submit id2=0 id5=0
+c397_report=0x4e387a65 awaken=enabled
+release=0x93d4087b gp_get=1 guards=unchanged
+after_submit id2=0 id5=1
+PASS submit=c397-awaken host_release=pass guards=unchanged event=observed
+exit=0
+running=./user-submit133b --tsg-events
+PASS tsg_events ids=6 fd=rdwr-blocking-cloexec-clear duplicate=EINVAL event_dup=pass reenable=pass tsg_lifetime=pass poll=empty epoll=empty
+exit=0
