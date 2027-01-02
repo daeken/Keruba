@@ -359,6 +359,12 @@ impl Kernel<'_> {
                         .render
                         .as_ref()
                         .is_some_and(|r| r.matches(target)) => {}
+                #[cfg(keruba_gv11b_gr)]
+                _ if self
+                    .files
+                    .nvgpu
+                    .as_ref()
+                    .is_some_and(|driver| driver.endpoint(target).is_some()) => {}
                 (1, 3 | 5 | 7) | (5, 1) | keruba_linux::tty::SERIAL => {}
                 #[cfg(feature = "server-root")]
                 (1, 11) => {}
@@ -841,7 +847,9 @@ impl Kernel<'_> {
             };
         }
         #[cfg(keruba_gv11b_gr)]
-        if self.files.render_client(self.fds(), fd)?.is_some() {
+        if self.files.nvgpu_service(self.fds(), fd)?.is_some()
+            || self.files.render_client(self.fds(), fd)?.is_some()
+        {
             return Err(ESPIPE);
         }
         #[cfg(feature = "xavier-kms")]

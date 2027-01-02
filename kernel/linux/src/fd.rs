@@ -319,6 +319,8 @@ impl Default for Fds {
 pub struct Files {
     #[cfg(any(test, keruba_gv11b_gr))]
     pub prime: prime::Prime,
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub nvgpu: Option<crate::nvgpu::Driver>,
     #[cfg(keruba_gv11b_gr)]
     pub render: Option<crate::nouveau::Render>,
     #[cfg(feature = "xavier-kms")]
@@ -349,6 +351,10 @@ impl Files {
         if let Some(card) = &self.drm {
             assert!(card.idle());
         }
+        #[cfg(any(test, keruba_gv11b_gr))]
+        if let Some(driver) = &self.nvgpu {
+            assert!(driver.idle());
+        }
         self.ptys.assert_drained();
         self.events.assert_drained();
         self.records.assert_drained();
@@ -370,6 +376,8 @@ impl Files {
             render: None,
             #[cfg(any(test, keruba_gv11b_gr))]
             prime: prime::Prime::new(),
+            #[cfg(any(test, keruba_gv11b_gr))]
+            nvgpu: None,
             #[cfg(feature = "xavier-kms")]
             drm: None,
             ofds: [None; MAX_OFD],
@@ -766,6 +774,10 @@ impl Files {
         }
         #[cfg(any(test, keruba_gv11b_gr))]
         self.prime.release(index);
+        #[cfg(any(test, keruba_gv11b_gr))]
+        if let Some(driver) = self.nvgpu.as_mut() {
+            driver.release(index);
+        }
         self.ofds[index] = None;
         self.events.release(
             index,
@@ -937,6 +949,42 @@ impl Files {
             Target::Event(event) => Ok(self.events.ready(event, pid)),
             _ => Err(EINVAL),
         }
+    }
+
+    /// The anonymous GPU handle follows the open description through dup,
+    /// fork and descriptor passing. Its key is reusable only after final close.
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn nvgpu_anonymous(
+        &mut self,
+        fds: &mut Fds,
+        limit: FileLimit,
+        kind: crate::nvgpu::Anonymous,
+    ) -> Result<(i32, usize)> {
+        let fd = self.install_named(
+            fds,
+            limit,
+            Target::Event(EventTarget::NvGpu(kind)),
+            2,
+            true,
+            None,
+        )?;
+        Ok((fd, Self::index(fds, fd)?))
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn nvgpu_service(&self, fds: &Fds, fd: i32) -> Result<Option<crate::nvgpu::Service>> {
+        let Some(driver) = &self.nvgpu else {
+            return Ok(None);
+        };
+        let desc = self.entry(fds, fd)?;
+        let endpoint = match desc.target {
+            Target::Event(EventTarget::NvGpu(kind)) => Some(kind.service(Self::index(fds, fd)?)),
+            target => driver.endpoint(target),
+        };
+        if endpoint.is_some() && desc.flags & O_PATH != 0 {
+            return Err(EBADF);
+        }
+        Ok(endpoint)
     }
 
     /// Export a completed fence. Polling never consumes the signal and the

@@ -43,6 +43,12 @@ impl Kernel<'_> {
     // releasing BOs whose last mapping disappeared during close or exec.
     pub(crate) fn service_render(&mut self) {
         let mut reap = self.files.prime.take_reap();
+        if let Some(driver) = &mut self.files.nvgpu {
+            while let Some(owner) = driver.take_retirement() {
+                self.graphics.retire(owner);
+                reap = true;
+            }
+        }
         if let Some(node) = &mut self.files.render {
             while let Some(ofd) = node.take_retirement() {
                 self.graphics.retire(ofd);

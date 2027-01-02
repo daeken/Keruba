@@ -26,6 +26,8 @@ mod mount;
 #[cfg(keruba_network)]
 mod net;
 #[cfg(keruba_gv11b_gr)]
+mod nvgpu_runtime;
+#[cfg(keruba_gv11b_gr)]
 mod prime_runtime;
 mod priority;
 mod process;
@@ -448,6 +450,16 @@ fn start(boot: memory::Boot) -> ! {
                 files.render = Some(keruba_linux::nouveau::Render::new(node, rev));
                 boot.uart
                     .write_line("Keruba DRM /dev/dri/renderD128 nouveau GV11B");
+                match fs.install_nvgpu() {
+                    Ok(nodes) => {
+                        files.nvgpu = Some(keruba_linux::nvgpu::Driver::new(nodes));
+                        boot.uart.write_line("Keruba GV11B Tegra control devices");
+                    }
+                    Err(e) => boot.uart.write_args(format_args!(
+                        "Keruba Tegra control install errno {e}
+"
+                    )),
+                }
             }
             Err(e) => boot
                 .uart

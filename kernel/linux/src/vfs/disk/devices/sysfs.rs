@@ -191,6 +191,15 @@ impl Vfs<'_> {
     /// https://gitlab.freedesktop.org/mesa/drm/-/blob/libdrm-2.4.124/xf86drm.c#L4276-4357
     #[cfg(any(test, feature = "xavier-kms", keruba_gv11b_gr))]
     fn populate_render_sysfs(&mut self, root: Node) -> Result<()> {
+        // SoC identity exported by the Xavier R32 tegra_fuse driver. This
+        // subtree exists only on a mount with a registered GV11B render node.
+        #[cfg(not(feature = "large-root"))]
+        self.mkdir(root, b"module", 0o555, 0)?;
+        let fuse = self.mkdir(root, b"module/tegra_fuse", 0o555, 0)?;
+        let params = self.mkdir(fuse, b"parameters", 0o555, 0)?;
+        self.drm_attribute(params, b"tegra_chip_id", b"25\n")?;
+        self.drm_attribute(params, b"tegra_chip_rev", b"4\n")?;
+        self.drm_attribute(params, b"tegra_platform", b"silicon\n")?;
         let device = self.mkdir(root, b"devices/platform/gv11b", 0o555, 0)?;
         let drm = self.mkdir(device, b"drm", 0o555, 0)?;
         let render = self.mkdir(drm, b"renderD128", 0o555, 0)?;
@@ -251,6 +260,15 @@ mod tests {
             .unwrap();
 
         let root = fs.lookup(ROOT, b"/sys", true).unwrap();
+        let params = fs.chdir(root, b"module/tegra_fuse/parameters").unwrap();
+        for (name, data) in [
+            (b"tegra_chip_id".as_slice(), b"25\n".as_slice()),
+            (b"tegra_chip_rev", b"4\n"),
+            (b"tegra_platform", b"silicon\n"),
+        ] {
+            let attr = fs.lookup(params, name, true).unwrap();
+            assert_eq!(fs.regular(attr).unwrap(), data);
+        }
         let device = fs.chdir(root, b"dev/char/226:128/device").unwrap();
         assert_eq!(fs.chdir(root, b"bus/platform/devices/gv11b"), Ok(device));
         let bus = fs.lookup(device, b"subsystem", false).unwrap();
@@ -377,6 +395,11 @@ mod tests {
                 let root = fs.chdir(ROOT, b"sys").unwrap();
                 assert_eq!(fs.lookup(root, char_path, true).is_ok(), present);
                 assert_eq!(fs.lookup(root, other_char, true), Err(ENOENT));
+                assert_eq!(
+                    fs.lookup(root, b"module/tegra_fuse/parameters/tegra_chip_id", true)
+                        .is_ok(),
+                    present && minor == 128
+                );
                 fs.umount_tmpfs(root).unwrap();
             };
             fs.volatile_endpoint(dri, name, S_IFCHR | 0o660, 226, minor)

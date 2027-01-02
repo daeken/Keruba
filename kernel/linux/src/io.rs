@@ -509,7 +509,9 @@ impl Kernel<'_> {
             1
         };
         #[cfg(keruba_gv11b_gr)]
-        if self.files.dma_buf(self.fds(), fd)?.is_some() {
+        if self.files.dma_buf(self.fds(), fd)?.is_some()
+            || matches!(target,Target::File(n) if self.files.prime.nvmap_pending(n))
+        {
             return Err(EINVAL);
         }
         if let Target::Event(event) = target {
@@ -788,6 +790,10 @@ impl Kernel<'_> {
         #[cfg(keruba_network)]
         if let Target::Socket(id) = target {
             return self.socket_ioctl(id, request, arg);
+        }
+        #[cfg(keruba_gv11b_gr)]
+        if let Some(service) = self.files.nvgpu_service(self.fds(), fd)? {
+            return self.nvgpu_ioctl(service, request, arg);
         }
         #[cfg(keruba_gv11b_gr)]
         if self.files.dma_buf(self.fds(), fd)?.is_some() {

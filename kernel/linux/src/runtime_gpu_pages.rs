@@ -162,6 +162,46 @@ impl Memory {
         Ok(())
     }
 
+    /// NvMap cache ioctls supply a CPU address, possibly inside a page.
+    /// Require the complete alias range to reference the requested backing
+    /// in order. File-cache entries live in a separate frame namespace.
+    pub(crate) fn check_gpu_alias(
+        &self,
+        space: &Space,
+        id: usize,
+        address: u64,
+        bytes: u64,
+    ) -> Result<()> {
+        self.authorize(space);
+        let pages = self.gpu_pages(id)?;
+        let first = address as usize & !(PAGE - 1);
+        let end = (address as usize)
+            .checked_add(bytes.max(1) as usize)
+            .and_then(|n| n.checked_next_multiple_of(PAGE))
+            .ok_or(99)?;
+        if !Self::valid(first, end) {
+            return Err(99);
+        }
+        let mut offset = None;
+        for (i, va) in (first..end).step_by(PAGE).enumerate() {
+            let entry = self.alias(space, va).ok_or(99)?;
+            if entry.is_file() {
+                return Err(14);
+            }
+            #[cfg(feature = "server-root")]
+            if entry.is_text() {
+                return Err(14);
+            }
+            let frame = entry.index() as u32;
+            let base = *offset.get_or_insert_with(|| pages.frames.iter().position(|&n| n == frame));
+            let expected = pages.frames.get(base.ok_or(14)? + i).ok_or(99)?;
+            if *expected != frame {
+                return Err(14);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn map_gpu_pages(
         &mut self,
         space: &mut Space,

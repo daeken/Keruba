@@ -29,6 +29,8 @@ pub enum EventTarget {
     /// A completed, immutable fence, exported after synchronous GPU retirement.
     #[cfg(any(keruba_gv11b_gr, test))]
     SyncFile,
+    #[cfg(any(keruba_gv11b_gr, test))]
+    NvGpu(crate::nvgpu::Anonymous),
     #[cfg(feature = "large-root")]
     MountContext(usize),
     #[cfg(feature = "disk")]
@@ -45,6 +47,8 @@ impl EventTarget {
             Self::Pid(_) => b"anon_inode:[pidfd]",
             #[cfg(any(keruba_gv11b_gr, test))]
             Self::SyncFile => b"anon_inode:[sync_file]",
+            #[cfg(any(keruba_gv11b_gr, test))]
+            Self::NvGpu(kind) => kind.proc_name(),
             #[cfg(feature = "large-root")]
             Self::MountContext(_) => b"anon_inode:fscontext",
             #[cfg(feature = "disk")]
@@ -334,7 +338,7 @@ impl Events {
             }
             Some(EventTarget::Pid(id)) => self.pids[id] = None,
             #[cfg(any(keruba_gv11b_gr, test))]
-            Some(EventTarget::SyncFile) => {}
+            Some(EventTarget::SyncFile | EventTarget::NvGpu(_)) => {}
             #[cfg(feature = "large-root")]
             Some(EventTarget::MountContext(_)) => {}
             #[cfg(feature = "disk")]
@@ -380,6 +384,8 @@ impl Events {
             EventTarget::Pid(_) => 0,
             #[cfg(any(keruba_gv11b_gr, test))]
             EventTarget::SyncFile => POLLIN,
+            #[cfg(any(keruba_gv11b_gr, test))]
+            EventTarget::NvGpu(_) => 0,
             #[cfg(feature = "large-root")]
             EventTarget::MountContext(_) => 0,
             #[cfg(feature = "disk")]

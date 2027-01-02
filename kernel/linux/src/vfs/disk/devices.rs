@@ -143,6 +143,21 @@ impl Vfs<'_> {
     }
 
     #[cfg(keruba_gv11b_gr)]
+    pub fn install_nvgpu(&mut self) -> Result<crate::nvgpu::Nodes> {
+        let dev = self.chdir(ROOT, b"/dev")?;
+        let mut open = |name: &[u8], major, minor| {
+            self.volatile_endpoint(dev, name, S_IFCHR | 0o600, major, minor)?;
+            self.lookup(dev, name, false)
+        };
+        Ok(crate::nvgpu::Nodes {
+            gpu: open(b"nvhost-ctrl-gpu", 506, 2)?,
+            host: open(b"nvhost-ctrl", 242, 0)?,
+            nvmap: open(b"nvmap", 10, 61)?,
+            cache: open(b"l3cache", 10, 52)?,
+        })
+    }
+
+    #[cfg(keruba_gv11b_gr)]
     pub fn install_render(&mut self) -> Result<Node> {
         let dev = self.chdir(ROOT, b"/dev")?;
         if self.child(dev, b"dri").is_none() {

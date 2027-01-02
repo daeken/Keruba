@@ -16,6 +16,8 @@ pub mod layout;
 pub mod newc;
 #[cfg(any(test, keruba_gv11b_gr))]
 pub mod nouveau;
+#[cfg(any(test, keruba_gv11b_gr))]
+pub mod nvgpu;
 pub mod pty;
 #[cfg(any(test, keruba_x86))]
 pub mod pvh;

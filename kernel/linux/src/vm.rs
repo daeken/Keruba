@@ -237,6 +237,15 @@ impl Kernel<'_> {
         };
         #[cfg(keruba_gv11b_gr)]
         let render = if let Some(node) = file {
+            if self.files.prime.nvmap_pending(node)
+                || self
+                    .files
+                    .nvgpu
+                    .as_ref()
+                    .is_some_and(|drv| drv.endpoint(Target::File(node)).is_some())
+            {
+                return Err(19);
+            }
             // KMS mmap cookies resolve to the backing inode above. A dma-buf
             // fd names that same inode directly. Both use the render VM's
             // frames and can outlive every handle which created the aliases.

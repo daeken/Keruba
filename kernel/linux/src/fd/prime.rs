@@ -7,6 +7,8 @@ use self::alloc::{rc::Rc, vec::Vec};
 use super::{Fds, FileLimit, Files, Node, O_CLOEXEC, Result, Target, Vfs};
 use crate::{nouveau::gem::Allocation, vfs::memfd};
 
+mod nvmap;
+
 pub const HANDLE_TO_FD: u32 = 0xc00c_642d;
 pub const FD_TO_HANDLE: u32 = 0xc00c_642e;
 pub const SYNC: u32 = 0x4008_6200;
@@ -36,6 +38,7 @@ struct Lease {
 
 pub struct Prime {
     leases: Vec<Lease>,
+    nvmap: Vec<nvmap::Handle>,
     reap: bool,
 }
 
@@ -43,6 +46,7 @@ impl Prime {
     pub(super) const fn new() -> Self {
         Self {
             leases: Vec::new(),
+            nvmap: Vec::new(),
             reap: false,
         }
     }
@@ -86,6 +90,9 @@ impl Prime {
     }
 
     pub(super) fn release(&mut self, index: usize) {
+        if let Some(i) = self.nvmap.iter().position(|h| h.ofd == index) {
+            self.nvmap.swap_remove(i);
+        }
         if let Some(i) = self.leases.iter().position(|l| l.ofd == Some(index)) {
             self.leases.swap_remove(i);
             self.reap = true;
@@ -101,12 +108,16 @@ impl Prime {
             fs.retain(lease.node)?;
             return Ok(lease.node);
         }
+        Self::dma_inode(fs, buffer.layout.size)
+    }
+
+    fn dma_inode(fs: &mut Vfs<'_>, bytes: u64) -> Result<Node> {
         let node = fs
             .memfd(b"dmabuf", memfd::ALLOW_SEALING | memfd::NOEXEC_SEAL)?
             .node();
         let seals = memfd::SEAL_SHRINK | memfd::SEAL_GROW | memfd::SEAL_SEAL | memfd::SEAL_WRITE;
         if let Err(error) = fs
-            .truncate(node, buffer.layout.size)
+            .truncate(node, bytes)
             .and_then(|()| fs.add_memfd_seals(node, seals, false))
         {
             fs.release(node)?;
