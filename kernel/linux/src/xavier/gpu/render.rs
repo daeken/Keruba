@@ -79,7 +79,12 @@ fn populate(vm: &mut RenderVm<'_>, mem: &Memory, ranges: &Ranges, tegra: bool) -
         if b.addr + b.bytes > USER_END {
             return Err(22);
         }
-        let kind = Kind::uncompressed(b.kind).ok_or(22)?;
+        let kind = if tegra {
+            Kind::tegra_direct(b.kind)
+        } else {
+            Kind::uncompressed(b.kind)
+        }
+        .ok_or(22)?;
         let pages = mem.gpu_pages(*b.backing)?.dma_slice(b.offset, b.bytes)?;
         vm.map_with_cache(b.addr, pages, kind, Access::ReadWrite, b.gpu_cacheable)
             .map_err(errno)?;

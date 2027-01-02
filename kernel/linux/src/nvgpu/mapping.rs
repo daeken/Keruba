@@ -1,4 +1,4 @@
-//! Jetson Linux R32.6.1 address-space ioctl codec for pitched system RAM.
+//! Jetson Linux R32.6.1 address-space ioctl codec for GPU system RAM.
 //!
 //! The caller owns dma-buf references, GPU VA reservations and PTE updates.
 //! Resolve each span against the real allocated backing and honor its access
@@ -29,7 +29,16 @@ const PLATFORM_ATOMIC: u32 = 1 << 9;
 const SUPPORTED_FLAGS: u32 =
     FIXED_OFFSET | CACHEABLE | IO_COHERENT | DIRECT_KIND_CTRL | PLATFORM_ATOMIC;
 const INVALID_KIND: i16 = -1;
-const PITCH_KIND: i16 = 0;
+// Volta's SM message mappings select a hardware destination. Never
+// substitute an ordinary pitch page, or a compressible kind.
+// https://github.com/NVIDIA/open-gpu-doc/blob/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/manuals/volta/gv100/dev_mmu.ref.txt#L266-L267
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum DirectKind {
+    Pitch = 0,
+    SmSkedMessage = 0xca,
+    SmHostMessage = 0xcb,
+}
 
 const MAP_BYTES: usize = 40;
 const UNMAP_BYTES: usize = 8;
@@ -78,6 +87,7 @@ pub struct MapRequest {
     /// None asks the kernel to choose the VA and requires a kernel-managed AS.
     /// A fixed VA must cover real reserved space in the current AS.
     pub va: Option<u64>,
+    pub kind: DirectKind,
     pub cacheable: bool,
     /// Effective aperture requirement, including platform atomics on GV11B.
     pub io_coherent: bool,
@@ -184,10 +194,16 @@ fn decode_map(data: &[u8]) -> Result<MapRequest, i32> {
     if flags & !SUPPORTED_FLAGS != 0
         || !matches!(word(data, 12), 0 | PAGE_4K)
         || half(data, 4) != INVALID_KIND
-        || half(data, 6) != PITCH_KIND
     {
         return Err(EOPNOTSUPP);
     }
+    // Compare the signed 16-bit UAPI field before narrowing it to a PTE.
+    let kind = match half(data, 6) {
+        0 => DirectKind::Pitch,
+        0xca => DirectKind::SmSkedMessage,
+        0xcb => DirectKind::SmHostMessage,
+        _ => return Err(EOPNOTSUPP),
+    };
     let fd = word(data, 8);
     if fd > i32::MAX as u32 {
         return Err(EBADF);
@@ -213,6 +229,7 @@ fn decode_map(data: &[u8]) -> Result<MapRequest, i32> {
 
     Ok(MapRequest {
         fd,
+        kind,
         va: fixed.then_some(address),
         cacheable: flags & CACHEABLE != 0,
         // R32 encodes platform read-modify-write support by selecting
@@ -406,6 +423,36 @@ mod tests {
             assert!(request.io_coherent && !request.cacheable);
             assert_eq!(request.va, Some(va));
             assert_eq!(request.span(PAGE).unwrap().bytes, PAGE);
+        }
+    }
+
+    #[test]
+    fn direct_sm_messages_keep_both_kind_fields_distinct() {
+        let mut data = map_payload(
+            FIXED_OFFSET | IO_COHERENT | CACHEABLE,
+            0x2_0000_0000,
+            0,
+            PAGE,
+        );
+        data[12..16].copy_from_slice(&PAGE_4K.to_le_bytes());
+        assert_eq!(word(&data, 0), 0x115);
+        for (raw, kind) in [
+            (0i16, DirectKind::Pitch),
+            (0xca, DirectKind::SmSkedMessage),
+            (0xcb, DirectKind::SmHostMessage),
+        ] {
+            data[6..8].copy_from_slice(&raw.to_le_bytes());
+            let req = decode_map(&data).unwrap();
+            assert!(req.cacheable && req.io_coherent);
+            assert_eq!(req.kind, kind);
+            assert_eq!(req.kind as i16, raw);
+            let mut compressed = data;
+            compressed[4..6].copy_from_slice(&raw.to_le_bytes());
+            assert_eq!(decode_map(&compressed), Err(EOPNOTSUPP));
+        }
+        for raw in [-1i16, -54, -53, 0xc9, 0xcc, 0x100, 0x1ca, 0x1cb] {
+            data[6..8].copy_from_slice(&raw.to_le_bytes());
+            assert_eq!(decode_map(&data), Err(EOPNOTSUPP));
         }
     }
 

@@ -154,7 +154,8 @@ impl Vm {
         buffer: &Buffer,
         install: impl FnOnce(&Ranges) -> Result<()>,
     ) -> Result<u64> {
-        // GV11B pitch-linear system memory. The L2 policy is per PTE.
+        // Linear dma-buf backing. The hardware message selector and
+        // L2 policy both belong to the GPU mapping, not the backing.
         // Both IO_COHERENT and PLATFORM_ATOMIC use that aperture.
         // Retain coherence even if the caller does not request it.
         if !buffer.linear() || !buffer.layout.coherent {
@@ -180,6 +181,7 @@ impl Vm {
                 }
                 let binding = self.ranges.lookup(m.va).ok_or(5)?;
                 if binding.offset == span.offset
+                    && binding.kind == req.kind as u8
                     && binding.gpu_cacheable == req.cacheable
                     && Rc::ptr_eq(binding.backing, &buffer.pages)
                 {
@@ -219,7 +221,7 @@ impl Vm {
             bytes: span.bytes,
             handle: req.fd + 1,
             offset: span.offset,
-            kind: 0,
+            kind: req.kind as u8,
         };
         let next = self
             .ranges
@@ -408,6 +410,35 @@ mod tests {
         vm.unmap(c, |_| unreachable!()).unwrap();
         assert!(vm.ranges().lookup(c).unwrap().gpu_cacheable);
         vm.unmap(c, |_| Ok(())).unwrap();
+        assert!(vm.ranges().bindings().is_empty());
+    }
+
+    #[test]
+    fn imports_keep_distinct_pitch_and_sm_message_ptes_across_rebuilds() {
+        use mapping::DirectKind::*;
+        let mut vm = vm();
+        let b = buffer();
+        let mut req = request(None);
+        req.cacheable = true;
+        let mut vas = [0; 3];
+        for (i, kind) in [Pitch, SmSkedMessage, SmHostMessage]
+            .into_iter()
+            .enumerate()
+        {
+            req.kind = kind;
+            let va = vm.map(req, &b, |_| Ok(())).unwrap();
+            assert!(!vas.contains(&va));
+            vas[i] = va;
+            assert_eq!(vm.map(req, &b, |_| unreachable!()), Ok(va));
+            vm.unmap(va, |_| unreachable!()).unwrap();
+        }
+        for (va, expected) in vas.into_iter().zip([0, 0xca, 0xcb]) {
+            let binding = vm.ranges().lookup(va).unwrap();
+            assert_eq!(binding.kind, expected);
+            assert!(binding.gpu_cacheable);
+            assert!(Rc::ptr_eq(binding.backing, &b.pages));
+            vm.unmap(va, |_| Ok(())).unwrap();
+        }
         assert!(vm.ranges().bindings().is_empty());
     }
 

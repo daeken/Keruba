@@ -62,6 +62,17 @@ impl Kind {
         }
     }
 
+    /// R32 direct mappings of linear NvMap memory can also carry the
+    /// Volta SMSKED_MESSAGE and SMHOST_MESSAGE PTE kinds. Keep these
+    /// separate from the image formats accepted by the DRM interface.
+    /// https://github.com/NVIDIA/open-gpu-doc/blob/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/manuals/volta/gv100/dev_mmu.ref.txt#L266-L267
+    pub const fn tegra_direct(value: u8) -> Option<Self> {
+        match value {
+            0 | 0xca | 0xcb => Some(Self(value)),
+            _ => None,
+        }
+    }
+
     pub const fn word(self) -> u8 {
         self.0
     }
@@ -404,15 +415,20 @@ impl<'a> RenderVm<'a> {
         Ok(match pte {
             0 => Entry::Hole(Hole::Fault),
             SPARSE => Entry::Hole(Hole::Sparse),
-            pte => Entry::Mapped {
-                dma: entry_dma(pte),
-                kind: Kind::uncompressed((pte >> KIND_SHIFT) as u8).expect("encoded PTE kind"),
-                access: if pte & READ_ONLY != 0 {
-                    Access::ReadOnly
-                } else {
-                    Access::ReadWrite
-                },
-            },
+            pte => {
+                let kind = (pte >> KIND_SHIFT) as u8;
+                Entry::Mapped {
+                    dma: entry_dma(pte),
+                    kind: Kind::uncompressed(kind)
+                        .or_else(|| Kind::tegra_direct(kind))
+                        .expect("encoded PTE kind"),
+                    access: if pte & READ_ONLY != 0 {
+                        Access::ReadOnly
+                    } else {
+                        Access::ReadWrite
+                    },
+                }
+            }
         })
     }
 
@@ -865,6 +881,35 @@ mod tests {
         assert_eq!(pages[0].0[0], 0xa5);
         assert_eq!(size_of::<TablePage>(), PAGE_BYTES);
         assert_eq!(core::mem::align_of::<TablePage>(), PAGE_BYTES);
+    }
+
+    #[test]
+    fn sm_message_kind_is_the_high_byte_of_a_coherent_system_pte() {
+        let admitted: Vec<_> = (0..=255)
+            .filter(|&k| Kind::tegra_direct(k).is_some())
+            .collect();
+        assert_eq!(admitted, [0, 0xca, 0xcb]);
+        with_pool(7, |vm| {
+            for (i, raw) in [0xca, 0xcb].into_iter().enumerate() {
+                assert_eq!(Kind::uncompressed(raw), None);
+                let k = Kind::tegra_direct(raw).unwrap();
+                let va = 0x2_0000_0000 + PAGE * i as u64;
+                let dma = DATA[i];
+                vm.map_with_cache(va, &[dma], k, Access::ReadWrite, true)
+                    .unwrap();
+                let leaf = vm.path(va).unwrap()[LEVELS];
+                let value = u64::from_le(vm.tables[leaf].0[pte_slot(va)]);
+                assert_eq!(value, (dma >> 4) | 5 | ((raw as u64) << 56));
+                assert_eq!(
+                    vm.entry(va),
+                    Ok(Entry::Mapped {
+                        dma,
+                        kind: k,
+                        access: Access::ReadWrite
+                    })
+                );
+            }
+        });
     }
 
     #[test]
