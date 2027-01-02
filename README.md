@@ -104,9 +104,12 @@ into two mapped buffers, and asked Keruba to display them in turn.
 The GPU copied each frame. The [seven HDMI captures and replay
 checker](compat/results/xavier-20270101/gpu/kms/README.md) follow the
 moving marker through the cable. The first fast run delivered 240
-flip events at about 13–14 frames per second. The display uses the
-firmware’s 1080p60 mode. Vblank synchronization and programmable
-shaders are still ahead.
+flip events at about 13–14 frames per second. Debian’s unmodified
+[`modetest` and `kmscube`](compat/results/xavier-20270101/gpu/mesa/README.md)
+also ran. The [rotating cube](compat/results/xavier-20270101/gpu/mesa/cube-samples.mp4)
+uses Mesa’s CPU renderer for OpenGL ES and hardware copies for output.
+The display uses the firmware’s 1080p60 mode. Vblank synchronization
+and GPU shaders are still ahead.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP

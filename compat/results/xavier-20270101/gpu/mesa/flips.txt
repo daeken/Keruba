@@ -1,0 +1,5 @@
+freq: 14.95Hz
+freq: 17.12Hz
+freq: 17.35Hz
+freq: 18.32Hz
+setting mode 1920x1080-60.00Hz on connectors 3, crtc 1

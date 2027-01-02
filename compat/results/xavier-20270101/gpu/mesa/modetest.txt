@@ -1,0 +1,30 @@
+Encoders:
+id	crtc	type	possible crtcs	possible clones
+2	1	TMDS	0x00000001	0x00000000
+
+Connectors:
+id	encoder	status		name		size (mm)	modes	encoders
+3	2	connected	HDMI-A-1       	0x0		1	2
+  modes:
+	index name refresh (Hz) hdisp hss hse htot vdisp vss vse vtot
+  #0 1920x1080 60.00 1920 2008 2052 2200 1080 1084 1089 1125 148500 flags: phsync, pvsync; type: preferred, driver
+  props:
+
+CRTCs:
+id	fb	pos	size
+1	4	(0,0)	(1920x1080)
+  #0 1920x1080 60.00 1920 2008 2052 2200 1080 1084 1089 1125 148500 flags: phsync, pvsync; type: preferred, driver
+  props:
+
+Planes:
+id	crtc	fb	CRTC x,y	x,y	gamma size	possible crtcs
+5	1	4	0,0		0,0	0       	0x00000001
+  formats: XR24
+  props:
+	6 type:
+		flags: immutable enum
+		enums: Overlay=0 Primary=1 Cursor=2
+		value: 1
+
+Frame buffers:
+id	size	pitch

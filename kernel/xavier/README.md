@@ -92,6 +92,14 @@ They can tear. Closing the last descriptor restores the saved picture.
 There is no EDID, hotplug, clock change, hardware page latch, render
 node or shader context in this path.
 
+After the first run, [an unmodified Debian
+`modetest`](../../compat/results/xavier-20270101/gpu/mesa/README.md)
+found the universal primary plane and displayed its own test card.
+The driver exposes the immutable plane type, full-screen plane updates,
+damage refresh and 256-entry software gamma ramps. Stock `kmscube`
+uses GBM, EGL and Mesa softpipe to draw a rotating cube. In a separate
+run Mesa llvmpipe initialized and the client received SIGSEGV.
+
 ## HDMI input
 
 On this kit the HDMI output loops back through the Elgato HD60 Pro in
