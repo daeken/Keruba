@@ -58,7 +58,12 @@ const GPU: &[usize] = &super::storage_map::gpu::PAGES;
 #[cfg(not(feature = "xavier-gpu"))]
 const GPU: &[usize] = &[];
 
-const COUNT: usize = BASE.len() + CAPTURE.len() + GPU.len();
+#[cfg(feature = "xavier-kms")]
+const DISPLAY: &[usize] = &super::loopback::head::PAGES;
+#[cfg(not(feature = "xavier-kms"))]
+const DISPLAY: &[usize] = &[];
+
+const COUNT: usize = BASE.len() + CAPTURE.len() + GPU.len() + DISPLAY.len();
 pub const PAGES: [usize; COUNT] = {
     let mut result = [0; COUNT];
     let mut i = 0;
@@ -67,8 +72,10 @@ pub const PAGES: [usize; COUNT] = {
             BASE[i]
         } else if i < BASE.len() + CAPTURE.len() {
             CAPTURE[i - BASE.len()]
-        } else {
+        } else if i < BASE.len() + CAPTURE.len() + GPU.len() {
             GPU[i - BASE.len() - CAPTURE.len()]
+        } else {
+            DISPLAY[i - BASE.len() - CAPTURE.len() - GPU.len()]
         };
         i += 1;
     }

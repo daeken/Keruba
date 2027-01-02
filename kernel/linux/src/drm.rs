@@ -105,6 +105,10 @@ impl Device {
         self.buffers.mapping(cookie, len)
     }
 
+    pub fn sequence(&self) -> u32 {
+        self.sequence
+    }
+
     pub fn event(&self) -> Option<[u8; 32]> {
         self.event
     }

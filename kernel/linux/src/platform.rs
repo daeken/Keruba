@@ -456,6 +456,12 @@ impl Tables {
                     } else {
                         word
                     };
+                    #[cfg(feature = "xavier-kms")]
+                    let word = if keruba_linux::xavier::loopback::head::PAGES.contains(&pa) {
+                        word | RO
+                    } else {
+                        word
+                    };
                     self.scratch.set(SLOT + slot, word);
                 }
             }

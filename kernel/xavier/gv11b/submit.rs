@@ -10,6 +10,7 @@ pub trait Memory {
 }
 
 pub struct Job<'a> {
+    pub inventory: bool,
     pub dma: Addresses,
     pub token: u32,
     pub memory: &'a mut dyn Memory,

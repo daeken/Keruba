@@ -66,15 +66,31 @@ impl Kernel<'_> {
             }
         }
         let card = self.files.drm.as_mut().ok_or(5)?;
+        #[cfg(keruba_file_alias)]
+        let mut flush_ns = 0;
         let flush = |_fs: &mut crate::Vfs<'_>, _node: crate::Node| {
             #[cfg(keruba_file_alias)]
-            self.memory
-                .flush_shared(_fs, _node, 0..keruba_linux::drm::FRAME_BYTES);
+            {
+                let begin = memory::nanos();
+                self.memory
+                    .flush_shared(_fs, _node, 0..keruba_linux::drm::FRAME_BYTES);
+                flush_ns = memory::nanos().saturating_sub(begin);
+            }
         };
         if let Some(new) = gamma {
             card.set_gamma(&mut self.fs, new, flush)?;
         } else if !matches!(action, abi::Action::Gamma { .. }) {
             card.apply(&mut self.fs, action, &mut bytes, flush, memory::nanos)?;
+            #[cfg(keruba_file_alias)]
+            if matches!(action, abi::Action::PageFlip { .. })
+                && (card.sequence() <= 2 || card.sequence().is_multiple_of(64))
+            {
+                self.uart.write_args(format_args!(
+                    "Keruba DRM flip={} shmem_us={}\n",
+                    card.sequence(),
+                    flush_ns / 1000
+                ));
+            }
         }
         if output != 0 {
             self.copyout(arg, &bytes[..output])?;

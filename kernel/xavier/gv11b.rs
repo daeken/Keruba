@@ -15,8 +15,13 @@ mod fabric;
 mod fifo;
 #[path = "gv11b/hub.rs"]
 mod hub;
+#[cfg(any(test, keruba_gv11b_firmware))]
+#[path = "gv11b/netlist.rs"]
+pub mod netlist;
 #[path = "gv11b/paint.rs"]
 pub mod paint;
+#[path = "gv11b/reservation.rs"]
+mod reservation;
 #[path = "gv11b/submit.rs"]
 pub mod submit;
 #[path = "gv11b/top.rs"]
@@ -84,6 +89,7 @@ pub enum Event {
     Route(top::Route),
     Register(usize, u32),
     Dma(u8),
+    Reservation(Option<reservation::Bounds>),
     Arena(arena::Addresses, u32),
     Bar(u32),
     Queue(&'static str, fifo::Snapshot),

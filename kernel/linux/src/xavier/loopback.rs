@@ -9,6 +9,9 @@ use crate::layout::PAGE;
 
 #[path = "loopback/chart.rs"]
 pub mod chart;
+#[cfg(feature = "xavier-kms")]
+#[path = "loopback/head.rs"]
+pub mod head;
 #[cfg(feature = "xavier-gpu")]
 #[path = "loopback/sunset.rs"]
 pub mod sunset;
@@ -25,7 +28,7 @@ const _: () = assert!(BYTES.is_multiple_of(PAGE) && BYTES <= RESERVED);
 struct Handoff {
     memory: bool,
     framebuffer: bool,
-    fields: u8,
+    fields: u16,
     host: bool,
     head: bool,
 }
@@ -38,7 +41,7 @@ impl Visitor<'_> for Handoff {
         } else if depth == 3 {
             self.framebuffer = self.memory && name == b"fb0_carveout";
             self.head = self.host && name == b"nvdisplay@15200000";
-            if self.framebuffer && self.fields & 7 != 0 || self.head && self.fields & 0x38 != 0 {
+            if self.framebuffer && self.fields & 7 != 0 || self.head && self.fields & !7 != 0 {
                 return None;
             }
         }
@@ -61,6 +64,28 @@ impl Visitor<'_> for Handoff {
             (true, b"no-map") => (4, data.is_empty()),
             (true, b"status") => return (data == b"okay\0").then_some(()),
             (true, b"reusable" | b"size") => return None,
+            #[cfg(feature = "xavier-kms")]
+            (false, b"reg") => (
+                64,
+                data == [0, head::BASE as u32, 0, 0x10000]
+                    .map(u32::to_be_bytes)
+                    .as_flattened(),
+            ),
+            #[cfg(feature = "xavier-kms")]
+            (false, b"compatible") => (128, data == b"nvidia,tegra194-dc\0"),
+            #[cfg(feature = "xavier-kms")]
+            (false, b"nvidia,fb-win") => (256, data == 0u32.to_be_bytes()),
+            #[cfg(feature = "xavier-kms")]
+            (false, b"clocks") => (
+                512,
+                data.starts_with(
+                    [4u32, 85, 4, 84, 4, 86]
+                        .map(u32::to_be_bytes)
+                        .as_flattened(),
+                ),
+            ),
+            #[cfg(feature = "xavier-kms")]
+            (false, b"iommus") => (1024, data == [2u32, 9].map(u32::to_be_bytes).as_flattened()),
             (false, b"status") => (8, data == b"okay\0"),
             (false, b"nvidia,fb-bpp") => (16, data == 32u32.to_be_bytes()),
             (false, b"nvidia,dc-ctrlnum") => (32, data == 0u32.to_be_bytes()),
@@ -90,7 +115,12 @@ pub fn admitted(tree: &[u8], args: &[u8], map: &MemoryMap) -> bool {
             .iter()
             .all(|r| r.end <= BASE || r.start >= BASE + RESERVED)
         && board::inspect(tree, &mut handoff) == Some(Board::Xavier)
-        && handoff.fields == 0x3f
+        && handoff.fields
+            == if cfg!(feature = "xavier-kms") {
+                0x7ff
+            } else {
+                0x3f
+            }
 }
 
 #[cfg(test)]
@@ -135,6 +165,16 @@ mod tests {
         let (_, boot, _, map) =
             crate::xavier::parse_memory(&original, 0x83d6_9000, 0x9100_0000).unwrap();
         assert!(admitted(&original, boot.bootargs, &map));
+        #[cfg(feature = "xavier-kms")]
+        for name in [b"nvidia,tegra194-dc\0".as_slice(), b"nvdisplay@15200000\0"] {
+            let mut changed = original.clone();
+            let offset = changed
+                .windows(name.len())
+                .position(|data| data == name)
+                .unwrap();
+            changed[offset] ^= 1;
+            assert!(!admitted(&changed, boot.bootargs, &map));
+        }
         let mut changed = original.clone();
         let offset = changed
             .windows(12)

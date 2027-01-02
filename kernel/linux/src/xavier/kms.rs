@@ -22,7 +22,7 @@ struct Display {
     original: Vec<u64>,
     upload: Vec<UploadPage>,
     frames: Vec<u64>,
-    first: bool,
+    submitted: u64,
     retired: bool,
 }
 
@@ -32,11 +32,47 @@ fn reserve<T>(count: usize) -> Result<Vec<T>> {
     Ok(v)
 }
 
-pub(crate) fn install_drm(fs: &mut Vfs<'_>) -> Result<Option<Device>> {
+/// Only the validated CBoot handoff and an independent, live HDMI
+/// capture may enable this first read-only head observation.
+fn observe_head() {
+    use super::ports::{
+        bpmp::{Channel, Io},
+        host::Bus,
+    };
+    use keruba_linux::xavier::{loopback::head, storage_window};
+    // SAFETY: physical boot admission validated all resources. The
+    // dispatcher owns BPMP and has not started userspace or workers.
+    let mut bus = unsafe {
+        Bus::new(super::counter_hz(), |p| {
+            storage_window::alias(p).expect("display or BPMP")
+        })
+    };
+    let Ok(mut channel) = Channel::open(&mut bus) else {
+        return;
+    };
+    let clocks = [84, 85, 86].map(|id| channel.clock_enabled(&mut bus, id));
+    let rate = channel.rate(&mut bus, 86);
+    runtime::driver_log(format_args!(
+        "Keruba NVDisplay clocks={clocks:?} p0_hz={rate:?}\n"
+    ));
+    if !clocks.iter().all(|clock| matches!(clock, Ok(true))) || !matches!(rate, Ok(1..)) {
+        return;
+    }
+    let mut read = |off| bus.read(head::BASE + off);
+    let snap = head::inspect(&mut read);
+    runtime::driver_log(format_args!("Keruba NVDisplay head0={snap:x?}\n"));
+    let stamps = head::observe(read, super::nanos, core::hint::spin_loop);
+    runtime::driver_log(format_args!("Keruba NVDisplay VSYNC_ns={stamps:?}\n"));
+}
+
+pub(crate) fn install_drm(fs: &mut Vfs<'_>, live_hdmi: bool) -> Result<Option<Device>> {
     // Only a physical boot that passed resource validation, swatch
     // readback and power release can claim this privileged mapping.
     if !gpu::claim() {
         return Ok(None);
+    }
+    if live_hdmi {
+        observe_head();
     }
     let mut upload = reserve(PAGES)?;
     let mut frames = reserve(PAGES)?;
@@ -61,7 +97,7 @@ pub(crate) fn install_drm(fs: &mut Vfs<'_>) -> Result<Option<Device>> {
         original,
         upload,
         frames,
-        first: true,
+        submitted: 0,
         retired: false,
     });
     Ok(Some(Device::new(fs.install_drm()?, display)))
@@ -99,6 +135,7 @@ impl Scanout for Display {
         if self.retired {
             return Err(EIO);
         }
+        let start = super::nanos();
         let view = fs.file_view(node)?;
         let adjust = gamma != &drm::gamma::Gamma::IDENTITY;
         for (i, page) in self.upload.iter_mut().enumerate() {
@@ -113,15 +150,25 @@ impl Scanout for Display {
         // SAFETY: exclusive CPU 0 dispatcher. The upload allocation cannot
         // move, be modified or drop until the domain has powered down.
         // Uncertain hardware ownership resets rather than returning here.
-        let mut ok = unsafe { gpu::blit(&self.frames, self.first) };
-        if ok && self.first {
+        let staged = super::nanos();
+        let mut ok = unsafe { gpu::blit(&self.frames, self.submitted == 0) };
+        let completed = super::nanos();
+        self.submitted = self.submitted.saturating_add(1);
+        if self.submitted == 2 || self.submitted == 3 || self.submitted.is_multiple_of(64) {
+            runtime::driver_log(format_args!(
+                "Keruba DRM job={} stage_us={} submit_us={}\n",
+                self.submitted,
+                (staged - start) / 1000,
+                (completed - staged) / 1000
+            ));
+        }
+        if ok && self.submitted == 1 {
             let wrong = self.compare();
             runtime::driver_log(format_args!(
                 "Keruba DRM first blit checked_bytes={BYTES} wrong_u64={wrong}\n"
             ));
             ok = wrong == 0;
         }
-        self.first = false;
         if !ok {
             self.retired = true;
             self.restore();

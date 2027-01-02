@@ -5,6 +5,7 @@
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -150,6 +151,8 @@ def main():
                         help='use the root workspace without Ethernet or external Cargo packages')
     parser.add_argument('--hdmi-loopback', action='store_true',
                         help='temporarily show a moving test card or, with --gpu, a GPU-drawn sunset')
+    parser.add_argument('--gpu-firmware', type=Path, metavar='DIR',
+                        help='include the installed R32.6.1 GV11B production netlist in a private --gpu image')
     parser.add_argument('--kms', action='store_true',
                         help='expose the fixed HDMI mode through /dev/dri/card0 with --gpu')
     parser.add_argument('--gpu', action='store_true',
@@ -163,6 +166,18 @@ def main():
     args = parser.parse_args()
     if args.hdmi_loopback and not args.capture:
         parser.error('--hdmi-loopback requires --capture')
+    os.environ.pop('KERUBA_GV11B_FIRMWARE', None)
+    if args.gpu_firmware:
+        if not args.gpu:
+            parser.error('--gpu-firmware requires --gpu')
+        fw = args.gpu_firmware.resolve() / 'NETD_img.bin'
+        # Pin the file installed by this kit's NVIDIA BSP. The firmware
+        # itself is never part of the repository or a default build.
+        if (not fw.is_file() or fw.stat().st_size != 98720 or
+                sha256(fw.read_bytes()).hexdigest() !=
+                'c5eccf6ecfe0e1eaa60edbdbb2b75f0da262ba8f15bc74dbd443618dc103bb67'):
+            parser.error('--gpu-firmware needs the NETA–NETD directory from the Xavier R32.6.1 kit')
+        os.environ['KERUBA_GV11B_FIRMWARE'] = str(fw.parent)
     if args.kms and (not args.gpu or args.hdmi_loopback):
         parser.error('--kms requires --gpu and cannot be combined with --hdmi-loopback')
     if args.gpu and (args.kernel or args.storage_only):

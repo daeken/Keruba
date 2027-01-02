@@ -20,6 +20,14 @@ fn main() {
     } else {
         std::env::var("KERUBA_X86_TEST").as_deref() == Ok("1")
     };
+    println!("cargo:rustc-check-cfg=cfg(keruba_gv11b_firmware)");
+    println!("cargo:rerun-if-env-changed=KERUBA_GV11B_FIRMWARE");
+    if guest
+        && std::env::var_os("CARGO_FEATURE_XAVIER_GPU").is_some()
+        && std::env::var_os("KERUBA_GV11B_FIRMWARE").is_some()
+    {
+        println!("cargo:rustc-cfg=keruba_gv11b_firmware");
+    }
     println!("cargo:rustc-check-cfg=cfg(keruba_xavier)");
     // The standalone storage probe shares drivers with this image.
     println!("cargo:rustc-check-cfg=cfg(disk_read)");

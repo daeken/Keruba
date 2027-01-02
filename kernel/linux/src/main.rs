@@ -406,7 +406,18 @@ fn start(boot: memory::Boot) -> ! {
         }
     });
     #[cfg(all(feature = "xavier-kms", not(test)))]
-    match memory::install_drm(&mut fs) {
+    let live_hdmi = {
+        #[cfg(feature = "xavier-capture")]
+        {
+            video.is_some()
+        }
+        #[cfg(not(feature = "xavier-capture"))]
+        {
+            false
+        }
+    };
+    #[cfg(all(feature = "xavier-kms", not(test)))]
+    match memory::install_drm(&mut fs, live_hdmi) {
         Ok(Some(device)) => {
             files.drm = Some(device);
             boot.uart

@@ -38,10 +38,48 @@ impl Memory for Volatile {
     }
 }
 
+/// Inspect the immutable graphics context package separately from CE2.
+/// This does not start either graphics microcontroller.
+#[cfg(keruba_gv11b_firmware)]
+fn graphics_image(uart: &Uart) {
+    use gv11b::netlist::{Netlist, PRODUCTION_FILENAME, Section};
+    let bytes = include_bytes!(concat!(env!("KERUBA_GV11B_FIRMWARE"), "/NETD_img.bin"));
+    match Netlist::parse(bytes) {
+        Ok(net) => {
+            let meta = net.metadata();
+            let fw = net.firmware();
+            let known = net
+                .regions()
+                .filter(|item| item.section().is_some())
+                .count();
+            let lists = [
+                Section::SwBundleInit,
+                Section::SwCtxLoad,
+                Section::SwNonCtxLoad,
+                Section::SwMethodInit,
+            ]
+            .map(|kind| net.section(kind).map_or(0, |r| r.bytes.len()));
+            uart.write_args(format_args!(
+                "Keruba GPU {PRODUCTION_FILENAME} bytes={} version={} major={} id={:#x} sections={}/{} sw_bytes={lists:?}\n",
+                bytes.len(),meta.container_version,meta.major_version,meta.netlist_number,known,net.regions().len()));
+            uart.write_args(format_args!(
+                "Keruba GPU GR package FECS={}/{} GPCCS={}/{} instruction/data bytes\n",
+                fw.fecs_instructions.len(),
+                fw.fecs_data.len(),
+                fw.gpccs_instructions.len(),
+                fw.gpccs_data.len()
+            ));
+        }
+        Err(e) => uart.write_args(format_args!("Keruba GPU GR package unavailable {e:?}\n")),
+    }
+}
+
 /// # Safety
 /// The physical boot preflight has admitted the GPU resources. Only the
 /// boot CPU uses the privileged Device mappings and the BPMP channel.
 pub(super) unsafe fn probe(uart: &Uart, hz: u64) {
+    #[cfg(keruba_gv11b_firmware)]
+    graphics_image(uart);
     // SAFETY: first invocation after the physical FDT preflight.
     let _passed = unsafe { render(uart, hz, Output::Swatches, &[]) };
     #[cfg(any(feature = "xavier-hdmi-test", feature = "xavier-kms"))]
@@ -164,6 +202,7 @@ unsafe fn render(uart: &Uart, hz: u64, output: Output, _pages: &[u64]) -> bool {
     let mut powered_down = false;
     let mut memory = Volatile(ptr);
     let mut job = Job {
+        inventory: !display,
         dma,
         token,
         memory: &mut memory,
@@ -196,6 +235,10 @@ unsafe fn render(uart: &Uart, hz: u64, output: Output, _pages: &[u64]) -> bool {
                 r.graphics.runlist, r.copy.instance, r.copy.runlist
             )),
             Event::Register(offset, value) => uart.write_args(format_args!("Keruba GPU reg[{offset:#08x}]={value:#010x}\n")),
+            Event::Reservation(bounds) => {
+                uart.write_args(format_args!("Keruba GPU firmware WPR1={bounds:x?} R32_bytes={:?}\n",
+                   bounds.and_then(|r| r.usable_bytes())));
+            }
             Event::Dma(index) => uart.write_args(format_args!("Keruba GPU CE2 served by PBDMA{index}\n")),
             Event::Arena(a, token) => uart.write_args(format_args!(
                 "Keruba GPU DMA {a:x?} token={token:#010x}\n")),

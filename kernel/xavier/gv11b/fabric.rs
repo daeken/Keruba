@@ -108,6 +108,9 @@ pub fn run(
         if ltc & 31 == 0 || mmu_ltc & 31 == 0 || mmu & 0xff0000 == 0 {
             return Err(Error::Fabric(Fault::Memory));
         }
+        if job.inventory {
+            report(Event::Reservation(super::reservation::measure(hw)));
+        }
         // CE was held in reset since power-on. The R32 reset delay is
         // longer for the copy engines than for the rest of PFIFO.
         hw.delay_us(500);
