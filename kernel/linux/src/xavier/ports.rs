@@ -186,8 +186,16 @@ impl Media for Ports {
                 };
                 let card = self.card.as_ref().ok_or(ENXIO)?;
                 for (i, sector) in out.chunks_exact_mut(512).enumerate() {
-                    card.read_sector(&mut host, lba + i as u64, sector.try_into().unwrap())
-                        .map_err(|_| EIO)?;
+                    let sector_lba = lba + i as u64;
+                    card.read_sector(&mut host, sector_lba, sector.try_into().unwrap())
+                        .map_err(|_error| {
+                            #[cfg(feature = "xavier-root")]
+                            super::runtime::driver_log(format_args!(
+                                "Keruba SDMMC4 read lba={sector_lba} cmd={:?} error={_error:?}\n",
+                                host.last_command
+                            ));
+                            EIO
+                        })?;
                 }
                 Ok(())
             }
@@ -248,8 +256,15 @@ impl crate::xavier_root::Controller for Ports {
                 };
                 let (sectors, _) = page.as_chunks::<{ emmc::SECTOR_BYTES }>();
                 for (i, sector) in sectors.iter().enumerate() {
-                    card.write_sector(&mut host, lba + i as u64, sector)
-                        .map_err(|_| EIO)?;
+                    let sector_lba = lba + i as u64;
+                    card.write_sector(&mut host, sector_lba, sector)
+                        .map_err(|error| {
+                            super::runtime::driver_log(format_args!(
+                                "Keruba SDMMC4 write lba={sector_lba} cmd={:?} error={error:?}\n",
+                                host.last_command
+                            ));
+                            EIO
+                        })?;
                 }
                 Ok(())
             }
@@ -268,7 +283,13 @@ impl crate::xavier_root::Controller for Ports {
                     bus: &mut self.bus,
                     last_command: None,
                 };
-                card.flush(&mut host).map_err(|_| EIO)
+                card.flush(&mut host).map_err(|error| {
+                    super::runtime::driver_log(format_args!(
+                        "Keruba SDMMC4 flush cmd={:?} error={error:?}\n",
+                        host.last_command
+                    ));
+                    EIO
+                })
             }
         }
     }
