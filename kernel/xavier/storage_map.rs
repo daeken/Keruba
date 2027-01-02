@@ -29,7 +29,7 @@ struct Map {
     saw_hsio: bool,
 }
 
-fn spans(value: &[u8], ranges: &[(usize, usize)]) -> bool {
+pub(super) fn spans(value: &[u8], ranges: &[(usize, usize)]) -> bool {
     value.len() == 16 * ranges.len()
         && value
             .chunks_exact(16)

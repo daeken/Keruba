@@ -16,7 +16,7 @@ const EQOS_DMA: usize = EQOS + PAGE;
 #[cfg(feature = "xavier-ethernet")]
 const EQOS_PADS: usize = EQOS + 8 * PAGE;
 
-pub const PAGES: [usize; 18 + 6 * cfg!(feature = "xavier-ethernet") as usize] = [
+pub const PAGES: [usize; 19 + 6 * cfg!(feature = "xavier-ethernet") as usize] = [
     0x03c0_0000,
     0x03c9_0000, // HSP dimensions and BPMP doorbell
     0x4004_e000,
@@ -47,6 +47,7 @@ pub const PAGES: [usize; 18 + 6 * cfg!(feature = "xavier-ethernet") as usize] = 
     EQOS_PADS,
     #[cfg(feature = "xavier-ethernet")]
     super::storage_map::rng1::BASE,
+    super::rtc::BASE, // seconds latch and milliseconds only
 ];
 const _: () = assert!(SLOT + PAGES.len() <= 512);
 
@@ -81,6 +82,7 @@ mod tests {
             0x03ad_0000,
             0x03ad_f000,
             0x03ae_1000,
+            super::super::rtc::BASE + PAGE,
             0x0221_3000,
             0x0244_4000,
             MMC + PAGE,

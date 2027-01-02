@@ -66,6 +66,8 @@ impl RootBlock {
 }
 
 pub struct Boot {
+    #[cfg(feature = "xavier-storage")]
+    pub realtime_offset: u64,
     #[cfg(keruba_xavier_raw)]
     pub storage: Option<ports::Ports>,
     pub cmdline: keruba_linux::vfs::info::CommandLine,
@@ -94,6 +96,8 @@ pub struct Boot {
 }
 
 struct Inputs {
+    #[cfg(feature = "xavier-storage")]
+    rtc_available: bool,
     #[cfg(feature = "xavier-ethernet")]
     rng1_available: bool,
     #[cfg(feature = "xavier-ethernet")]
@@ -119,6 +123,8 @@ unsafe fn start_personality(
     inputs: Inputs,
 ) -> ! {
     let Inputs {
+        #[cfg(feature = "xavier-storage")]
+        rtc_available,
         #[cfg(feature = "xavier-ethernet")]
         rng1_available,
         #[cfg(feature = "xavier-ethernet")]
@@ -309,6 +315,8 @@ unsafe fn start_personality(
     // checked storage pages only for the physical Xavier handoff.
     let storage = (runtime::board() == Board::Xavier).then(|| unsafe { ports::Ports::claim() });
     crate::start(Boot {
+        #[cfg(feature = "xavier-storage")]
+        realtime_offset: rtc_offset(rtc_available, &uart),
         #[cfg(keruba_xavier_raw)]
         storage,
         cmdline,

@@ -554,6 +554,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
         boot: info,
         #[cfg(feature = "xavier-ethernet")]
         rng1_available,
+        #[cfg(feature = "xavier-storage")]
+        rtc_available,
         #[cfg(feature = "xavier-ethernet")]
         ethernet_mac,
         size,
@@ -681,6 +683,8 @@ unsafe extern "C" fn linux_boot(dtb: usize) -> ! {
                 audit,
                 #[cfg(feature = "xavier-ethernet")]
                 rng1_available,
+                #[cfg(feature = "xavier-storage")]
+                rtc_available,
                 #[cfg(feature = "xavier-ethernet")]
                 ethernet_mac,
                 root,
@@ -866,10 +870,44 @@ unsafe fn run_user(regs: &mut Registers) -> bool {
     irq != 0
 }
 
-#[cfg(keruba_xavier)]
+#[cfg(all(keruba_xavier, not(feature = "xavier-storage")))]
 pub fn realtime_seconds() -> u64 {
-    // No RTC driver yet. Monotonic time uses the hardware counter.
     0
+}
+
+#[cfg(feature = "xavier-storage")]
+fn rtc_offset(available: bool, uart: &Uart) -> u64 {
+    use keruba_linux::xavier::{rtc, storage_window};
+    if !available {
+        return 0;
+    }
+    let alias = storage_window::alias(rtc::BASE).expect("RTC page");
+    // Only CPU 0 samples the shared seconds latch. CLOCK_REALTIME then
+    // advances from the generic timer independently of the device.
+    match rtc::snapshot(|offset| {
+        assert!(offset < PAGE && offset.is_multiple_of(4));
+        // SAFETY: checked DT bank and aligned in-page address in CPU 0's
+        // EL1 Device mapping. Complete each load before the next one.
+        unsafe {
+            let value = read_volatile((alias + offset) as *const u32);
+            asm!("dmb oshld", options(nostack, preserves_flags));
+            value
+        }
+    }) {
+        Some(ns) => {
+            let offset = ns.saturating_sub(nanos());
+            uart.write_args(format_args!(
+                "Keruba Tegra RTC {}.{:03} UTC seconds\n",
+                ns / 1_000_000_000,
+                (ns / 1_000_000) % 1000
+            ));
+            offset
+        }
+        None => {
+            uart.write_line("Keruba Tegra RTC unavailable");
+            0
+        }
+    }
 }
 
 #[cfg(not(keruba_xavier))]

@@ -123,7 +123,9 @@ use platform::dynamic::with_pool;
 #[cfg(test)]
 pub(crate) use platform::with_timed_pair;
 #[cfg(not(test))]
-pub use platform::{Boot, realtime_seconds};
+pub use platform::Boot;
+#[cfg(not(any(test, feature = "xavier-storage")))]
+pub use platform::realtime_seconds;
 use platform::{FRAMES, Mmu, REGIONS, SPACES, Withdrawal};
 #[cfg(any(test, keruba_x86, keruba_xavier))]
 pub use platform::{Tick, Uart};

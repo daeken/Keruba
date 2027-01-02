@@ -423,6 +423,9 @@ fn start(boot: memory::Boot) -> ! {
         current: 0,
         next_pid: 2,
         futex_seq: 0,
+        #[cfg(feature = "xavier-storage")]
+        realtime_offset: boot.realtime_offset,
+        #[cfg(not(feature = "xavier-storage"))]
         realtime_offset: (memory::realtime_seconds() * 1_000_000_000)
             .saturating_sub(memory::nanos()),
         load: system::LoadAverage::new(memory::nanos()),

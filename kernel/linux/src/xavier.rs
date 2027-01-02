@@ -19,6 +19,14 @@ pub mod layout;
 #[path = "xavier/ram.rs"]
 mod ram;
 #[cfg(feature = "xavier-storage")]
+#[path = "../../xavier/rtc.rs"]
+pub mod rtc;
+#[cfg(feature = "xavier-storage")]
+#[path = "xavier/rtc_map.rs"]
+mod rtc_map;
+#[cfg(feature = "xavier-storage")]
+pub use rtc_map::rtc_available;
+#[cfg(feature = "xavier-storage")]
 #[path = "../../xavier/storage_map.rs"]
 pub mod storage_map;
 #[cfg(feature = "xavier-storage")]
