@@ -1,0 +1,129 @@
+boot 116
+kernel 768fac5
+tree 29de5bc498549f1e958f644277e8c38887e3211c
+first-serial.rx scoped sha256 45f6eff66de052836166d5ce901044ccf8ab8be37be71fd9f24d58e7ca6a4045
+dma-116.log sha256 493948da268fa5387ba93d5c73797792369384bb69136cae5663b76e5f05ee50
+drm-116.log sha256 5b82a1232a27c7cacd9a05a5b119e7db335b1a9a7891970481b68bc292262b36
+egl-116.log sha256 6ab7832afa4b0a5418711019f1479390f3179e3cdc6bc0b22bdca359ef3a7e19
+dshm-116.log sha256 4dca161a6482fa5836c8cf8445418ded5507fec6b118685a832e11fb17b21833
+tos-116.log sha256 7ccddabcae8a4f8bcfb59c3debd8fd660a853456458de2d449c213876d45eb55
+jelly-116.log sha256 2413d83b0f8eb2083cb76cef482563974faaca73c2ba288a890c92ed8a9c515b
+cube-116.log sha256 1423af93ccf068112f0e213babbb7eae65259c0f5d54cf184bbe00d4344acb67
+seat-116.log sha256 36cf582540a178a08dbb5b0c358cf3667baf1066baae0a7313ad7404dbf302b2
+egl-116.y4m sha256 ae46410a924ad18d491478d50ca886bce180651ca7e3583c7c9fb5340099f9d3
+egl-116.png sha256 873bdc76588d2877ed7f8458371b4a1c4b484fd6923233b6470f473cd2c1bbea
+tos-116.y4m sha256 d0689e03a849bd283d31db41b61787480e9785808426269bca661f16dc18e086
+tos-116.png sha256 001b1d1b52d1790463d84a56ac299f0fb7606759fb636a2fe4664647e1af3938
+jelly-116.y4m sha256 f1003b6d8a72bdf8ffc8fcad72e3b103594cded41abdca1077593de83213f8ac
+jelly-116.png sha256 789bd670c19ed00f4355c1509428152e53fdab59cb3627a33f76b9bc8f69f296
+cube-116.y4m sha256 bba1bbf9323d2c3dbb654a4585ebf7daedf88b380203683837e5547b250e04bc
+cube-116.png sha256 56daa129f9816dca8251f087cd7d787ce3504341306ad7a7ab5c7ad1d14e83c8
+post-116.y4m sha256 eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32
+postboot-ubuntu.txt sha256 40edac58e6b8d39d888adee4b998f2ae731bf58150325c259ee317e0a97bf349
+
+[serial]
+3cb99d284515b4400fd0e9f205c7eb1eec256994363de1c405d72cd43fa13b3d  pr114
+dma=0
+PASS dma-buf kms-to-render SCM_RIGHTS and shared data
+PASS dma-buf render-to-kms SCM_RIGHTS and shared data
+493948da268fa5387ba93d5c73797792369384bb69136cae5663b76e5f05ee50  dma.log
+switching=0
+vk-exit=0
+e39a1ba4475811e7405b749c8aa55b0b88db4027d84d1bce40e3e6fcf16ad96d  zink2616.tgz
+eae5cecbf55e6408f53489a37772614c1a45e5a2a3811c18e886eb81a2a3ce63  weston-gbm.tgz
+6674c36d30c9d528f0b4edcb90736c4639ca2771a2dbb9b712b0991858b20aa3  /opt/weston/run
+seat=164
+wp=174
+[08:59:51.529] Output 'HDMI-A-1' enabled with head(s) HDMI-A-1
+Keruba render opened ofd=40 slot=1 mapped=15
+Keruba PRIME render=None ioctl=0xc00c642e result=Ok(0)
+Keruba DRM flip=2 snapshot_us=7500
+Keruba HDMI frame=3 slot=2 I420 bytes=3110400 bound_us=6552
+Keruba render closed slot=1 completions=61
+egl=0
+58
+54 frames in 5 seconds: 10.800000 fps
+ae46410a924ad18d491478d50ca886bce180651ca7e3583c7c9fb5340099f9d3  egl.y4m
+6ab7832afa4b0a5418711019f1479390f3179e3cdc6bc0b22bdca359ef3a7e19  egl.log
+[2]+  Aborted                    ${w} drm 1>drm.log 2>&1
+weston: ../libweston/compositor.c:4081: weston_output_finish_frame: Assertion `timespec_sub_to_nsec(stamp, &output->frame_time) >= 0' failed.
+5b82a1232a27c7cacd9a05a5b119e7db335b1a9a7891970481b68bc292262b36  drm.log
+00:00:22.640 [INFO] [seatd/client.c:496] Client disconnected
+seatd=0
+wp=283
+Keruba HDMI frame=4 slot=2 I420 bytes=3110400 bound_us=7477
+egl=0
+76
+d0689e03a849bd283d31db41b61787480e9785808426269bca661f16dc18e086  tos.y4m
+7ccddabcae8a4f8bcfb59c3debd8fd660a853456458de2d449c213876d45eb55  tos.log
+alive=0
+922e5d7d4d072b2e33a21f2b0f439c684444cd8972ead93f7f88d18c719c91c7  wayland-demos-arm64.tgz
+7d65ed6c126a2a269645bd0d4fba7565b156fd8508e587db1295413b485874a2  /opt/wayland-demos/run
+Keruba render opened ofd=44 slot=1 mapped=15
+Keruba PRIME render=None ioctl=0xc00c642e result=Ok(0)
+Keruba HDMI frame=5 slot=0 I420 bytes=3110400 bound_us=10564
+Keruba render closed slot=1 completions=207
+demo=0
+[jellyfish] duration=10: FPS: 21 FrameTime: 49.918 ms
+GV11B_NVK_WAYLAND_PASS glmark
+2413d83b0f8eb2083cb76cef482563974faaca73c2ba288a890c92ed8a9c515b  jelly.log
+f1003b6d8a72bdf8ffc8fcad72e3b103594cded41abdca1077593de83213f8ac  jelly.y4m
+Keruba render opened ofd=42 slot=1 mapped=9
+Keruba PRIME render=None ioctl=0xc00c642e result=Ok(0)
+Keruba HDMI frame=6 slot=1 I420 bytes=3110400 bound_us=8001
+Keruba render closed slot=1 completions=163
+demo=0
+GV11B_NVK_WAYLAND_PASS vkcube
+1423af93ccf068112f0e213babbb7eae65259c0f5d54cf184bbe00d4344acb67  cube.log
+bba1bbf9323d2c3dbb654a4585ebf7daedf88b380203683837e5547b250e04bc  cube.y4m
+Keruba render closed slot=0 completions=487
+Keruba GPU CE2 stream closed=446 fence=0x4c806c41 data_and_guards=true
+weston-exit=0
+[09:02:02.353] caught signal 15
+os_same_file_description couldn't determine if two DRM fds reference the same file description. (Function not implemented)
+stop=0
+4dca161a6482fa5836c8cf8445418ded5507fec6b118685a832e11fb17b21833  dshm.log
+Keruba HDMI frame=7 slot=3 I420 bytes=3110400 bound_us=7442
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  post-dshm.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+
+[drm-116.log]
+[08:59:47.435] Command line: /opt/weston/bin/weston --no-config --backend=drm --renderer=gl --shell=kiosk-shell.so --drm-device=card0 --continue-without-input --idle-time=0 --socket=wayland-0
+[08:59:47.485] [libseat/libseat.c:62] Seat opened with backend 'seatd'
+[08:59:47.497] using /dev/dri/card0
+[08:59:50.995] Using rendering device: /dev/dri/renderD128
+[08:59:50.995] EGL version: 1.5
+[08:59:51.216] GL version: OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1
+[08:59:51.218] GL renderer: zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+1920x1080@59.9, preferred, current, 148.4 MHz
+[08:59:51.529] Output 'HDMI-A-1' enabled with head(s) HDMI-A-1
+weston: ../libweston/compositor.c:4081: weston_output_finish_frame: Assertion `timespec_sub_to_nsec(stamp, &output->frame_time) >= 0' failed.
+
+[dshm-116.log]
+[09:00:24.875] Command line: /opt/weston/bin/weston --no-config --backend=drm --renderer=gl --shell=kiosk-shell.so --drm-device=card0 --continue-without-input --idle-time=0 --socket=wayland-0
+[09:00:24.918] [libseat/libseat.c:62] Seat opened with backend 'seatd'
+[09:00:24.929] using /dev/dri/card0
+[09:00:26.879] Using rendering device: /dev/dri/renderD128
+[09:00:26.880] EGL version: 1.5
+[09:00:27.054] GL version: OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1
+[09:00:27.054] GL renderer: zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+1920x1080@59.9, preferred, current, 148.4 MHz
+[09:00:27.301] Output 'HDMI-A-1' enabled with head(s) HDMI-A-1
+[09:02:02.353] caught signal 15
+os_same_file_description couldn't determine if two DRM fds reference the same file description. (Function not implemented)
+Let's just assume that file descriptors for the same file probablyshare the file description instead. This may cause problems whenthat isn't the case.
+
+[seat-116.log]
+00:00:00.002 [INFO] [seatd/seatd.c:194] seatd started
+00:00:02.746 [INFO] [seatd/seat.c:563] Opened client 0 on seat0
+00:00:22.640 [INFO] [seatd/client.c:496] Client disconnected
+00:00:40.180 [INFO] [seatd/seat.c:563] Opened client 1 on seat0
+00:02:17.806 [INFO] [seatd/client.c:496] Client disconnected
+00:02:19.578 [INFO] [seatd/seatd.c:218] seatd stopped
+
+[postboot-ubuntu.txt]
+/boot/Image: OK
+/boot/initrd: OK
+FIEMAP matched all 16386 pages on emmc including both guards
+checked116.img: OK
+keruba-xavier-ext4-persistence-v1

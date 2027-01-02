@@ -1,0 +1,2 @@
+# Keep the exact spaces and line endings printed by the guest programs.
+*-116.log -text whitespace=-blank-at-eol

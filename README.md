@@ -166,19 +166,24 @@ Xavier through Mesa’s GBM, Zink and NVK. It measured 419 frames in
 a second. [Watch the eight-second clip](compat/results/xavier-20270101/gpu/kmscube/kmscube-live.mp4)
 or [inspect the runs and frame hashes](compat/results/xavier-20270101/gpu/kmscube/README.md).
 
-**Wayland runs with hardware 3D.** On the Xavier, Weston 14 and
-a separate application now draw on the same GPU. Debian’s stock
-`weston-simple-egl`, `glmark2-es2-wayland` and `vkcube` passed
-[the first native client tests](compat/results/xavier-20270101/gpu/wayland-prime/README.md).
-The applications handed Weston their actual GPU buffers over a Unix
-socket. A [Weston module](compat/xavier/weston-hdmi/README.md) copied
-the finished images through the CPU for display on HDMI.
+**Wayland runs with hardware 3D on HDMI.** Stock Weston 14 now drives
+the Xavier’s HDMI output through its native DRM backend. The compositor
+and a separate client both use the GPU. Keruba still stages the finished
+frame in memory and uses the GPU copy engine to update the display.
+[The first direct runs](compat/results/xavier-20270101/gpu/wayland-drm/README.md)
+show the EGL triangle, a shared-memory pattern, glmark2’s jellyfish and
+a 160-frame Vulkan cube. The first compositor hit a timing assertion
+after showing the triangle. The second ran all three other clients and
+restored the original screen on exit.
 
-![Weston's EGL triangle recorded by the Xavier](compat/results/xavier-20270101/gpu/wayland-prime/egl-114.png)
+![The Xavier’s own HDMI recording of glmark2 in Weston](compat/results/xavier-20270101/gpu/wayland-drm/jelly-116.png)
 
-We got there in stages. The [headless tests](compat/results/xavier-20270101/gpu/wayland/README.md)
-led to [the first pattern on HDMI](compat/results/xavier-20270101/gpu/wayland-hdmi/README.md).
-Then Orbital Dawn ran alongside Weston in its own GPU context. The
+[The first shared GPU buffers](compat/results/xavier-20270101/gpu/wayland-prime/README.md)
+travelled over a Unix socket. In that earlier test a
+[Weston module](compat/xavier/weston-hdmi/README.md) copied the finished
+images through the CPU for display on HDMI.
+
+In a separate run, Orbital Dawn ran alongside Weston in its own GPU context. The
 client shared pixels through system RAM. [All 156 source images](compat/results/xavier-20270101/gpu/wayland-dual/README.md)
 matched the earlier offscreen results. Weston sent 88 changed images
 to HDMI and restored the original screen.
