@@ -23,7 +23,10 @@ a Vulkan cube, glmark2’s jellyfish and a knot rendered by CUDA.
 or [check the frame and thread counts](compat/results/xavier-20270101/gpu/desktop-threads/README.md).
 Keruba submits one GPU batch at a time. The
 [desktop launcher](compat/xavier/weston/DESKTOP.md) starts Weston
-and an Alpine terminal on a prepared Xavier test image.
+and an Alpine terminal on a prepared Xavier test image. For a tiling
+desktop, [start Sway](compat/xavier/sway/README.md) and use its
+[terminal on HDMI](compat/results/xavier-20270101/gpu/sway-start/README.md).
+The input tests use a virtual keyboard and mouse.
 
 ![Three GPU applications sharing the Xavier’s desktop](compat/results/xavier-20270101/gpu/desktop-threads/keruba-gpu-trio.png)
 

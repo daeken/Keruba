@@ -1,0 +1,54 @@
+#!/bin/sh
+# Preserve the caller's identity. Use only the three staged graphics bundles.
+set -eu
+umask 077
+s=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+z=${WESTON_ZINK_ROOT:-/opt/zink}
+w=${SWAY_WESTON_ROOT:-/opt/weston}
+mode=hardware
+loader=ld-linux-aarch64.so.1
+icd=libvulkan_nouveau.so
+if [ "${1:-}" = --reference ]; then
+    shift
+    mode=reference
+    loader=ld-linux-x86-64.so.2
+    icd=libvulkan_lvp.so
+fi
+[ -f "$z/lib/$icd" ] && [ -x "$w/desktop-client" ] || {
+    echo "Missing $mode Zink or Weston desktop bundle" >&2
+    exit 2
+}
+: "${XDG_RUNTIME_DIR:?Set a private runtime directory for this session}"
+case "$XDG_RUNTIME_DIR" in /*) ;; *) echo 'Use an absolute XDG_RUNTIME_DIR' >&2; exit 2 ;; esac
+[ -d "$XDG_RUNTIME_DIR" ] || mkdir -m 700 "$XDG_RUNTIME_DIR"
+export SWAYSOCK="${SWAYSOCK:-$XDG_RUNTIME_DIR/keruba-sway.sock}"
+launch() {
+    exe=$1
+    shift
+    exec "$z/lib/$loader" --inhibit-cache --library-path "$s/lib:$z/lib:$w/lib" "$s/bin/$exe" "$@"
+}
+case "${1:-}" in
+    msg) shift; launch swaymsg -s "$SWAYSOCK" "$@" ;;
+    start|validate) cmd=$1; shift ;;
+    *) echo 'usage: run [--reference] start|validate|msg [options]' >&2; exit 2 ;;
+esac
+export XKB_CONFIG_ROOT="$w/xkb" XCOMPOSEFILE="$w/Compose" LIBINPUT_QUIRKS_DIR="$w/libinput"
+export FONTCONFIG_FILE="$w/fonts.conf" XDG_CACHE_HOME="$XDG_RUNTIME_DIR/cache"
+export XCURSOR_SIZE=24
+unset DISPLAY WAYLAND_DISPLAY WLR_RENDER_DRM_DEVICE
+if [ "$mode" = reference ]; then
+    # Standalone smoke test on an amd64 build host. No access to host KMS.
+    export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman
+else
+    unset LIBGL_ALWAYS_SOFTWARE D3D_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE GALLIUM_DRIVER
+    export __EGL_VENDOR_LIBRARY_FILENAMES="$z/mesa-egl.json"
+    export VK_DRIVER_FILES="$z/vulkan.json" VK_ICD_FILENAMES="$z/vulkan.json"
+    export NVK_I_WANT_A_BROKEN_VULKAN_DRIVER=1 MESA_SHADER_CACHE_DISABLE=true
+    export MESA_LOADER_DRIVER_OVERRIDE=kmsro GBM_BACKEND=dri EGL_PLATFORM=drm
+    export GBM_BACKENDS_PATH="$w/gbm" LIBGL_DRIVERS_PATH="$w/dri:$z/dri"
+    export LIBSEAT_BACKEND=seatd SEATD_SOCK="${SEATD_SOCK:-/run/seatd.sock}"
+    export WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card0 WLR_RENDERER=gles2
+    export WLR_DRM_NO_ATOMIC=1 WLR_DRM_NO_MODIFIERS=1 WLR_NO_HARDWARE_CURSORS=1
+fi
+[ "$cmd" != validate ] || set -- --validate "$@"
+launch sway --config "$s/config" "$@"

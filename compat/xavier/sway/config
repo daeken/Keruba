@@ -1,0 +1,26 @@
+# A native Wayland session, with no X11 server or extra desktop services.
+xwayland disable
+swaybg_command -
+font pango:DejaVu Sans Mono 12
+default_border normal 2
+gaps inner 6
+gaps outer 2
+titlebar_padding 8 5
+title_align left
+client.focused          #38bdb9 #125968 #f3fffe #80e7d8 #38bdb9
+client.focused_inactive #284867 #203a54 #c8dcef #3b6c89 #284867
+client.unfocused        #253950 #172c42 #a4bcd2 #294061 #253950
+client.urgent           #ed916b #9a4534 #fff7eb #efb189 #ed916b
+client.background       #0d1827
+focus_follows_mouse no
+set $mod Mod4
+bindsym $mod+Return exec /opt/weston/run terminal --shell=/opt/weston/session
+bindsym $mod+Shift+q kill
+bindsym $mod+Shift+e exit
+bindsym $mod+Left focus left
+bindsym $mod+Right focus right
+bindsym $mod+Up focus up
+bindsym $mod+Down focus down
+bindsym $mod+v split v
+bindsym $mod+h split h
+bindsym $mod+f fullscreen toggle
