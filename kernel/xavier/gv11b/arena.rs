@@ -345,7 +345,8 @@ impl Arena {
             let addr = (vm::PUSHBUFFER_VA as u32).checked_add(u32::try_from(4 * word).ok()?)?;
             let entry = copy::gpfifo_entry(addr, count)?;
             self.stream.copy_within(..count, word);
-            self.stream[word + token_index] = super::submit::token(seed, slot as u32).to_le();
+            self.stream[word + token_index] =
+                super::cursor::Cursor::token(seed, slot as u32).to_le();
             self.ring[2 * slot..2 * slot + 2].copy_from_slice(&entry);
         }
         Some(count)

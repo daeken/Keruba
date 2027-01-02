@@ -1444,6 +1444,23 @@
       ]
     },
     {
+      "id": "XAVIER-CE2-CURSOR",
+      "profiles": ["xavier-gpu", "xavier-gpu-capture"],
+      "call_sites": [
+        {"path": "kernel/xavier/gv11b/arena.rs", "anchor": "super::cursor::Cursor::token(seed, slot as u32)"},
+        {"path": "kernel/xavier/gv11b/submit.rs", "anchor": "self.cursor.next(self.seed)"},
+        {"path": "kernel/xavier/gv11b/submit.rs", "anchor": "self.cursor.complete(next, now).ok_or(Error::Stale)?"}
+      ],
+      "use": "The serialized CE2 stream advances a 128-entry ring and checks GP_GET, GP_PUT and its release before reusing the upload.",
+      "scope": "kernel/xavier/gv11b/cursor.rs and verification/gv11b-cursor/proof.rs, one outstanding job with a fixed odd seed",
+      "status": "verified",
+      "claim": "The initial cursor and every successor stay in range, including the last-to-first transition. The next release is nonzero and differs from the previous completion. A sample retires the job exactly when GP_GET and GP_PUT equal the next index and its release matches. Completion values repeat each lap. Hardware writes, cache visibility and publication order require separate evidence.",
+      "check": "python3 -B verification/gv11b-cursor/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
       "id": "M4-VIRTQUEUE-CURSOR",
       "profiles": ["disk", "network"],
       "call_sites": [

@@ -9,6 +9,8 @@ pub mod arena;
 mod channel;
 #[path = "gv11b/copy.rs"]
 mod copy;
+#[path = "gv11b/cursor.rs"]
+mod cursor;
 #[path = "gv11b/fabric.rs"]
 mod fabric;
 #[path = "gv11b/fifo.rs"]

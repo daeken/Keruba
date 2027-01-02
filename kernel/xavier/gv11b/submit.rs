@@ -1,6 +1,6 @@
 //! Serialized, virtual-addressed CE2 submissions. There is no user-supplied
 //! command stream. The entire backing allocation stays pinned until reset.
-use super::{BASE, Error, Event, Io, Result, arena::Addresses, fifo, hub};
+use super::{BASE, Error, Event, Io, Result, arena::Addresses, cursor::Cursor, fifo, hub};
 
 /// CPU-side volatile access to the pinned USERD and semaphore.
 pub trait Memory {
@@ -29,42 +29,6 @@ fn inspect(hw: &mut impl Io, report: &mut impl FnMut(Event)) {
 
 // R32 enables periodic GP_GET writeback for the RAMFC flag at +0xf4.
 const TIMER: usize = BASE + 0x225c;
-const ENTRIES: u32 = super::channel::GPFIFO_ENTRIES as u32;
-const _: () = assert!(ENTRIES > 1 && ENTRIES.is_power_of_two());
-
-// The first packet carries the seed. Subsequent packets preserve its
-// low one bit, so a fence can never be confused with the initial zero.
-pub(super) const fn token(seed: u32, slot: u32) -> u32 {
-    seed ^ (slot << 1)
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Cursor {
-    index: u32,
-    fence: u32,
-}
-
-impl Cursor {
-    const START: Self = Self { index: 0, fence: 0 };
-    fn words(self) -> [u32; 3] {
-        [self.index, self.index, self.fence]
-    }
-    fn next(self, seed: u32) -> Self {
-        Self {
-            index: (self.index + 1) & (ENTRIES - 1),
-            fence: token(seed, self.index),
-        }
-    }
-    fn complete(self, next: Self, [get, put, fence]: [u32; 3]) -> Result<bool> {
-        if (get != self.index && get != next.index)
-            || put != next.index
-            || (fence != self.fence && fence != next.fence)
-        {
-            return Err(Error::Stale);
-        }
-        Ok(get == next.index && fence == next.fence)
-    }
-}
 
 /// Ties one initialized GPFIFO to its BAR2 binding until stop.
 pub(super) struct Stream {
@@ -122,7 +86,7 @@ impl Stream {
             queue,
             timer,
             seed,
-            cursor: Cursor::START,
+            cursor: Cursor::start(),
             failed: false,
         })
     }
@@ -151,7 +115,7 @@ impl Stream {
         hw.barrier();
         for _ in 0..25_000 {
             let now = memory.progress();
-            if self.cursor.complete(next, now)? {
+            if self.cursor.complete(next, now).ok_or(Error::Stale)? {
                 hw.barrier();
                 hub::clean(hw).map_err(Error::Hub)?;
                 self.cursor = next;
@@ -194,30 +158,31 @@ impl Stream {
 
 #[cfg(test)]
 mod tests {
+    use super::super::cursor::ENTRIES;
     use super::*;
 
     #[test]
     fn completion_requires_fresh_get_put_and_release_across_wrap() {
-        let mut c = Cursor::START;
+        let mut c = Cursor::start();
         for i in 0..(ENTRIES * 4 + 2) {
             assert_eq!(c.index, i % ENTRIES);
             let n = c.next(1);
             assert_ne!(n.fence, 0);
             assert_ne!(n.fence, c.fence);
-            assert_eq!(c.complete(n, n.words()), Ok(true));
+            assert_eq!(c.complete(n, n.words()), Some(true));
             for partial in [
                 [c.index, n.index, c.fence],
                 [n.index, n.index, c.fence],
                 [c.index, n.index, n.fence],
             ] {
-                assert_eq!(c.complete(n, partial), Ok(false));
+                assert_eq!(c.complete(n, partial), Some(false));
             }
             for invalid in [
                 c.words(),
                 [n.index, n.index, 0xdeadbeef],
                 [ENTRIES, n.index, n.fence],
             ] {
-                assert_eq!(c.complete(n, invalid), Err(Error::Stale));
+                assert_eq!(c.complete(n, invalid), None);
             }
             c = n;
         }

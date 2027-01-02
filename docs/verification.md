@@ -35,7 +35,9 @@ uses dynamic memory and checks which sectors can hold a guarded root.
 The [capture image](../verification/xavier-capture-window/README.md)
 also checks HD60 Pro buffer offsets and the copy interval. The
 [GPU image](../verification/gv11b-gpfifo/README.md) checks how the
-driver encodes the address and length of a command buffer. Each board
+driver encodes the address and length of a command buffer. Its
+[queue cursor](../verification/gv11b-cursor/README.md) checks slot
+advancement, consecutive releases and the completion decision. Each board
 suite has its own runner. The generic Arm view omits the board-specific
 claims.
 

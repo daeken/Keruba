@@ -1426,7 +1426,7 @@ banner and panic-path smoke tests passed.
 
 ## Proof status
 
-The [inventory](../verification/inventory.json) has **61 verified claims,
+The [inventory](../verification/inventory.json) has **62 verified claims,
 six conditional claims and 18 specified without proof**. Of 36 open
 obligations, thirteen concern the Linux personality and platform. User copies need stable
 mapping observations. Mailbox transfers need the atomic and cell adapters
@@ -1441,7 +1441,8 @@ and page-table observations.
   checks that different video slots stay disjoint and the supplied
   timestamps bound the copy to less than 40 ms. The [GPU
   proof](../verification/gv11b-gpfifo/README.md) checks the address and
-  extent of one command fetch on the GV11B. Device behavior and
+  extent of one command fetch on the GV11B. The [queue proof](../verification/gv11b-cursor/README.md)
+  checks index wraparound and which observations complete a copy. Device behavior and
   clock accuracy remain hardware tests.
 - [Memory placement](../verification/mmap-placement/README.md) checks
   how a first-fit search skips occupied pages without losing small holes.

@@ -11,7 +11,8 @@
 pub const RAMIN_WORDS: usize = 1024;
 pub const USERD_WORDS: usize = 128;
 pub const RUNLIST_WORDS: usize = 8;
-pub const GPFIFO_ENTRIES: usize = 128;
+pub const GPFIFO_ENTRIES: usize = super::cursor::ENTRIES as usize;
+const _: () = assert!(GPFIFO_ENTRIES > 1 && GPFIFO_ENTRIES.is_power_of_two());
 pub const GPFIFO_BYTES: usize = GPFIFO_ENTRIES * 8;
 
 /// Indices in the little-endian USERD word array.
