@@ -121,7 +121,9 @@ fn config(revision: u8, available: u64) -> device::Config<'static> {
         vram_bar_size: None,
         has_bo_usage: true,
         has_pageflip: false,
-        has_vma_tilemode: false,
+        // GEM_INFO preserves the allocation's tile mode and kind through
+        // PRIME. VM_BIND installs its requested kind in each Volta PTE.
+        has_vma_tilemode: true,
         graphics_classes: CLASSES,
         copy_classes: &[],
     }
@@ -203,6 +205,7 @@ struct Client {
     channel: Slot,
     sync: syncobj::Table,
     buffers: gem::Table<Rc<usize>>,
+    calls: u64,
     bindings: Ranges,
 }
 
@@ -267,6 +270,7 @@ impl Render {
             channel: Slot::default(),
             sync: syncobj::Table::new(),
             buffers: gem::Table::new(),
+            calls: 0,
             bindings: Ranges::new(),
         });
         Ok(())
@@ -312,6 +316,21 @@ impl Render {
     pub fn import(&mut self, ofd: usize, b: crate::fd::prime::Buffer) -> Result<u32> {
         let c = self.clients.iter_mut().find(|c| c.ofd == ofd).ok_or(9)?;
         c.buffers.import(&mut self.offsets, b.layout, b.pages)
+    }
+
+    /// The board UART is synchronous. Sample successful requests so
+    /// per-frame fence and binding traffic doesn't pace the compositor.
+    pub fn trace_request(&mut self, ofd: usize, request: u32) -> bool {
+        let Some(client) = self.clients.iter_mut().find(|c| c.ofd == ofd) else {
+            return true;
+        };
+        client.calls = client.calls.wrapping_add(1);
+        client.calls <= 12
+            || client.calls.is_multiple_of(1024)
+            || matches!(
+                request,
+                device::CHANNEL_ALLOC | device::CHANNEL_FREE | device::VM_INIT
+            )
     }
 
     pub fn take_reap(&mut self) -> bool {
@@ -523,6 +542,11 @@ mod tests {
         assert_eq!(&strings.0[8..13], b"nouvU");
         assert_eq!(arg(&data, 0), (3 << 32) | 1);
         assert_eq!(arg(&data, 8), 1);
+        let mut query = [0; 16];
+        query[0] = 20; // NOUVEAU_GETPARAM_HAS_VMA_TILEMODE
+        node.ioctl(call(17, device::GETPARAM), &mut query, &mut strings)
+            .unwrap();
+        assert_eq!(arg(&query, 8), 1);
         for (cap, expected) in [(0x13, 1), (0x14, 1), (5, 3)] {
             let mut param = [0; 16];
             param[0] = cap;

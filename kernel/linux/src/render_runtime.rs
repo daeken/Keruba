@@ -60,9 +60,11 @@ impl Kernel<'_> {
         self.service_render();
         let mut node = self.files.render.take().ok_or(19)?;
         let result = self.dispatch_render(&mut node, ofd, request, arg);
+        let trace =
+            result != Err(crate::RETRY) && (result.is_err() || node.trace_request(ofd, request));
         self.files.render = Some(node);
         self.service_render();
-        if result != Err(crate::RETRY) {
+        if trace {
             self.uart.write_args(format_args!(
                 "Keruba render ofd={ofd} ioctl={request:#010x} result={result:?}\n"
             ));
@@ -114,7 +116,9 @@ impl Kernel<'_> {
             return Ok(0);
         }
         if gem::sizes(request).is_ok() {
-            if request == gem::NEW {
+            if request == gem::NEW
+                && (buf[37] != 0 || u64::from_le_bytes(buf[8..16].try_into().unwrap()) >= 8 << 20)
+            {
                 let domain = u32::from_le_bytes(buf[4..8].try_into().unwrap());
                 let size = u64::from_le_bytes(buf[8..16].try_into().unwrap());
                 self.uart.write_args(format_args!(

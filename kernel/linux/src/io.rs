@@ -802,9 +802,22 @@ impl Kernel<'_> {
             let card = false;
             if render.is_some() || card {
                 let result = self.prime_ioctl(render, request, arg);
-                self.uart.write_args(format_args!(
-                    "Keruba PRIME render={render:?} ioctl={request:#010x} result={result:?}\n"
-                ));
+                // Imports document transfer between drivers. Exporting the
+                // same buffer for a completed fence can happen several
+                // times per frame, so sample successful render exports.
+                if result.is_err()
+                    || request == fd::prime::FD_TO_HANDLE
+                    || render.is_none_or(|ofd| {
+                        self.files
+                            .render
+                            .as_mut()
+                            .is_some_and(|r| r.trace_request(ofd, request))
+                    })
+                {
+                    self.uart.write_args(format_args!(
+                        "Keruba PRIME render={render:?} ioctl={request:#010x} result={result:?}\n"
+                    ));
+                }
                 return result;
             }
         }

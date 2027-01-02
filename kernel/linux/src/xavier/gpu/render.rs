@@ -416,13 +416,17 @@ impl Engines {
         let running = self.running.as_mut().ok_or(5)?;
         let active = running.clients[slot].as_mut().ok_or(5)?;
         let mut hw = bus();
-        let first = pushes[0];
-        driver_log(format_args!(
-            "Keruba render EXEC channel={channel} pushes={} first={:#x}/{} slot={slot} ofd={ofd}\n",
-            pushes.len(),
-            first.va,
-            first.bytes
-        ));
+        let sample =
+            active.completions < 3 || active.completions.wrapping_add(1).is_multiple_of(128);
+        if sample {
+            let first = pushes[0];
+            driver_log(format_args!(
+                "Keruba render EXEC channel={channel} pushes={} first={:#x}/{} slot={slot} ofd={ofd}\n",
+                pushes.len(),
+                first.va,
+                first.bytes
+            ));
+        }
         // SAFETY: owning client, all pushes translated through live GART
         // bindings, one synchronous job at a time. The 0600 render node is
         // for trusted clients on this experimental board image.
@@ -437,10 +441,12 @@ impl Engines {
         } {
             Ok(token) => {
                 active.completions += 1;
-                driver_log(format_args!(
-                    "Keruba render EXEC done={} channel={channel} token={token:#x} slot={slot} ofd={ofd}\n",
-                    active.completions
-                ));
+                if sample {
+                    driver_log(format_args!(
+                        "Keruba render EXEC done={} channel={channel} token={token:#x} slot={slot} ofd={ofd}\n",
+                        active.completions
+                    ));
+                }
                 Ok(())
             }
             Err(e) => {
