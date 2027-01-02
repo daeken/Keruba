@@ -170,14 +170,20 @@ or [inspect the runs and frame hashes](compat/results/xavier-20270101/gpu/kmscub
 the Xavier’s HDMI output through its native DRM backend. The compositor
 and a separate client both use the GPU. Keruba still stages the finished
 frame in memory and uses the GPU copy engine to update the display.
-[The first direct runs](compat/results/xavier-20270101/gpu/wayland-drm/README.md)
-show the EGL triangle, a shared-memory pattern, glmark2’s jellyfish and
-a 160-frame Vulkan cube. The first compositor hit a timing assertion
-after showing the triangle. The second ran all three other clients and
-restored the original screen on exit.
+After a [timing failure in the first direct run](compat/results/xavier-20270101/gpu/wayland-drm/README.md),
+we put page flips and refresh queries on the same clock. In the
+[repeat test](compat/results/xavier-20270101/gpu/wayland-refresh/README.md)
+one Weston session ran the EGL triangle, a shared-memory pattern,
+a 160-frame Vulkan cube, two glmark2 runs and three more EGL clients.
+The jellyfish scene reached 16 fps at 1920 × 1080. Weston exited
+cleanly and restored the exact boot image.
 
-![The Xavier’s own HDMI recording of glmark2 in Weston](compat/results/xavier-20270101/gpu/wayland-drm/jelly-116.png)
+[Watch eight seconds of Wayland on the Xavier’s HDMI output](compat/results/xavier-20270101/gpu/wayland-refresh/wayland-jelly.mp4)
 
+![Six HDMI samples from glmark2 in native Weston](compat/results/xavier-20270101/gpu/wayland-refresh/wayland-jelly.png)
+
+We got there in stages. The [headless tests](compat/results/xavier-20270101/gpu/wayland/README.md)
+led to [the first pattern on HDMI](compat/results/xavier-20270101/gpu/wayland-hdmi/README.md).
 [The first shared GPU buffers](compat/results/xavier-20270101/gpu/wayland-prime/README.md)
 travelled over a Unix socket. In that earlier test a
 [Weston module](compat/xavier/weston-hdmi/README.md) copied the finished

@@ -1,0 +1,172 @@
+boot 117
+kernel 9cf4002
+tree 5946b6173ec7694ebacab12f4c12b7d6dd3d26b2
+first-serial.rx scoped sha256 0ef077c0601529907818139645bc4e5aa34f7d826b7b79c6fadcf1834d6ae0b2
+dma-117.log sha256 493948da268fa5387ba93d5c73797792369384bb69136cae5663b76e5f05ee50
+drm-117.log sha256 7476de23ae6df50508061398d09f4dde83fef734b692ff5c4c79756becc5b283
+seat-117.log sha256 dcf6803c407afb6c75b75c36c778fb4f54738e43ab0b12370530892b0d1cb6bb
+egl-117.log sha256 9d148367eab472b7db8602ecf0310119e4149e34a57ae01c19dc5b723f47e2cb
+tos-117.log sha256 27aba1875a0f9df9ff80ff9c93ee3d8353d40b0473f8033aac7c0631c4889efe
+cube-117.log sha256 1b3e03961faf101f99bb0c7e2fef94fa3739f272ce7f2c6b0bffe909a90f8eb4
+scene-117.log sha256 541e78245219d1505f2f3995e1948433f294dae40a7876590be90511ac37993d
+gl-117.log sha256 01c19429d53b36ffba8eae566efbdaf42300b9e6c9633efb2488ea8839f8c327
+eg1-117.log sha256 6deb57d394d241cd956226ef36e6dc59e11ac1d293d7a8a2939090311e68c044
+eg2-117.log sha256 913dcba73163d55e4f2c55f6178986a350d5a69db8356e32ff3df693cb39818f
+eg3-117.log sha256 6deb57d394d241cd956226ef36e6dc59e11ac1d293d7a8a2939090311e68c044
+startup-117.times sha256 4e5e7a7252f922168095f9380f03a5aa4ee2315b41551e6ba8e9bc362dc06b33
+startup-117.y4m.gz sha256 5bd4d65e184d09f7672bc351a41dddd425f62e80b968f94d926dc139717e5339
+motion-117.times sha256 ab2ae01ba375a0d844d68cb821dc0e32a747635c3f30cca92ea989726bbff42e
+motion-117.y4m.gz sha256 857f88df103d1f00ae4acc1297810acb611b939730535dc7607933412614d9c0
+post-117.y4m sha256 eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32
+wayland-jelly.png sha256 d4d0dc165fd95b7f9dc75e290acc05252a75680e10ca601ba1c40b2ea91e2601
+wayland-jelly.mp4 sha256 560748f74f7816da2cb421c9cea1ebe40edbc65713c446fcfa97325014c50b35
+postboot-ubuntu.txt sha256 0663e754e30b610d45d837f2af6edde0a51aefb8bb734c63d1d65d7664fcb83d
+
+[serial]
+3cb99d284515b4400fd0e9f205c7eb1eec256994363de1c405d72cd43fa13b3d  pr114
+dma=0
+PASS dma-buf kms-to-render SCM_RIGHTS and shared data
+PASS dma-buf render-to-kms SCM_RIGHTS and shared data
+493948da268fa5387ba93d5c73797792369384bb69136cae5663b76e5f05ee50  dma.log
+switching=0
+vk-exit=0
+e39a1ba4475811e7405b749c8aa55b0b88db4027d84d1bce40e3e6fcf16ad96d  zink2616.tgz
+eae5cecbf55e6408f53489a37772614c1a45e5a2a3811c18e886eb81a2a3ce63  weston-gbm.tgz
+6674c36d30c9d528f0b4edcb90736c4639ca2771a2dbb9b712b0991858b20aa3  /opt/weston/run
+seat=164
+wp=174
+[09:05:48.244] Output 'HDMI-A-1' enabled with head(s) HDMI-A-1
+Keruba render closed slot=1 completions=186
+egl=0
+185
+76 frames in 5 seconds: 15.200000 fps
+alive=0
+922e5d7d4d072b2e33a21f2b0f439c684444cd8972ead93f7f88d18c719c91c7  wayland-demos-arm64.tgz
+7d65ed6c126a2a269645bd0d4fba7565b156fd8508e587db1295413b485874a2  /opt/wayland-demos/run
+egl=0
+65
+Keruba render closed slot=1 completions=163
+demo=0
+GV11B_NVK_WAYLAND_PASS vkcube
+1b3e03961faf101f99bb0c7e2fef94fa3739f272ce7f2c6b0bffe909a90f8eb4  cube.log
+alive=0
+a5007a911d26ef7e029cd09835162b9cb99ab1157526828797154c0988a51e02  hdmi-clip
+clip=0
+scene=0
+[jellyfish] duration=18: FPS: 15 FrameTime: 68.615 ms
+GV11B_NVK_WAYLAND_PASS glmark
+541e78245219d1505f2f3995e1948433f294dae40a7876590be90511ac37993d  scene.log
+4e5e7a7252f922168095f9380f03a5aa4ee2315b41551e6ba8e9bc362dc06b33  motion.times
+df6eb72f79a0e8822dd3f8c69dc23b5c811343921fb4f21fa47f0529a55ca611  motion.y4m
+alive=0
+5bd4d65e184d09f7672bc351a41dddd425f62e80b968f94d926dc139717e5339  motion.gz
+clip=0
+full=0
+[jellyfish] duration=24: FPS: 16 FrameTime: 64.071 ms
+GV11B_NVK_WAYLAND_PASS glmark
+01c19429d53b36ffba8eae566efbdaf42300b9e6c9633efb2488ea8839f8c327  gl.log
+ab2ae01ba375a0d844d68cb821dc0e32a747635c3f30cca92ea989726bbff42e  motion.times
+07d8f464376e25a7062f1573323bab6764d45b7953a054eed336f0cf4731e57f  motion.y4m
+alive=0
+857f88df103d1f00ae4acc1297810acb611b939730535dc7607933412614d9c0  motion.gz
+repeat1=0
+86 frames in 5 seconds: 17.200001 fps
+repeat2=0
+87 frames in 5 seconds: 17.400000 fps
+repeat3=0
+86 frames in 5 seconds: 17.200001 fps
+6deb57d394d241cd956226ef36e6dc59e11ac1d293d7a8a2939090311e68c044  eg1.log
+913dcba73163d55e4f2c55f6178986a350d5a69db8356e32ff3df693cb39818f  eg2.log
+6deb57d394d241cd956226ef36e6dc59e11ac1d293d7a8a2939090311e68c044  eg3.log
+alive=0
+Keruba render closed slot=0 completions=1563
+Keruba GPU CE2 stream closed=1428 fence=0x8ede2cf5 data_and_guards=true
+weston-exit=0
+[09:10:57.361] caught signal 15
+os_same_file_description couldn't determine if two DRM fds reference the same file description. (Function not implemented)
+stop=0
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  post-drm.y4m
+eff26bbde1ce9c26abf1721db8d5c1cc740e4316b111dd85065c333bc22f0e32  /dev/hdmi-boot.y4m
+493948da268fa5387ba93d5c73797792369384bb69136cae5663b76e5f05ee50  dma.log
+7476de23ae6df50508061398d09f4dde83fef734b692ff5c4c79756becc5b283  drm.log
+dcf6803c407afb6c75b75c36c778fb4f54738e43ab0b12370530892b0d1cb6bb  seat.log
+9d148367eab472b7db8602ecf0310119e4149e34a57ae01c19dc5b723f47e2cb  egl.log
+27aba1875a0f9df9ff80ff9c93ee3d8353d40b0473f8033aac7c0631c4889efe  tos.log
+1b3e03961faf101f99bb0c7e2fef94fa3739f272ce7f2c6b0bffe909a90f8eb4  cube.log
+01c19429d53b36ffba8eae566efbdaf42300b9e6c9633efb2488ea8839f8c327  gl.log
+ab2ae01ba375a0d844d68cb821dc0e32a747635c3f30cca92ea989726bbff42e  motion.times
+
+[drm-117.log]
+[09:05:45.065] Command line: /opt/weston/bin/weston --no-config --backend=drm --renderer=gl --shell=kiosk-shell.so --drm-device=card0 --continue-without-input --idle-time=0 --socket=wayland-0
+[09:05:45.112] [libseat/libseat.c:62] Seat opened with backend 'seatd'
+[09:05:45.125] using /dev/dri/card0
+[09:05:47.398] Using rendering device: /dev/dri/renderD128
+[09:05:47.399] EGL version: 1.5
+[09:05:47.883] GL version: OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1
+[09:05:47.885] GL renderer: zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+1920x1080@59.9, preferred, current, 148.4 MHz
+[09:05:48.244] Output 'HDMI-A-1' enabled with head(s) HDMI-A-1
+[09:10:57.361] caught signal 15
+os_same_file_description couldn't determine if two DRM fds reference the same file description. (Function not implemented)
+
+[seat-117.log]
+00:00:00.002 [INFO] [seatd/seatd.c:194] seatd started
+00:00:02.816 [INFO] [seatd/seat.c:563] Opened client 0 on seat0
+00:05:15.295 [INFO] [seatd/client.c:496] Client disconnected
+00:05:17.042 [INFO] [seatd/seatd.c:218] seatd stopped
+
+[egl-117.log]
+[2429693.194] {mesa vk display queue}  -> zwp_linux_buffer_params_v1#25.create_immed(new id wl_buffer#24, 1920, 1080, 875713089, 0)
+[2429717.373] {mesa vk display queue}  -> zwp_linux_buffer_params_v1#26.create_immed(new id wl_buffer#27, 1920, 1080, 875713089, 0)
+[2429745.472] {mesa vk display queue}  -> zwp_linux_buffer_params_v1#28.create_immed(new id wl_buffer#29, 1920, 1080, 875713089, 0)
+[2429777.412] {mesa vk display queue}  -> zwp_linux_buffer_params_v1#30.create_immed(new id wl_buffer#31, 1920, 1080, 875713089, 0)
+Using config: r8g8b8a8
+50 frames in 5 seconds: 10.000000 fps
+76 frames in 5 seconds: 15.200000 fps
+
+[tos-117.log]
+[2467134.419] {Default Queue}  -> wl_shm_pool#9.create_buffer(new id wl_buffer#10, 0, 1920, 1080, 7680, 1)
+simple-shm exiting
+
+[cube-117.log]
+Selected GPU 0: GV11B Tegra (NVK GV11B), type: IntegratedGpu
+[2478681.113] {mesa vk display queue}  -> zwp_linux_buffer_params_v1#19.create_immed(new id wl_buffer#18, 960, 540, 1211384408, 0)
+[2478693.588] {mesa vk display queue}  -> zwp_linux_buffer_params_v1#20.create_immed(new id wl_buffer#21, 960, 540, 1211384408, 0)
+[2478707.915] {mesa vk display queue}  -> zwp_linux_buffer_params_v1#22.create_immed(new id wl_buffer#23, 960, 540, 1211384408, 0)
+[2478722.468] {mesa vk display queue}  -> zwp_linux_buffer_params_v1#24.create_immed(new id wl_buffer#25, 960, 540, 1211384408, 0)
+GV11B_NVK_WAYLAND_PASS vkcube
+
+[scene-117.log]
+GL_RENDERER:    zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+GL_VERSION:     OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1
+Surface Size:   1920x1080 windowed
+[jellyfish] duration=18: FPS: 15 FrameTime: 68.615 ms
+glmark2 Score: 14
+GV11B_NVK_WAYLAND_PASS glmark
+
+[gl-117.log]
+GL_RENDERER:    zink Vulkan 1.3(GV11B Tegra (NVK GV11B) (MESA_NVK))
+GL_VERSION:     OpenGL ES 3.2 Mesa 26.1.6-1~bpo13+1
+Surface Size:   1920x1080 windowed
+[jellyfish] duration=24: FPS: 16 FrameTime: 64.071 ms
+glmark2 Score: 15
+GV11B_NVK_WAYLAND_PASS glmark
+
+[eg1-117.log]
+Using config: r8g8b8a8
+86 frames in 5 seconds: 17.200001 fps
+
+[eg2-117.log]
+Using config: r8g8b8a8
+87 frames in 5 seconds: 17.400000 fps
+
+[eg3-117.log]
+Using config: r8g8b8a8
+86 frames in 5 seconds: 17.200001 fps
+
+[postboot-ubuntu.txt]
+/boot/Image: OK
+/boot/initrd: OK
+FIEMAP matched all 16386 pages on emmc including both guards
+checked117.img: OK
+keruba-xavier-ext4-persistence-v1
