@@ -982,6 +982,15 @@ impl Files {
     }
 
     #[cfg(any(test, keruba_gv11b_gr))]
+    pub fn nvgpu_control_ofd(&self, fds: &Fds, fd: i32) -> Result<usize> {
+        use crate::nvgpu::{Service, discovery::Endpoint};
+        if self.nvgpu_service(fds, fd)? != Some(Service::Control(Endpoint::Gpu)) {
+            return Err(19);
+        }
+        Self::index(fds, fd)
+    }
+
+    #[cfg(any(test, keruba_gv11b_gr))]
     pub fn nvgpu_poll_ofd(&self, fds: &Fds, fd: i32) -> Result<usize> {
         use crate::nvgpu::Anonymous;
         if self.target(fds, fd)? != Target::Event(EventTarget::NvGpu(Anonymous::HostPoll)) {

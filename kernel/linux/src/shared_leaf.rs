@@ -55,6 +55,14 @@ impl Mmu {
         self.scratch_frame(address, |page| out.copy_from_slice(page));
     }
 
+    #[cfg(keruba_gv11b_gr)]
+    pub(in super::super) fn read_record(&mut self, frame: usize, offset: usize, data: &mut [u8]) {
+        let address = super::dynamic::frame_address(frame).expect("managed queue frame");
+        self.scratch_frame(address, |page| {
+            data.copy_from_slice(&page[offset..offset + data.len()])
+        });
+    }
+
     #[cfg(all(keruba_runtime, keruba_file_alias))]
     pub(in super::super) fn store_cache(&mut self, frame: usize, offset: usize, data: &[u8]) {
         let address = super::dynamic::frame_address(frame).expect("managed file frame");

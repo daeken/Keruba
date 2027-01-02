@@ -13,7 +13,45 @@ use keruba_linux::{
     vfs::Result,
 };
 
+impl nvgpu::queues::UserIo for Kernel<'_> {
+    fn read_record(&mut self, id: usize, off: u64, out: &mut [u8]) -> Result<()> {
+        self.memory.read_gpu_record(id, off, out)
+    }
+    fn put_word(&mut self, id: usize, off: u64, value: u32) -> Result<()> {
+        self.memory.write_gpu_record(id, off, &value.to_le_bytes())
+    }
+    fn execute(&mut self, job: nvgpu::queues::Job<'_>) -> Result<()> {
+        let result =
+            self.graphics
+                .execute(&self.memory, job.owner, job.lane, job.ranges, job.pushes);
+        self.uart.write_args(format_args!(
+            "Keruba nvgpu user lane={} entries={} result={result:?}\n",
+            job.lane,
+            job.pushes.len()
+        ));
+        result
+    }
+    fn failed(&mut self, ch: usize, errno: i32) {
+        self.uart.write_args(format_args!(
+            "Keruba nvgpu user channel={ch} stopped errno={errno}\n"
+        ));
+    }
+}
+
 impl Kernel<'_> {
+    pub(crate) fn service_user_queues(&mut self) {
+        if self
+            .files
+            .nvgpu
+            .as_ref()
+            .is_some_and(Driver::has_user_queues)
+            && let Some(mut driver) = self.files.nvgpu.take()
+        {
+            driver.service_users(self);
+            self.files.nvgpu = Some(driver);
+        }
+    }
+
     /// Bounded ABI diagnostics for early bring-up. No caller addresses,
     /// application contents or file names are emitted.
     pub(crate) fn trace_gpu_call(&mut self, call: crate::Call, result: Result<usize>) {
@@ -38,6 +76,7 @@ impl Kernel<'_> {
 
     pub(crate) fn nvgpu_ioctl(
         &mut self,
+        fd: i32,
         service: Service,
         request: u32,
         arg: usize,
@@ -45,15 +84,22 @@ impl Kernel<'_> {
         self.service_render();
         // As with render_ioctl, serialization lets us separate the GPU state
         // while the driver's nested copies borrow the current address space.
-        let result =
-            if service == Service::Control(Endpoint::Nvmap) && nvmap::sizes(request).is_ok() {
-                self.dispatch_nvmap(request, arg)
-            } else {
-                let mut driver = self.files.nvgpu.take().ok_or(19)?;
-                let result = self.nvgpu_dispatch(&mut driver, service, request, arg);
-                self.files.nvgpu = Some(driver);
-                result
-            };
+        let result = if service == Service::Control(Endpoint::Nvmap)
+            && nvmap::sizes(request).is_ok()
+        {
+            self.dispatch_nvmap(request, arg)
+        } else {
+            let controller =
+                if service == Service::Control(Endpoint::Gpu) && request == channel::OPEN_CHANNEL {
+                    Some(self.files.nvgpu_control_ofd(self.fds(), fd)?)
+                } else {
+                    None
+                };
+            let mut driver = self.files.nvgpu.take().ok_or(19)?;
+            let result = self.nvgpu_dispatch(&mut driver, controller, service, request, arg);
+            self.files.nvgpu = Some(driver);
+            result
+        };
         if matches!(service, Service::Space(_))
             && matches!(request, mapping::UNMAP_BUFFER | mapping::MAP_BUFFER_BATCH)
         {
@@ -235,6 +281,7 @@ impl Kernel<'_> {
     fn open_gpu_queue(
         &mut self,
         driver: &mut Driver,
+        controller: Option<usize>,
         request: u32,
         data: &mut [u8],
     ) -> Result<(i32, usize)> {
@@ -249,7 +296,12 @@ impl Kernel<'_> {
         let fds = &mut self.tables[self.tasks[self.current].fd_table];
         let (fd, ofd) = self.files.nvgpu_anonymous(fds, limit, kind)?;
         let result = channel::encode_fd(request, data, fd as u32).and_then(|()| match op {
-            Operation::OpenChannel { runlist } => driver.open_channel(ofd, runlist),
+            Operation::OpenChannel { runlist } => {
+                let page = driver.control_page(controller.ok_or(9)?, |size| {
+                    self.memory.allocate_gpu_pages(size)
+                })?;
+                driver.open_on(ofd, runlist, page)
+            }
             _ => Ok(()),
         });
         if let Err(e) = result {
@@ -300,6 +352,22 @@ impl Kernel<'_> {
                 if request == channel::SETUP_BIND {
                     channel::encode_setup_bind(data)?;
                 }
+            }
+            Operation::SetupBindUser(spec) => {
+                let buffer = |fd: u32| {
+                    let fd = i32::try_from(fd).map_err(|_| 9)?;
+                    if self.files.getfl(self.fds(), fd)? & 3 != 2 {
+                        return Err(13);
+                    }
+                    self.files
+                        .dma_buf(self.fds(), fd)?
+                        .map(|(_, b)| b.clone())
+                        .ok_or(22)
+                };
+                let userd = buffer(spec.userd.fd)?;
+                let gpfifo = buffer(spec.gpfifo.fd)?;
+                let token = driver.setup_user(ch, spec, userd, gpfifo, self)?;
+                channel::encode_user_setup_bind(data, token)?;
             }
             Operation::AllocObjectContext {
                 class,
@@ -443,6 +511,7 @@ impl Kernel<'_> {
     fn nvgpu_dispatch(
         &mut self,
         driver: &mut Driver,
+        controller: Option<usize>,
         service: Service,
         request: u32,
         arg: usize,
@@ -475,7 +544,7 @@ impl Kernel<'_> {
             Service::Control(Endpoint::Gpu)
                 if matches!(request, channel::OPEN_TSG | channel::OPEN_CHANNEL) =>
             {
-                Some(self.open_gpu_queue(driver, request, data)?)
+                Some(self.open_gpu_queue(driver, controller, request, data)?)
             }
             Service::Tsg(group) => {
                 self.dispatch_group(driver, group, request, data)?;
@@ -532,7 +601,8 @@ impl Kernel<'_> {
                 };
                 // R32 clock queries share the clock-controls bit. Changing
                 // the board clock policy remains unsupported. The syncpoint
-                // address is read-only, with no user doorbells or writable IDs.
+                // address is read-only. Notify writes use a per-controller
+                // coherent page and mediated hardware submission.
                 let count = keruba_linux::xavier::storage_map::gpu::SYNCPOINTS;
                 caps.host.syncpoints = count;
                 caps.host.syncpoints_limit = count;
@@ -544,7 +614,8 @@ impl Kernel<'_> {
                     | (1 << 9)
                     | (1 << 20)
                     | (1 << 23)
-                    | (1 << 26);
+                    | (1 << 26)
+                    | (1 << 30);
                 if endpoint == Endpoint::Gpu && request == discovery::CLK_GET_INFO {
                     caps.clock_state_hz = self.graphics.clock_state()?;
                 }

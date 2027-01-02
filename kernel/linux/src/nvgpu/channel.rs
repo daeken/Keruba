@@ -20,6 +20,18 @@ const EOPNOTSUPP: i32 = 95;
 pub const MAX: usize = 80;
 pub const NOTIFICATION_BYTES: u64 = 16;
 
+/// The GV11B RAM USERD channel record is 512 bytes with 512-byte base alignment.
+/// https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/include/nvgpu/hw/gv11b/hw_ram_gv11b.h
+pub const USERD_BYTES: usize = 512;
+pub const USERD_GP_GET: usize = 0x88;
+pub const USERD_GP_PUT: usize = 0x8c;
+/// Volta GPFIFO records and their documented base alignment are eight bytes.
+/// https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/include/nvgpu/hw/gv11b/hw_pbdma_gv11b.h
+pub const GPFIFO_ENTRY_BYTES: usize = 8;
+
+const QUEUE_DETERMINISTIC: u32 = 1 << 1;
+const QUEUE_USERMODE: u32 = 1 << 3;
+
 const fn code(direction: u32, class: u8, number: u32, bytes: u32) -> u32 {
     direction << 30 | bytes << 16 | (class as u32) << 8 | number
 }
@@ -96,6 +108,7 @@ pub enum Operation {
         disable_dump: bool,
     },
     SetupBind(Queue),
+    SetupBindUser(UserQueue),
     AllocGpfifo(Queue),
     GetUserSyncpoint,
     AllocObjectContext {
@@ -147,6 +160,72 @@ pub struct Queue {
     pub inflight_jobs: u32,
     /// Requires actual deterministic submission support from the runtime.
     pub deterministic: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct QueueBuffer {
+    pub fd: u32,
+    pub offset: u64,
+}
+
+impl QueueBuffer {
+    fn end(self, bytes: usize, alignment: usize, backing_bytes: u64) -> Result<u64, i32> {
+        if self.fd == 0 || !self.offset.is_multiple_of(alignment as u64) {
+            return Err(EINVAL);
+        }
+        checked_fd(self.fd)?;
+        let end = self.offset.checked_add(bytes as u64).ok_or(EINVAL)?;
+        if end > backing_bytes {
+            return Err(EINVAL);
+        }
+        Ok(end)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UserQueue {
+    pub queue: Queue,
+    pub userd: QueueBuffer,
+    pub gpfifo: QueueBuffer,
+}
+
+impl UserQueue {
+    /// Check actual dma-buf extents before retaining them. Supply the backing
+    /// identity separately because distinct descriptors can name the same object.
+    pub fn validate(
+        self,
+        userd_bytes: u64,
+        gpfifo_bytes: u64,
+        same_backing: bool,
+    ) -> Result<(), i32> {
+        if !self.queue.entries.is_power_of_two() {
+            return Err(EINVAL);
+        }
+        let ring_bytes = usize::try_from(u64::from(self.queue.entries) * GPFIFO_ENTRY_BYTES as u64)
+            .map_err(|_| EINVAL)?;
+        let userd_end = self.userd.end(USERD_BYTES, USERD_BYTES, userd_bytes)?;
+        let ring_end = self
+            .gpfifo
+            .end(ring_bytes, GPFIFO_ENTRY_BYTES, gpfifo_bytes)?;
+        if (same_backing || self.userd.fd == self.gpfifo.fd)
+            && self.userd.offset < ring_end
+            && self.gpfifo.offset < userd_end
+        {
+            return Err(EINVAL);
+        }
+        Ok(())
+    }
+
+    /// dma-buf byte offset of an entry in the validated ring.
+    pub fn gpfifo_entry_offset(self, index: u32) -> Result<u64, i32> {
+        if index >= self.queue.entries {
+            return Err(EINVAL);
+        }
+        self.gpfifo
+            .offset
+            .checked_add(u64::from(index) * GPFIFO_ENTRY_BYTES as u64)
+            .ok_or(EINVAL)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -224,25 +303,32 @@ impl Submission {
     /// kernel before enqueueing them. Never use guest descriptor words as a
     /// kernel fetch or an unchecked alternative to this decoded form.
     pub fn push(self, index: u32, user: &mut impl UserMemory) -> Result<Push, i32> {
-        let ptr = entry_ptr(self.entries, self.count, index, 8)?;
-        let mut data = [0; 8];
+        let ptr = entry_ptr(self.entries, self.count, index, GPFIFO_ENTRY_BYTES as u64)?;
+        let mut data = [0; GPFIFO_ENTRY_BYTES];
         user.read(ptr, &mut data)?;
-        let low = word(&data, 0);
-        let high = word(&data, 4);
-        if low & 3 != 0 || high & (3 << 8) != 0 {
-            return Err(EOPNOTSUPP);
-        }
-        let va = (u64::from(high & 0xff) << 32) | u64::from(low);
-        let bytes = ((high >> 10) & 0x1f_ffff) * 4;
-        if bytes == 0 || !gpu_span(va, u64::from(bytes)) {
-            return Err(EINVAL);
-        }
-        Ok(Push {
-            va,
-            bytes,
-            wait: high >> 31 != 0,
-        })
+        decode_push(&data)
     }
+}
+
+/// Decode a snapshot of one ordinary Volta GPFIFO entry from either queue.
+/// The runtime still checks that the entire push is mapped in the channel AS.
+pub fn decode_push(data: &[u8]) -> Result<Push, i32> {
+    let data = data.get(..GPFIFO_ENTRY_BYTES).ok_or(EFAULT)?;
+    let low = word(data, 0);
+    let high = word(data, 4);
+    if low & 3 != 0 || high & (3 << 8) != 0 {
+        return Err(EOPNOTSUPP);
+    }
+    let va = (u64::from(high & 0xff) << 32) | u64::from(low);
+    let bytes = ((high >> 10) & 0x1f_ffff) * 4;
+    if bytes == 0 || !gpu_span(va, u64::from(bytes)) {
+        return Err(EINVAL);
+    }
+    Ok(Push {
+        va,
+        bytes,
+        wait: high >> 31 != 0,
+    })
 }
 
 pub fn decode(endpoint: Endpoint, request: u32, data: &[u8]) -> Result<Operation, i32> {
@@ -294,8 +380,10 @@ pub fn decode(endpoint: Endpoint, request: u32, data: &[u8]) -> Result<Operation
             microseconds: word(data, 0),
         }),
         CHANNEL_WDT => decode_watchdog(data),
-        SETUP_BIND => decode_queue(data, &data[40..76]).map(Operation::SetupBind),
-        ALLOC_GPFIFO_EX => decode_queue(data, &data[12..32]).map(Operation::AllocGpfifo),
+        SETUP_BIND => decode_setup_bind(data),
+        ALLOC_GPFIFO_EX => {
+            decode_queue(data, &data[12..32], QUEUE_DETERMINISTIC).map(Operation::AllocGpfifo)
+        }
         GET_USER_SYNCPOINT => Ok(Operation::GetUserSyncpoint),
         ALLOC_OBJ_CTX => decode_object(data),
         SET_ERROR_NOTIFIER => {
@@ -346,21 +434,39 @@ fn decode_watchdog(data: &[u8]) -> Result<Operation, i32> {
     })
 }
 
-fn decode_queue(data: &[u8], reserved: &[u8]) -> Result<Queue, i32> {
+fn decode_setup_bind(data: &[u8]) -> Result<Operation, i32> {
+    let queue = decode_queue(data, &data[40..76], QUEUE_DETERMINISTIC | QUEUE_USERMODE)?;
+    if word(data, 8) & QUEUE_USERMODE == 0 {
+        return Ok(Operation::SetupBind(queue));
+    }
+    let user = UserQueue {
+        queue,
+        userd: QueueBuffer {
+            fd: word(data, 12),
+            offset: wide(data, 24),
+        },
+        gpfifo: QueueBuffer {
+            fd: word(data, 16),
+            offset: wide(data, 32),
+        },
+    };
+    user.validate(u64::MAX, u64::MAX, false)?;
+    Ok(Operation::SetupBindUser(user))
+}
+
+fn decode_queue(data: &[u8], reserved: &[u8], allowed_flags: u32) -> Result<Queue, i32> {
     let entries = word(data, 0);
     let flags = word(data, 8);
     if !entries.is_power_of_two() || !zero(reserved) {
         return Err(EINVAL);
     }
-    // The only supported flag is deterministic kernel submission. The
-    // userspace USERD/GPFIFO fields have no role in kernel submission.
-    if flags & !2 != 0 {
+    if flags & !allowed_flags != 0 {
         return Err(EOPNOTSUPP);
     }
     Ok(Queue {
         entries,
         inflight_jobs: word(data, 4),
-        deterministic: flags & 2 != 0,
+        deterministic: flags & QUEUE_DETERMINISTIC != 0,
     })
 }
 
@@ -408,7 +514,7 @@ fn decode_submit(data: &[u8]) -> Result<Submission, i32> {
     }
     let entries = wide(data, 0);
     let count = word(data, 8);
-    check_array(entries, count, 8)?;
+    check_array(entries, count, GPFIFO_ENTRY_BYTES as u64)?;
     let sync_file = flags & SYNC_FENCE != 0;
     let wait = if flags & WAIT == 0 {
         None
@@ -472,7 +578,20 @@ pub fn encode_user_syncpoint(
 /// Kernel submission has no user doorbell token.
 pub fn encode_setup_bind(data: &mut [u8]) -> Result<(), i32> {
     let data = data.get_mut(..MAX).ok_or(EFAULT)?;
+    if word(data, 8) & QUEUE_USERMODE != 0 {
+        return Err(EINVAL);
+    }
     data[20..24].fill(0);
+    Ok(())
+}
+
+/// Return the runtime's software queue token after the shared buffers bind.
+pub fn encode_user_setup_bind(data: &mut [u8], token: u32) -> Result<(), i32> {
+    let data = data.get_mut(..MAX).ok_or(EFAULT)?;
+    if token == 0 || word(data, 8) & QUEUE_USERMODE == 0 {
+        return Err(EINVAL);
+    }
+    data[20..24].copy_from_slice(&token.to_le_bytes());
     Ok(())
 }
 
@@ -666,7 +785,7 @@ mod tests {
         encode_setup_bind(&mut data).unwrap();
         assert_eq!(word(&data, 20), 0);
         assert_eq!(word(&data, 16), u32::MAX);
-        for flags in [1, 4, 8, 0x100] {
+        for flags in [1, 4, 0x100] {
             put(&mut data, 8, flags);
             assert_eq!(decode(Channel, SETUP_BIND, &data), Err(EOPNOTSUPP));
         }
@@ -698,6 +817,113 @@ mod tests {
         );
         put(&mut data, 4, 3);
         assert_eq!(decode(Channel, SET_PREEMPTION_MODE, &data), Err(EINVAL));
+    }
+
+    #[test]
+    fn user_setup_bind_exact_fields_and_reply() {
+        let mut data = [0; MAX];
+        put(&mut data, 0, 1024);
+        put(&mut data, 4, 4);
+        put(&mut data, 8, QUEUE_USERMODE | QUEUE_DETERMINISTIC);
+        put(&mut data, 12, 15);
+        put(&mut data, 16, 24);
+        put(&mut data, 20, 0xffff_ffff);
+        put_wide(&mut data, 24, 512);
+        put_wide(&mut data, 32, 8);
+        let Operation::SetupBindUser(user) = decode(Channel, SETUP_BIND, &data).unwrap() else {
+            panic!("expected userspace queue");
+        };
+        assert_eq!(
+            user.queue,
+            Queue {
+                entries: 1024,
+                inflight_jobs: 4,
+                deterministic: true
+            }
+        );
+        assert_eq!(
+            user.userd,
+            QueueBuffer {
+                fd: 15,
+                offset: 512
+            }
+        );
+        assert_eq!(user.gpfifo, QueueBuffer { fd: 24, offset: 8 });
+        assert_eq!(user.validate(1024, 8200, false), Ok(()));
+        assert_eq!(user.validate(1023, 8200, false), Err(EINVAL));
+        assert_eq!(user.validate(1024, 8199, false), Err(EINVAL));
+        assert_eq!(user.validate(8200, 8200, true), Err(EINVAL));
+        assert_eq!(user.gpfifo_entry_offset(1023), Ok(8192));
+        assert_eq!(user.gpfifo_entry_offset(1024), Err(EINVAL));
+
+        let original = data;
+        assert_eq!(encode_setup_bind(&mut data), Err(EINVAL));
+        assert_eq!(encode_user_setup_bind(&mut data, 0), Err(EINVAL));
+        assert_eq!(data, original);
+        encode_user_setup_bind(&mut data, 0xd00a_0019).unwrap();
+        assert_eq!(word(&data, 20), 0xd00a_0019);
+        assert_eq!(&data[..20], &original[..20]);
+        assert_eq!(&data[24..], &original[24..]);
+        assert_eq!(decode(Channel, ALLOC_GPFIFO_EX, &original), Err(EINVAL));
+        let mut legacy = [0; 32];
+        put(&mut legacy, 0, 1024);
+        put(&mut legacy, 8, QUEUE_USERMODE);
+        assert_eq!(decode(Channel, ALLOC_GPFIFO_EX, &legacy), Err(EOPNOTSUPP));
+        put(&mut data, 8, 0);
+        assert_eq!(encode_user_setup_bind(&mut data, 1), Err(EINVAL));
+    }
+
+    #[test]
+    fn user_setup_checks_alignment_aliasing_and_limits() {
+        let mut data = [0; MAX];
+        put(&mut data, 0, 64);
+        put(&mut data, 8, QUEUE_USERMODE);
+        put(&mut data, 12, 7);
+        put(&mut data, 16, 7);
+        put_wide(&mut data, 32, 512);
+        let Operation::SetupBindUser(user) = decode(Channel, SETUP_BIND, &data).unwrap() else {
+            panic!("expected userspace queue");
+        };
+        assert_eq!(user.validate(1024, 1024, true), Ok(()));
+        assert_eq!(user.validate(1024, 1024, false), Ok(()));
+        put_wide(&mut data, 32, 504);
+        assert_eq!(decode(Channel, SETUP_BIND, &data), Err(EINVAL));
+        put_wide(&mut data, 32, 520);
+        assert!(decode(Channel, SETUP_BIND, &data).is_ok());
+        put_wide(&mut data, 32, 516);
+        assert_eq!(decode(Channel, SETUP_BIND, &data), Err(EINVAL));
+        put_wide(&mut data, 32, u64::MAX - 7);
+        assert_eq!(decode(Channel, SETUP_BIND, &data), Err(EINVAL));
+        put_wide(&mut data, 32, 512);
+        put_wide(&mut data, 24, 256);
+        assert_eq!(decode(Channel, SETUP_BIND, &data), Err(EINVAL));
+        put_wide(&mut data, 24, 0);
+        put(&mut data, 12, 0);
+        assert_eq!(decode(Channel, SETUP_BIND, &data), Err(EINVAL));
+        put(&mut data, 12, u32::MAX);
+        assert_eq!(decode(Channel, SETUP_BIND, &data), Err(EINVAL));
+    }
+
+    #[test]
+    fn inline_push_has_the_same_rules_as_mediated_submit() {
+        assert_eq!((USERD_GP_GET, USERD_GP_PUT, USERD_BYTES), (0x88, 0x8c, 512));
+        assert_eq!(GPFIFO_ENTRY_BYTES, 8);
+        let mut entry = [0; GPFIFO_ENTRY_BYTES];
+        put(&mut entry, 0, 0xffff_fffc);
+        put(&mut entry, 4, (1 << 31) | (1 << 10) | 0x7f);
+        assert_eq!(
+            decode_push(&entry),
+            Ok(Push {
+                va: VA_END - 4,
+                bytes: 4,
+                wait: true
+            })
+        );
+        assert_eq!(decode_push(&entry[..7]), Err(EFAULT));
+        put(&mut entry, 4, (2 << 10) | 0x7f);
+        assert_eq!(decode_push(&entry), Err(EINVAL));
+        put(&mut entry, 4, (1 << 8) | (1 << 10));
+        assert_eq!(decode_push(&entry), Err(EOPNOTSUPP));
     }
 
     #[test]

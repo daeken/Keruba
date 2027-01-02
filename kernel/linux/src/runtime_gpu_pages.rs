@@ -140,6 +140,28 @@ impl Memory {
         self.gpu_store.live(id)
     }
 
+    /// USERD and GPFIFO fields are naturally aligned. Read only one
+    /// complete record from the pinned buffer while all alias users are stopped.
+    pub(crate) fn read_gpu_record(
+        &mut self,
+        id: usize,
+        offset: u64,
+        bytes: &mut [u8],
+    ) -> Result<()> {
+        assert!(!self.runs.must_wait());
+        let frames = &self.gpu_store.live(id)?.frames;
+        let at = usize::try_from(offset).map_err(|_| EINVAL)?;
+        let within = at % PAGE;
+        let frame = *frames.get(at / PAGE).ok_or(EINVAL)?;
+        if bytes.len() > PAGE - within {
+            return Err(EINVAL);
+        }
+        super::render_barrier();
+        self.mmu.read_record(frame as usize, within, bytes);
+        super::render_barrier();
+        Ok(())
+    }
+
     /// Update exactly the notification bytes, even if the record spans
     /// two pages. A live allocation token protects all the frames.
     pub(crate) fn write_gpu_record(&mut self, id: usize, offset: u64, data: &[u8]) -> Result<()> {

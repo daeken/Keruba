@@ -1,20 +1,23 @@
-//! Kernel-managed R32 queues. Descriptors are resolved when an ioctl is
+//! R32 queues with kernel-managed physical submissions. Descriptors are resolved when an ioctl is
 //! issued. A channel pins its parent open descriptions, independently of
 //! descriptor numbers or tables. The GPU sees only checked kernel entries.
 
-use super::alloc::vec::Vec;
+use super::alloc::{rc::Rc, vec::Vec};
+mod user;
 use super::{Anonymous, Driver, channel, hardware_owner};
 use crate::{
     fd::{Files, prime::Buffer},
     nouveau::{PUSHES, Ranges, submit::Push, syncobj::UserMemory},
     vfs::Result,
 };
+pub use user::{NOTIFY, UserIo};
 
 pub(super) struct Channel {
     pub(super) ofd: usize,
     pub(super) space: Option<usize>,
     pub(super) group: Option<usize>,
     queue: Option<Ring>,
+    control: Option<Rc<usize>>,
     record: Option<(Buffer, u64)>,
 }
 
@@ -22,6 +25,7 @@ struct Ring {
     lane: u32,
     entries: u32,
     pushes: Vec<Push>,
+    user: Option<user::Producer>,
 }
 
 pub struct Job<'a> {
@@ -49,6 +53,7 @@ impl Driver {
             space: None,
             group: None,
             queue: None,
+            control: None,
             record: None,
         });
         Ok(())
@@ -103,6 +108,7 @@ impl Driver {
         c.group = None;
         // Submission is synchronous. No hardware fetch refers to the ring.
         c.queue = None;
+        self.reap = true;
         Ok(())
     }
 
@@ -135,6 +141,7 @@ impl Driver {
             lane,
             entries: request.entries,
             pushes,
+            user: None,
         });
         Ok(())
     }
@@ -189,6 +196,9 @@ impl Driver {
         let c = self.channels.iter_mut().find(|c| c.ofd == ch).ok_or(9)?;
         let space = c.space.ok_or(22)?;
         let queue = c.queue.as_mut().ok_or(22)?;
+        if queue.user.is_some() {
+            return Err(22);
+        }
         let count = submission.count();
         if count >= queue.entries || count > PUSHES {
             return Err(7);

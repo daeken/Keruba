@@ -81,6 +81,9 @@ pub struct Driver {
     pub notifications: notify::Notifications,
     spaces: Vec<(usize, vm::Vm)>,
     channels: Vec<queues::Channel>,
+    controls: Vec<(usize, alloc::rc::Rc<usize>)>,
+    next_token: u32,
+    reap: bool,
     retiring: [u64; MAX_OFD.div_ceil(64)],
 }
 
@@ -91,6 +94,9 @@ impl Driver {
             notifications: notify::Notifications::default(),
             spaces: Vec::new(),
             channels: Vec::new(),
+            controls: Vec::new(),
+            next_token: 1,
+            reap: false,
             retiring: [0; MAX_OFD.div_ceil(64)],
         }
     }
@@ -136,8 +142,13 @@ impl Driver {
     /// refer back to a channel. Return the two pins to the file table.
     pub fn release(&mut self, ofd: usize) -> [Option<usize>; 2] {
         self.notifications.release(ofd);
+        if let Some(i) = self.controls.iter().position(|(key, _)| *key == ofd) {
+            self.controls.swap_remove(i);
+            self.reap = true;
+        }
         if let Some(i) = self.channels.iter().position(|ch| ch.ofd == ofd) {
             let ch = self.channels.swap_remove(i);
+            self.reap = true;
             return [ch.space, ch.group];
         }
         if let Some(i) = self.spaces.iter().position(|(key, _)| *key == ofd) {
@@ -145,6 +156,10 @@ impl Driver {
             self.retiring[ofd / 64] |= 1 << (ofd % 64);
         }
         [None; 2]
+    }
+
+    pub fn take_reap(&mut self) -> bool {
+        core::mem::take(&mut self.reap)
     }
 
     pub fn take_retirement(&mut self) -> Option<usize> {

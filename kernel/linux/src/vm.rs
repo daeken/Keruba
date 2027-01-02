@@ -237,19 +237,42 @@ impl Kernel<'_> {
         };
         #[cfg(keruba_gv11b_gr)]
         let render = if let Some(node) = file {
-            if self.files.prime.nvmap_pending(node)
-                || self
-                    .files
-                    .nvgpu
-                    .as_ref()
-                    .is_some_and(|drv| drv.endpoint(Target::File(node)).is_some())
-            {
+            if self.files.prime.nvmap_pending(node) {
                 return Err(19);
             }
+            let endpoint = self
+                .files
+                .nvgpu
+                .as_ref()
+                .and_then(|drv| drv.endpoint(Target::File(node)));
             // KMS mmap cookies resolve to the backing inode above. A dma-buf
             // fd names that same inode directly. Both use the render VM's
             // frames and can outlive every handle which created the aliases.
-            let mapping = if let Some(buffer) = self.files.prime.get(node) {
+            let mapping = if let Some(endpoint) = endpoint {
+                use keruba_linux::nvgpu::{Service, discovery::Endpoint};
+                if endpoint != Service::Control(Endpoint::Gpu) {
+                    return Err(19);
+                }
+                if !shared || offset != 0 || bytes != PAGE || perm == Perm::Execute {
+                    return Err(22);
+                }
+                if self.files.getfl(self.fds(), fd as i32)? & 3 != 2 {
+                    return Err(13);
+                }
+                // Per-control coherent memory. No guest-visible CPU alias to
+                // the hardware BAR, runlist, or the physical USERD.
+                let ofd = self.files.nvgpu_control_ofd(self.fds(), fd as i32)?;
+                let page = self
+                    .files
+                    .nvgpu
+                    .as_mut()
+                    .ok_or(19)?
+                    .control_page(ofd, |bytes| self.memory.allocate_gpu_pages(bytes))?;
+                self.uart.write_args(format_args!(
+                    "Keruba nvgpu mapped control notification page\n"
+                ));
+                Some((*page, 0))
+            } else if let Some(buffer) = self.files.prime.get(node) {
                 Some((*buffer.pages, offset as u64))
             } else {
                 self.render_mapping(fd as i32, offset as u64, bytes)?

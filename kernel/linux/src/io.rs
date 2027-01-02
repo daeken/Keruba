@@ -802,7 +802,7 @@ impl Kernel<'_> {
         }
         #[cfg(keruba_gv11b_gr)]
         if let Some(service) = self.files.nvgpu_service(self.fds(), fd)? {
-            return self.nvgpu_ioctl(service, request, arg);
+            return self.nvgpu_ioctl(fd, service, request, arg);
         }
         #[cfg(keruba_gv11b_gr)]
         if self.files.dma_buf(self.fds(), fd)?.is_some() {
