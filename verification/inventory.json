@@ -1392,7 +1392,7 @@
     },
     {
       "id": "XAVIER-ROOT-WINDOW",
-      "profiles": ["xavier-root", "xavier-capture"],
+      "profiles": ["xavier-root", "xavier-capture", "xavier-gpu", "xavier-gpu-capture"],
       "call_sites": [
         {"path": "kernel/linux/src/platform_common.rs", "anchor": "match crate::xavier_root::Volume::open(io, request, readonly)"},
         {"path": "kernel/linux/src/xavier/root.rs", "anchor": "Window::within(self.head, self.blocks, part.first_lba, part.last_lba, total)"},
@@ -1411,7 +1411,7 @@
     },
     {
       "id": "XAVIER-CAPTURE-WINDOW",
-      "profiles": ["xavier-capture"],
+      "profiles": ["xavier-capture", "xavier-gpu-capture"],
       "call_sites": [
         {"path": "kernel/linux/src/xavier/capture.rs", "anchor": "hd60::window::slot(idx, frame.len()).ok_or(EIO)?"},
         {"path": "kernel/linux/src/xavier/capture.rs", "anchor": "hd60::window::elapsed(previous, now, now).is_some()"},
@@ -1422,6 +1422,23 @@
       "status": "verified",
       "claim": "Accepted offsets are aligned, have the requested whole-word length, stay within one video slot and exclude the audio area. Distinct slots are disjoint. The elapsed-time check accepts exactly nondecreasing samples spanning less than 40 ms. Device writes, cache maintenance, the input rate, timer accuracy and physical slot lifetime require separate evidence.",
       "check": "python3 -B verification/xavier-capture-window/verify.py",
+      "depends_on": [
+        "TOOL-VERUS"
+      ]
+    },
+    {
+      "id": "XAVIER-GPFIFO-ENTRY",
+      "profiles": ["xavier-gpu", "xavier-gpu-capture"],
+      "call_sites": [
+        {"path": "kernel/xavier/gv11b/arena.rs", "anchor": "copy::gpfifo_entry(PUSH_VA, stream.len())?"},
+        {"path": "kernel/xavier/gv11b/arena.rs", "anchor": "copy::gpfifo_entry(vm::PUSHBUFFER_VA as u32, length)?"},
+        {"path": "kernel/xavier/gv11b/copy.rs", "anchor": "gpfifo::entry_words(push_va, word_count)"}
+      ],
+      "use": "The GPU driver encodes the virtual command address and dword count in a GPFIFO fetch descriptor.",
+      "scope": "kernel/xavier/gv11b/gpfifo.rs and verification/gv11b-gpfifo/proof.rs, low 32-bit GPU virtual addresses and unprivileged main-level commands",
+      "status": "verified",
+      "claim": "Acceptance is exactly four-byte alignment, a nonzero 21-bit count and a fetch ending within the low 4 GiB. The first word equals the address. The second contains only the count in bits 30 through 10. Page backing, command contents, device execution and DMA completion require separate checks.",
+      "check": "python3 -B verification/gv11b-gpfifo/verify.py",
       "depends_on": [
         "TOOL-VERUS"
       ]

@@ -33,7 +33,9 @@ Use the following filters to see just the Xavier-specific claims. The
 descriptor format for a fixed set of user frames. The [disk image](../verification/xavier-root-window/README.md)
 uses dynamic memory and checks which sectors can hold a guarded root.
 The [capture image](../verification/xavier-capture-window/README.md)
-also checks HD60 Pro buffer offsets and the copy interval. Each board
+also checks HD60 Pro buffer offsets and the copy interval. The
+[GPU image](../verification/gv11b-gpfifo/README.md) checks how the
+driver encodes the address and length of a command buffer. Each board
 suite has its own runner. The generic Arm view omits the board-specific
 claims.
 
@@ -41,6 +43,8 @@ claims.
 python3 -B verification/profiles.py --xavier fixed-initramfs
 python3 -B verification/profiles.py --xavier root
 python3 -B verification/profiles.py --xavier capture
+python3 -B verification/profiles.py --xavier gpu
+python3 -B verification/profiles.py --xavier gpu-capture
 ```
 
 Keep `profiles`, `call_sites` and `use` in the inventory alongside the

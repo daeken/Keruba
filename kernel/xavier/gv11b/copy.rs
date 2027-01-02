@@ -9,11 +9,13 @@
 // https://github.com/torvalds/linux/blob/4282ca8931bb8199f569bb2bb46752b22b6b31f4/drivers/gpu/drm/nouveau/nouveau_bo.c
 // https://github.com/torvalds/linux/blob/4282ca8931bb8199f569bb2bb46752b22b6b31f4/drivers/gpu/drm/nouveau/nouveau_boa0b5.c
 
+#[path = "gpfifo.rs"]
+mod gpfifo;
+
 pub const COPY_WORD_COUNT: usize = 17;
 
 const WORD_BYTES: u32 = 4;
 const VA_LIMIT: u64 = 1 << 32;
-const GPFIFO_MAX_WORDS: usize = (1 << 21) - 1;
 
 const COPY_SUBCHANNEL: u32 = 4;
 const COPY_CLASS: u32 = 0xc3b5;
@@ -94,19 +96,12 @@ pub fn linear_copy(
 /// `word_count` is the number of dwords in the pushbuffer. The two returned
 /// words are little-endian for direct storage in DMA memory.
 pub fn gpfifo_entry(push_va: u32, word_count: usize) -> Option<[u32; 2]> {
-    if push_va & (WORD_BYTES - 1) != 0 || !(1..=GPFIFO_MAX_WORDS).contains(&word_count) {
-        return None;
-    }
-    let push_end = u64::from(push_va) + (word_count as u64) * u64::from(WORD_BYTES);
-    if push_end > VA_LIMIT {
-        return None;
-    }
-
-    Some([push_va, (word_count as u32) << 10].map(u32::to_le))
+    gpfifo::entry_words(push_va, word_count).map(|words| words.map(u32::to_le))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::gpfifo::GPFIFO_MAX_WORDS;
     use super::*;
 
     #[test]
