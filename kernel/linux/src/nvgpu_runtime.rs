@@ -13,11 +13,6 @@ use keruba_linux::{
     vfs::Result,
 };
 
-// A short diagnostic window for the control page ABI. Only the CPU0
-// dispatcher arms or advances it. Record syscall numbers and status,
-// never a user address, pathname, argument buffer or returned value.
-static AFTER_MAP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
-
 impl nvgpu::queues::UserIo for Kernel<'_> {
     fn read_record(&mut self, id: usize, off: u64, out: &mut [u8]) -> Result<()> {
         self.memory.read_gpu_record(id, off, out)
@@ -44,34 +39,6 @@ impl nvgpu::queues::UserIo for Kernel<'_> {
 }
 
 impl Kernel<'_> {
-    pub(crate) fn mark_control_mapping(&self) {
-        AFTER_MAP.store(
-            ((self.task().tid as u64) << 32) | 24,
-            core::sync::atomic::Ordering::Relaxed,
-        );
-    }
-
-    pub(crate) fn trace_control_progress(&mut self, number: usize, result: Result<usize>) {
-        use core::sync::atomic::Ordering;
-        let token = AFTER_MAP.load(Ordering::Relaxed);
-        if token == 0 || self.task().tid != (token >> 32) as i32 {
-            return;
-        }
-        if token as u32 <= 1
-            || number == 98
-            || !self.task().active()
-            || !self.files.has_gpu_control(self.fds())
-        {
-            AFTER_MAP.store(0, Ordering::Relaxed);
-        } else {
-            AFTER_MAP.store(token - 1, Ordering::Relaxed);
-        }
-        let status = result.err().unwrap_or(0);
-        self.uart.write_args(format_args!(
-            "Keruba nvgpu mapped syscall={number} status={status}\n"
-        ));
-    }
-
     pub(crate) fn service_user_queues(&mut self) {
         if self
             .files
@@ -400,6 +367,14 @@ impl Kernel<'_> {
     ) -> Result<Option<i32>> {
         use channel::{Fence, FenceKind, Operation};
         use keruba_linux::fd::{EventTarget, Target};
+        if request == channel::SETUP_BIND {
+            self.uart.write_args(format_args!(
+                "Keruba nvgpu setup entries={} jobs={} flags={:#x}\n",
+                u32::from_le_bytes(data[..4].try_into().unwrap()),
+                u32::from_le_bytes(data[4..8].try_into().unwrap()),
+                u32::from_le_bytes(data[8..12].try_into().unwrap()),
+            ));
+        }
         match channel::decode(channel::Endpoint::Channel, request, data)? {
             Operation::SetupBind(q) | Operation::AllocGpfifo(q) => {
                 driver.setup(ch, q)?;

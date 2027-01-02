@@ -25,7 +25,9 @@ const FIXED_OFFSET: u32 = 1 << 0;
 const CACHEABLE: u32 = 1 << 2;
 const IO_COHERENT: u32 = 1 << 4;
 const DIRECT_KIND_CTRL: u32 = 1 << 8;
-const SUPPORTED_FLAGS: u32 = FIXED_OFFSET | CACHEABLE | IO_COHERENT | DIRECT_KIND_CTRL;
+const PLATFORM_ATOMIC: u32 = 1 << 9;
+const SUPPORTED_FLAGS: u32 =
+    FIXED_OFFSET | CACHEABLE | IO_COHERENT | DIRECT_KIND_CTRL | PLATFORM_ATOMIC;
 const INVALID_KIND: i16 = -1;
 const PITCH_KIND: i16 = 0;
 
@@ -77,6 +79,7 @@ pub struct MapRequest {
     /// A fixed VA must cover real reserved space in the current AS.
     pub va: Option<u64>,
     pub cacheable: bool,
+    /// Effective aperture requirement, including platform atomics on GV11B.
     pub io_coherent: bool,
     buffer_offset: u64,
     /// None maps the whole backing. Explicit lengths are rounded to 4 KiB.
@@ -212,7 +215,10 @@ fn decode_map(data: &[u8]) -> Result<MapRequest, i32> {
         fd,
         va: fixed.then_some(address),
         cacheable: flags & CACHEABLE != 0,
-        io_coherent: flags & IO_COHERENT != 0,
+        // R32 encodes platform read-modify-write support by selecting
+        // SYSMEM_COH. There is no additional atomic bit in the GV11B PTE.
+        // https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/gp10b/mm_gp10b.c#L81-L105
+        io_coherent: flags & (IO_COHERENT | PLATFORM_ATOMIC) != 0,
         buffer_offset,
         bytes: (size != 0).then_some(rounded),
     })
@@ -390,9 +396,23 @@ mod tests {
     }
 
     #[test]
+    fn platform_atomics_request_the_coherent_aperture_even_without_io_flag() {
+        for extra in [0, IO_COHERENT] {
+            let va = 0x2_0000_0000;
+            let mut data = map_payload(FIXED_OFFSET | extra | PLATFORM_ATOMIC, va, 0, PAGE);
+            data[12..16].copy_from_slice(&PAGE_4K.to_le_bytes());
+            assert_eq!(word(&data, 0), 0x301 | extra);
+            let request = decode_map(&data).unwrap();
+            assert!(request.io_coherent && !request.cacheable);
+            assert_eq!(request.va, Some(va));
+            assert_eq!(request.span(PAGE).unwrap().bytes, PAGE);
+        }
+    }
+
+    #[test]
     fn reject_special_pte_attributes_and_negative_fds() {
         let input = map_payload(0, 0, 0, 0);
-        for bit in [1 << 5, 1 << 6, 1 << 7, 1 << 9, 1 << 31] {
+        for bit in [1 << 5, 1 << 6, 1 << 7, 1 << 10, 1 << 31] {
             let bits = DIRECT_KIND_CTRL | bit;
             let mut data = input;
             data[..4].copy_from_slice(&bits.to_le_bytes());

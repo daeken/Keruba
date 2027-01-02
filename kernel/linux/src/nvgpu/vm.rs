@@ -153,7 +153,8 @@ impl Vm {
         install: impl FnOnce(&Ranges) -> Result<()>,
     ) -> Result<u64> {
         // The current GV11B PTE is volatile, pitch-linear, system coherent.
-        // Coherence is maintained even if not required by the caller.
+        // Both IO_COHERENT and PLATFORM_ATOMIC use that aperture.
+        // Retain coherence even if the caller does not request it.
         if req.cacheable || !buffer.linear() || !buffer.layout.coherent {
             return Err(95);
         }
@@ -344,6 +345,38 @@ mod tests {
             )
             .unwrap(),
         )
+    }
+
+    #[test]
+    fn atomic_mappings_need_real_coherent_pages_and_a_volatile_leaf() {
+        let va = XAVIER_REGIONS[0].start;
+        let mut vm = userspace();
+        let mut raw = [0u8; 40];
+        raw[0..4].copy_from_slice(&0x311u32.to_le_bytes());
+        raw[4..6].fill(0xff);
+        raw[12..16].copy_from_slice(&PAGE_4K.to_le_bytes());
+        raw[24..32].copy_from_slice(&4096u64.to_le_bytes());
+        raw[32..40].copy_from_slice(&va.to_le_bytes());
+        let mapping::Operation::Map(r) = mapping::decode(mapping::MAP_BUFFER_EX, &raw).unwrap()
+        else {
+            unreachable!()
+        };
+        let mut b = buffer();
+        b.layout.coherent = false;
+        assert_eq!(vm.map(r, &b, |_| unreachable!()), Err(95));
+        b.layout.coherent = true;
+        let mut cached = r;
+        cached.cacheable = true;
+        assert_eq!(vm.map(cached, &b, |_| unreachable!()), Err(95));
+        assert!(vm.ranges().bindings().is_empty());
+        assert_eq!(
+            vm.map(r, &b, |ranges| {
+                assert_eq!(ranges.lookup(va).unwrap().bytes, 4096);
+                assert!(ranges.lookup(va + 4096).is_none());
+                Ok(())
+            }),
+            Ok(va)
+        );
     }
 
     #[test]
