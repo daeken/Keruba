@@ -43,6 +43,7 @@ desktop_env() {
     export WESTON_RUNTIME_LOADER="$z/lib/$loader" WESTON_RUNTIME_LIBS="$z/lib:$w/lib"
     export FONTCONFIG_FILE="$w/fonts.conf" XDG_CACHE_HOME="$XDG_RUNTIME_DIR/cache"
     export LIBINPUT_QUIRKS_DIR="$w/libinput"
+    export XCOMPOSEFILE="$w/Compose"
     export WESTON_CONFIG_FILE="$XDG_RUNTIME_DIR/keruba-weston.ini"
 }
 case "$mode" in
@@ -102,8 +103,13 @@ case "$mode" in
         export MESA_LOADER_DRIVER_OVERRIDE=kmsro GBM_BACKEND=dri EGL_PLATFORM=drm
         export GBM_BACKENDS_PATH="$w/gbm" LIBGL_DRIVERS_PATH="$w/dri:$z/dri"
         export LIBSEAT_BACKEND=seatd SEATD_SOCK="${SEATD_SOCK:-/run/seatd.sock}"
+        case "${WESTON_REQUIRE_INPUT:-0}" in
+            0) set -- --continue-without-input "$@" ;;
+            1) ;;
+            *) echo "WESTON_REQUIRE_INPUT must be 0 or 1" >&2; exit 2 ;;
+        esac
         launch weston --backend=drm --renderer=gl \
-            --drm-device=card0 --continue-without-input --idle-time=0 --socket="$WAYLAND_DISPLAY" "$@"
+            --drm-device=card0 --idle-time=0 --socket="$WAYLAND_DISPLAY" "$@"
         ;;
     seatd)
         export SEATD_VTBOUND=0

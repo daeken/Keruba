@@ -115,6 +115,8 @@ def main():
         here = Path(__file__).resolve().parent
         shutil.copyfile(here/"fonts.conf", top/"fonts.conf")
         runpy.run_path(str(here/"art.py"))["desktop"](top/"data")
+        compose = package("libx11-data")/"usr/share/X11/locale/en_US.UTF-8/Compose"
+        shutil.copyfile(compose, top/"Compose")
         shutil.copytree(package("libinput-bin")/"usr/share/libinput", top/"libinput")
         if used["libinput-bin"]["Version"] != packages["libinput10"]["Version"]:
             raise ValueError("mismatched libinput rules and library")
