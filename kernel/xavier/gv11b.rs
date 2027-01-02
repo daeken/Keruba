@@ -28,6 +28,12 @@ mod firmware;
 #[path = "gv11b/gr_buffers.rs"]
 mod gr_buffers;
 #[cfg(test)]
+#[path = "gv11b/gr_channel.rs"]
+mod gr_channel;
+#[cfg(test)]
+#[path = "gv11b/gr_device.rs"]
+mod gr_device;
+#[cfg(test)]
 #[path = "gv11b/gr_methods.rs"]
 mod gr_methods;
 #[cfg(any(test, keruba_gv11b_firmware))]

@@ -26,6 +26,7 @@ pub trait Registers {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     Startup,
+    Watchdog,
     GoldenSize,
     ZcullSize,
     PmSize,
@@ -40,6 +41,7 @@ impl Command {
     fn method(self) -> u32 {
         match self {
             Self::Startup => unreachable!("startup is a mailbox handshake"),
+            Self::Watchdog => 0x21,
             Self::GoldenSize => 0x10,
             Self::ZcullSize => 0x16,
             Self::PmSize => 0x25,
@@ -134,6 +136,12 @@ impl<'a, R: Registers> Fecs<'a, R> {
     pub fn wait_ready(&mut self) -> Result<(), Error> {
         self.check()?;
         self.poll(Command::Startup, Reply::Startup).map(|_| ())
+    }
+
+    /// R32 GV11B sets the graphics controller watchdog before querying sizes.
+    pub fn set_watchdog(&mut self) -> Result<(), Error> {
+        self.submit(Command::Watchdog, 0x7fff_ffff, Reply::Startup)
+            .map(|_| ())
     }
 
     pub fn query_sizes(&mut self) -> Result<ContextSizes, Error> {
@@ -318,6 +326,21 @@ mod tests {
                 Event::Barrier,
             ]
         );
+    }
+
+    #[test]
+    fn watchdog_waits_for_exact_pass_after_a_fresh_clear() {
+        let mut hw = Mock::new(&[(MAILBOX0, 2), (MAILBOX0, 1)]);
+        assert_eq!(Fecs::new(&mut hw, 5).set_watchdog(), Ok(()));
+        assert_eq!(
+            hw.writes(),
+            [
+                (CLEAR_MAILBOX0, !0),
+                (METHOD_DATA, 0x7fff_ffff),
+                (METHOD_PUSH, 0x21)
+            ]
+        );
+        assert!(hw.replies.is_empty());
     }
 
     #[test]
