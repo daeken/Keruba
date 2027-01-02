@@ -412,6 +412,15 @@ impl Stream {
                         "GR method/lo/hi/MME",
                         [0x400704, 0x400708, 0x40070c, 0x400710],
                     ),
+                    // GV11B GR_EXCEPTION.SKED does not identify the failing
+                    // check by itself. Sample before teardown, never W1C the
+                    // latch or change the checks to make a launch succeed.
+                    // R32 hw_gr_gv11b.h: gr_sked_hww_esr{,_en},
+                    // gr_pri_sked_activity, gr_pri_gpc0_tpc0_sm_cache_control.
+                    (
+                        "GR SKED ESR/enable/activity/SM0 cache",
+                        [0x407020, 0x407024, 0x407054, 0x50433c],
+                    ),
                     (
                         "FECS host/status/current/new",
                         [0x409c18, 0x409400, 0x409b00, 0x409b04],
@@ -722,6 +731,51 @@ pub(super) mod tests {
         assert_eq!(s.memory.gpfifo[4..6], kernel);
         assert_eq!(s.memory.fence[0], (u32::MAX - 2).to_le());
         assert_eq!(hw.flushes, 4 * 5);
+    }
+
+    #[test]
+    fn scheduler_fault_reports_status_without_clearing_or_retrying() {
+        let (mut s, p) = setup(0x9000_0000);
+        let ptr = &raw mut *s;
+        let mut hw = Mock::new(ptr);
+        let mut stream = Stream::new(&p, 2).unwrap();
+        let evidence = [
+            (0x407020, 0x82000000),
+            (0x407024, 0x02000004),
+            (0x407054, 7),
+            (0x50433c, 0x1234),
+        ];
+        hw.on_release
+            .extend([(0x400100, 1 << 21), (0x400108, 1 << 8)]);
+        hw.on_release.extend(evidence);
+        let mut reports = Vec::new();
+        unsafe {
+            stream.bind(&mut hw, |_, _| {}).unwrap();
+            assert_eq!(
+                stream.issue(
+                    &mut hw,
+                    ptr,
+                    &[],
+                    SubmitOptions::default(),
+                    |label, values| {
+                        if label == "GR SKED ESR/enable/activity/SM0 cache" {
+                            reports.push(values);
+                        }
+                    }
+                ),
+                Err(Error::Fault)
+            );
+            assert_eq!(
+                stream.issue(&mut hw, ptr, &[], SubmitOptions::default(), |_, _| {}),
+                Err(Error::State)
+            );
+        }
+        assert_eq!(reports, [evidence.map(|(_, value)| value)]);
+        for (reg, value) in evidence {
+            assert_eq!(hw.regs[&reg], value);
+        }
+        assert!(hw.acknowledged.is_empty());
+        stream.stop(&mut hw, |_, _| {}).unwrap();
     }
 
     #[test]

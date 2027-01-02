@@ -560,7 +560,11 @@ impl Engines {
             }
             Err(e) => {
                 if !options.disable_dump {
-                    driver_log(format_args!("Keruba render EXEC failed {e:?}\n"));
+                    driver_log(format_args!(
+                        "Keruba render EXEC failed {e:?} channel={channel} slot={slot} lane={idx} runlist={runlist:?} pushes={} prior={}\n",
+                        pushes.len(),
+                        active.completions
+                    ));
                 }
                 self.fail()
             }
