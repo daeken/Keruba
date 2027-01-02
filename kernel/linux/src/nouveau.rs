@@ -8,7 +8,7 @@ pub mod gem;
 pub mod submit;
 pub mod syncobj;
 
-use self::alloc::vec::Vec;
+use self::alloc::{rc::Rc, vec::Vec};
 use crate::{
     fd::Target,
     vfs::{Node, Result},
@@ -20,12 +20,24 @@ pub const VERSION: u32 = 0xc040_6400;
 pub const GET_CAP: u32 = 0xc010_640c;
 pub const MAX: usize = device::MAX;
 pub const USER_END: u64 = 1 << 39;
-pub const PUSHES: u32 = 512;
+/// Keep one entry for kernel completion and one empty ring slot.
+pub const PUSHES: u32 = 126;
+
+pub type Ranges = bindings::Bindings<Rc<usize>>;
+
+/// Work is serialized. A successful call includes any required TLB flush
+/// and visibility of GPU output to all coherent CPU mappings.
+pub trait Queue: UserMemory {
+    fn install(&mut self, ofd: usize, ranges: &Ranges) -> Result<()>;
+    fn execute(&mut self, ofd: usize, ranges: &Ranges, pushes: &[submit::Push]) -> Result<()>;
+}
 
 pub fn sizes(request: u32) -> Result<(usize, usize)> {
     match request {
         VERSION => Ok((64, 64)),
         GET_CAP => Ok((16, 16)),
+        _ if gem::sizes(request).is_ok() => gem::sizes(request),
+        _ if submit::sizes(request).is_ok() => submit::sizes(request),
         _ if syncobj::sizes(request).is_ok() => syncobj::sizes(request),
         _ => device::sizes(request),
     }
@@ -169,6 +181,8 @@ struct Client {
     ofd: usize,
     device: device::Device,
     sync: syncobj::Table,
+    buffers: gem::Table<Rc<usize>>,
+    bindings: Ranges,
 }
 
 pub struct Render {
@@ -176,6 +190,8 @@ pub struct Render {
     revision: u8,
     clients: Vec<Client>,
     channel: Slot,
+    offsets: gem::MmapOffsets,
+    reap: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -194,6 +210,8 @@ impl Render {
             revision,
             clients: Vec::new(),
             channel: Slot::default(),
+            offsets: gem::MmapOffsets::new(),
+            reap: false,
         }
     }
 
@@ -221,8 +239,17 @@ impl Render {
             ofd,
             device: device::Device::new(),
             sync: syncobj::Table::new(),
+            buffers: gem::Table::new(),
+            bindings: Ranges::new(),
         });
         Ok(())
+    }
+
+    /// The index is borrowed through the open description for this syscall.
+    pub fn mapping(&self, ofd: usize, cookie: u64, len: usize) -> Result<(usize, u64)> {
+        let c = self.clients.iter().find(|c| c.ofd == ofd).ok_or(9)?;
+        let m = c.buffers.mapping(cookie, len as u64)?;
+        Ok((*m.buffer.backing.object, m.byte_offset))
     }
 
     pub fn release(&mut self, ofd: usize) {
@@ -232,7 +259,86 @@ impl Render {
                 .close(&mut self.channel)
                 .expect("owned render channel");
             self.clients.swap_remove(i);
+            self.reap = true;
         }
+    }
+
+    pub fn take_reap(&mut self) -> bool {
+        core::mem::take(&mut self.reap)
+    }
+
+    pub fn gem<B: gem::Backend<Object = Rc<usize>>>(
+        &mut self,
+        call: Call,
+        data: &mut [u8],
+        backend: &mut B,
+        copyout: impl FnOnce(&mut B, &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let c = self
+            .clients
+            .iter_mut()
+            .find(|c| c.ofd == call.ofd)
+            .ok_or(9)?;
+        if c.device.vm().is_none() {
+            return Err(22);
+        }
+        // Both a failed NEW reply and a CLOSE may drop the last strong pin.
+        self.reap |= matches!(call.request, gem::NEW | gem::CLOSE);
+        c.buffers
+            .ioctl(call.request, data, &self.offsets, backend, copyout)?;
+        if call.request == gem::NEW {
+            c.device.mark_gem_allocated();
+        }
+        Ok(())
+    }
+
+    pub fn submit(&mut self, call: Call, data: &[u8], queue: &mut impl Queue) -> Result<Outcome> {
+        let c = self
+            .clients
+            .iter_mut()
+            .find(|c| c.ofd == call.ofd)
+            .ok_or(9)?;
+        let vm = c.device.vm().ok_or(22)?;
+        match call.request {
+            submit::VM_BIND => {
+                let job = submit::parse_bind(data, vm, queue)?;
+                c.sync.check_signals(&job.signals)?;
+                if !c.sync.dependencies_ready(&job.waits)? {
+                    return Err(16);
+                }
+                let plan = c.bindings.plan(&job.ops, |handle| {
+                    let buf = c.buffers.lookup(handle)?;
+                    if buf.allocation.placement != gem::Placement::Gart {
+                        return Err(22);
+                    }
+                    Ok((buf.backing.object.clone(), buf.allocation.size))
+                })?;
+                // Preserve old pins until no TLB can reference the previous mappings.
+                queue.install(c.ofd, &plan)?;
+                c.bindings = plan;
+                self.reap = true;
+                c.sync.signal_completed(&job.signals)?;
+            }
+            submit::EXEC => {
+                let job = submit::parse_exec(data, vm, PUSHES as usize, queue)?;
+                if c.device.channel().map(|v| v.id as u32) != Some(job.channel) {
+                    return Err(2);
+                }
+                c.sync.check_signals(&job.signals)?;
+                if !c.sync.dependencies_ready(&job.waits)? {
+                    return Err(16);
+                }
+                for push in &job.pushes {
+                    c.bindings.walk(push.va, push.bytes.into(), |span| {
+                        if span.kind == 0 { Ok(()) } else { Err(22) }
+                    })?;
+                }
+                queue.execute(c.ofd, &c.bindings, &job.pushes)?;
+                c.sync.signal_completed(&job.signals)?;
+            }
+            _ => return Err(25),
+        }
+        Ok(Outcome::Complete)
     }
 
     pub fn ioctl(

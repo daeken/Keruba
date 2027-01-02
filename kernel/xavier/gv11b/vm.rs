@@ -365,6 +365,33 @@ pub fn program_ramin(ramin: &mut [u32; 1024], tables_pa: u64, inclusive_limit: u
         return false;
     }
 
+    write_ramin(ramin, tables_pa, inclusive_limit);
+    true
+}
+
+/// The render page-table pool supplies one aligned PDB page in the Xavier
+/// 38-bit DMA aperture. R32 gk20a/mm_gk20a.c writes both halves of the
+/// inclusive VA limit; hw_ram_gv11b.h likewise defines PDB high words
+/// for the channel and for each subcontext.
+#[cfg(any(test, keruba_gv11b_gr))]
+pub(super) fn program_gr_ramin(
+    ramin: &mut [u32; 1024],
+    root_dma: u64,
+    inclusive_limit: u64,
+) -> bool {
+    if root_dma == 0
+        || root_dma >= 1 << 38
+        || root_dma & PAGE_MASK != 0
+        || inclusive_limit >= 1 << 40
+        || inclusive_limit & PAGE_MASK != PAGE_MASK
+    {
+        return false;
+    }
+    write_ramin(ramin, root_dma, inclusive_limit);
+    true
+}
+
+fn write_ramin(ramin: &mut [u32; 1024], tables_pa: u64, inclusive_limit: u64) {
     const PDB: usize = 0x200 / 4;
     const LIMIT: usize = 0x208 / 4;
     const VEID: usize = 0x21c / 4;
@@ -377,9 +404,10 @@ pub fn program_ramin(ramin: &mut [u32; 1024], tables_pa: u64, inclusive_limit: u
     // version 2 tables, and the format's 64 KiB large-page selector.
     let pdb = (tables_pa | COHERENT_SYSTEM | (1 << 2) | (1 << 10) | (1 << 11)) as u32;
     ramin[PDB] = pdb.to_le();
-    ramin[PDB + 1] = 0;
+    let pdb_hi = ((tables_pa >> 32) as u32).to_le();
+    ramin[PDB + 1] = pdb_hi;
     ramin[LIMIT] = (inclusive_limit as u32).to_le();
-    ramin[LIMIT + 1] = 0;
+    ramin[LIMIT + 1] = ((inclusive_limit >> 32) as u32).to_le();
     ramin[VEID] = 0;
 
     let subcontexts = &mut ramin[SUBCONTEXTS..SUBCONTEXTS + SUBCONTEXT_COUNT * SUBCONTEXT_WORDS];
@@ -387,10 +415,9 @@ pub fn program_ramin(ramin: &mut [u32; 1024], tables_pa: u64, inclusive_limit: u
         slot.copy_from_slice(&[1u32.to_le(), 1u32.to_le(), 0, 0]);
     }
     subcontexts[0] = pdb.to_le();
-    subcontexts[1] = 0;
+    subcontexts[1] = pdb_hi;
     ramin[VALID_MASK] = 1u32.to_le();
     ramin[VALID_MASK + 1] = 0;
-    true
 }
 
 #[cfg(test)]
@@ -790,6 +817,29 @@ mod tests {
         assert_eq!(root.pd0[6..9], [[0; 2]; 3]);
         assert_eq!(root.pd0[9], [1, 0]);
         assert_eq!(source.pt[0][0], 0);
+    }
+
+    #[test]
+    fn render_root_uses_one_38_bit_page_and_full_40_bit_limit() {
+        let mut ramin = [0xdead_beef; 1024];
+        let last_root = (1u64 << 38) - PAGE_SIZE as u64;
+        let last_va = (1u64 << 40) - 1;
+        for (root, limit) in [
+            (0, last_va),
+            (last_root + 4, last_va),
+            (1 << 38, last_va),
+            (last_root, last_va - 1),
+            (last_root, last_va + PAGE_SIZE as u64),
+        ] {
+            assert!(!program_gr_ramin(&mut ramin, root, limit));
+        }
+        assert!(ramin.iter().all(|&v| v == 0xdead_beef));
+        assert!(program_gr_ramin(&mut ramin, last_root, last_va));
+        assert_eq!(u32::from_le(ramin[0x204 / 4]), 0x3f);
+        assert_eq!(ramin[0x2a4 / 4], ramin[0x204 / 4]);
+        assert_eq!(u32::from_le(ramin[0x208 / 4]), u32::MAX);
+        assert_eq!(u32::from_le(ramin[0x20c / 4]), 0xff);
+        assert_eq!(ramin[0x210 / 4], 0xdead_beef);
     }
 
     #[test]

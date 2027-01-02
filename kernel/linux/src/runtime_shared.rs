@@ -71,6 +71,11 @@ impl Tables {
         &mut self.frames
     }
 
+    #[cfg(keruba_gv11b_gr)]
+    pub(super) fn gpu_frames(&mut self) -> &mut SharedFrames {
+        self.frames_mut()
+    }
+
     pub(super) fn claim_region(&mut self, slot: usize, region: usize) {
         self.entries[slot].claim(region, [Entry::EMPTY; PAGES]);
     }

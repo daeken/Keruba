@@ -145,6 +145,12 @@ pub(crate) fn render_revision() -> Option<u8> {
         .ok()
 }
 
+#[cfg(keruba_gv11b_gr)]
+#[path = "gpu/render.rs"]
+mod render;
+#[cfg(keruba_gv11b_gr)]
+pub(crate) use render::{render_barrier, render_kind, stage_render};
+
 fn fence_seed() -> u32 {
     let cycles: u64;
     // SAFETY: read the architectural counter for a per-boot semaphore value.

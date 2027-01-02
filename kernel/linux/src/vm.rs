@@ -221,6 +221,16 @@ impl Kernel<'_> {
             }
             Some(node)
         };
+        #[cfg(keruba_gv11b_gr)]
+        let render = if file.is_some() {
+            let mapping = self.render_mapping(fd as i32, offset as u64, bytes)?;
+            if mapping.is_some() && (!shared || perm == Perm::Execute) {
+                return Err(22);
+            }
+            mapping
+        } else {
+            None
+        };
         // A DRM mmap offset names a private shmem object in this file
         // description. The shared-file cache holds its own backing reference.
         #[cfg(feature = "xavier-kms")]
@@ -282,6 +292,13 @@ impl Kernel<'_> {
             // Save only the observed occupied prefix. If population fails
             // the candidate is still eligible on the next call.
             self.spaces[mm].search = search;
+        }
+        #[cfg(keruba_gv11b_gr)]
+        if let Some((id, offset)) = render {
+            let space = self.spaces[mm].space_mut();
+            self.memory
+                .map_gpu_pages(space, start..start + bytes, id, offset, perm, replace)?;
+            return Ok(start);
         }
         if shared && file.is_none() {
             let space = self.spaces[self.tasks[self.current].mm].space_mut();

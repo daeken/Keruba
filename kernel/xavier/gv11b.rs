@@ -48,6 +48,12 @@ mod gr_methods;
 #[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_platform.rs"]
 mod gr_platform;
+#[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gv11b/gr_push.rs"]
+pub mod gr_push;
+#[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gv11b/render_vm.rs"]
+pub mod render_vm;
 #[cfg(any(test, keruba_gv11b_firmware))]
 #[path = "gv11b/gr_tables.rs"]
 pub mod gr_tables;

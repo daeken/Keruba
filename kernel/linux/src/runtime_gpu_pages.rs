@@ -1,0 +1,228 @@
+//! Page leases shared by the CPU MMU and the Xavier render VM.
+//!
+//! Every allocation owns one shared-frame reference per page. Render handles,
+//! GPU bindings and in-flight work retain the allocation token. CPU aliases
+//! retain their individual frames through the ordinary shared mapping path.
+//! The render service must hold its tokens through quiescence and completed
+//! GPU TLB invalidation, including when channel retirement fails.
+
+extern crate alloc;
+
+use self::alloc::{
+    rc::{Rc, Weak},
+    vec::Vec,
+};
+use super::{
+    Memory, NO_MEMORY, PAGE, Perm, Result, Space, platform::dynamic, shared::Entry, with_pool,
+};
+use core::ops::Range;
+
+const EINVAL: i32 = 22;
+const ENOENT: i32 = 2;
+const EEXIST: i32 = 17;
+const EACCES: i32 = 13;
+// The pinned Nouveau GV11B platform sets dma_bits = 38, independently of VA width.
+const DMA_END: u64 = 1 << 38;
+
+pub(crate) struct GpuPages {
+    owner: Weak<usize>,
+    frames: Vec<u32>,
+    dma: Vec<u64>,
+}
+
+impl GpuPages {
+    /// DMA addresses in BO page order, including discontiguous backing.
+    pub(crate) fn dma_slice(&self, offset: u64, bytes: u64) -> Result<&[u64]> {
+        self.dma.get(page_range(offset, bytes)?).ok_or(EINVAL)
+    }
+}
+
+pub(super) struct Store {
+    slots: Vec<Option<GpuPages>>,
+    first_free: usize,
+}
+
+impl Store {
+    pub(super) const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            first_free: 0,
+        }
+    }
+
+    fn reserve(&mut self) -> Result<usize> {
+        let slot = self.first_free;
+        if slot == self.slots.len() {
+            self.slots.try_reserve(1).map_err(|_| NO_MEMORY)?;
+        }
+        Ok(slot)
+    }
+
+    fn insert(&mut self, slot: usize, pages: GpuPages) {
+        assert_eq!(slot, self.first_free);
+        if slot == self.slots.len() {
+            self.slots.push(Some(pages));
+        } else {
+            assert!(self.slots[slot].replace(pages).is_none());
+        }
+        self.first_free += 1;
+        while self.slots.get(self.first_free).is_some_and(Option::is_some) {
+            self.first_free += 1;
+        }
+    }
+
+    fn live(&self, id: usize) -> Result<&GpuPages> {
+        self.slots
+            .get(id)
+            .and_then(Option::as_ref)
+            .filter(|pages| pages.owner.strong_count() != 0)
+            .ok_or(ENOENT)
+    }
+
+    fn take_unused(&mut self, slot: usize) -> Option<GpuPages> {
+        let entry = &mut self.slots[slot];
+        if entry.as_ref()?.owner.strong_count() != 0 {
+            return None;
+        }
+        self.first_free = self.first_free.min(slot);
+        entry.take()
+    }
+}
+
+impl Memory {
+    /// Allocate zeroed 4 KiB data pages for the admitted coherent, direct-DMA
+    /// Xavier device. The caller retains the returned token for every GPU
+    /// mapping and job that may still access the backing.
+    pub(crate) fn allocate_gpu_pages(&mut self, bytes: u64) -> Result<Rc<usize>> {
+        let count = page_range(0, bytes)?.end;
+        if count >= self.available() {
+            return Err(NO_MEMORY);
+        }
+        let mut frames = Vec::new();
+        let mut dma = Vec::new();
+        frames.try_reserve_exact(count).map_err(|_| NO_MEMORY)?;
+        dma.try_reserve_exact(count).map_err(|_| NO_MEMORY)?;
+        let index = self.gpu_store.reserve()?;
+        // Heap metadata also consumes managed frames. Include one spare page
+        // for Rc's marker, since the small-object slab may have to grow.
+        if count >= self.available() {
+            return Err(NO_MEMORY);
+        }
+        let mut identities = self.reserve_ids(count as u64)?;
+        let lease = Rc::new(index);
+        for _ in 0..count {
+            let frame = with_pool(|pool| pool.take_shared()).expect("preflighted GPU frame");
+            let Some(address) = dynamic::gpu_frame_address(frame).filter(|&p| valid_dma(p)) else {
+                assert!(with_pool(|pool| pool.release_shared(frame)));
+                self.release_gpu_frames(&frames);
+                return Err(NO_MEMORY);
+            };
+            let pinned = self.shared.gpu_frames();
+            pinned.occupy(frame, identities.take());
+            pinned.retain(frame);
+            self.mmu.zero_shared(frame);
+            frames.push(u32::try_from(frame).expect("shared frame ID"));
+            dma.push(address);
+        }
+        self.gpu_store.insert(
+            index,
+            GpuPages {
+                owner: Rc::downgrade(&lease),
+                frames,
+                dma,
+            },
+        );
+        Ok(lease)
+    }
+
+    /// The index comes from a live strong token held by the render service.
+    pub(crate) fn gpu_pages(&self, id: usize) -> Result<&GpuPages> {
+        self.gpu_store.live(id)
+    }
+
+    pub(crate) fn map_gpu_pages(
+        &mut self,
+        space: &mut Space,
+        range: Range<usize>,
+        id: usize,
+        offset: u64,
+        perm: Perm,
+        replace: bool,
+    ) -> Result<()> {
+        self.authorize(space);
+        let Range { start, end } = range;
+        if !Self::valid(start, end) {
+            return Err(EINVAL);
+        }
+        if perm == Perm::Execute {
+            return Err(EACCES);
+        }
+        let source = page_range(offset, (end - start) as u64)?;
+        if source.end > self.gpu_pages(id)?.frames.len() {
+            return Err(EINVAL);
+        }
+        if !replace && (start..end).step_by(PAGE).any(|va| self.mapped(space, va)) {
+            return Err(EEXIST);
+        }
+        let needed = space.region_cost(start, end)?;
+        let available = self.available();
+        if needed > available
+            && (!replace || needed > available + self.reclaimable(space, start..end))
+        {
+            return Err(NO_MEMORY);
+        }
+        if replace {
+            self.unmap(space, start, end)
+                .expect("checked GPU alias range");
+        }
+        for (va, page) in (start..end).step_by(PAGE).zip(source) {
+            let frame = self.gpu_store.slots[id]
+                .as_ref()
+                .expect("live GPU backing")
+                .frames[page];
+            self.attach_alias(space, va, Entry::new(frame as usize, perm));
+        }
+        Ok(())
+    }
+
+    /// The syscall dispatcher calls this after releasing render file, binding
+    /// or job references. Mapped CPU pages remain pinned until their aliases
+    /// are withdrawn, even when the render allocation has been collected.
+    pub(crate) fn reap_gpu_pages(&mut self) {
+        for slot in 0..self.gpu_store.slots.len() {
+            if let Some(pages) = self.gpu_store.take_unused(slot) {
+                self.release_gpu_frames(&pages.frames);
+            }
+        }
+        while self.gpu_store.slots.last().is_some_and(Option::is_none) {
+            self.gpu_store.slots.pop();
+        }
+    }
+
+    fn release_gpu_frames(&mut self, frames: &[u32]) {
+        let pinned = self.shared.gpu_frames();
+        with_pool(|pool| {
+            for &frame in frames {
+                let frame = frame as usize;
+                if pinned.release(frame) {
+                    assert!(pool.release_shared(frame));
+                }
+            }
+        });
+    }
+}
+
+fn page_range(offset: u64, bytes: u64) -> Result<Range<usize>> {
+    let page = PAGE as u64;
+    if bytes == 0 || !offset.is_multiple_of(page) || !bytes.is_multiple_of(page) {
+        return Err(EINVAL);
+    }
+    let end = offset.checked_add(bytes).ok_or(EINVAL)?;
+    let start = usize::try_from(offset / page).map_err(|_| EINVAL)?;
+    let end = usize::try_from(end / page).map_err(|_| EINVAL)?;
+    Ok(start..end)
+}
+
+fn valid_dma(address: u64) -> bool {
+    address != 0 && address < DMA_END && address.is_multiple_of(PAGE as u64)
+}

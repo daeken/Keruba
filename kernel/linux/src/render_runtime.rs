@@ -1,5 +1,8 @@
 //! Serialized Nouveau dispatch. No outstanding user borrows across a retry.
+extern crate alloc;
+use self::alloc::rc::Rc;
 use crate::{Kernel, memory};
+use keruba_linux::nouveau::{Queue, Ranges, gem, submit};
 use keruba_linux::{
     nouveau::{
         self, Call, Render,
@@ -19,6 +22,23 @@ impl UserMemory for Kernel<'_> {
 }
 
 impl Kernel<'_> {
+    pub(crate) fn render_mapping(
+        &self,
+        fd: i32,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<(usize, u64)>> {
+        let Some(ofd) = self.files.render_client(self.fds(), fd)? else {
+            return Ok(None);
+        };
+        self.files
+            .render
+            .as_ref()
+            .ok_or(19)?
+            .mapping(ofd, offset, len)
+            .map(Some)
+    }
+
     pub(crate) fn render_ioctl(&mut self, ofd: usize, request: u32, arg: usize) -> Result<usize> {
         // The dispatcher holds the CPU0 lock. Temporarily separate the endpoint
         // from the kernel so nested array copies can use the current VM.
@@ -53,7 +73,24 @@ impl Kernel<'_> {
             now_ns: memory::nanos(),
             retry: self.task().pending.deadline,
         };
-        match node.ioctl(call, &mut buf[..input], self)? {
+        if gem::sizes(request).is_ok() {
+            if request == gem::NEW {
+                let domain = u32::from_le_bytes(buf[4..8].try_into().unwrap());
+                let size = u64::from_le_bytes(buf[8..16].try_into().unwrap());
+                self.uart.write_args(format_args!(
+                    "Keruba GEM bytes={size} domain={domain:#x} kind={:#x}\n",
+                    buf[37]
+                ));
+            }
+            node.gem(call, &mut buf[..input], self, |k, b| k.copyout(arg, b))?;
+            return Ok(0);
+        }
+        let outcome = if submit::sizes(request).is_ok() {
+            node.submit(call, &buf[..input], self)?
+        } else {
+            node.ioctl(call, &mut buf[..input], self)?
+        };
+        match outcome {
             Outcome::Complete => {
                 if output != 0 {
                     self.copyout(arg, &buf[..output])?;
@@ -65,5 +102,58 @@ impl Kernel<'_> {
                 Err(crate::RETRY)
             }
         }
+    }
+}
+
+impl gem::Backend for Kernel<'_> {
+    type Object = Rc<usize>;
+
+    fn allocate(&mut self, req: gem::Allocation) -> Result<gem::Backing<Self::Object>> {
+        if !memory::render_kind(req.kind) {
+            return Err(22);
+        }
+        // GART alignment applies to GPU VA. VM_BIND maps 4 KiB pages
+        // individually and the CPU can map every shared-memory allocation.
+        let object = self.memory.allocate_gpu_pages(req.size)?;
+        Ok(gem::Backing {
+            object,
+            cpu_visible: true,
+        })
+    }
+
+    fn release(&mut self, object: Self::Object) {
+        drop(object);
+    }
+
+    fn cpu_prepare(&mut self, object: &Self::Object, _: bool, _: u64) -> Result<bool> {
+        self.memory.gpu_pages(**object)?;
+        // Synchronous submissions drain before leaving the dispatcher.
+        memory::render_barrier();
+        Ok(true)
+    }
+
+    fn cpu_finish(&mut self, object: &Self::Object) -> Result<()> {
+        self.memory.gpu_pages(**object)?;
+        memory::render_barrier();
+        Ok(())
+    }
+}
+
+impl Queue for Kernel<'_> {
+    fn install(&mut self, _ofd: usize, ranges: &Ranges) -> Result<()> {
+        memory::stage_render(&self.memory, ranges)
+    }
+
+    fn execute(&mut self, _ofd: usize, _ranges: &Ranges, pushes: &[submit::Push]) -> Result<()> {
+        if pushes.is_empty() {
+            return Ok(());
+        }
+        self.uart.write_args(format_args!(
+            "Keruba render {} pushes first={:#x}/{}\n",
+            pushes.len(),
+            pushes[0].va,
+            pushes[0].bytes
+        ));
+        Err(95)
     }
 }

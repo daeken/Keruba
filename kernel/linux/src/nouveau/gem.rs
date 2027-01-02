@@ -245,12 +245,12 @@ impl<T> Table<T> {
         Err(EINVAL)
     }
 
-    fn create(
+    fn create<B: Backend<Object = T>>(
         &mut self,
         data: &mut [u8],
         offsets: &MmapOffsets,
-        backend: &mut impl Backend<Object = T>,
-        copyout: impl FnOnce(&[u8]) -> Result<(), i32>,
+        backend: &mut B,
+        copyout: impl FnOnce(&mut B, &[u8]) -> Result<(), i32>,
     ) -> Result<(), i32> {
         let request = Allocation::decode(data)?;
         let slot = self.free;
@@ -284,7 +284,7 @@ impl<T> Table<T> {
         };
         // Keep ignored channel_hint and align intact in NEW's trailing bytes.
         buffer.encode(handle, data);
-        if let Err(err) = copyout(data) {
+        if let Err(err) = copyout(backend, data) {
             backend.release(buffer.backing.object);
             return Err(err);
         }
@@ -305,13 +305,13 @@ impl<T> Table<T> {
     /// copyout is called only for successful read/write ioctls; NEW drops its
     /// provisional BO if the final copy fails. Keep exclusive open access until
     /// it returns. CPU_PREP may block and needs GPU completion to progress.
-    pub fn ioctl(
+    pub fn ioctl<B: Backend<Object = T>>(
         &mut self,
         request: u32,
         data: &mut [u8],
         offsets: &MmapOffsets,
-        backend: &mut impl Backend<Object = T>,
-        copyout: impl FnOnce(&[u8]) -> Result<(), i32>,
+        backend: &mut B,
+        copyout: impl FnOnce(&mut B, &[u8]) -> Result<(), i32>,
     ) -> Result<(), i32> {
         let (length, _) = sizes(request)?;
         if data.len() != length {
@@ -335,7 +335,7 @@ impl<T> Table<T> {
             }
             INFO => {
                 self.lookup(handle)?.encode(handle, data);
-                copyout(data)
+                copyout(backend, data)
             }
             CPU_PREP => {
                 let flags = word(data, 4);
@@ -425,7 +425,7 @@ mod tests {
         b[..4].copy_from_slice(&h.to_le_bytes());
         b
     }
-    fn no_output(_: &[u8]) -> Result<(), i32> {
+    fn no_output(_: &mut Mock, _: &[u8]) -> Result<(), i32> {
         panic!("unexpected copyout")
     }
 
@@ -459,7 +459,7 @@ mod tests {
         data[36..40].copy_from_slice(&0x0003_fe0au32.to_le_bytes());
         data[40..44].copy_from_slice(&999u32.to_le_bytes());
         table
-            .ioctl(NEW, &mut data, &offsets, &mut hw, |result| {
+            .ioctl(NEW, &mut data, &offsets, &mut hw, |_, result| {
                 assert_eq!(result.len(), 48);
                 assert_eq!(word(result, 0), 1);
                 assert_eq!(word(result, 4), GART);
@@ -490,7 +490,7 @@ mod tests {
         let mut info = [0xee; 40];
         info[..4].copy_from_slice(&1u32.to_le_bytes());
         table
-            .ioctl(INFO, &mut info, &offsets, &mut hw, |out| {
+            .ioctl(INFO, &mut info, &offsets, &mut hw, |_, out| {
                 assert_eq!(out, &data[..40]);
                 Ok(())
             })
@@ -505,7 +505,7 @@ mod tests {
         for table in [&mut a, &mut b] {
             let mut bytes = new_buffer(2 * PAGE, GART, 0);
             table
-                .ioctl(NEW, &mut bytes, &offsets, &mut hw, |_| Ok(()))
+                .ioctl(NEW, &mut bytes, &offsets, &mut hw, |_, _| Ok(()))
                 .unwrap();
             assert_eq!(word(&bytes, 0), 1);
         }
@@ -533,7 +533,7 @@ mod tests {
         assert!(a.mapping(first, 1).is_err());
         assert_eq!(a.lookup(1).err(), Some(ENOENT));
         let mut bytes = new_buffer(1, GART, 0);
-        a.ioctl(NEW, &mut bytes, &offsets, &mut hw, |_| Ok(()))
+        a.ioctl(NEW, &mut bytes, &offsets, &mut hw, |_, _| Ok(()))
             .unwrap();
         assert_eq!(word(&bytes, 0), 1);
         assert_ne!(read64(&bytes, 24), first);
@@ -555,7 +555,7 @@ mod tests {
         let mut table = Table::new();
         let offs = MmapOffsets::new();
         let mut data = new_buffer(1, GART, 0);
-        let fail_copy = |_: &[u8]| Err(14);
+        let fail_copy = |_: &mut Mock, _: &[u8]| Err(14);
         assert_eq!(
             table.ioctl(NEW, &mut data, &offs, &mut hw, fail_copy),
             Err(14)
@@ -584,7 +584,7 @@ mod tests {
         );
         assert_eq!(hw.released, [1, 2, 3]);
         table
-            .ioctl(NEW, &mut data, &offs, &mut hw, |_| Ok(()))
+            .ioctl(NEW, &mut data, &offs, &mut hw, |_, _| Ok(()))
             .unwrap();
         assert_eq!(word(&data, 0), 1);
         assert_eq!(read64(&data, 24), 0);
@@ -622,7 +622,7 @@ mod tests {
         assert!(table.lookup(1).is_err());
         let mut system = new_buffer(1, CPU, 0);
         table
-            .ioctl(NEW, &mut system, &offs, &mut hw, |_| Ok(()))
+            .ioctl(NEW, &mut system, &offs, &mut hw, |_, _| Ok(()))
             .unwrap();
         assert_eq!(word(&system, 4), CPU);
         assert_eq!(hw.calls.last().unwrap().placement, Placement::System);
@@ -635,7 +635,7 @@ mod tests {
         let offs = MmapOffsets::new();
         let mut new = new_buffer(1, GART, 0);
         table
-            .ioctl(NEW, &mut new, &offs, &mut hw, |_| Ok(()))
+            .ioctl(NEW, &mut new, &offs, &mut hw, |_, _| Ok(()))
             .unwrap();
         let mut prep = close_data(1);
         for (flags, write, timeout) in [

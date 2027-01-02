@@ -3,7 +3,7 @@
 //! synchronizes before changing targets or reading the saved image.
 //! R32.6.1 gk20a/gr_gk20a.c:gr_gk20a_init_golden_ctx_image and
 //! include/nvgpu/hw/gv11b/hw_ctxsw_prog_gv11b.h.
-use super::{arena, gr_buffers, gr_channel, gr_topology, gr_vm, vm};
+use super::{arena, gr_buffers, gr_channel, gr_topology, gr_vm, render_vm, vm};
 use core::mem::offset_of;
 
 const CAPACITY: usize = 0x40000;
@@ -58,16 +58,41 @@ impl Storage {
         topology: &gr_topology::Topology,
         pce: u32,
     ) -> Result<Prepared> {
+        self.prepare_inner(dma, image_bytes, topology, pce, None)
+    }
+
+    /// Initialize a new channel backed by this pinned, low-DMA arena, with
+    /// its private GPU mappings in the upper half of the 40-bit render VM.
+    pub fn prepare_render(
+        &mut self,
+        dma: u64,
+        image_bytes: usize,
+        topology: &gr_topology::Topology,
+        pce: u32,
+        vm: &mut render_vm::RenderVm<'_>,
+    ) -> Result<Prepared> {
+        self.prepare_inner(dma, image_bytes, topology, pce, Some(vm))
+    }
+
+    fn prepare_inner(
+        &mut self,
+        dma: u64,
+        image_bytes: usize,
+        topology: &gr_topology::Topology,
+        pce: u32,
+        render: Option<&mut render_vm::RenderVm<'_>>,
+    ) -> Result<Prepared> {
         if dma < 0x8000_0000 || dma & 4095 != 0 || dma > (1u64 << 32) - size_of::<Self>() as u64 {
             return Err(Error::Dma);
         }
         if pce != 1 || gr_channel::method_buffer_bytes(pce) > PAGE {
             return Err(Error::MethodBuffer);
         }
-        let layout = self
-            .memory
-            .prepare(dma, image_bytes)
-            .map_err(Error::Mapping)?;
+        let layout = match render {
+            Some(vm) => self.memory.prepare_render(dma, image_bytes, vm),
+            None => self.memory.prepare(dma, image_bytes),
+        }
+        .map_err(Error::Mapping)?;
         let buffers =
             gr_buffers::Program::new(layout.context.globals, topology.pes_masks(), layout.va_end)
                 .map_err(Error::Globals)?;
@@ -80,7 +105,7 @@ impl Storage {
         self.ramin.fill(0);
         self.userd.fill(0);
         self.runlist.fill(0);
-        if !vm::program_ramin(&mut self.ramin, layout.root_dma, layout.va_end - 1) {
+        if !vm::program_gr_ramin(&mut self.ramin, layout.root_dma, layout.va_end - 1) {
             return Err(Error::Dma);
         }
         let config = gr_channel::Channel {
@@ -184,6 +209,46 @@ mod tests {
             bytes.assume_init()
         }
     }
+    #[test]
+    fn render_channel_preserves_high_words_and_reinstalls_without_touching_storage() {
+        const DMA: u64 = 0x9000_0000;
+        const BYTES: usize = 0x37d00;
+        let top = gr_topology::Topology::from_registers(0x40004, [5, 10], 2).unwrap();
+        let mut storage = storage();
+        let mut pages: Vec<_> = (0..8).map(|_| render_vm::TablePage::ZERO).collect();
+        let dma: [u64; 8] = core::array::from_fn(|i| 0x24_abc0_0000 + 0x1000 * i as u64);
+        let mut slots = [render_vm::Slot::EMPTY; 8];
+        let mut vm = render_vm::RenderVm::new(&mut pages, &dma, &mut slots).unwrap();
+        let p = storage
+            .prepare_render(DMA, BYTES, &top, 1, &mut vm)
+            .unwrap();
+        let layout = p.layout;
+        let word = |offset: usize| u32::from_le(storage.ramin[offset / 4]);
+        for offset in [0x200, 0x2a0] {
+            assert_eq!((word(offset + 4), word(offset)), (0x24, 0xabc0_0c06));
+        }
+        assert_eq!((word(0x20c), word(0x208)), (0xff, u32::MAX));
+        assert_eq!(word(0x214), 0x80);
+        assert_eq!(word(0x4c) & 0xff, 0x80);
+        assert_eq!(word(0x48), layout.gpfifo_va as u32);
+        storage.seed(&p).unwrap();
+        storage.memory.golden[0xfc..0x100].copy_from_slice(&MAGIC.to_le_bytes());
+        storage.memory.golden[8] = 1;
+        storage.memory.golden[0x200] = 0xab;
+        storage.install(&p).unwrap();
+        let header = storage.memory.veid_header;
+        storage.memory.fence[0] = 17;
+        let new_roots = dma.map(|pa| pa + 0x100000);
+        let mut new_vm = render_vm::RenderVm::new(&mut pages, &new_roots, &mut slots).unwrap();
+        let new_layout = gr_vm::FirstGr::<CAPACITY>::map_render(DMA, BYTES, &mut new_vm).unwrap();
+        assert_eq!(new_layout.root_dma, new_roots[0]);
+        assert_eq!(new_layout.context.main_va, layout.context.main_va);
+        assert_eq!(storage.memory.veid_header, header);
+        assert_eq!(storage.memory.main[0x200], 0xab);
+        assert_eq!(storage.memory.fence[0], 17);
+        assert!(storage.memory.surface_guards_intact());
+    }
+
     #[test]
     fn channel_and_two_distinct_save_targets_require_a_complete_image() {
         let mut s = storage();

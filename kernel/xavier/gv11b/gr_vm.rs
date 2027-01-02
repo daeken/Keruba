@@ -4,7 +4,7 @@
 //! relinquished the VM. Publish the tables and invalidate the GPU TLB
 //! before handing a new root or rebuilt mapping to hardware.
 
-use super::{gr_buffers, gr_channel, vm::PAGE_SIZE};
+use super::{gr_buffers, gr_channel, render_vm, vm::PAGE_SIZE};
 use core::mem::{offset_of, size_of};
 
 const ADDRESS_END: u64 = 1 << 32;
@@ -41,6 +41,7 @@ pub enum Error {
     Address,
     Overlap,
     LeafCapacity,
+    Render(render_vm::Error),
 }
 
 /// A low-4-GiB root with storage for up to `LEAVES` separate 2 MiB regions.
@@ -188,6 +189,9 @@ pub const SURFACE_WIDTH: usize = 64;
 pub const SURFACE_HEIGHT: usize = 64;
 pub const SURFACE_BYTES: usize = SURFACE_WIDTH * SURFACE_HEIGHT * size_of::<u32>();
 pub const SCRATCH_BYTES: usize = 64 * 1024;
+/// Kernel-owned half of the render VM. The low bootstrap layout is translated
+/// by this constant, including its initial unmapped space and guard pages.
+pub const RENDER_BASE: u64 = 1 << 39;
 const FIRST_LEAVES: usize = 4;
 const PAGE_WORDS: usize = PAGE_SIZE / size_of::<u32>();
 const SURFACE_CANARY: u32 = 0xa7d3_5e19;
@@ -255,6 +259,90 @@ impl<const IMAGE_CAPACITY: usize> FirstGr<IMAGE_CAPACITY> {
     /// unrounded image size returned by FECS. Keep the arena pinned. The
     /// encoded context and ring VAs can go straight to `gr_channel`.
     pub fn prepare(&mut self, dma: u64, image_bytes: usize) -> Result<Layout, Error> {
+        Self::validate_arena(dma, image_bytes)?;
+        let layout = Self::layout(0, dma + offset_of!(Self, tables) as u64, image_bytes);
+        self.tables
+            .program(layout.root_dma, layout.va_end, &Self::mappings(dma, layout))?;
+        self.clear_backing(image_bytes);
+        Ok(layout)
+    }
+
+    pub(super) fn prepare_render(
+        &mut self,
+        dma: u64,
+        image_bytes: usize,
+        vm: &mut render_vm::RenderVm<'_>,
+    ) -> Result<Layout, Error> {
+        let layout = Self::map_render(dma, image_bytes, vm)?;
+        self.clear_backing(image_bytes);
+        Ok(layout)
+    }
+
+    /// Install the pinned arena into an inactive render VM, without accessing
+    /// the arena itself. Reuse the original DMA base and queried image size
+    /// when reinstalling. Caller owns the complete upper half, and the table
+    /// pool must be physically disjoint from this arena and the channel.
+    /// The static span (including guards) must initially fault. On failure,
+    /// any new PTEs are withdrawn. Detached pool pages follow RenderVm's
+    /// usual invalidation/recycling rules. Publish the new root and invalidate
+    /// before allowing the GPU to access it.
+    pub fn map_render(
+        dma: u64,
+        image_bytes: usize,
+        vm: &mut render_vm::RenderVm<'_>,
+    ) -> Result<Layout, Error> {
+        Self::validate_arena(dma, image_bytes)?;
+        let mut layout = Self::layout(RENDER_BASE, vm.root_dma(), image_bytes);
+        let first_guard = layout.context.veid_header_va - PAGE_SIZE as u64;
+        for va in (first_guard..layout.va_end).step_by(PAGE_SIZE) {
+            if vm.entry(va).map_err(Error::Render)?
+                != render_vm::Entry::Hole(render_vm::Hole::Fault)
+            {
+                return Err(Error::Render(render_vm::Error::Occupied));
+            }
+        }
+
+        let mappings = Self::mappings(dma, layout);
+        // Map short runs of consecutive pages without a heap allocation or
+        // a stack array proportional to the backing size.
+        let mut pages = [0u64; 32];
+        for (index, mapping) in mappings.iter().enumerate() {
+            let access = match mapping.access {
+                Access::ReadOnly => render_vm::Access::ReadOnly,
+                Access::ReadWrite => render_vm::Access::ReadWrite,
+            };
+            for offset in (0..mapping.bytes).step_by(pages.len() * PAGE_SIZE) {
+                let count = pages.len().min((mapping.bytes - offset) / PAGE_SIZE);
+                for (i, page) in pages[..count].iter_mut().enumerate() {
+                    *page = mapping.pa + (offset + i * PAGE_SIZE) as u64;
+                }
+                if let Err(error) = vm.map(
+                    mapping.va + offset as u64,
+                    &pages[..count],
+                    render_vm::Kind::PITCH,
+                    access,
+                ) {
+                    for previous in &mappings[..index] {
+                        vm.unmap(
+                            previous.va,
+                            previous.bytes / PAGE_SIZE,
+                            render_vm::Hole::Fault,
+                        )
+                        .expect("previously mapped static range");
+                    }
+                    if offset != 0 {
+                        vm.unmap(mapping.va, offset / PAGE_SIZE, render_vm::Hole::Fault)
+                            .expect("previously mapped static prefix");
+                    }
+                    return Err(Error::Render(error));
+                }
+            }
+        }
+        layout.va_end = render_vm::VA_END;
+        Ok(layout)
+    }
+
+    fn validate_arena(dma: u64, image_bytes: usize) -> Result<(), Error> {
         if !valid_capacity(IMAGE_CAPACITY)
             || image_bytes < gr_channel::FECS_HEADER_BYTES
             || image_bytes > IMAGE_CAPACITY
@@ -263,7 +351,10 @@ impl<const IMAGE_CAPACITY: usize> FirstGr<IMAGE_CAPACITY> {
             return Err(Error::ImageSize);
         }
         checked_end(dma, size_of::<Self>(), ADDRESS_END)?;
-        let layout = Self::layout(dma, image_bytes);
+        Ok(())
+    }
+
+    fn mappings(dma: u64, layout: Layout) -> [Mapping; 13] {
         let context = layout.context;
         let globals = context.globals;
         let pa = |offset: usize| dma + offset as u64;
@@ -273,92 +364,92 @@ impl<const IMAGE_CAPACITY: usize> FirstGr<IMAGE_CAPACITY> {
             bytes,
             access,
         };
-        let image_map = image_bytes.next_multiple_of(PAGE_SIZE);
+        let image_map = context.image_bytes.next_multiple_of(PAGE_SIZE);
         use Access::{ReadOnly, ReadWrite};
-        self.tables.program(
-            layout.root_dma,
-            layout.va_end,
-            &[
-                mapping(
-                    context.veid_header_va,
-                    offset_of!(Self, veid_header),
-                    PAGE_SIZE,
-                    ReadWrite,
-                ),
-                mapping(
-                    globals.bundle,
-                    offset_of!(Self, bundle),
-                    gr_buffers::BUNDLE_BYTES,
-                    ReadWrite,
-                ),
-                mapping(
-                    globals.page_pool,
-                    offset_of!(Self, page_pool),
-                    gr_buffers::PAGE_POOL_BYTES,
-                    ReadWrite,
-                ),
-                mapping(
-                    globals.attributes,
-                    offset_of!(Self, attributes),
-                    gr_buffers::ATTRIBUTES_BYTES,
-                    ReadWrite,
-                ),
-                mapping(
-                    globals.patch,
-                    offset_of!(Self, patch),
-                    gr_buffers::PATCH_BYTES,
-                    ReadWrite,
-                ),
-                mapping(
-                    globals.priv_access_map,
-                    offset_of!(Self, priv_access_map),
-                    gr_buffers::PRIV_ACCESS_MAP_BYTES,
-                    ReadOnly,
-                ),
-                mapping(
-                    context.main_va,
-                    offset_of!(Self, main),
-                    image_map,
-                    ReadWrite,
-                ),
-                mapping(
-                    context.golden_va,
-                    offset_of!(Self, golden),
-                    image_map,
-                    ReadWrite,
-                ),
-                mapping(
-                    layout.gpfifo_va,
-                    offset_of!(Self, gpfifo),
-                    PAGE_SIZE,
-                    ReadOnly,
-                ),
-                mapping(
-                    layout.command_va,
-                    offset_of!(Self, command),
-                    COMMAND_BYTES,
-                    ReadOnly,
-                ),
-                mapping(
-                    layout.fence_va,
-                    offset_of!(Self, fence),
-                    PAGE_SIZE,
-                    ReadWrite,
-                ),
-                mapping(
-                    layout.surface_va,
-                    offset_of!(Self, surface),
-                    SURFACE_BYTES,
-                    ReadWrite,
-                ),
-                mapping(
-                    layout.scratch_va,
-                    offset_of!(Self, scratch),
-                    SCRATCH_BYTES,
-                    ReadWrite,
-                ),
-            ],
-        )?;
+        [
+            mapping(
+                context.veid_header_va,
+                offset_of!(Self, veid_header),
+                PAGE_SIZE,
+                ReadWrite,
+            ),
+            mapping(
+                globals.bundle,
+                offset_of!(Self, bundle),
+                gr_buffers::BUNDLE_BYTES,
+                ReadWrite,
+            ),
+            mapping(
+                globals.page_pool,
+                offset_of!(Self, page_pool),
+                gr_buffers::PAGE_POOL_BYTES,
+                ReadWrite,
+            ),
+            mapping(
+                globals.attributes,
+                offset_of!(Self, attributes),
+                gr_buffers::ATTRIBUTES_BYTES,
+                ReadWrite,
+            ),
+            mapping(
+                globals.patch,
+                offset_of!(Self, patch),
+                gr_buffers::PATCH_BYTES,
+                ReadWrite,
+            ),
+            mapping(
+                globals.priv_access_map,
+                offset_of!(Self, priv_access_map),
+                gr_buffers::PRIV_ACCESS_MAP_BYTES,
+                ReadOnly,
+            ),
+            mapping(
+                context.main_va,
+                offset_of!(Self, main),
+                image_map,
+                ReadWrite,
+            ),
+            mapping(
+                context.golden_va,
+                offset_of!(Self, golden),
+                image_map,
+                ReadWrite,
+            ),
+            mapping(
+                layout.gpfifo_va,
+                offset_of!(Self, gpfifo),
+                PAGE_SIZE,
+                ReadOnly,
+            ),
+            mapping(
+                layout.command_va,
+                offset_of!(Self, command),
+                COMMAND_BYTES,
+                ReadOnly,
+            ),
+            mapping(
+                layout.fence_va,
+                offset_of!(Self, fence),
+                PAGE_SIZE,
+                ReadWrite,
+            ),
+            mapping(
+                layout.surface_va,
+                offset_of!(Self, surface),
+                SURFACE_BYTES,
+                ReadWrite,
+            ),
+            mapping(
+                layout.scratch_va,
+                offset_of!(Self, scratch),
+                SCRATCH_BYTES,
+                ReadWrite,
+            ),
+        ]
+    }
+
+    fn clear_backing(&mut self, image_bytes: usize) {
+        let image_map = image_bytes.next_multiple_of(PAGE_SIZE);
         self.veid_header.fill(0);
         self.bundle.fill(0);
         self.page_pool.fill(0);
@@ -374,7 +465,6 @@ impl<const IMAGE_CAPACITY: usize> FirstGr<IMAGE_CAPACITY> {
         self.surface.fill(0);
         self.surface_after.fill(SURFACE_CANARY);
         self.scratch.fill(0);
-        Ok(layout)
     }
 
     /// Check the physically adjacent canaries after synchronizing CPU reads.
@@ -386,9 +476,9 @@ impl<const IMAGE_CAPACITY: usize> FirstGr<IMAGE_CAPACITY> {
             .all(|&word| word == SURFACE_CANARY)
     }
 
-    fn layout(dma: u64, image_bytes: usize) -> Layout {
+    fn layout(base: u64, root_dma: u64, image_bytes: usize) -> Layout {
         let page = PAGE_SIZE as u64;
-        let veid_header_va = 0x20_0000 + page;
+        let veid_header_va = base + 0x20_0000 + page;
         let bundle = veid_header_va + page;
         let page_pool = bundle + gr_buffers::BUNDLE_BYTES as u64;
         let attributes = page_pool + gr_buffers::PAGE_POOL_BYTES as u64;
@@ -402,7 +492,7 @@ impl<const IMAGE_CAPACITY: usize> FirstGr<IMAGE_CAPACITY> {
         let surface_va = fence_va + 2 * page;
         let scratch_va = surface_va + SURFACE_BYTES as u64 + page;
         Layout {
-            root_dma: dma + offset_of!(Self, tables) as u64,
+            root_dma,
             va_end: scratch_va + SCRATCH_BYTES as u64 + page,
             context: gr_channel::Context {
                 veid_header_va,
@@ -629,6 +719,85 @@ mod tests {
         }
         arena.surface_after[0] = 0;
         assert!(!arena.surface_guards_intact());
+    }
+
+    #[test]
+    fn render_bindings_translate_every_bootstrap_mapping_and_hole() {
+        let mut arena = ARENA.lock().unwrap();
+        let low = arena.prepare(ROOT, 0x37d00).unwrap();
+        let mut pages: Vec<_> = (0..10).map(|_| render_vm::TablePage::ZERO).collect();
+        let dma: [u64; 10] = core::array::from_fn(|i| 0x24_0000_0000 + i as u64 * PAGE);
+        let mut slots = [render_vm::Slot::EMPTY; 10];
+        let mut vm = render_vm::RenderVm::new(&mut pages, &dma, &mut slots).unwrap();
+        // A client mapping outside the static span survives installation.
+        vm.map(
+            low.command_va,
+            &[0x98765000],
+            render_vm::Kind::PITCH,
+            render_vm::Access::ReadWrite,
+        )
+        .unwrap();
+        let high =
+            FirstGr::<DEFAULT_IMAGE_CAPACITY>::map_render(ROOT, low.context.image_bytes, &mut vm)
+                .unwrap();
+        assert_eq!((high.root_dma, high.va_end), (dma[0], 1 << 40));
+        assert_eq!(high.context.image_bytes, low.context.image_bytes);
+        assert_eq!(high.gpfifo_va, RENDER_BASE + low.gpfifo_va);
+
+        for va in (0..low.va_end).step_by(PAGE_SIZE) {
+            let expected = match walk(&arena.tables, ROOT, va) {
+                None => render_vm::Entry::Hole(render_vm::Hole::Fault),
+                Some((dma, access)) => render_vm::Entry::Mapped {
+                    dma,
+                    kind: render_vm::Kind::PITCH,
+                    access: match access {
+                        Access::ReadOnly => render_vm::Access::ReadOnly,
+                        Access::ReadWrite => render_vm::Access::ReadWrite,
+                    },
+                },
+            };
+            assert_eq!(vm.entry(RENDER_BASE + va).unwrap(), expected, "VA {va:#x}");
+        }
+        assert!(matches!(
+            vm.entry(low.command_va),
+            Ok(render_vm::Entry::Mapped {
+                dma: 0x98765000,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn render_failure_withdraws_partial_bindings_and_preserves_guards() {
+        type Arena = FirstGr<DEFAULT_IMAGE_CAPACITY>;
+        let mut pages: Vec<_> = (0..5).map(|_| render_vm::TablePage::ZERO).collect();
+        let dma = core::array::from_fn::<_, 5, _>(|i| 0x24_0000_0000 + i as u64 * PAGE);
+        let mut slots = [render_vm::Slot::EMPTY; 5];
+        let mut vm = render_vm::RenderVm::new(&mut pages, &dma, &mut slots).unwrap();
+        let canonical = Arena::layout(RENDER_BASE, dma[0], DEFAULT_IMAGE_CAPACITY);
+        let guard = canonical.surface_va - PAGE;
+        vm.reserve_sparse(guard, 1).unwrap();
+        assert_eq!(
+            Arena::map_render(ROOT, DEFAULT_IMAGE_CAPACITY, &mut vm).unwrap_err(),
+            Error::Render(render_vm::Error::Occupied)
+        );
+        assert_eq!(
+            vm.entry(guard).unwrap(),
+            render_vm::Entry::Hole(render_vm::Hole::Sparse)
+        );
+        vm.unmap(guard, 1, render_vm::Hole::Fault).unwrap();
+        vm.recycle_after_invalidate();
+        // Five pages allow the first leaf but not the second.
+        assert_eq!(
+            Arena::map_render(ROOT, DEFAULT_IMAGE_CAPACITY, &mut vm).unwrap_err(),
+            Error::Render(render_vm::Error::Exhausted)
+        );
+        for va in (canonical.context.veid_header_va..canonical.va_end).step_by(PAGE_SIZE) {
+            assert_eq!(
+                vm.entry(va).unwrap(),
+                render_vm::Entry::Hole(render_vm::Hole::Fault)
+            );
+        }
     }
 
     #[test]

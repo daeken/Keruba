@@ -318,6 +318,15 @@ impl Kernel<'_> {
         let mut cursor = 0;
         let mut blocked = [false; TASKS];
         loop {
+            #[cfg(keruba_gv11b_gr)]
+            if self
+                .files
+                .render
+                .as_mut()
+                .is_some_and(|node| node.take_reap())
+            {
+                self.memory.reap_gpu_pages();
+            }
             self.poll_input();
             let now = memory::nanos();
             self.sample_load(now);

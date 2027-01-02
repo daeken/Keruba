@@ -14,6 +14,9 @@ mod file_tail;
 #[cfg_attr(keruba_runtime, allow(dead_code))]
 #[path = "frame_ids.rs"]
 mod frame_ids;
+#[cfg(keruba_gv11b_gr)]
+#[path = "runtime_gpu_pages.rs"]
+mod gpu_pages;
 #[cfg(any(test, keruba_runtime))]
 #[path = "runtime_frames.rs"]
 mod runtime_frames;
@@ -122,8 +125,6 @@ pub use platform::Boot;
 pub(crate) use platform::dynamic::pool_bytes;
 #[cfg(keruba_runtime)]
 use platform::dynamic::with_pool;
-#[cfg(keruba_gv11b_gr)]
-pub(crate) use platform::render_revision;
 #[cfg(all(feature = "xavier-kms", not(test)))]
 pub(crate) use platform::install_drm;
 #[cfg(not(any(test, feature = "xavier-storage")))]
@@ -134,6 +135,8 @@ use platform::{FRAMES, Mmu, REGIONS, SPACES, Withdrawal};
 #[cfg(any(test, keruba_x86, keruba_xavier))]
 pub use platform::{Tick, Uart};
 pub use platform::{counter_hz, nanos, poweroff};
+#[cfg(keruba_gv11b_gr)]
+pub(crate) use platform::{render_barrier, render_kind, render_revision, stage_render};
 use range::LIMIT;
 pub(crate) const USER_LIMIT: usize = LIMIT;
 #[cfg(any(feature = "bootstrap", keruba_runtime))]
@@ -390,6 +393,8 @@ pub struct Memory {
     #[cfg(keruba_runtime)]
     guards: [RuntimeReservations; SPACES],
     shared: &'static mut shared::Tables,
+    #[cfg(keruba_gv11b_gr)]
+    gpu_store: gpu_pages::Store,
     serial: u64,
     live: [Authority; SPACES],
     retired: u64,
@@ -452,6 +457,8 @@ impl Memory {
             #[cfg(keruba_runtime)]
             guards: [const { RuntimeReservations::EMPTY }; SPACES],
             shared,
+            #[cfg(keruba_gv11b_gr)]
+            gpu_store: gpu_pages::Store::new(),
             serial: 0,
             live: [Authority::EMPTY; SPACES],
             retired: 0,

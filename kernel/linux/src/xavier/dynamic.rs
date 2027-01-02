@@ -118,6 +118,11 @@ pub(super) fn frame_address(frame: usize) -> Option<u64> {
     with_pages(|pages| pages.frames.address(frame))
 }
 
+#[cfg(keruba_gv11b_gr)]
+pub(in crate::memory) fn gpu_frame_address(frame: usize) -> Option<u64> {
+    frame_address(frame)
+}
+
 pub(super) fn encode_leaf(frame: usize, perm: Perm) -> Option<u64> {
     with_pages(|pages| pool_leaf::encode(&pages.frames, frame, perm))
 }
