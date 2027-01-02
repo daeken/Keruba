@@ -30,7 +30,7 @@ printf 'Keruba physical SSH OK\\n'
 """
 
 
-def bundle(launcher, public, display=None, pointer=None):
+def bundle(launcher, public, display=None, pointer=None, tide=None):
     """Only the public key and test executables cross the wire."""
     files = [('authorized_keys', 0o600, public), ('ssh-once', 0o700, launcher)]
     if display is not None:
@@ -39,6 +39,12 @@ def bundle(launcher, public, display=None, pointer=None):
         if display is None:
             raise ValueError('the pixel pointer requires a display session')
         files.append(('keruba-seat-pixel', 0o700, pointer))
+    if tide is not None:
+        if pointer is None or len(tide) != 3:
+            raise ValueError('Tide needs the pointer, client, shader and launcher')
+        client, shader, script = tide
+        files.extend([('tide-client', 0o700, client), ('tide.ptx', 0o600, shader),
+                      ('play-tide', 0o700, script)])
     tar = io.BytesIO()
     with tarfile.open(fileobj=tar, mode='w') as archive:
         for name, mode, data in files:
@@ -158,7 +164,8 @@ def run(args, work):
                     '-f', client], check=True, stdin=subprocess.DEVNULL, timeout=15)
     display = args.display.read_bytes() if args.display else None
     pointer = args.pointer.read_bytes() if args.pointer else None
-    data = bundle(args.launcher.read_bytes(), client.with_suffix('.pub').read_bytes(), display, pointer)
+    tide = [path.read_bytes() for path in args.tide] if args.tide else None
+    data = bundle(args.launcher.read_bytes(), client.with_suffix('.pub').read_bytes(), display, pointer, tide)
     host = exchange(args, data)
     known.write_bytes(f'[{args.board}]:{PORT} '.encode() + host)
     print('Host public key matched serial digest', flush=True)
@@ -218,7 +225,12 @@ def main():
                       help='send compressed HDMI until the local serial console ends')
     parser.add_argument('--half', action='store_true', help='send 960x540 with --display')
     parser.add_argument('--pointer', type=Path, help='optional serial controller with Wayland pointer support')
+    parser.add_argument('--tide', nargs=3, type=Path, metavar=('CLIENT', 'PTX', 'LAUNCHER'),
+                        help='also stage interactive Tide for a pointer display session')
     args = parser.parse_args()
+    if args.tide and (not args.pointer or any(not p.is_file() or not 0 < p.stat().st_size <= 2 * 1024 * 1024
+                                              for p in args.tide)):
+        parser.error('--tide requires --pointer and three input files')
     if args.pointer and (not args.display or not args.pointer.is_file()
                          or not 0 < args.pointer.stat().st_size <= 2 * 1024 * 1024):
         parser.error('--pointer requires --display and a serial controller program')

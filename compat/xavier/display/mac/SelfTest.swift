@@ -74,6 +74,7 @@ enum SelfTest {
         try check(keys.translate(code: 34, characters: "i", plain: "i", flags: []) == .bytes([29,105]), "pointer")
         try check(keys.translate(code: 12, characters: "q", plain: "q", flags: .command) == .unhandled, "macOS shortcut")
         try testPointer()
+        try testLaunchAvailability()
         try testRelay(frame: first)
     }
 
@@ -124,6 +125,25 @@ enum SelfTest {
         try check(wheel.take(delta: -2, precise: false) == -2, "discrete wheel ticks")
     }
 
+    private static func testLaunchAvailability() throws {
+        var sample = RelayState()
+        sample.lastFrameTime = 40
+        sample.frameCount = 1
+        sample.ready = true
+        try check(!sample.offersTide && !sample.canLaunch(.tide, at: 40), "older relays hide Tide")
+        try check(sample.canLaunch(.showcase, at: 40), "existing GPU demo still available")
+        sample.tideSupported = true
+        try check(!sample.offersTide && !sample.canLaunch(.tide, at: 40), "Tide requires pointer support")
+        sample.pointerSupported = true
+        try check(sample.offersTide && sample.canLaunch(.tide, at: 42.9), "fresh advertised Tide")
+        try check(!sample.canLaunch(.tide, at: 43), "Tide requires fresh video")
+        sample.ready = false
+        try check(!sample.canLaunch(.tide, at: 40), "Tide requires READY")
+        sample.ready = true
+        sample.shellUntouched = false
+        try check(!sample.canLaunch(.tide, at: 40) && !sample.canLaunch(.showcase, at: 40), "both launchers require untouched input")
+    }
+
     private static func testRelay(frame: Data) throws {
         let files = FileManager.default
         let dir = files.temporaryDirectory.appendingPathComponent("keruba-display-test-" + UUID().uuidString)
@@ -160,7 +180,9 @@ enum SelfTest {
         try check(live.status == "Test started", "relay stderr status")
         let corner = GuestPixel(x: 1, y: 1)
         try check(!ready.sendPointer(.down(.left, corner)), "legacy relay ignores pointer input")
+        try check(!live.offersTide && !ready.launch(.tide), "older relay receives no Tide command")
         ready.send([0x41])
+        try check(!ready.launch(.showcase), "typed input disables the existing demo")
         ready.stop()
         ready.stop()
         let end = try wait(ready) { $0.exited != nil }
@@ -208,6 +230,39 @@ enum SelfTest {
         let suffix = "\u{1b}[<35;1;1M\u{1b}[<2;1;1M\u{1b}[<1;1920;1080M\u{1b}[<1;1920;1080m\u{1b}[<2;1920;1080m"
         let expected = Data(repeating: 65, count: 320 * 512) + Data(suffix.utf8) + Data([0x1d, 0x78])
         try check(actual == expected, "ordered delivery under backpressure, stale release and stop cleanup")
+
+        try install("""
+        printf 'POINTER\\nTI' >&2
+        printf 'DE\\nREADY\\n' >&2
+        cat frame
+        cat >launch-bytes
+        """)
+        func exerciseLauncher(_ expected: String, action: (Relay) throws -> Void) throws {
+            let station = try Relay(executable: script)
+            defer { station.stop() }
+            let live = try wait(station) { $0.ready && $0.frameCount > 0 }
+            try check(live.offersTide && live.canLaunch(.tide, at: ProcessInfo.processInfo.systemUptime), "parse advertised Tide and pointer capabilities")
+            try action(station)
+            try check(!station.launch(.showcase) && !station.launch(.tide), "used shell rejects both launchers")
+            station.stop()
+            let end = try wait(station) { $0.exited != nil }
+            try check(end.exited == 0 && end.error == nil, "launcher fixture cleanup")
+            let bytes = try Data(contentsOf: dir.appendingPathComponent("launch-bytes"))
+            try check(bytes == Data(expected.utf8) + Data([0x1d, 0x78]), "exact accepted input and Return")
+        }
+        try exerciseLauncher("\u{1b}[<35;1;1Msh /run/board/play-tide\r") { station in
+            try check(station.sendPointer(.motion(nil, corner)), "hover admitted before launch")
+            try check(station.launch(.tide), "launch Tide after hover")
+        }
+        try exerciseLauncher("/opt/sway/showcase --cuda\r") { station in
+            try check(station.launch(.showcase), "launch existing GPU demo")
+        }
+        try exerciseLauncher("z") { station in
+            try check(station.send([0x7a]), "manual keyboard input before launch")
+        }
+        try exerciseLauncher("\u{1b}[<0;1;1M\u{1b}[<0;1;1m") { station in
+            try check(station.sendPointer(.down(.left, corner)), "manual click before launch")
+        }
 
         try install("""
         printf 'ERROR Video unavailable' >&2

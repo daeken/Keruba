@@ -8,8 +8,14 @@ enum KeyAction: Equatable {
     case unhandled
 }
 
+enum StationDemo: String {
+    case showcase = "/opt/sway/showcase --cuda"
+    case tide = "sh /run/board/play-tide"
+
+    var command: [UInt8] { Array((rawValue + "\r").utf8) }
+}
+
 struct Keyboard {
-    static let demo = Array("/opt/sway/showcase --cuda\r".utf8)
     static let leader: UInt8 = 0x1d
     static let terminal: [UInt8] = [leader, 13]
     static let fullscreen: [UInt8] = [leader, 102]

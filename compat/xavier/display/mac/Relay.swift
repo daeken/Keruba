@@ -7,6 +7,9 @@ import Foundation
 struct RelayState {
     var ready = false
     var pointerSupported = false
+    var tideSupported = false
+    var shellUntouched = true
+    var offersTide: Bool { tideSupported && pointerSupported }
     var status = "Starting relay…"
     var error: String?
     var latestFrame: CGImage?
@@ -23,6 +26,10 @@ struct RelayState {
 
     func acceptsInput(at now: TimeInterval, pointer: Bool) -> Bool {
         ready && (!pointer || pointerSupported) && error == nil && !stopRequested && hasFreshVideo(at: now)
+    }
+
+    func canLaunch(_ demo: StationDemo, at now: TimeInterval) -> Bool {
+        shellUntouched && (demo != .tide || offersTide) && acceptsInput(at: now, pointer: demo == .tide)
     }
 }
 
@@ -138,6 +145,8 @@ final class Relay {
             update { $0.ready = true }
         } else if line == "POINTER" {
             update { $0.pointerSupported = true }
+        } else if line == "TIDE" {
+            update { if !$0.ready { $0.tideSupported = true } }
         } else if line.hasPrefix("STATUS ") {
             update { $0.status = String(line.dropFirst(7)) }
         } else if line.hasPrefix("ERROR ") {
@@ -170,9 +179,20 @@ final class Relay {
         }
     }
 
-    func send(_ bytes: [UInt8]) {
-        guard !bytes.isEmpty, bytes.count <= 512, acceptsInput(requirePointer: false) else { return }
-        _ = enqueue(bytes)
+    @discardableResult
+    func send(_ bytes: [UInt8]) -> Bool {
+        guard !bytes.isEmpty, bytes.count <= 512, acceptsInput(requirePointer: false), enqueue(bytes) else { return false }
+        update { $0.shellUntouched = false }
+        return true
+    }
+
+    // All input entry points run on the UI thread. Check again here in case a
+    // menu action arrives after a key or click, before the next display refresh.
+    @discardableResult
+    func launch(_ demo: StationDemo) -> Bool {
+        guard !inputClosed, process.isRunning,
+              lock.withLock({ state.canLaunch(demo, at: ProcessInfo.processInfo.systemUptime) }) else { return false }
+        return send(demo.command)
     }
 
     @discardableResult
@@ -183,6 +203,7 @@ final class Relay {
         var next = pointer
         guard let bytes = next.encode(event), enqueue(bytes, kind: event.kind) else { return false }
         pointer = next
+        if event.kind == .press { update { $0.shellUntouched = false } }
         return true
     }
 

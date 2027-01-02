@@ -100,16 +100,46 @@ class StateTest(unittest.TestCase):
             ctrl.boot()
         ctrl.board_action.assert_called_once_with('check')
 
+    def test_tide_files_verified_before_boot(self):
+        config = dict(board="192.0.2.7", host="192.0.2.1", sha256={})
+        with tempfile.TemporaryDirectory() as work, patch.object(s, "Serial"):
+            def fixture(key):
+                program = Path(work) / key
+                program.write_bytes(key.encode())
+                config[key] = str(program)
+                config["sha256"][key] = s.sha256(program.read_bytes()).hexdigest()
+            for name in ("preflight", "peer", "capture", "launcher"):
+                fixture(name)
+            self.assertEqual(s.Controller(config).tide, [])
+            for name, _ in s.TIDE:
+                fixture(name)
+                with self.assertRaises(s.Failure):
+                    s.Controller(config)
+            fixture("pointer")
+            self.assertEqual([p.name for p in s.Controller(config).tide], ["tide", "shader", "play"])
+            Path(config["shader"]).write_bytes(b"other")
+            with self.assertRaisesRegex(s.Failure, "missing or changed"):
+                s.Controller(config)
+
     def test_optional_pointer_bundle(self):
         with self.assertRaises(ValueError):
             peer.bundle(b'launch', b'pub', pointer=b'mouse')
+        with self.assertRaises(ValueError):
+            peer.bundle(b'launch', b'pub', b'capture', tide=(b'c', b'p', b's'))
+        with self.assertRaises(ValueError):
+            peer.bundle(b'launch', b'pub', b'capture', b'mouse', (b'c', b'p'))
         members = {'authorized_keys': (0o600, b'pub'), 'ssh-once': (0o700, b'launch')}
-        for display, pointer in ((None, None), (b'capture', None), (b'capture', b'mouse')):
+        for display, pointer, tide in ((None, None, None), (b'capture', None, None),
+                                       (b'capture', b'mouse', None),
+                                       (b'capture', b'mouse', (b'client', b'shader', b'run'))):
             if display:
                 members['display-capture'] = (0o700, display)
             if pointer:
                 members['keruba-seat-pixel'] = (0o700, pointer)
-            files = peer.bundle(b'launch', b'pub', display, pointer)
+            if tide:
+                members.update({'tide-client': (0o700, b'client'), 'tide.ptx': (0o600, b'shader'),
+                                'play-tide': (0o700, b'run')})
+            files = peer.bundle(b'launch', b'pub', display, pointer, tide)
             with tarfile.open(fileobj=io.BytesIO(files)) as archive:
                 self.assertEqual(archive.getnames(), list(members))
                 for item in archive:
@@ -119,11 +149,12 @@ class StateTest(unittest.TestCase):
     def test_pointer_requires_session_acknowledgement(self):
         ack = b'Keruba virtual pointer ready 1920x1080\r\n'
         events = [b'\x1b[<0;1;', b'1M', b'\x1b[<0;1920;1080m', s.STOP, b'ignored']
-        for enabled, earlier, new, active in (
-                (True, b'', ack, True), (False, b'', ack, False),
-                (True, ack, b'', False), (True, b'', b'echo ' + ack, False)):
+        for enabled, tide, earlier, new, active in (
+                (True, True, b'', ack, True), (True, False, b'', ack, True), (False, False, b'', ack, False),
+                (True, True, ack, b'', False), (True, False, b'', b'echo ' + ack, False)):
             ctrl = object.__new__(s.Controller)
             ctrl.pointer = 'pixel' if enabled else None
+            ctrl.tide = ['client', 'shader', 'play'] if tide else []
             ctrl.host, ctrl.board = '192.0.2.1', '192.0.2.7'
             ctrl.cancelled = False
             ctrl.stopping = Mock(return_value=False)
@@ -136,8 +167,9 @@ class StateTest(unittest.TestCase):
             ctrl.serial.command.return_value = b'pixel-args=6\nhost-sent\nviewer=12\n'
             with patch.object(s, 'report') as log, patch.object(s.time, 'sleep'):
                 ctrl.console()
-            control = [k for k in log.call_args_list if k in (call('POINTER'), call('READY'))]
-            self.assertEqual(control, [call('POINTER'), call('READY')] if active else [call('READY')])
+            control = [k for k in log.call_args_list if k in (call('POINTER'), call('TIDE'), call('READY'))]
+            options = [call('POINTER')] + ([call('TIDE')] if tide else []) if active else []
+            self.assertEqual(control, options + [call('READY')])
             self.assertEqual(ctrl.serial.send.call_args_list[1:],
                              [call(b, s.console_open) for b in events[:3]] if active else [])
             program = b'"$@"' if enabled else b'keruba-desktop console'
@@ -147,6 +179,7 @@ class StateTest(unittest.TestCase):
         for events in ([b'a', s.STOP, b'echo'], [b'a', b'\x1d', b'xecho']):
             ctrl = object.__new__(s.Controller)
             ctrl.pointer = None
+            ctrl.tide = []
             ctrl.host, ctrl.board = '192.0.2.1', '192.0.2.7'
             ctrl.cancelled = False
             ctrl.stopping = Mock(return_value=False)

@@ -31,6 +31,7 @@ FATAL = (b'Keruba panic', b'Keruba fatal', b'Keruba boot refused')
 CLOSED = (PROMPT, END, b'Keruba console keys=', b'seat-exit=', b'jetson login: ', *FATAL)
 SHELL = re.compile(re.escape(PROMPT) + rb'(?:\x1b\[6n)?'
                    rb'(?:Keruba (?:render|DRM|GPU|GR|HDMI|PRIME|GEM) [^\r\n]*\r\n)*\Z')
+TIDE = (('tide', 'tide-client'), ('shader', 'tide.ptx'), ('play', 'play-tide'))
 HARDWARE = (b'Keruba / Jetson AGX Xavier / Tegra194', b'Keruba RNG1 hardware random bytes ready',
             b'Keruba HDMI saved /dev/hdmi-boot.y4m live /dev/video0', b'Keruba SMP online=8\n',
             b'xavier-ext4: marker persisted\n', b'xavier-ext4: ready\n')
@@ -157,6 +158,11 @@ class Controller:
         self.capture = verified(config['capture'], self.pin['capture'])
         self.launcher = verified(config['launcher'], self.pin['launcher'])
         self.pointer = verified(config['pointer'], self.pin['pointer']) if 'pointer' in config else None
+        self.tide = []
+        if any(key in config for key, _ in TIDE):
+            require(self.pointer and all(key in config and key in self.pin for key, _ in TIDE),
+                    'Interactive Tide needs a pointer, client, shader and launcher with digests.')
+            self.tide = [verified(config[key], self.pin[key]) for key, _ in TIDE]
         self.serial = Serial(config)
         self.cancelled = False
         self.started = False
@@ -240,7 +246,8 @@ class Controller:
         self.client = subprocess.Popen(
             [sys.executable, '-Bu', self.peer, self.host, self.board, pin[0].decode(), self.launcher,
              '--display', self.capture] + (['--half'] if self.half else [])
-            + (['--pointer', self.pointer] if self.pointer else []),
+            + (['--pointer', self.pointer] if self.pointer else [])
+            + (['--tide', *self.tide] if self.tide else []),
             stdin=subprocess.DEVNULL, stderr=diagnostics)
         # pread leaves the diagnostic writer's offset unchanged.
         deadline = time.monotonic() + 8
@@ -261,6 +268,8 @@ class Controller:
         if self.pointer:
             files.extend([('pointer', 'keruba-seat-pixel'),
                           ('coldplug', '/usr/local/share/keruba-desktop/coldplug.sh')])
+        if self.tide:
+            files.extend(TIDE)
         names = ' '.join(filename for _, filename in files)
         receipt = self.serial.command('cd /run/board && sha256sum ' + names)
         for pin_name, filename in files:
@@ -297,6 +306,8 @@ class Controller:
         status('Connected to Keruba')
         if self.pointer and b'Keruba virtual pointer ready 1920x1080' in serial.data[self.session_start:].splitlines():
             report('POINTER')
+            if self.tide:
+                report('TIDE')
         report('READY')
         # End before the server's hard limit. Never forward anything beyond
         # the exit chord, even when it and another key arrive in one read.

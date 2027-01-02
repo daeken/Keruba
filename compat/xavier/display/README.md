@@ -19,10 +19,15 @@ bound to a specific serial host. A stock build has no board address.
    The controller checks the boot files and storage, selects the alternate
    Keruba entry and starts Alpine, Sway and the terminal. Ubuntu remains
    the default. This took about 90 seconds in our native app test.
-3. Wait for **Live**. Before typing or clicking in the video, choose **GPU demo** to run
-   `/opt/sway/showcase --cuda`. It needs an untouched session with one
-   terminal. CUDA draws Tide, Vulkan draws a cube, and glmark2 renders
-   the jellyfish with OpenGL ES. Allow about two minutes for the report.
+3. Wait for **Live**. Before typing or clicking in the video, choose one
+   of the launchers or work at the shell.
+   - **GPU demo** runs `/opt/sway/showcase --cuda`. CUDA draws Tide,
+     Vulkan draws a cube, and glmark2 renders the jellyfish with OpenGL ES.
+     Allow about two minutes for the report.
+   - **Explore Tide** opens an [interactive CUDA scene](../cuda/tide/README.md#explore-tide-on-the-xavier).
+     Drag the knot, scroll to zoom, press Space to pause, R to reset or
+     Escape to exit. The button appears on equipped stations. To run it
+     again from a terminal, type `sh /run/board/play-tide`.
 4. **Stop** closes the applications, restores the serial terminal and
    HDMI output and selects Ubuntu on reboot. Wait for **Stopped**.
    Stop or close before putting either Mac to sleep. Sessions end after
@@ -34,7 +39,7 @@ accepts US ASCII and navigation keys. Use **Shortcuts** for the full list.
 When **Shortcuts** shows **Mouse / trackpad**, move over the
 picture to point, click in a window to focus it, drag to select
 text or scroll vertically. Left, middle and right buttons work.
-A click in the video goes to the guest and disables **GPU demo**
+A click in the video goes to the guest and disables the demo launchers
 for this session. Opening a sheet, switching to another app or
 losing the feed releases held buttons. A drag past the edge stops
 at the last display pixel. The letterbox bars ignore new clicks.
@@ -171,6 +176,21 @@ followed by `READY`. The viewer maps both resolutions to 1920 × 1080
 using the same rectangle it draws on screen. It sends absolute
 pointing events at most once per display refresh in the viewer (24 Hz).
 Buttons and scroll steps travel separately with their own positions.
+
+To offer **Explore Tide**, also place three files on the serial host
+and pin each SHA-256 digest in the fixture. Use all three keys below
+at the top level for filenames and inside `sha256` for their digests.
+
+| Key | File to stage |
+| --- | --- |
+| `tide` | [Interactive ARM64 Tide executable](../cuda/tide/README.md#build-and-run-the-interactive-client) with DMA-BUF support |
+| `shader` | PTX built from the matching `tide.cu` with both entry points |
+| `play` | [play-tide](../cuda/tide/play-tide) |
+
+Use this option with a pointer-enabled configuration and a CUDA-capable
+desktop image. The relay reports `TIDE` before `READY` only after the
+new files verify on the board and the Wayland pointer is active.
+The relay carries none of NVIDIA's driver libraries.
 
 The station waits for one fresh CBoot menu with Ubuntu primary at 1 and
 Keruba desktop at 8. It checks for the expected hardware, storage marker,

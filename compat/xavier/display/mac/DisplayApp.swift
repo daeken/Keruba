@@ -12,7 +12,8 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
     private let bootButton = NSButton(), stopButton = NSButton(), demoButton = NSButton()
     private let resolution = NSSegmentedControl(labels: ["540p", "1080p"], trackingMode: .selectOne,
                                                 target: nil, action: nil)
-    private var firstCommand = false
+    private let tideButton = NSButton(), tideItem = NSMenuItem()
+    private let tideTip = "Left-drag to rotate, scroll vertically to zoom. Space pauses or resumes, R or right-click resets, and Escape exits."
     private let terminalButton = NSButton(), fullscreenButton = NSButton(), helpButton = NSButton()
     private let accent = NSColor(srgbRed: 0.36, green: 0.79, blue: 0.73, alpha: 1)
     private let help = NSPopover()
@@ -103,7 +104,9 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         button(helpButton, "Shortcuts", "keyboard", #selector(showHelp), "Keyboard shortcuts")
         button(demoButton, "GPU demo", "play", #selector(demo),
                "Run CUDA, Vulkan and OpenGL ES in a fresh session before typing anything")
-        let controls = NSStackView(views: [terminalButton, fullscreenButton, demoButton, NSView(), helpButton])
+        button(tideButton, "Explore Tide", "water.waves", #selector(exploreTide), "Explore fullscreen CUDA Tide. " + tideTip)
+        tideButton.setAccessibilityHelp(tideButton.toolTip)
+        let controls = NSStackView(views: [terminalButton, fullscreenButton, demoButton, tideButton, NSView(), helpButton])
         controls.spacing = 8
         for view in [top, preview, stateRow, controls] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -129,10 +132,7 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         preview.setAccessibilityLabel("Xavier display")
         preview.performPointer = { [weak self] event in
             guard let self, self.relay?.sendPointer(event) == true else { return }
-            if case .down = event {
-                self.firstCommand = false
-                self.demoButton.isEnabled = false
-            }
+            if case .down = event { self.disableLaunchers() }
         }
         preview.releaseButtons = { [weak self] in self?.relay?.releasePointer() }
         preview.perform = { [weak self] action in
@@ -161,6 +161,12 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         item("Toggle Wayland Fullscreen", #selector(fullscreen), "f")
         session.addItem(.separator())
         item("Run GPU Demo", #selector(demo), "")
+        tideItem.title = "Explore Tide"
+        tideItem.target = self
+        tideItem.action = #selector(exploreTide)
+        tideItem.toolTip = tideTip
+        tideItem.isHidden = true
+        session.addItem(tideItem)
         item("Save Frame…", #selector(saveFrame), "s")
         item("Keyboard Shortcuts", #selector(showHelp), "")
         item("Stop Session", #selector(stop), "")
@@ -173,6 +179,7 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         case #selector(newTerminal), #selector(fullscreen): return preview.keyboardEnabled
         case #selector(stop): return relay != nil && !stopping
         case #selector(demo): return demoButton.isEnabled
+        case #selector(exploreTide): return tideButton.isEnabled && !tideItem.isHidden
         case #selector(saveFrame): return preview.keyboardEnabled && preview.frameImage != nil
         default: return true
         }
@@ -194,6 +201,15 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         ]
         if preview.pointerEnabled {
             pairs.insert(["Mouse / trackpad", "Point, click, drag or scroll inside the video"], at: 0)
+        }
+        if !tideButton.isHidden {
+            pairs.append(contentsOf: [
+                ["Tide · Left drag", "Rotate the view"],
+                ["Tide · Scroll ↑ ↓", "Zoom in or out"],
+                ["Tide · Space", "Pause or resume"],
+                ["Tide · R / Right click", "Reset the view"],
+                ["Tide · Escape", "Exit to the session"]
+            ])
         }
         let rows: [[NSView]] = pairs.map { pair in
             let key = NSTextField(labelWithString: pair[0]), detail = NSTextField(labelWithString: pair[1])
@@ -233,7 +249,6 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         fps = nil
         dimensions = ""
         sampleStart = ProcessInfo.processInfo.systemUptime
-        firstCommand = true
         resolution.isEnabled = false
         bootButton.isHidden = true
         stopButton.isHidden = false
@@ -250,17 +265,26 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
     @objc private func fullscreen() { shortcut(Keyboard.fullscreen) }
 
     private func shortcut(_ bytes: [UInt8]) {
-        if preview.keyboardEnabled {
-            firstCommand = false
-            demoButton.isEnabled = false
-            relay?.send(bytes)
+        if preview.keyboardEnabled && relay?.send(bytes) == true {
+            disableLaunchers()
+            if bytes == [27] { preview.toolTip = nil }
         }
         window.makeFirstResponder(preview)
     }
 
-    @objc private func demo() {
-        guard firstCommand && preview.keyboardEnabled else { return }
-        shortcut(Keyboard.demo)
+    private func disableLaunchers() {
+        demoButton.isEnabled = false
+        tideButton.isEnabled = false
+    }
+
+    @objc private func demo() { launch(.showcase) }
+    @objc private func exploreTide() { launch(.tide) }
+
+    private func launch(_ demo: StationDemo) {
+        guard relay?.launch(demo) == true else { return }
+        disableLaunchers()
+        if demo == .tide { preview.toolTip = tideTip }
+        window.makeFirstResponder(preview)
     }
 
     @objc private func saveFrame() {
@@ -296,7 +320,7 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         if !enabled { preview.pointerEnabled = false }
         terminalButton.isEnabled = enabled
         fullscreenButton.isEnabled = enabled
-        demoButton.isEnabled = enabled && firstCommand
+        if !enabled { disableLaunchers() }
     }
 
     private func setStatus(_ text: String, error: Bool = false, live: Bool = false) {
@@ -352,6 +376,10 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         let hasFrames = state.frameCount > 0
         let fresh = state.hasFreshVideo(at: now)
         setKeyboard(fresh && state.ready)
+        tideButton.isHidden = !state.offersTide
+        tideItem.isHidden = !state.offersTide
+        demoButton.isEnabled = state.canLaunch(.showcase, at: now)
+        tideButton.isEnabled = state.canLaunch(.tide, at: now)
         preview.pointerEnabled = preview.keyboardEnabled && state.pointerSupported
         if preview.pointerEnabled { preview.flushPointerMotion() }
         if hasFrames {
@@ -366,6 +394,9 @@ final class DisplayApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
     }
 
     private func showIdle() {
+        tideButton.isHidden = true
+        tideItem.isHidden = true
+        preview.toolTip = nil
         preview.frameImage = capture
         preview.caption = capture == nil ? nil : "Previous capture"
         preview.emptyText = "Display offline"

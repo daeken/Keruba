@@ -57,6 +57,14 @@ Its **GPU demo** button launched all three programs, which passed.
 Use 540p for motion and 1080p for small text. The Jetson keeps its
 display at 1080p in either case.
 
+**[Explore Tide](compat/xavier/cuda/tide/README.md#explore-tide-on-the-xavier)**
+opens a fullscreen CUDA scene in a fresh Mac session. Drag to rotate
+the trefoil, scroll to zoom and press Space to pause. R resets the
+view and Escape returns to the terminal. On the Xavier, two resets
+restored every byte of a paused image. The original 240-frame test
+still passed. The viewer can slow to about two frames per second
+when most of the picture changes.
+
 The [first attempt](compat/results/xavier-20270101/gpu/live-display/README.md)
 lost the stream to a two-minute timeout. With a separate time limit
 for the viewer, [two complete sessions](compat/results/xavier-20270101/gpu/display-session/README.md)
