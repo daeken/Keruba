@@ -785,6 +785,10 @@ impl Kernel<'_> {
         if let Target::Socket(id) = target {
             return self.socket_ioctl(id, request, arg);
         }
+        #[cfg(keruba_gv11b_gr)]
+        if let Some(ofd) = self.files.render_client(self.fds(), fd)? {
+            return self.render_ioctl(ofd, request, arg);
+        }
         #[cfg(feature = "xavier-kms")]
         if self.drm_for(target).is_some() {
             return self.drm_ioctl(request, arg);

@@ -40,6 +40,8 @@ mod ethernet;
 #[cfg(feature = "xavier-gpu")]
 #[path = "xavier/gpu.rs"]
 mod gpu;
+#[cfg(keruba_gv11b_gr)]
+pub(crate) use gpu::render_revision;
 #[cfg(feature = "xavier-kms")]
 #[path = "xavier/kms.rs"]
 mod kms;

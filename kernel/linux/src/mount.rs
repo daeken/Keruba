@@ -206,6 +206,14 @@ impl Kernel<'_> {
                 if !options.is_empty() {
                     return Err(UNSUPPORTED);
                 }
+                #[cfg(keruba_gv11b_gr)]
+                self.fs.mount_sysfs_with_render(
+                    root,
+                    flags & PROC_FLAGS,
+                    self.cpus,
+                    self.files.render.as_ref().map(|r| r.node()),
+                )?;
+                #[cfg(not(keruba_gv11b_gr))]
                 self.fs.mount_sysfs(root, flags & PROC_FLAGS, self.cpus)?;
             }
             b"proc" => {

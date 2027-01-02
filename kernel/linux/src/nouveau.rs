@@ -1,0 +1,352 @@
+//! Linux render node for the integrated Xavier GPU. Each open description
+//! owns its NVIF objects, VM and syncobjs. The display card stays separate.
+extern crate alloc;
+
+pub mod bindings;
+pub mod device;
+pub mod gem;
+pub mod submit;
+pub mod syncobj;
+
+use self::alloc::vec::Vec;
+use crate::{
+    fd::Target,
+    vfs::{Node, Result},
+};
+use device::{Channel, ChannelRequest, Channels, Class, Engine, EngineObject, VmWindow};
+use syncobj::{Outcome, UserMemory};
+
+pub const VERSION: u32 = 0xc040_6400;
+pub const GET_CAP: u32 = 0xc010_640c;
+pub const MAX: usize = device::MAX;
+pub const USER_END: u64 = 1 << 39;
+pub const PUSHES: u32 = 512;
+
+pub fn sizes(request: u32) -> Result<(usize, usize)> {
+    match request {
+        VERSION => Ok((64, 64)),
+        GET_CAP => Ok((16, 16)),
+        _ if syncobj::sizes(request).is_ok() => syncobj::sizes(request),
+        _ => device::sizes(request),
+    }
+}
+
+fn arg(data: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(data[at..at + 8].try_into().unwrap())
+}
+
+fn version(data: &mut [u8], user: &mut impl UserMemory) -> Result<()> {
+    // The Nouveau ABI version is distinct from Keruba's kernel release.
+    for (at, text) in [
+        (16, b"nouveau".as_slice()),
+        (32, b"20270102".as_slice()),
+        (48, b"Keruba GV11B render".as_slice()),
+    ] {
+        let address = arg(data, at + 8);
+        let copied = arg(data, at).min(text.len() as u64) as usize;
+        if address != 0 && copied != 0 {
+            user.write(address, &text[..copied])?;
+        }
+        data[at..at + 8].copy_from_slice(&(text.len() as u64).to_le_bytes());
+    }
+    for (i, value) in [1u32, 3, 1, 0].into_iter().enumerate() {
+        data[4 * i..4 * i + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    Ok(())
+}
+
+const fn class(id: i32) -> Class {
+    Class {
+        id,
+        min_version: -1,
+        max_version: -1,
+    }
+}
+
+const CLASSES: &[Class] = &[
+    class(0x902d),
+    class(0xa140),
+    class(0xc397),
+    class(0xc3c0),
+    class(0xc3b5),
+];
+
+// This endpoint is installed only after the board and graphics topology
+// checks, first GR submit and release of the boot queue have succeeded.
+fn config(revision: u8, available: u64) -> device::Config<'static> {
+    let mut chip = [0; 16];
+    chip[..5].copy_from_slice(b"GV11B");
+    let mut name = [0; 64];
+    name[..11].copy_from_slice(b"GV11B Tegra");
+    device::Config {
+        identity: device::Identity {
+            platform: 4,
+            chipset: 0x15b,
+            revision,
+            family: 0x0b,
+            chip,
+            name,
+            pci_vendor: 0,
+            pci_device: 0,
+            bus_type: 3,
+        },
+        vram_size: 0,
+        vram_usable: 0,
+        gart_available: available,
+        vram_used: Some(0),
+        graph_units: (4 << 8) | 1,
+        // PTIMER is inaccessible while the device is powered off.
+        timer_ns: None,
+        exec_push_max: Some(PUSHES),
+        vram_bar_size: None,
+        has_bo_usage: true,
+        has_pageflip: false,
+        has_vma_tilemode: false,
+        graphics_classes: CLASSES,
+        copy_classes: &[],
+    }
+}
+
+/// Reserve the graphics channel independently of power. The probing open
+/// queries classes and frees its slot without ever submitting. A later open
+/// can use the same CHID only once its previous owner has released it.
+#[derive(Default)]
+struct Slot {
+    busy: bool,
+}
+
+const GR: Channel = Channel {
+    id: 1,
+    pushbuf_domains: 4,
+    notifier_handle: 0,
+};
+
+impl Slot {
+    fn owned(&self, channel: Channel) -> Result<()> {
+        if self.busy && channel == GR {
+            Ok(())
+        } else {
+            Err(2)
+        }
+    }
+}
+
+impl Channels for Slot {
+    fn allocate(&mut self, request: ChannelRequest) -> Result<Channel> {
+        if self.busy {
+            return Err(16);
+        }
+        if request.engine != Engine::Graphics
+            || request.vm
+                != Some(VmWindow {
+                    kernel_start: USER_END,
+                    kernel_end: device::VA_END,
+                })
+        {
+            return Err(22);
+        }
+        self.busy = true;
+        Ok(GR)
+    }
+
+    fn free(&mut self, channel: Channel) -> Result<()> {
+        self.owned(channel)?;
+        self.busy = false;
+        Ok(())
+    }
+
+    // Volta selects stateless engine classes with SET_OBJECT in the
+    // command stream. The actual NVIF object records live in Device.
+    fn create_object(&mut self, channel: Channel, _: EngineObject) -> Result<()> {
+        self.owned(channel)
+    }
+    fn delete_object(&mut self, channel: Channel, _: EngineObject) -> Result<()> {
+        self.owned(channel)
+    }
+}
+
+struct Client {
+    ofd: usize,
+    device: device::Device,
+    sync: syncobj::Table,
+}
+
+pub struct Render {
+    node: Node,
+    revision: u8,
+    clients: Vec<Client>,
+    channel: Slot,
+}
+
+#[derive(Clone, Copy)]
+pub struct Call {
+    pub ofd: usize,
+    pub request: u32,
+    pub available: u64,
+    pub now_ns: u64,
+    pub retry: Option<u64>,
+}
+
+impl Render {
+    pub fn new(node: Node, revision: u8) -> Self {
+        Self {
+            node,
+            revision,
+            clients: Vec::new(),
+            channel: Slot::default(),
+        }
+    }
+
+    pub fn node(&self) -> Node {
+        self.node
+    }
+
+    pub fn matches(&self, target: Target) -> bool {
+        target == Target::File(self.node)
+    }
+
+    pub fn idle(&self) -> bool {
+        self.clients.is_empty() && !self.channel.busy
+    }
+
+    pub fn open(&mut self, ofd: usize, mode: u32) -> Result<()> {
+        if mode != 2 {
+            return Err(13);
+        }
+        if self.clients.iter().any(|c| c.ofd == ofd) {
+            return Err(16);
+        }
+        self.clients.try_reserve(1).map_err(|_| 12)?;
+        self.clients.push(Client {
+            ofd,
+            device: device::Device::new(),
+            sync: syncobj::Table::new(),
+        });
+        Ok(())
+    }
+
+    pub fn release(&mut self, ofd: usize) {
+        if let Some(i) = self.clients.iter().position(|c| c.ofd == ofd) {
+            self.clients[i]
+                .device
+                .close(&mut self.channel)
+                .expect("owned render channel");
+            self.clients.swap_remove(i);
+        }
+    }
+
+    pub fn ioctl(
+        &mut self,
+        call: Call,
+        data: &mut [u8],
+        user: &mut impl UserMemory,
+    ) -> Result<Outcome> {
+        let req = call.request;
+        if sizes(req)?.0 != data.len() {
+            return Err(22);
+        }
+        let c = self
+            .clients
+            .iter_mut()
+            .find(|c| c.ofd == call.ofd)
+            .ok_or(9)?;
+        match req {
+            VERSION => version(data, user)?,
+            GET_CAP => {
+                let value = match arg(data, 0) {
+                    0x13 | 0x14 => 1u64, // binary and timeline syncobjs
+                    1 | 2 | 3 | 4 | 5 | 7 | 8 | 9 | 0x10 | 0x11 | 0x12 => 0,
+                    6 => 1, // monotonic timestamps
+                    _ => return Err(22),
+                };
+                data[8..16].copy_from_slice(&value.to_le_bytes());
+            }
+            _ if syncobj::sizes(req).is_ok() => {
+                return match call.retry {
+                    Some(deadline) => c.sync.retry_ioctl(req, data, user, call.now_ns, deadline),
+                    None => c.sync.ioctl(req, data, user, call.now_ns),
+                };
+            }
+            _ => c.device.ioctl(
+                req,
+                data,
+                &config(self.revision, call.available),
+                &mut self.channel,
+            )?,
+        }
+        Ok(Outcome::Complete)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Strings([u8; 32]);
+    impl UserMemory for Strings {
+        fn read(&mut self, _: u64, _: &mut [u8]) -> Result<()> {
+            Err(14)
+        }
+        fn write(&mut self, address: u64, src: &[u8]) -> Result<()> {
+            let s = self.0.get_mut(address as usize..).ok_or(14)?;
+            s.get_mut(..src.len()).ok_or(14)?.copy_from_slice(src);
+            Ok(())
+        }
+    }
+
+    fn call(ofd: usize, request: u32) -> Call {
+        Call {
+            ofd,
+            request,
+            now_ns: 10,
+            available: 16 << 20,
+            retry: None,
+        }
+    }
+
+    #[test]
+    fn counted_version_and_sync_capabilities() {
+        let mut node = Render::new(crate::vfs::ROOT, 0xa1);
+        node.open(17, 2).unwrap();
+        let mut strings = Strings([0x55; 32]);
+        let mut data = [0; 64];
+        data[16] = 4;
+        data[24] = 8;
+        node.ioctl(call(17, VERSION), &mut data, &mut strings)
+            .unwrap();
+        assert_eq!(arg(&data, 16), 7);
+        assert_eq!(&strings.0[8..13], b"nouvU");
+        assert_eq!(arg(&data, 0), (3 << 32) | 1);
+        assert_eq!(arg(&data, 8), 1);
+        for cap in [0x13, 0x14] {
+            let mut param = [0; 16];
+            param[0] = cap;
+            node.ioctl(call(17, GET_CAP), &mut param, &mut strings)
+                .unwrap();
+            assert_eq!(arg(&param, 8), 1);
+        }
+        node.release(17);
+        assert!(node.idle());
+    }
+
+    #[test]
+    fn probe_and_logical_device_have_independent_opens_and_share_chid_only_after_free() {
+        let mut node = Render::new(crate::vfs::ROOT, 0xa1);
+        let mut user = Strings([0; 32]);
+        for fd in [3, 4] {
+            node.open(fd, 2).unwrap();
+            let mut vm = [0; 16];
+            vm[..8].copy_from_slice(&USER_END.to_le_bytes());
+            vm[8..].copy_from_slice(&USER_END.to_le_bytes());
+            node.ioctl(call(fd, device::VM_INIT), &mut vm, &mut user)
+                .unwrap();
+        }
+        let mut alloc =
+            |r: &mut Render, fd| r.ioctl(call(fd, device::CHANNEL_ALLOC), &mut [0; 88], &mut user);
+        alloc(&mut node, 3).unwrap();
+        assert_eq!(alloc(&mut node, 4), Err(16));
+        node.release(3);
+        alloc(&mut node, 4).unwrap();
+        node.release(4);
+        assert!(node.idle());
+    }
+}

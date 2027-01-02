@@ -134,6 +134,17 @@ enum Output {
     Sunset,
 }
 
+#[cfg(keruba_gv11b_gr)]
+static GR_REVISION: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(256);
+
+#[cfg(keruba_gv11b_gr)]
+pub(crate) fn render_revision() -> Option<u8> {
+    GR_REVISION
+        .load(core::sync::atomic::Ordering::Acquire)
+        .try_into()
+        .ok()
+}
+
 fn fence_seed() -> u32 {
     let cycles: u64;
     // SAFETY: read the architectural counter for a per-boot semaphore value.
@@ -192,6 +203,8 @@ unsafe fn render(uart: &Uart, hz: u64, output: Output) -> bool {
             ));
         }
     }
+    #[cfg(keruba_gv11b_gr)]
+    let mut gr_passed = false;
     let mut powered_down = false;
     let mut memory = Volatile(ptr);
     let mut job = Job {
@@ -225,7 +238,10 @@ unsafe fn render(uart: &Uart, hz: u64, output: Output) -> bool {
             #[cfg(keruba_gv11b_gr)]
             Event::Graphics(name, values) => uart.write_args(format_args!("Keruba GPU GR {name}={values:x?}\n")),
             #[cfg(keruba_gv11b_gr)]
-            Event::GraphicsResult(result) => uart.write_args(format_args!("Keruba GPU GR management={result:?}\n")),
+            Event::GraphicsResult(result) => {
+                gr_passed = result.is_ok();
+                uart.write_args(format_args!("Keruba GPU GR management={result:?}\n"));
+            }
             Event::Reservation(bounds) => {
                 uart.write_args(format_args!("Keruba GPU firmware WPR1={bounds:x?} R32_bytes={:?}\n",
                    bounds.and_then(|r| r.usable_bytes())));
@@ -264,6 +280,10 @@ unsafe fn render(uart: &Uart, hz: u64, output: Output) -> bool {
                     "Keruba GPU GV11B chipset=0x15b revision={:#04x}\n",
                     word & 255
                 ));
+            }
+            #[cfg(keruba_gv11b_gr)]
+            if gr_passed && powered_down && colors && valid && !display {
+                GR_REVISION.store((word & 255) as u16, core::sync::atomic::Ordering::Release);
             }
             colors && valid
         }

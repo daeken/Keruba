@@ -142,6 +142,18 @@ impl Vfs<'_> {
         self.lookup(dev, b"video0", false)
     }
 
+    #[cfg(keruba_gv11b_gr)]
+    pub fn install_render(&mut self) -> Result<Node> {
+        let dev = self.chdir(ROOT, b"/dev")?;
+        if self.child(dev, b"dri").is_none() {
+            self.volatile_endpoint(dev, b"dri", S_IFDIR | 0o755, 0, 0)?;
+        }
+        let dri = self.lookup(dev, b"dri", false)?;
+        self.dir(dri)?;
+        self.volatile_endpoint(dri, b"renderD128", S_IFCHR | 0o600, 226, 128)?;
+        self.lookup(dri, b"renderD128", false)
+    }
+
     /// Install only on the validated display path. Keep all entries in RAM.
     #[cfg(feature = "xavier-kms")]
     pub fn install_drm(&mut self) -> Result<Node> {

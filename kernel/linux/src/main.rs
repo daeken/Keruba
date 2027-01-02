@@ -33,6 +33,8 @@ mod transport;
 use process::{GroupId, Process, Processes};
 mod procfs;
 mod recipient;
+#[cfg(keruba_gv11b_gr)]
+mod render_runtime;
 mod resources;
 mod scheduler;
 #[cfg(keruba_network)]
@@ -427,6 +429,19 @@ fn start(boot: memory::Boot) -> ! {
         Err(e) => boot
             .uart
             .write_args(format_args!("Keruba DRM install errno {e}\n")),
+    }
+    #[cfg(keruba_gv11b_gr)]
+    if let Some(rev) = memory::render_revision() {
+        match fs.install_render() {
+            Ok(node) => {
+                files.render = Some(keruba_linux::nouveau::Render::new(node, rev));
+                boot.uart
+                    .write_line("Keruba DRM /dev/dri/renderD128 nouveau GV11B");
+            }
+            Err(e) => boot
+                .uart
+                .write_args(format_args!("Keruba render install errno {e}\n")),
+        }
     }
     mem.start_workers(boot.cpus);
     #[cfg(all(keruba_xavier, not(test)))]

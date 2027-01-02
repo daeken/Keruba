@@ -315,6 +315,8 @@ impl Default for Fds {
     }
 }
 pub struct Files {
+    #[cfg(keruba_gv11b_gr)]
+    pub render: Option<crate::nouveau::Render>,
     #[cfg(feature = "xavier-kms")]
     pub drm: Option<crate::drm::Device>,
     pub ptys: crate::pty::Ptys,
@@ -335,6 +337,10 @@ impl Files {
             "open description after task drain"
         );
         assert!(self.pipes.iter().all(|pipe| !pipe.used));
+        #[cfg(keruba_gv11b_gr)]
+        if let Some(node) = &self.render {
+            assert!(node.idle());
+        }
         #[cfg(feature = "xavier-kms")]
         if let Some(card) = &self.drm {
             assert!(card.idle());
@@ -356,6 +362,8 @@ impl Files {
 
     pub const fn new() -> Self {
         Self {
+            #[cfg(keruba_gv11b_gr)]
+            render: None,
             #[cfg(feature = "xavier-kms")]
             drm: None,
             ofds: [None; MAX_OFD],
@@ -476,6 +484,12 @@ impl Files {
         }
         let fd = Self::free_fd(fds, limit, 0)?;
         let ofd = self.free_ofd()?;
+        #[cfg(keruba_gv11b_gr)]
+        if flags & O_PATH == 0
+            && let Some(render) = self.render.as_mut().filter(|r| r.matches(target))
+        {
+            render.open(ofd, flags & O_ACCMODE)?;
+        }
         #[cfg(feature = "xavier-kms")]
         if flags & O_PATH == 0
             && let Some(card) = self.drm.as_mut().filter(|d| d.matches(target))
@@ -494,6 +508,17 @@ impl Files {
         });
         fds.entries[fd] = Some(Descriptor { ofd, cloexec });
         Ok(fd as i32)
+    }
+    #[cfg(keruba_gv11b_gr)]
+    pub fn render_client(&self, fds: &Fds, fd: i32) -> Result<Option<usize>> {
+        let desc = self.entry(fds, fd)?;
+        if self.render.as_ref().is_some_and(|r| r.matches(desc.target)) {
+            if desc.flags & O_PATH != 0 {
+                return Err(EBADF);
+            }
+            return Self::index(fds, fd).map(Some);
+        }
+        Ok(None)
     }
     pub fn target(&self, fds: &Fds, fd: i32) -> Result<Target> {
         Ok(self.entry(fds, fd)?.target)
@@ -722,6 +747,10 @@ impl Files {
         }
         if let Some(link) = &ofd.opened_link {
             fs.release(link.parent)?;
+        }
+        #[cfg(keruba_gv11b_gr)]
+        if let Some(render) = self.render.as_mut().filter(|r| r.matches(target)) {
+            render.release(index);
         }
         #[cfg(feature = "xavier-kms")]
         if let Some(card) = &mut self.drm {
