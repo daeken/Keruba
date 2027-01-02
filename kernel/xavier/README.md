@@ -1377,3 +1377,19 @@ while calibrating, restores it even on timeout, rechecks the mode
 and requires a fresh ready CMD13. It leaves the tap, trim and bus
 frequency unchanged. The first write completed in 42.7 ms. That boot
 alone cannot establish the cause or frequency of the earlier timeouts.
+
+Boot 162 timed out again with the calibrated kernel. In `97b79a0f`
+Keruba allows the existing two-second CMD24 poll budget to cover a
+still-active transmit as well as a card holding DAT0 low. At 500 ms,
+the [host status bits](https://github.com/torvalds/linux/blob/v6.12/drivers/mmc/host/sdhci.h#L60-L66)
+must show an inhibited data line and an active write, with no other
+command, read or buffer readiness, for the high-DAT0 case to qualify.
+This extends the wait only. Any controller error takes precedence.
+Success still requires Transfer Complete, idle lines and a ready CMD13.
+
+On [boots 163–168](../../compat/results/xavier-20270101/emmc-first-write/README.md)
+all six first writes completed. The controller was in the same state as
+the prior timeout at 500 ms on two of those boots. Both went on to
+report a zero block count and Transfer Complete. The sample covers
+warm starts of one board. We cannot tell whether any interrupted
+transfer would have finished or how far the latency can extend.

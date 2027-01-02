@@ -122,6 +122,14 @@ Both the default Vulkan and OpenGL ES demos also ran with an
 empty input seat after the CUDA paths were removed. Sway still
 logged timeouts while resizing windows.
 
+Calibration alone did not prevent another eMMC timeout on boot 162.
+On [boots 163–168](../compat/results/xavier-20270101/emmc-first-write/README.md)
+the kernel waited longer while the host still reported an active write.
+All six reached Alpine and passed the post-boot checks. Two completions
+arrived after the previous 500 ms cutoff. Keruba never reissued the
+write. Ubuntu's own kernel crashed once on its return after boot 161.
+It restarted and the disk checks passed. The cause remains open.
+
 ## Building inside Keruba
 
 The [first empty-cache cycle](../compat/results/bootstrap-20270101/cold-first/README.md)

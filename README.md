@@ -34,9 +34,10 @@ to tile the Vulkan and OpenGL ES demos. Add `--cuda` with Tide and
 the matching NVIDIA libraries installed. Add `--capture` with the HDMI
 loopback attached and the recorder installed.
 [Weston also ran the three applications](compat/results/xavier-20270101/gpu/desktop-threads/README.md).
-Input tests use a virtual keyboard and mouse. The board still depends on
-firmware for its HDMI mode, and [occasional eMMC timeouts](kernel/xavier/README.md#alpine-on-a-guarded-emmc-extent)
-can stop the boot before Alpine starts.
+Input tests use a virtual keyboard and mouse. Firmware still sets the
+HDMI mode. After a change to how long Keruba waits for eMMC writes,
+[six consecutive warm boots](compat/results/xavier-20270101/emmc-first-write/README.md)
+reached Alpine on this board.
 
 We installed four local packages with
 `apk`, ran `jq` and `tree`, and verified **30 GiB twice**
@@ -73,9 +74,12 @@ eight cores sent every byte of the download back to the Mac Studio.
 After each run Ubuntu checked both guards, matched all 16,386 pages
 to a direct read and ran all five passes of `e2fsck`. Both storage
 drivers restrict writes to the selected test filesystem. Ubuntu
-remains the default boot entry. We have since seen [intermittent eMMC
-write timeouts](kernel/xavier/README.md#alpine-on-a-guarded-emmc-extent)
-during mount. Keruba stopped those boots before starting Alpine.
+remains the default boot entry. Keruba refused several mounts when
+the first write took longer than 500 ms. The controller can still
+have a block in flight at that point. Keruba now waits up to two
+seconds for a pending transfer and requires the completion interrupt.
+The [boot log](compat/results/xavier-20270101/emmc-first-write/README.md)
+includes the failed attempts. Long-term reliability is still open.
 
 **The board keeps UTC across warm reboots.** Keruba read the MAX20024
 calendar at each boot. Across 36 readings on the two eMMC boots,
