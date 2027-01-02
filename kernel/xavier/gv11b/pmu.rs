@@ -216,8 +216,10 @@ pub struct Queues {
 impl Queues {
     fn from_init(packet: &Packet) -> Result<Self> {
         let b = &packet.data;
-        // pmu_init_msg_pmu_v4 has five indices and five sizes. The BSP
-        // uses HPQ, LPQ and MSG in the first three positions on this chip.
+        // V4: HPQ and LPQ, followed by three slots. The stock board
+        // leaves at least one unused slot before the message queue.
+        // Require exactly one populated trailing slot and verify that its
+        // start agrees with the hardware tail of the first INIT packet.
         if b[0] != INIT || b[4] != 0 || b[1] < 28 {
             return Err(Error::Queues);
         }
@@ -226,15 +228,18 @@ impl Queues {
         let hp = half(20);
         let hp_end = hp + half(10);
         let msg = hp_end + half(12);
-        let msg_end = msg + half(14);
+        let sizes = [half(14), half(16), half(18)];
+        let mut populated = sizes.into_iter().filter(|&s| s != 0);
+        let msg_end = msg + populated.next().ok_or(Error::Queues)?;
         if hp_index >= 8
             || hp == 0
             || (hp | hp_end | msg | msg_end) & 3 != 0
             || hp_end - hp < 64
+            || populated.next().is_some()
             || msg != packet.at
             || msg_end > RAM
             || packet.next > msg_end
-            || msg_end - msg < 64
+            || msg_end - msg < 72
         {
             return Err(Error::Queues);
         }
@@ -267,7 +272,7 @@ impl Queues {
             "PMU command queue offset/end/head/tail",
             [self.hp, self.hp_end, put, get],
         );
-        if put != get || put < self.hp || put > self.hp_end - 16 {
+        if put != get || put & 3 != 0 || put < self.hp || put > self.hp_end - 16 {
             return Err(Error::CommandBusy);
         }
         // PMU_UNIT_ACR / INIT_WPR_REGION, sequence 0, status and interrupt.
@@ -314,6 +319,19 @@ pub fn initialize(
         hw.write(START, 2);
         hw.barrier();
         let init = receive(hw, &mut log)?;
+        let field = |at: usize| u16::from_le_bytes([init.data[at], init.data[at + 1]]) as u32;
+        log(
+            "PMU INIT first queue index/base/head/tail",
+            [init.data[5].into(), field(20), hw.read(HEAD), hw.read(TAIL)],
+        );
+        log(
+            "PMU INIT HPQ/LPQ sizes and message offset",
+            [field(10), field(12), init.at, init.next],
+        );
+        log(
+            "PMU INIT trailing sizes and managed base",
+            [field(14), field(16), field(18), field(22)],
+        );
         let queues = Queues::from_init(&init)?;
         log(
             "PMU INIT command and message ranges",
@@ -471,6 +489,31 @@ mod tests {
                 assert_eq!(model.waited, POLLS)
             }
         }
+    }
+
+    #[test]
+    fn init_uses_the_only_populated_message_slot_at_the_hardware_tail() {
+        let mut p = Packet {
+            at: 0x4d2c,
+            next: 0x4d5c,
+            data: [0; 64],
+        };
+        p.data[0..4].copy_from_slice(&0x43007u32.to_le_bytes());
+        p.data[10..14].copy_from_slice(&[128, 0, 128, 0]);
+        p.data[20..22].copy_from_slice(&0x4c2cu16.to_le_bytes());
+        assert_eq!(Queues::from_init(&p), Err(Error::Queues));
+        for pos in [14, 16, 18] {
+            p.data[pos] = 128;
+            let q = Queues::from_init(&p).unwrap();
+            assert_eq!((q.msg, q.msg_end), (0x4d2c, 0x4dac));
+            p.data[pos] = 0;
+        }
+        p.data[16] = 128;
+        p.data[18] = 128;
+        assert_eq!(Queues::from_init(&p), Err(Error::Queues));
+        p.data[16] = 0;
+        p.at += 4;
+        assert_eq!(Queues::from_init(&p), Err(Error::Queues));
     }
 
     #[test]
