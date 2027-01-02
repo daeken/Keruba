@@ -36,7 +36,7 @@ loopback attached and the recorder installed.
 [Weston also ran the three applications](compat/results/xavier-20270101/gpu/desktop-threads/README.md).
 Input tests use a virtual keyboard and mouse. Firmware still sets the
 HDMI mode. After a change to how long Keruba waits for eMMC writes,
-[six consecutive warm boots](compat/results/xavier-20270101/emmc-first-write/README.md)
+[ten consecutive warm boots](compat/results/xavier-20270101/emmc-first-write/README.md)
 reached Alpine on this board.
 
 We installed four local packages with
@@ -79,7 +79,9 @@ the first write took longer than 500 ms. The controller can still
 have a block in flight at that point. Keruba now waits up to two
 seconds for a pending transfer and requires the completion interrupt.
 The [boot log](compat/results/xavier-20270101/emmc-first-write/README.md)
-includes the failed attempts. Long-term reliability is still open.
+includes the failed attempts. On the [latest two boots](compat/results/xavier-20270101/emmc-first-write/README.md#larger-file-on-boots-171-and-172),
+an 8,389,156-byte file survived a Sway session and reboots through
+Ubuntu and back to Alpine. Long-term reliability is still open.
 
 **The board keeps UTC across warm reboots.** Keruba read the MAX20024
 calendar at each boot. Across 36 readings on the two eMMC boots,

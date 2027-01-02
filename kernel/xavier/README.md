@@ -1387,9 +1387,17 @@ command, read or buffer readiness, for the high-DAT0 case to qualify.
 This extends the wait only. Any controller error takes precedence.
 Success still requires Transfer Complete, idle lines and a ready CMD13.
 
-On [boots 163–168](../../compat/results/xavier-20270101/emmc-first-write/README.md)
-all six first writes completed. The controller was in the same state as
-the prior timeout at 500 ms on two of those boots. Both went on to
+On [boots 163–172](../../compat/results/xavier-20270101/emmc-first-write/README.md)
+all ten first writes completed. The controller was in the same state as
+the prior timeout at 500 ms on three of those boots. All three went on to
 report a zero block count and Transfer Complete. The sample covers
 warm starts of one board. We cannot tell whether any interrupted
 transfer would have finished or how far the latency can extend.
+
+Boot 171 also wrote and synced an 8,389,156-byte file before launching
+Sway. Ubuntu, the host Mac and a second Keruba boot each verified its
+contents. Boot 172 removed the test file after another digest check.
+[The script](../../compat/xavier/emmc-roundtrip.sh) uses the original
+eMMC transfer as its input. The shutdown line for SDMMC4 counts
+successful 512-byte writes and reports the longest full call, both
+overall and excluding the first write.

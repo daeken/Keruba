@@ -2,6 +2,8 @@
 """Check the public receipt and optionally rederive it from private ZIPs."""
 
 import argparse
+import gzip
+import io
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -14,6 +16,11 @@ HEADER = (
 )
 HEX = r"[0-9a-f]{64}"
 PENDING = "01fb01f6/0/1"
+PAYLOAD = "43850995d0c607238842bb3542fe2245f2f0a1e22c32904b69546006afdcad28"
+SECTOR_TIMES = {
+    171: ("16656", "0", "68859", "68859"),
+    172: ("176", "0", "75989", "661"),
+}
 
 
 def require(condition, reason):
@@ -23,6 +30,35 @@ def require(condition, reason):
 
 def snapshot(present, irq, count, base):
     return f"{int(present, base):08x}/{int(irq, base):x}/{int(count)}"
+
+
+def check_roundtrip(boot, serial, post, image):
+    first, = re.findall(r"SDMMC4 first write [^\r\n]*elapsed_us=(\d+) ok=true", serial)
+    writes, = re.findall(r"eMMC root reads=\d+ writes=(\d+) flushes=", serial)
+    timing, = re.findall(
+        r"SDMMC4 completed sectors=(\d+) over_500ms=(\d+) longest_us=(\d+) "
+        r"longest_after_first_us=(\d+)", serial
+    )
+    sectors, slow, longest, later = map(int, timing)
+    require(sectors == int(writes) * 8 and sectors > 1, f"boot {boot}: sector count")
+    require(longest == max(int(first), later) and 0 < later <= longest
+            and (slow > 0) == (longest > 500000) and slow <= sectors,
+            f"boot {boot}: sector duration bounds")
+    require(timing == SECTOR_TIMES[boot], f"boot {boot}: sector measurements")
+    actions = ["write"] if boot == 171 else ["read", "clean"]
+    serial = serial.replace("\r", "")
+    steps = re.findall(r"^PASS Xavier eMMC (\w+) 8389156 bytes$", serial, re.M)
+    require(steps == actions and all(f"disk{verb}=0\n" in serial for verb in actions),
+            f"boot {boot}: Alpine operations")
+    require(serial.count(f"{PAYLOAD}  /var/lib/keruba-emmc-run/data\n") == len(actions),
+            f"boot {boot}: Alpine file digest")
+    marker = f"roundtrip_sha256={PAYLOAD}" if boot == 171 else "roundtrip_absent=yes"
+    require(marker in post.splitlines(), f"boot {boot}: Ubuntu readback")
+    with gzip.GzipFile(fileobj=io.BytesIO(image)) as compressed:
+        buf = compressed.read(64 * 1024 * 1024 + 1)
+    require(len(buf) == 64 * 1024 * 1024 and
+            f"inner_sha256={sha256(buf).hexdigest()}" in post.splitlines(),
+            f"boot {boot}: Ubuntu filesystem image")
 
 
 def derive(boot, archive):
@@ -43,6 +79,8 @@ def derive(boot, archive):
         serial_name = "first-serial.bin" if "first-serial.bin" in names else "first-attempt.bin"
         serial = read(serial_name).decode("ascii", errors="replace")
         post = read("postboot-ubuntu.txt").decode("ascii")
+        if boot in SECTOR_TIMES:
+            check_roundtrip(boot, serial, post, read("after.ext4.gz"))
         ubuntu = "checked"
         if "first-ubuntu-return.rx" in names:
             crash = read("first-ubuntu-return.rx")
@@ -112,7 +150,7 @@ def public_rows():
     for line in lines:
         boot, result, poll, call, at_500, reads, writes, flushes, ubuntu, digest = line.split()
         n = int(boot)
-        require(n == 158 + len(rows) and n <= 168, "boot sequence")
+        require(n == 158 + len(rows) and n <= 172, "boot sequence")
         require(re.fullmatch(HEX, digest), f"boot {boot}: manifest digest")
         require(int(reads) > 0 and int(call) > 0, f"boot {boot}: missing counters")
         require(ubuntu == ("reboot-checked" if n == 161 else "checked"), f"boot {boot}: Ubuntu check")
@@ -136,7 +174,7 @@ def public_rows():
             require(at_500 == (PENDING if int(poll) > 500_000 else "-"),
                     f"boot {boot}: unexpected delay sample")
         rows[n] = line
-    require(len(rows) == 11, "expected all boots 158 through 168")
+    require(len(rows) == 15, "expected all boots 158 through 172")
     require(rows[163].split()[1:5] == ["complete", "659000", "684959", PENDING],
             "boot 163: delayed-success evidence")
     return rows
@@ -162,7 +200,7 @@ def main():
                 require(line == rows[int(boot)], f"boot {boot}: evidence differs from receipt")
         if not args.derive:
             print(f"Verified {len(rows)} public rows and {len(args.raw or [])} private archives.")
-    except (ValueError, OSError, KeyError, IndexError, BadZipFile) as error:
+    except (ValueError, OSError, EOFError, KeyError, IndexError, BadZipFile) as error:
         parser.exit(1, f"{error}\n")
 
 

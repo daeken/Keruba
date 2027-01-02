@@ -141,6 +141,11 @@ ran the faster path under Sway with Vulkan, OpenGL ES and CUDA. The
 HDMI samples showed all three moving. The compositor still logged
 six layout timeouts and an input delay of 44 ms.
 
+Before that session Alpine wrote an [8,389,156-byte test file](../compat/results/xavier-20270101/emmc-first-write/README.md#larger-file-on-boots-171-and-172).
+Ubuntu verified its digest. The host Mac compared all bytes to the
+expected payload. Boot 172 read it back from eMMC, verified it twice
+and removed the test file. The guards and ext4 checks passed again.
+
 ## Building inside Keruba
 
 The [first empty-cache cycle](../compat/results/bootstrap-20270101/cold-first/README.md)

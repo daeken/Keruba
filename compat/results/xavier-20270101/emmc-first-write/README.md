@@ -19,6 +19,47 @@ Ubuntu checked the test file's mapping and both guards and completed a filesyste
 
 On boot 161's first return, Ubuntu's Linux 4.9 kernel reported an error in SquashFS and a watchdog panic. It restarted automatically. Ubuntu replayed its journal and the subsequent checks passed. All nine mounted Snap packages matched their local revision records. The cause of the panic is unknown.
 
+## Larger file on boots 171 and 172
+
+The next four warm boots all reached Alpine. [Boots 169 and 170](../gpu/scanout/README.md)
+ran the display comparison. Boot 170 also needed longer than the old
+cutoff. The last two boots used kernel `e32acf1c` with counters for
+all completed writes, including command setup and card status checks.
+
+| Boot | Poll after filling FIFO | Whole first write | Completed 512-byte sectors | Longest write after the first |
+| --- | ---: | ---: | ---: | ---: |
+| 169 | 302.620 ms | 318.219 ms | — | — |
+| 170 | 666.000 ms | 693.228 ms | — | — |
+| 171 | 36.940 ms | 39.012 ms | 16,656 | 68.859 ms |
+| 172 | 72.140 ms | 75.989 ms | 176 | 0.661 ms |
+
+On boot 171, [the guest script](../../../xavier/emmc-roundtrip.sh)
+concatenated four copies of the original 2,097,289-byte
+[transfer](../emmc-root/README.md). All three joins and the end of
+the resulting file fall inside 4 KiB blocks. Alpine synced the file
+and checked its length and SHA-256. [Sway and three GPU clients](../gpu/sway-showcase/README.md)
+then ran on that boot. Ubuntu read the file from its independent copy
+of the extent. The Mac extracted it from the checked ext4 image and
+compared every byte with four copies of the source. The file contained
+8,389,156 bytes with SHA-256
+`43850995d0c607238842bb3542fe2245f2f0a1e22c32904b69546006afdcad28`.
+
+Boot 172 checked it in Alpine, then checked again before deleting
+the test file and removing its empty directory. Ubuntu verified
+that the directory was gone. Both boots passed the mapping, guard
+and filesystem checks. The sector counts include filesystem metadata.
+Each was eight times the number of completed 4 KiB writes. Neither
+boot recorded a sector call over 500 ms. These two runs give a
+short sample of successful writes. They do not cover power loss or
+establish an upper bound on device latency.
+
+Run the script from tmpfs on a prepared, guarded Alpine root with
+the original `/var/lib/emmc-test.bin` and marker present. Run
+`sh emmc-roundtrip.sh write` once. After independent readback and a
+reboot, run `sh emmc-roundtrip.sh read`, then `sh emmc-roundtrip.sh clean`.
+The write step requires a new directory. The cleanup step checks both
+digests and leaves the original transfer in place.
+
 ## Replay
 
 [The receipt](receipt.txt) records the observations for sealed archives, with `-` for an unrecorded sample. The 500 ms state field gives the controller state, interrupt status and remaining block count. The counters are Keruba's filesystem read, write and flush counts.
@@ -26,6 +67,7 @@ On boot 161's first return, Ubuntu's Linux 4.9 kernel reported an error in Squas
 ```sh
 python3 -B check.py
 python3 -B check.py --raw "158=$BOOT158_ZIP" "163=$BOOT163_ZIP"
+python3 -B check.py --raw "171=$BOOT171_ZIP" "172=$BOOT172_ZIP"
 python3 -B check.py --derive "167=$BOOT167_ZIP" "168=$BOOT168_ZIP"
 ```
 
