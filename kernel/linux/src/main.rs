@@ -387,7 +387,7 @@ fn start(boot: memory::Boot) -> ! {
     let mut ports = boot.storage;
     #[cfg(all(keruba_xavier_raw, not(test)))]
     if let Some(media) = ports.as_mut() {
-        media.open(&boot.uart);
+        media.open(&boot.uart, None);
         if let Err(e) = blocks.attach(media, &mut fs, |name, sectors, count| {
             boot.uart.write_args(format_args!(
                 "Keruba {name} sectors={sectors} partitions={count} read_only=true\n"

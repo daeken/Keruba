@@ -1,4 +1,4 @@
-//! Bind the ext4 root to one offline, fully allocated NVMe file.
+//! Bind the ext4 root to one offline, fully allocated NVMe or eMMC file.
 //!
 //! Linux creates and syncs the file, then relinquishes the controller. Its
 //! containing filesystem must stay offline for the whole Keruba boot. The
@@ -12,7 +12,7 @@ use keruba_linux::{
     vfs::Result,
     xavier::gpt,
 };
-use transport::Disk::Nvme;
+use transport::Disk::{self, Mmc, Nvme};
 
 #[path = "root_window.rs"]
 mod window;
@@ -26,19 +26,36 @@ const _: () = {
     assert!(BLOCK_SIZE == 4096 && gpt::SECTOR_BYTES == 512);
     assert!(window::SECTORS as usize * gpt::SECTOR_BYTES == BLOCK_SIZE);
 };
-const PREFIX: &[u8] = b"keruba.nvme=";
-const MAGIC: &[u8; 16] = b"KerubaNVMeRoot01";
+
+impl Disk {
+    #[cfg(not(test))]
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Nvme => "NVMe",
+            Mmc => "eMMC",
+        }
+    }
+
+    fn magic(self) -> &'static [u8; 16] {
+        match self {
+            Nvme => b"KerubaNVMeRoot01",
+            Mmc => b"KerubaEMMCRoot01",
+        }
+    }
+}
 
 /// Implemented only by the owner of the Xavier controller pair. The
 /// read-only block node interface has no write method, even in this build.
 pub(crate) trait Controller: transport::Media {
-    fn write_nvme(&mut self, lba: u64, page: &Block) -> Result<()>;
-    fn flush_nvme(&mut self) -> Result<()>;
-    fn report(&self, reads: u64, writes: u64, flushes: u64, result: Result<()>);
+    fn writable(&self, disk: Disk) -> bool;
+    fn write_page(&mut self, disk: Disk, lba: u64, page: &Block) -> Result<()>;
+    fn flush_disk(&mut self, disk: Disk) -> Result<()>;
+    fn report(&self, disk: Disk, reads: u64, writes: u64, flushes: u64, result: Result<()>);
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Request {
+pub(crate) struct Request {
+    pub(crate) disk: Disk,
     head: u64,
     blocks: u32,
     token: [u8; 16],
@@ -65,11 +82,15 @@ fn digit(b: u8) -> Option<u8> {
 }
 
 impl Request {
-    fn parse(cmdline: &[u8]) -> Option<Self> {
-        let mut args = cmdline
-            .split(u8::is_ascii_whitespace)
-            .filter_map(|s| s.strip_prefix(PREFIX));
-        let mut fields = args.next()?.split(|b| *b == b':');
+    pub(crate) fn parse(cmdline: &[u8]) -> Option<Self> {
+        // A second placement is ambiguous even if it names a different disk.
+        let mut args = cmdline.split(u8::is_ascii_whitespace).filter_map(|s| {
+            s.strip_prefix(b"keruba.nvme=")
+                .map(|v| (Nvme, v))
+                .or_else(|| s.strip_prefix(b"keruba.emmc=").map(|v| (Mmc, v)))
+        });
+        let (disk, placement) = args.next()?;
+        let mut fields = placement.split(|b| *b == b':');
         let head = decimal(fields.next()?)?;
         let blocks = u32::try_from(decimal(fields.next()?)?).ok()?;
         let hex = fields.next()?;
@@ -81,6 +102,7 @@ impl Request {
             *dst = digit(pair[0])? << 4 | digit(pair[1])?;
         }
         Some(Self {
+            disk,
             head,
             blocks,
             token,
@@ -88,15 +110,23 @@ impl Request {
     }
 
     fn check(&self, io: &mut impl Controller) -> Result<Window> {
-        let total = io.sectors(Nvme);
+        let total = io.sectors(self.disk);
         let mut entries = [gpt::Partition::EMPTY];
-        let table =
-            gpt::read(total, &mut entries, |lba, buf| io.read(Nvme, lba, buf)).map_err(|_| EIO)?;
+        let table = gpt::read(total, &mut entries, |lba, buf| io.read(self.disk, lba, buf))
+            .map_err(|_| EIO)?;
         let [part] = entries;
         // A backup fallback is useful for recovery reads. A writable
         // boot requires the primary table and exactly the staged layout.
+        // The SSD has one partition. On the system eMMC the first slot
+        // must be APP and the other GPT entries belong to the firmware.
+        // The GPT reader checks every entry for overlap, even with one
+        // output slot. No access to the eMMC boot areas is requested.
+        let matches_disk = match self.disk {
+            Nvme => table.count == 1,
+            Mmc => part.name() == [b'A' as u16, b'P' as u16, b'P' as u16],
+        };
         if table.source != gpt::Source::Primary
-            || table.count != 1
+            || !matches_disk
             || part.index != 1
             || part.attributes & (1 << 60) != 0
         {
@@ -105,7 +135,7 @@ impl Request {
         let window = Window::within(self.head, self.blocks, part.first_lba, part.last_lba, total)
             .ok_or(EINVAL)?;
         let mut page = [0; BLOCK_SIZE];
-        io.read(Nvme, window.data, &mut page)?;
+        io.read(self.disk, window.data, &mut page)?;
         let sb = &page[1024..2048];
         if sb[56..58] != [0x53, 0xef]
             || sb[24..28] != 2u32.to_le_bytes()
@@ -115,7 +145,7 @@ impl Request {
             return Err(EINVAL);
         }
         let mut expected = [0; 96];
-        expected[..16].copy_from_slice(MAGIC);
+        expected[..16].copy_from_slice(self.disk.magic());
         expected[16..32].copy_from_slice(&self.token);
         expected[80..].copy_from_slice(&sb[104..120]);
         let count = part.last_lba - part.first_lba + 1;
@@ -131,7 +161,7 @@ impl Request {
             for (bytes, word) in expected[32..80].chunks_exact_mut(8).zip(words) {
                 bytes.copy_from_slice(&word.to_le_bytes());
             }
-            io.read(Nvme, lba, &mut page)?;
+            io.read(self.disk, lba, &mut page)?;
             if page[..96] != expected || page[96..].iter().any(|&b| b != 0) {
                 return Err(EINVAL);
             }
@@ -142,6 +172,7 @@ impl Request {
 
 pub(crate) struct Volume<C> {
     io: C,
+    disk: Disk,
     window: Window,
     readonly: bool,
     stopped: bool,
@@ -152,10 +183,14 @@ pub(crate) struct Volume<C> {
 }
 
 impl<C: Controller> Volume<C> {
-    pub(crate) fn open(mut io: C, cmdline: &[u8], readonly: bool) -> Result<Self> {
-        let result = Request::parse(cmdline)
-            .ok_or(EINVAL)
-            .and_then(|r| r.check(&mut io));
+    pub(crate) fn open(mut io: C, request: Request, readonly: bool) -> Result<Self> {
+        let disk = request.disk;
+        let result = request.check(&mut io).and_then(|window| {
+            if !readonly && !io.writable(disk) {
+                return Err(EROFS);
+            }
+            Ok(window)
+        });
         let window = match result {
             Ok(window) => window,
             Err(e) => {
@@ -165,6 +200,7 @@ impl<C: Controller> Volume<C> {
         };
         Ok(Self {
             io,
+            disk,
             window,
             readonly,
             stopped: false,
@@ -192,7 +228,7 @@ impl<C: Controller> Device for Volume<C> {
     fn read(&mut self, block: u32, dst: &mut Block) -> Result<()> {
         self.ready()?;
         self.io
-            .read(Nvme, self.window.lba(block)?, dst)
+            .read(self.disk, self.window.lba(block)?, dst)
             .inspect_err(|_| self.failed = true)?;
         self.reads += 1;
         Ok(())
@@ -204,7 +240,7 @@ impl<C: Controller> Device for Volume<C> {
             return Err(EROFS);
         }
         self.io
-            .write_nvme(self.window.lba(block)?, src)
+            .write_page(self.disk, self.window.lba(block)?, src)
             .inspect_err(|_| self.failed = true)?;
         self.writes += 1;
         Ok(())
@@ -213,7 +249,9 @@ impl<C: Controller> Device for Volume<C> {
     fn flush(&mut self) -> Result<()> {
         self.ready()?;
         if !self.readonly {
-            self.io.flush_nvme().inspect_err(|_| self.failed = true)?;
+            self.io
+                .flush_disk(self.disk)
+                .inspect_err(|_| self.failed = true)?;
             self.flushes += 1;
         }
         Ok(())
@@ -233,7 +271,7 @@ impl<C: Controller> disk::Media for Volume<C> {
         let result = self.flush().and(self.io.stop());
         self.stopped = true;
         self.io
-            .report(self.reads, self.writes, self.flushes, result);
+            .report(self.disk, self.reads, self.writes, self.flushes, result);
         result
     }
 

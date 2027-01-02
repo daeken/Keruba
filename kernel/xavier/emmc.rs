@@ -1,4 +1,4 @@
-//! Read-only eMMC USER-area access on Tegra194 SDMMC4.
+//! PIO eMMC USER-area access on Tegra194 SDMMC4.
 //!
 //! The caller supplies ordered, little-endian MMIO and an exclusive,
 //! powered host with its reset deasserted and its pads, rails and clocks
@@ -39,6 +39,8 @@ const CQE_CONFIG: usize = 0xf008;
 
 const INHIBIT_CMD: u32 = 1 << 0;
 const INHIBIT_DAT: u32 = 1 << 1;
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const BUFFER_WRITE: u32 = 1 << 10;
 const BUFFER_READ: u32 = 1 << 11;
 const DAT0_HIGH: u32 = 1 << 20;
 const POWER_ON: u8 = 1;
@@ -51,15 +53,22 @@ const CLOCK_CARD_ENABLE: u16 = 1 << 2;
 const RESET_CMD_DAT: u8 = (1 << 1) | (1 << 2);
 const CMD_DONE: u32 = 1 << 0;
 const TRANSFER_DONE: u32 = 1 << 1;
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const WRITE_READY: u32 = 1 << 4;
 const READ_READY: u32 = 1 << 5;
 const INT_ERRORS: u32 = 0xffff_8000;
+#[cfg(not(any(test, feature = "xavier-storage-write")))]
 const INT_EVENTS: u32 = CMD_DONE | TRANSFER_DONE | READ_READY;
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const INT_EVENTS: u32 = CMD_DONE | TRANSFER_DONE | READ_READY | WRITE_READY;
 const INT_CMD_DAT_ERRORS: u32 = 0x007f_0000;
 const TRANSFER_READ: u32 = 1 << 4;
 
 const POLL_US: u32 = 20;
 const HOST_TIMEOUT_US: u32 = 100_000;
 const DATA_TIMEOUT_US: u32 = 500_000;
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const FLUSH_TIMEOUT_US: u32 = 30_000_000;
 const OP_COND_ATTEMPTS: u32 = 1000;
 const STATUS_ATTEMPTS: u32 = 250;
 const STATUS_INTERVAL_US: u32 = 1_000;
@@ -74,11 +83,18 @@ const R1_TRANSFER: u32 = 4 << 9;
 const R1_READY: u32 = 1 << 8;
 const RCA_ARG: u32 = 1 << 16;
 
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const EXT_FLUSH_CACHE: u8 = 32;
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const EXT_CACHE_CTRL: usize = 33;
 const EXT_DATA_SECTOR: usize = 61;
 const EXT_PART_CONFIG: usize = 179;
 const EXT_BUS_WIDTH: usize = 183;
 const EXT_HS_TIMING: usize = 185;
+const EXT_REVISION: usize = 192;
 const EXT_SECTORS: usize = 212;
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const EXT_CACHE_SIZE: usize = 249;
 
 /// Offsets are relative to [BASE]. Use matching MMIO widths, volatile
 /// accessors, and Device memory mappings. A relaxed write must still reach
@@ -106,6 +122,8 @@ pub enum Wait {
     Transfer,
     OpCond,
     CardReady,
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    WriteBuffer,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,6 +142,14 @@ pub enum Error {
     UnexpectedTiming { bus_width: u8, hs_timing: u8 },
     InvalidCapacity,
     OutOfRange,
+}
+
+#[cfg(any(test, feature = "xavier-storage-write"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WriteError {
+    /// There is no verified writable card state, or a prior operation failed.
+    Unavailable,
+    Io(Error),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -183,6 +209,34 @@ pub fn probe(io: &mut impl Io) -> Result<Probe, Error> {
 pub struct Card {
     sectors: u32,
     clock_hz: u32,
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    writable: Option<Writable>,
+}
+
+#[cfg(any(test, feature = "xavier-storage-write"))]
+#[derive(Debug, Eq, PartialEq)]
+struct Writable {
+    rca: u32,
+    cache_enabled: bool,
+}
+
+#[cfg(any(test, feature = "xavier-storage-write"))]
+impl Writable {
+    fn new(ext: &[u8; SECTOR_BYTES]) -> Option<Self> {
+        let cache_enabled = match ext[EXT_CACHE_CTRL] {
+            0 => false,
+            1 if ext[EXT_REVISION] >= 6
+                && ext[EXT_CACHE_SIZE..][..4].iter().any(|&byte| byte != 0) =>
+            {
+                true
+            }
+            _ => return None,
+        };
+        Some(Self {
+            rca: RCA_ARG,
+            cache_enabled,
+        })
+    }
 }
 
 impl Card {
@@ -209,11 +263,16 @@ impl Card {
             return Err(e);
         }
         let sectors = user_sectors(&ext)?;
-        if sectors <= (2u32 << 30) / SECTOR_BYTES as u32 || ext[192] < 2 {
+        if sectors <= (2u32 << 30) / SECTOR_BYTES as u32 || ext[EXT_REVISION] < 2 {
             return Err(Error::InvalidCapacity);
         }
         io.trace(Event::Ready(sectors));
-        Ok(Self { sectors, clock_hz })
+        Ok(Self {
+            sectors,
+            clock_hz,
+            #[cfg(any(test, feature = "xavier-storage-write"))]
+            writable: None,
+        })
     }
 
     /// Identify at up to 400 kHz and transfer at up to 20 MHz in legacy
@@ -234,6 +293,12 @@ impl Card {
             io.trace(Event::Failure(error));
         }
         result
+    }
+
+    /// Only an explicitly initialized USER area can accept writes.
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    pub fn writable(&self) -> bool {
+        self.writable.is_some()
     }
 
     pub fn sectors(&self) -> u32 {
@@ -263,6 +328,77 @@ impl Card {
             return Err(error);
         }
         *out = block;
+        Ok(())
+    }
+
+    /// Write one 512-byte sector to a card selected by [Self::initialize]
+    /// or [Self::initialize_at] on the same exclusive host. The LBA is
+    /// checked against the 32-bit EXT_CSD sector count before issuing a
+    /// command. SDMMC4 is non-removable and does not use the SD socket
+    /// write-protect pin. Card write protection is reported in R1.
+    ///
+    /// An I/O error may leave the sector partially written. Reinitialize
+    /// before any more writes. Call [Self::flush] for cache durability.
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    pub fn write_sector(
+        &mut self,
+        io: &mut impl Io,
+        lba: u64,
+        src: &[u8; SECTOR_BYTES],
+    ) -> Result<(), WriteError> {
+        if lba >= u64::from(self.sectors) {
+            return Err(WriteError::Io(Error::OutOfRange));
+        }
+        self.modify(io, |io, card| {
+            wait_card_ready(io, card.rca)?;
+            command(io, 24, lba as u32, Response::Status, Data::Write)?;
+            wait_interrupt(io, WRITE_READY, Wait::WriteBuffer, DATA_TIMEOUT_US)?;
+            for word in src.as_chunks::<4>().0 {
+                io.write32(DATA_PORT, u32::from_le_bytes(*word));
+            }
+            wait_interrupt(io, TRANSFER_DONE, Wait::Transfer, DATA_TIMEOUT_US)?;
+            wait_data_idle(io, DATA_TIMEOUT_US)?;
+            wait_card_ready(io, card.rca)
+        })
+    }
+
+    /// Wait until all successful USER-area writes are durable. When the
+    /// card cache is enabled, issue the EXT_CSD flush command and wait for
+    /// the card to leave the programming state. Cache and partition
+    /// configuration are left to the card's current owner.
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    pub fn flush(&mut self, io: &mut impl Io) -> Result<(), WriteError> {
+        self.modify(io, |io, card| {
+            wait_data_idle(io, DATA_TIMEOUT_US)?;
+            if card.cache_enabled {
+                wait_card_ready(io, card.rca)?;
+                const WRITE_BYTE: u32 = 3 << 24;
+                const NORMAL_COMMAND_SET: u32 = 1;
+                const FLUSH: u32 =
+                    WRITE_BYTE | (EXT_FLUSH_CACHE as u32) << 16 | 1 << 8 | NORMAL_COMMAND_SET;
+                // Avoid the host's shorter R1b data timeout. The card's
+                // DAT0 busy signal and addressed status complete the flush.
+                command(io, 6, FLUSH, Response::Status, Data::None)?;
+                io.delay_us(STATUS_INTERVAL_US);
+                wait_data_idle(io, FLUSH_TIMEOUT_US)?;
+            }
+            wait_card_ready(io, card.rca)
+        })
+    }
+
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    fn modify<I: Io>(
+        &mut self,
+        io: &mut I,
+        operation: impl FnOnce(&mut I, &Writable) -> Result<(), Error>,
+    ) -> Result<(), WriteError> {
+        let card = self.writable.take().ok_or(WriteError::Unavailable)?;
+        if let Err(error) = operation(io, &card) {
+            io.trace(Event::Failure(error));
+            let _ = reset_lines(io);
+            return Err(WriteError::Io(error));
+        }
+        self.writable = Some(card);
         Ok(())
     }
 }
@@ -330,16 +466,16 @@ fn user_sectors(ext: &[u8; SECTOR_BYTES]) -> Result<u32, Error> {
 }
 
 fn identify_card(io: &mut impl Io, transfer_clock: CardClock) -> Result<Card, Error> {
-    command(io, 0, 0, Response::None, false)?;
+    command(io, 0, 0, Response::None, Data::None)?;
     io.delay_us(STATUS_INTERVAL_US);
-    let offered = command(io, 1, 0, Response::Ocr, false)?;
+    let offered = command(io, 1, 0, Response::Ocr, Data::None)?;
     let voltage = offered & OCR_VOLTAGES;
     if voltage == 0 {
         return Err(Error::UnsupportedOcr(offered));
     }
     let mut ready = None;
     for _ in 0..OP_COND_ATTEMPTS {
-        let ocr = command(io, 1, OCR_SECTOR | voltage, Response::Ocr, false)?;
+        let ocr = command(io, 1, OCR_SECTOR | voltage, Response::Ocr, Data::None)?;
         if ocr & OCR_READY != 0 {
             ready = Some(ocr);
             break;
@@ -352,21 +488,10 @@ fn identify_card(io: &mut impl Io, transfer_clock: CardClock) -> Result<Card, Er
     }
 
     // CMD2 is required for the state transition. Its CID is not consumed.
-    command(io, 2, 0, Response::Long, false)?;
-    command(io, 3, RCA_ARG, Response::Status, false)?;
-    command(io, 7, RCA_ARG, Response::Busy, false)?;
-    let mut transfer = false;
-    for _ in 0..STATUS_ATTEMPTS {
-        let status = command(io, 13, RCA_ARG, Response::Status, false)?;
-        if status & (R1_STATE | R1_READY) == (R1_TRANSFER | R1_READY) {
-            transfer = true;
-            break;
-        }
-        io.delay_us(STATUS_INTERVAL_US);
-    }
-    if !transfer {
-        return Err(Error::Timeout(Wait::CardReady));
-    }
+    command(io, 2, 0, Response::Long, Data::None)?;
+    command(io, 3, RCA_ARG, Response::Status, Data::None)?;
+    command(io, 7, RCA_ARG, Response::Busy, Data::None)?;
+    wait_card_ready(io, RCA_ARG)?;
 
     let mut ext = [0; SECTOR_BYTES];
     read_block(io, 8, 0, &mut ext)?;
@@ -384,7 +509,35 @@ fn identify_card(io: &mut impl Io, transfer_clock: CardClock) -> Result<Card, Er
     Ok(Card {
         sectors,
         clock_hz: transfer_clock.hz,
+        #[cfg(any(test, feature = "xavier-storage-write"))]
+        writable: Writable::new(&ext),
     })
+}
+
+fn wait_card_ready(io: &mut impl Io, rca: u32) -> Result<(), Error> {
+    for _ in 0..STATUS_ATTEMPTS {
+        let status = command(io, 13, rca, Response::Status, Data::None)?;
+        if status & (R1_STATE | R1_READY) == (R1_TRANSFER | R1_READY) {
+            return Ok(());
+        }
+        io.delay_us(STATUS_INTERVAL_US);
+    }
+    Err(Error::Timeout(Wait::CardReady))
+}
+
+#[cfg(any(test, feature = "xavier-storage-write"))]
+fn wait_data_idle(io: &mut impl Io, timeout_us: u32) -> Result<(), Error> {
+    for _ in 0..timeout_us / STATUS_INTERVAL_US {
+        let status = io.read32(PRESENT);
+        if status == u32::MAX {
+            return Err(Error::HostUnavailable);
+        }
+        if status & (DAT0_HIGH | INHIBIT_DAT) == DAT0_HIGH {
+            return Ok(());
+        }
+        io.delay_us(STATUS_INTERVAL_US);
+    }
+    Err(Error::Timeout(Wait::Busy))
 }
 
 #[derive(Clone, Copy)]
@@ -461,22 +614,35 @@ impl Response {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Data {
+    None,
+    Read,
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    Write,
+}
+
 fn command(
     io: &mut impl Io,
     index: u8,
     arg: u32,
     response: Response,
-    data: bool,
+    data: Data,
 ) -> Result<u32, Error> {
-    let uses_dat = data || matches!(response, Response::Busy);
+    let has_data = !matches!(data, Data::None);
+    let uses_dat = has_data || matches!(response, Response::Busy);
     wait_lines(io, INHIBIT_CMD | if uses_dat { INHIBIT_DAT } else { 0 })?;
     clear_transfer_status(io)?;
-    if data {
+    if has_data {
         io.write32(BLOCK_SIZE_COUNT, (1 << 16) | SECTOR_BYTES as u32);
     }
     io.write32(ARG, arg);
-    let flags = (u32::from(index) << 8) | response.command_bits() | (u32::from(data) << 5);
-    let transfer = if data { TRANSFER_READ } else { 0 };
+    let flags = (u32::from(index) << 8) | response.command_bits() | (u32::from(has_data) << 5);
+    let transfer = if matches!(data, Data::Read) {
+        TRANSFER_READ
+    } else {
+        0
+    };
     io.trace(Event::Command(index));
     io.write32(TRANSFER_COMMAND, (flags << 16) | transfer);
     wait_interrupt(io, CMD_DONE, Wait::Command, HOST_TIMEOUT_US)?;
@@ -503,7 +669,7 @@ fn read_block(
     arg: u32,
     out: &mut [u8; SECTOR_BYTES],
 ) -> Result<(), Error> {
-    command(io, index, arg, Response::Status, true)?;
+    command(io, index, arg, Response::Status, Data::Read)?;
     wait_interrupt(io, READ_READY, Wait::ReadBuffer, DATA_TIMEOUT_US)?;
     for word in out.chunks_exact_mut(4) {
         word.copy_from_slice(&io.read32(DATA_PORT).to_le_bytes());
@@ -562,27 +728,30 @@ fn wait_interrupt(io: &mut impl Io, wanted: u32, phase: Wait, limit_us: u32) -> 
             return Err(Error::Interrupt(status));
         }
         let ready = status & wanted != 0;
-        match phase {
-            Wait::ReadBuffer if ready => {
-                let present = io.read32(PRESENT);
-                if present == u32::MAX {
-                    return Err(Error::HostUnavailable);
-                }
-                if present & BUFFER_READ == 0 {
-                    io.delay_us(POLL_US);
-                    continue;
-                }
+        let buffer = match phase {
+            Wait::ReadBuffer => BUFFER_READ,
+            #[cfg(any(test, feature = "xavier-storage-write"))]
+            Wait::WriteBuffer => BUFFER_WRITE,
+            _ => 0,
+        };
+        if ready && buffer != 0 {
+            let present = io.read32(PRESENT);
+            if present == u32::MAX {
+                return Err(Error::HostUnavailable);
             }
-            Wait::Busy if !ready => {
-                let present = io.read32(PRESENT);
-                if present == u32::MAX {
-                    return Err(Error::HostUnavailable);
-                }
-                if present & (DAT0_HIGH | INHIBIT_DAT) == DAT0_HIGH {
-                    return Ok(());
-                }
+            if present & buffer == 0 {
+                io.delay_us(POLL_US);
+                continue;
             }
-            _ => {}
+        }
+        if !ready && phase == Wait::Busy {
+            let present = io.read32(PRESENT);
+            if present == u32::MAX {
+                return Err(Error::HostUnavailable);
+            }
+            if present & (DAT0_HIGH | INHIBIT_DAT) == DAT0_HIGH {
+                return Ok(());
+            }
         }
         if ready {
             io.write32(INT_STATUS, wanted);

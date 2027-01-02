@@ -442,7 +442,8 @@ This opt-in [root profile](../linux/src/xavier/root.rs) runs Alpine's
 `/dev/vda` denotes the root filesystem. QEMU supplies a VirtIO disk.
 On the Xavier, PCIe and NVMe supply the same 4 KiB block operations.
 The physical profile owns the controller until the last flush and
-does not register raw disk endpoints. There is no eMMC write path.
+does not register raw disk endpoints. A separate [eMMC selection](#alpine-on-a-guarded-emmc-extent)
+uses the same block interface.
 
 Build a fresh [Alpine fixture](../../compat/xavier/alpine_ext4.py) with the
 cached minirootfs, musl toolchain and offline ext4 formatter. The smoke test
@@ -509,3 +510,39 @@ same peer with the current lease and `--receive`, then run
 The peer compares the data stream with the same byte pattern.
 The expected length of 2 MiB plus 137 bytes exercises a partial last
 block on both boots.
+
+### Alpine on a guarded eMMC extent
+
+The same image also accepts a single `keruba.emmc=` placement. This path
+has controller simulation and host tests. Physical write validation is
+pending. The raw device probe remains read-only.
+
+Use the same offline procedure as for NVMe, including a dedicated
+contiguous file, the final placement check, a separate boot entry and
+a post-boot filesystem check. Choose a new file on the ext4 `APP`
+partition, `mmcblk0p1`. These are the corresponding Linux commands.
+
+```sh
+python3 compat/xavier/root_file.py --emmc create alpine.ext4 "$DEST"
+python3 compat/xavier/root_file.py --emmc check "$DEST"
+# After rebooting to Linux
+python3 compat/xavier/root_file.py --emmc check "$DEST" --extract after.ext4
+e2fsck -fn after.ext4
+```
+
+Give CBoot only the resulting `keruba.emmc=` placement. Mixing it with
+`keruba.nvme=` or repeating either argument refuses the mount. The
+two media use different guard signatures. Keruba checks the primary
+GPT, all partition bounds and the first slot's name and attributes,
+then validates the two guards against the inner superblock and the
+placement. The [window proof](../../verification/xavier-root-window/README.md)
+covers translation to eight consecutive 512-byte sectors on both media.
+
+For this root the [SDMMC4 driver](emmc.rs) identifies the USER area,
+assigns a card address and uses legacy one-bit PIO. It checks for a
+ready card before and after each single-sector write. If the eMMC
+cache is enabled, a flush sends the EXT_CSD flush command and waits
+for the card to finish programming. A failed request stops further
+filesystem operations. A 4 KiB write can still be partial on error or
+power loss. No eMMC boot partition, hardware partition configuration
+or card cache setting is changed.

@@ -52,7 +52,7 @@ pub(super) struct Mmu {
 #[cfg(feature = "xavier-root")]
 pub enum RootBlock {
     Virt(crate::virtio::Block),
-    Nvme(crate::xavier_root::Volume<ports::Ports>),
+    Physical(crate::xavier_root::Volume<ports::Ports>),
 }
 
 #[cfg(feature = "xavier-root")]
@@ -60,7 +60,7 @@ impl RootBlock {
     pub fn media(&mut self) -> &mut dyn crate::disk::Media {
         match self {
             Self::Virt(block) => block,
-            Self::Nvme(block) => block,
+            Self::Physical(block) => block,
         }
     }
 }
@@ -236,21 +236,27 @@ unsafe fn start_personality(
                 uart.write_line("Keruba boot refused missing ext4 root");
                 poweroff()
             };
+            let Some(request) = crate::xavier_root::Request::parse(cmdline.line()) else {
+                uart.write_line("Keruba boot refused missing or ambiguous root placement");
+                poweroff()
+            };
+            let disk = request.disk;
+            let label = disk.label();
             // SAFETY: exclusive ownership of the checked storage mappings.
             // The filesystem keeps this handle through the final flush.
             let mut io = unsafe { ports::Ports::claim() };
-            io.open(&uart);
-            match crate::xavier_root::Volume::open(io, cmdline.line(), readonly) {
+            io.open(&uart, Some(disk));
+            match crate::xavier_root::Volume::open(io, request, readonly) {
                 Ok(volume) => {
                     use keruba_linux::ext4::Device;
                     uart.write_args(format_args!(
-                        "Keruba vda NVMe guarded blocks={} read_only={readonly}\n",
+                        "Keruba vda {label} guarded blocks={} read_only={readonly}\n",
                         volume.blocks()
                     ));
-                    RootBlock::Nvme(volume)
+                    RootBlock::Physical(volume)
                 }
                 Err(e) => {
-                    uart.write_args(format_args!("Keruba boot refused NVMe root errno {e}\n"));
+                    uart.write_args(format_args!("Keruba boot refused {label} root errno {e}\n"));
                     poweroff()
                 }
             }

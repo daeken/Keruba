@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: MIT
 """Synthetic tests for Xavier root staging. No real block devices are opened."""
 
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, redirect_stdout
 import hashlib
+import io
 import os
 from pathlib import Path
+from shutil import copytree
 import struct
 import tempfile
 import unittest
@@ -91,6 +93,59 @@ class RootFileTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "partition geometry"):
                 root.nvme_geometry("259:2", dev)
 
+    def test_emmc_geometry_requires_the_selected_partition_and_mount(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            dev = base / "dev"
+            disk = base / "devices" / "mmcblk0"
+            partition = disk / "mmcblk0p1"
+            (disk / "queue").mkdir(parents=True)
+            partition.mkdir()
+            dev.mkdir()
+            (dev / "179:1").symlink_to(partition)
+            (partition / "dev").write_text("179:1\n")
+            (partition / "partition").write_text("1\n")
+            (partition / "start").write_text("2048\n")
+            (partition / "size").write_text("50000000\n")
+            (disk / "size").write_text("60014592\n")
+            sector = disk / "queue" / "logical_block_size"
+            sector.write_text("512\n")
+            self.assertEqual(
+                root.disk_geometry("179:1", dev, medium=root.EMMC),
+                root.Geometry(60014592, 2048, 50000000, root.EMMC),
+            )
+            with self.assertRaisesRegex(ValueError, "nvme0n1p1"):
+                root.nvme_geometry("179:1", dev)
+
+            for field, value, original in [
+                (sector, "4096", "512"), (partition / "partition", "2", "1"),
+                (partition / "dev", "179:2", "179:1"),
+            ]:
+                with self.subTest(field=field.name):
+                    field.write_text(value + "\n")
+                    with self.assertRaisesRegex(ValueError, "mmcblk0p1"):
+                        root.disk_geometry("179:1", dev, medium=root.EMMC)
+                    field.write_text(original + "\n")
+
+            proc = base / "proc"
+            (proc / "fdinfo").mkdir(parents=True)
+            (proc / "fdinfo" / "37").write_text("mnt_id:\t49\n")
+            mountinfo = proc / "mountinfo"
+            mountinfo.write_text("49 1 179:1 / /mnt rw - ext4 /dev/root rw\n")
+            root.require_ext4_mount(37, "179:1", proc, medium=root.EMMC)
+            mountinfo.write_text("49 1 179:1 / /mnt rw - xfs /dev/root rw\n")
+            with self.assertRaisesRegex(ValueError, "mounted ext4 filesystem on mmcblk0p1"):
+                root.require_ext4_mount(37, "179:1", proc, medium=root.EMMC)
+
+            other = base / "devices" / "nvme0n1" / "nvme0n1p1"
+            copytree(disk, other.parent)
+            (other.parent / partition.name).rename(other)
+            (other / "dev").write_text("259:2\n")
+            (dev / "259:2").symlink_to(other)
+            self.assertEqual(root.nvme_geometry("259:2", dev), root.Geometry(60014592, 2048, 50000000))
+            with self.assertRaisesRegex(ValueError, "mmcblk0p1"):
+                root.disk_geometry("259:2", dev, medium=root.EMMC)
+
     def test_fiemap_requires_one_complete_aligned_extent(self):
         size = 128 * 1024 * 1024 + 2 * root.PAGE
         with patch.object(root.fcntl, "ioctl", side_effect=lambda *a: mock_fiemap(*a, size=size)):
@@ -146,6 +201,73 @@ class RootFileTests(unittest.TestCase):
                 file.write(b"x")
             with self.assertRaisesRegex(ValueError, "guards do not match"):
                 root.check(staged, None)
+
+    def test_emmc_guards_bind_both_ends_to_the_admitted_medium(self):
+        def same_lbas(fd, *, medium=root.NVME):
+            return root.Geometry(60014592, 2048, 50000000, medium)
+
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            base = Path(directory)
+            image, staged, output = (base / name for name in ("image", "staged", "output"))
+            data = fixture_image(root.PAGE)
+            image.write_bytes(data)
+            stack.enter_context(patch.object(root, "read_regular", plain_regular))
+            stack.enter_context(patch.object(root, "mounted_geometry", side_effect=same_lbas))
+            stack.enter_context(patch.object(root.fcntl, "ioctl", side_effect=mock_fiemap))
+            stack.enter_context(patch.object(root.os, "urandom", return_value=TOKEN))
+            recorded = root.create(image, staged, medium=root.EMMC)
+            self.assertEqual(root.check(staged, output, medium=root.EMMC), recorded)
+            self.assertEqual(output.read_bytes(), data)
+
+            guarded = staged.read_bytes()
+            for offset, index in [(0, 0), (-root.PAGE, 1)]:
+                self.assertEqual(
+                    root.GUARD.unpack_from(guarded, offset),
+                    (b"KerubaEMMCRoot01", TOKEN, 60014592, 2048, 50000000, FIRST, 1, index, UUID),
+                )
+            for action in (
+                lambda: root.create(image, staged, medium=root.EMMC),
+                lambda: root.check(staged, output, medium=root.EMMC),
+            ):
+                with self.assertRaises(FileExistsError):
+                    action()
+            self.assertEqual(staged.read_bytes(), guarded)
+            self.assertEqual(output.read_bytes(), data)
+
+            wrong_extract = base / "wrong-extract"
+            with self.assertRaisesRegex(ValueError, "guards do not match"):
+                root.check(staged, wrong_extract)
+            self.assertFalse(wrong_extract.exists())
+            for offset in (0, len(guarded) - root.PAGE):
+                staged.write_bytes(guarded[:offset] + root.MAGIC + guarded[offset + 16:])
+                with self.assertRaisesRegex(ValueError, "guards do not match"):
+                    root.check(staged, None, medium=root.EMMC)
+            staged.write_bytes(guarded)
+
+            nvme = base / "nvme"
+            root.create(image, nvme)
+            with self.assertRaisesRegex(ValueError, "guards do not match"):
+                root.check(nvme, None, medium=root.EMMC)
+
+    def test_cli_selects_only_the_requested_medium_and_prints_its_boot_argument(self):
+        result = root.Root(FIRST, 4, TOKEN, "inner", "guard")
+        for extra, medium, argument in [
+            ([], root.NVME, "keruba.nvme"), (["--emmc"], root.EMMC, "keruba.emmc"),
+        ]:
+            for command, paths in [("create", ["image", "dest"]), ("check", ["dest"])]:
+                with self.subTest(command=command, medium=medium):
+                    output = io.StringIO()
+                    with patch.object(root.sys, "platform", "linux"), redirect_stdout(output), \
+                         patch.object(root, command, return_value=result) as run:
+                        root.main([*extra, command, *paths])
+                    run.assert_called_once_with(
+                        *(paths if command == "create" else ["dest", None]), medium=medium
+                    )
+                    self.assertEqual(output.getvalue().splitlines(), [
+                        f"{argument}={FIRST}:4:{TOKEN.hex()}",
+                        "inner_sha256=inner",
+                        "guard_sha256=guard",
+                    ])
 
     def test_fragmentation_reports_only_the_file_created_for_this_attempt(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:

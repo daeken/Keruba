@@ -1,4 +1,4 @@
-# Xavier NVMe root window
+# Xavier NVMe and eMMC root window
 
 Run the suite with the pinned Verus and Rust toolchain on `PATH`. The
 native tests use the cached Xavier networking dependencies in offline
@@ -8,7 +8,8 @@ mode. [Toolchain instructions](../../docs/verification.md)
 VERUS=/absolute/path/to/verus python3 -B verification/xavier-root-window/verify.py
 ```
 
-Rust and Verus expand the same window constructor and address calculations.
+The guarded NVMe and eMMC roots share one window constructor and address
+calculation. Rust and Verus expand that same source.
 The build asserts that 4 KiB requests and 512-byte sectors agree with the
 eight-sector stride. [Shared source](../../kernel/linux/src/xavier/root_window.rs)
 · [Root driver](../../kernel/linux/src/xavier/root.rs)
@@ -26,10 +27,12 @@ eight-sector stride. [Shared source](../../kernel/linux/src/xavier/root_window.r
   for overflow.
 
 The runner requires eight altered variants to fail under `--no-cheating`.
-Native tests exercise the root driver, including the maximum logical
-block count at the largest aligned exclusive end. [Proof](proof.rs)
+Native tests exercise both disks, including the maximum logical block count
+at the largest aligned exclusive end. They also check mixed boot arguments,
+guard magic from the wrong disk, eMMC identification, the APP partition
+and what happens when a sector write fails. [Proof](proof.rs)
 · [Native tests](../../kernel/linux/src/xavier/root_tests.rs)
 
 The proof assumes the supplied GPT bounds and namespace capacity represent
 the disk. Guard contents, the persistence of the Linux extent, actual
-transport lengths, DMA, and write durability require separate evidence.
+transport lengths, PIO, DMA, and write durability require separate evidence.

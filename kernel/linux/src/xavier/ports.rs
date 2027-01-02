@@ -53,7 +53,7 @@ impl Ports {
         }
     }
 
-    pub fn open(&mut self, uart: &Uart) {
+    pub fn open(&mut self, uart: &Uart, root: Option<Disk>) {
         assert!(!self.attempted);
         self.attempted = true;
         if self.bus.read(0x03c0_0380) & 0xffff != 0x8228 {
@@ -80,13 +80,18 @@ impl Ports {
                     bus: &mut self.bus,
                     last_command: None,
                 };
-                let mut result = emmc::Card::from_firmware(&mut host, rate as u32);
-                if matches!(
-                    result,
-                    Err(emmc::Error::Interrupt(_) | emmc::Error::Timeout(emmc::Wait::Command))
-                ) {
-                    result = emmc::Card::initialize(&mut host, rate as u32);
-                }
+                // For an eMMC root always identify the USER area ourselves.
+                // A warm firmware handoff does not establish the assigned RCA.
+                let result = if root == Some(Disk::Mmc) {
+                    emmc::Card::initialize(&mut host, rate as u32)
+                } else {
+                    match emmc::Card::from_firmware(&mut host, rate as u32) {
+                        Err(
+                            emmc::Error::Interrupt(_) | emmc::Error::Timeout(emmc::Wait::Command),
+                        ) => emmc::Card::initialize(&mut host, rate as u32),
+                        result => result,
+                    }
+                };
                 match result {
                     Ok(card) => {
                         uart.write_args(format_args!(
@@ -102,6 +107,9 @@ impl Ports {
                 }
             }
             _ => uart.write_args(format_args!("Keruba SDMMC4 rate {rate:?}\n")),
+        }
+        if root == Some(Disk::Mmc) {
+            return;
         }
         let ep = match pcie::open(&mut self.bus, &mut fw, |label, v| {
             if label == b"PCIe link status" {
@@ -210,17 +218,64 @@ impl Media for Ports {
 
 #[cfg(feature = "xavier-root")]
 impl crate::xavier_root::Controller for Ports {
-    fn write_nvme(&mut self, lba: u64, page: &keruba_linux::ext4::Block) -> Result<()> {
-        let (_, drive, _) = self.ssd.as_mut().ok_or(ENXIO)?;
-        drive.write_sectors(lba, page).map_err(|_| EIO)
+    fn writable(&self, disk: Disk) -> bool {
+        match disk {
+            Disk::Nvme => self.ssd.is_some(),
+            Disk::Mmc => self.card.as_ref().is_some_and(emmc::Card::writable),
+        }
     }
-    fn flush_nvme(&mut self) -> Result<()> {
-        let (_, drive, _) = self.ssd.as_mut().ok_or(ENXIO)?;
-        drive.flush().map_err(|_| EIO)
+
+    fn write_page(&mut self, disk: Disk, lba: u64, page: &keruba_linux::ext4::Block) -> Result<()> {
+        const SECTORS: usize = keruba_linux::ext4::BLOCK_SIZE / emmc::SECTOR_BYTES;
+        const _: () = assert!(SECTORS == 8 && emmc::SECTOR_BYTES == 512);
+        if lba
+            .checked_add(SECTORS as u64)
+            .is_none_or(|end| end > self.sectors(disk))
+        {
+            return Err(EIO);
+        }
+        match disk {
+            Disk::Nvme => {
+                let (_, drive, _) = self.ssd.as_mut().ok_or(ENXIO)?;
+                drive.write_sectors(lba, page).map_err(|_| EIO)
+            }
+            Disk::Mmc => {
+                let card = self.card.as_mut().ok_or(ENXIO)?;
+                let mut host = Mmc {
+                    bus: &mut self.bus,
+                    last_command: None,
+                };
+                let (sectors, _) = page.as_chunks::<{ emmc::SECTOR_BYTES }>();
+                for (i, sector) in sectors.iter().enumerate() {
+                    card.write_sector(&mut host, lba + i as u64, sector)
+                        .map_err(|_| EIO)?;
+                }
+                Ok(())
+            }
+        }
     }
-    fn report(&self, reads: u64, writes: u64, flushes: u64, result: Result<()>) {
+
+    fn flush_disk(&mut self, disk: Disk) -> Result<()> {
+        match disk {
+            Disk::Nvme => {
+                let (_, drive, _) = self.ssd.as_mut().ok_or(ENXIO)?;
+                drive.flush().map_err(|_| EIO)
+            }
+            Disk::Mmc => {
+                let card = self.card.as_mut().ok_or(ENXIO)?;
+                let mut host = Mmc {
+                    bus: &mut self.bus,
+                    last_command: None,
+                };
+                card.flush(&mut host).map_err(|_| EIO)
+            }
+        }
+    }
+
+    fn report(&self, disk: Disk, reads: u64, writes: u64, flushes: u64, result: Result<()>) {
+        let label = disk.label();
         super::runtime::driver_log(format_args!(
-            "Keruba NVMe root reads={reads} writes={writes} flushes={flushes} stop={result:?}\n"
+            "Keruba {label} root reads={reads} writes={writes} flushes={flushes} stop={result:?}\n"
         ));
     }
 }

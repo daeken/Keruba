@@ -25,6 +25,11 @@ enum Fault {
     NoTransferDone,
     CrcAfterData,
     CardStatus,
+    WriteNotReady,
+    WriteProtected,
+    WriteStatusProtected,
+    WriteStaysProgramming,
+    FlushStatusError,
 }
 
 struct Host {
@@ -63,6 +68,17 @@ struct Host {
     commands: Vec<(u8, u32, u32)>,
     events: Vec<Event>,
     reads: usize,
+    revision: u8,
+    cache_ctrl: u8,
+    cache_kib: u32,
+    write_target: Option<u32>,
+    written: Vec<(u32, [u8; SECTOR_BYTES])>,
+    words_written: usize,
+    write_busy_us: u32,
+    flush_busy_us: u32,
+    busy_until: Option<u64>,
+    write_statuses: Vec<u32>,
+    flushes: usize,
 }
 
 impl Host {
@@ -103,6 +119,26 @@ impl Host {
             commands: Vec::new(),
             events: Vec::new(),
             reads: 0,
+            revision: 8,
+            cache_ctrl: 0,
+            cache_kib: 0,
+            write_target: None,
+            written: Vec::new(),
+            words_written: 0,
+            write_busy_us: 0,
+            flush_busy_us: 0,
+            busy_until: None,
+            write_statuses: Vec::new(),
+            flushes: 0,
+        }
+    }
+
+    fn program(&mut self, busy_us: u32) {
+        if busy_us == 0 {
+            self.present = (self.present | DAT0_HIGH) & !INHIBIT_DAT;
+        } else {
+            self.present = (self.present | INHIBIT_DAT) & !DAT0_HIGH;
+            self.busy_until = Some(self.delay + u64::from(busy_us));
         }
     }
 
@@ -126,9 +162,9 @@ impl Host {
                 0 => 0,
                 1 => 2,
                 2 => 9,
-                3 | 13 => 0x1a,
+                3 | 6 | 13 => 0x1a,
                 7 => 0x1b,
-                8 | 17 => 0x3a,
+                8 | 17 | 24 => 0x3a,
                 _ => panic!("unexpected MMC command {cmd}"),
             }
         );
@@ -183,7 +219,19 @@ impl Host {
             13 => {
                 assert_eq!(self.state, State::Transfer);
                 assert_eq!(arg, RCA_ARG);
-                self.reply = R1_TRANSFER | R1_READY;
+                self.reply = if self.flushes != 0 && matches!(self.fault, Fault::FlushStatusError) {
+                    R1_TRANSFER | R1_READY | (1 << 7)
+                } else if self.written.is_empty() {
+                    R1_TRANSFER | R1_READY
+                } else if matches!(self.fault, Fault::WriteStaysProgramming) {
+                    7 << 9
+                } else if matches!(self.fault, Fault::WriteStatusProtected) {
+                    R1_TRANSFER | R1_READY | (1 << 26)
+                } else if self.write_statuses.is_empty() {
+                    R1_TRANSFER | R1_READY
+                } else {
+                    self.write_statuses.remove(0)
+                };
             }
             8 | 17 => {
                 assert_eq!(self.state, State::Transfer);
@@ -193,7 +241,10 @@ impl Host {
                     self.pending.fill(0);
                     self.pending[61] = self.sector_size;
                     self.pending[179] = self.partition;
-                    self.pending[192] = 8;
+                    self.pending[EXT_REVISION] = self.revision;
+                    self.pending[EXT_CACHE_CTRL] = self.cache_ctrl;
+                    self.pending[EXT_CACHE_SIZE..][..4]
+                        .copy_from_slice(&self.cache_kib.to_le_bytes());
                     if self.control == 0x20 {
                         self.pending[185] = 2;
                     }
@@ -204,7 +255,12 @@ impl Host {
                         self.reply = 1 << 31;
                         return;
                     }
-                    self.pending = sector(arg);
+                    self.pending = self
+                        .written
+                        .iter()
+                        .rev()
+                        .find_map(|&(lba, data)| (lba == arg).then_some(data))
+                        .unwrap_or_else(|| sector(arg));
                 }
                 self.position = 0;
                 self.present |= INHIBIT_DAT;
@@ -212,6 +268,31 @@ impl Host {
                 if !matches!(self.fault, Fault::ReadNotReady) {
                     self.present |= BUFFER_READ;
                 }
+            }
+            24 => {
+                assert_eq!(self.state, State::Transfer);
+                assert_eq!(self.partition & 7, 0);
+                assert_eq!(self.block, 0x1_0200);
+                assert!(arg < self.sectors);
+                if matches!(self.fault, Fault::WriteProtected) {
+                    self.reply = 1 << 26;
+                    return;
+                }
+                self.write_target = Some(arg);
+                self.position = 0;
+                self.present |= INHIBIT_DAT;
+                self.intr |= WRITE_READY;
+                if !matches!(self.fault, Fault::WriteNotReady) {
+                    self.present |= BUFFER_WRITE;
+                }
+            }
+            6 => {
+                assert_eq!(self.state, State::Transfer);
+                assert_eq!(self.partition & 7, 0);
+                assert_eq!(arg, 0x0320_0101);
+                assert_eq!(self.cache_ctrl, 1);
+                self.flushes += 1;
+                self.program(self.flush_busy_us);
             }
             _ => unreachable!(),
         }
@@ -250,7 +331,7 @@ impl Io for Host {
             RESPONSE => {
                 assert!(matches!(
                     self.commands.last(),
-                    Some((1 | 3 | 7 | 8 | 13 | 17, _, _))
+                    Some((1 | 3 | 6 | 7 | 8 | 13 | 17 | 24, _, _))
                 ));
                 self.reply
             }
@@ -290,7 +371,8 @@ impl Io for Host {
                     self.reset = value;
                 } else {
                     self.reset = 0;
-                    self.present &= !(INHIBIT_CMD | INHIBIT_DAT | BUFFER_READ);
+                    self.present &= !(INHIBIT_CMD | INHIBIT_DAT | BUFFER_READ | BUFFER_WRITE);
+                    self.write_target = None;
                 }
             }
             _ => panic!("unexpected byte write at {offset:#x}"),
@@ -329,12 +411,36 @@ impl Io for Host {
             ARG => self.argument = value,
             BLOCK_SIZE_COUNT => self.block = value,
             TRANSFER_COMMAND => self.issue(value),
+            DATA_PORT => {
+                assert_ne!(self.present & BUFFER_WRITE, 0);
+                assert_eq!(self.intr & WRITE_READY, 0);
+                self.pending[self.position..self.position + 4]
+                    .copy_from_slice(&value.to_le_bytes());
+                self.position += 4;
+                self.words_written += 1;
+                if self.position == SECTOR_BYTES {
+                    self.written
+                        .push((self.write_target.take().unwrap(), self.pending));
+                    self.present &= !BUFFER_WRITE;
+                    self.program(self.write_busy_us);
+                    if !matches!(self.fault, Fault::NoTransferDone) {
+                        self.intr |= TRANSFER_DONE;
+                    }
+                    if matches!(self.fault, Fault::CrcAfterData) {
+                        self.intr |= (1 << 21) | (1 << 15);
+                    }
+                }
+            }
             _ => panic!("unexpected word write at {offset:#x}"),
         }
     }
 
     fn delay_us(&mut self, us: u32) {
         self.delay += u64::from(us);
+        if self.busy_until.is_some_and(|until| self.delay >= until) {
+            self.busy_until = None;
+            self.present = (self.present | DAT0_HIGH) & !INHIBIT_DAT;
+        }
     }
 
     fn trace(&mut self, event: Event) {
@@ -612,4 +718,210 @@ fn firmware_path_requires_ready_high_capacity_user_card() {
         Err(Error::Timeout(Wait::Inhibit))
     );
     assert!(io.commands.is_empty());
+}
+
+#[test]
+fn firmware_and_inconsistent_ext_csd_do_not_authorize_writes() {
+    let mut io = selected();
+    let mut card = Card::from_firmware(&mut io, INPUT_HZ).unwrap();
+    let before = io.mmio_writes;
+    assert_eq!(
+        card.write_sector(&mut io, 0, &sector(9)),
+        Err(WriteError::Unavailable)
+    );
+    assert_eq!(card.flush(&mut io), Err(WriteError::Unavailable));
+    assert_eq!(io.mmio_writes, before);
+
+    for (revision, cache_ctrl, cache_kib) in [(8, 1, 0), (5, 1, 512), (8, 2, 512)] {
+        let mut io = Host::firmware();
+        io.revision = revision;
+        io.cache_ctrl = cache_ctrl;
+        io.cache_kib = cache_kib;
+        let mut card = Card::initialize(&mut io, INPUT_HZ).unwrap();
+        let before = io.mmio_writes;
+        assert_eq!(
+            card.write_sector(&mut io, 0, &sector(9)),
+            Err(WriteError::Unavailable)
+        );
+        assert_eq!(card.flush(&mut io), Err(WriteError::Unavailable));
+        assert_eq!(io.mmio_writes, before);
+        let mut out = [0; SECTOR_BYTES];
+        card.read_sector(&mut io, 3, &mut out).unwrap();
+        assert_eq!(out, sector(3));
+    }
+}
+
+#[test]
+fn writes_exactly_one_sector_after_validating_lba_and_card_state() {
+    let mut io = Host::firmware();
+    io.sectors = u32::MAX;
+    let mut card = Card::initialize(&mut io, INPUT_HZ).unwrap();
+    let before = io.mmio_writes;
+    let data = sector(29);
+    for lba in [u64::from(u32::MAX), u64::MAX] {
+        assert_eq!(
+            card.write_sector(&mut io, lba, &data),
+            Err(WriteError::Io(Error::OutOfRange))
+        );
+        assert_eq!(io.mmio_writes, before);
+    }
+
+    io.commands.clear();
+    io.write_busy_us = 3000;
+    io.write_statuses = Vec::from([R1_TRANSFER, (7 << 9) | R1_READY]);
+    card.write_sector(&mut io, u64::from(u32::MAX - 1), &data)
+        .unwrap();
+    assert_eq!(
+        io.commands
+            .iter()
+            .map(|&(cmd, arg, _)| (cmd, arg))
+            .collect::<Vec<_>>(),
+        [
+            (13, RCA_ARG),
+            (24, u32::MAX - 1),
+            (13, RCA_ARG),
+            (13, RCA_ARG),
+            (13, RCA_ARG)
+        ]
+    );
+    assert_eq!(io.written, [(u32::MAX - 1, data)]);
+    assert_eq!(io.words_written, 128);
+    assert_eq!(io.partition, BOOT_CONFIG);
+    assert_eq!(io.present & (DAT0_HIGH | INHIBIT_DAT), DAT0_HIGH);
+    let mut out = [0; SECTOR_BYTES];
+    card.read_sector(&mut io, u64::from(u32::MAX - 1), &mut out)
+        .unwrap();
+    assert_eq!(out, data);
+}
+
+#[test]
+fn failed_write_reports_phase_and_requires_reinitialization() {
+    for (fault, expected, words) in [
+        (
+            Fault::WriteProtected,
+            Error::CardStatus {
+                command: 24,
+                status: 1 << 26,
+            },
+            0,
+        ),
+        (Fault::NoInterrupt(24), Error::Timeout(Wait::Command), 0),
+        (Fault::WriteNotReady, Error::Timeout(Wait::WriteBuffer), 0),
+        (Fault::NoTransferDone, Error::Timeout(Wait::Transfer), 128),
+        (
+            Fault::CrcAfterData,
+            Error::Interrupt(TRANSFER_DONE | (1 << 21) | (1 << 15)),
+            128,
+        ),
+        (
+            Fault::WriteStatusProtected,
+            Error::CardStatus {
+                command: 13,
+                status: R1_TRANSFER | R1_READY | (1 << 26),
+            },
+            128,
+        ),
+        (
+            Fault::WriteStaysProgramming,
+            Error::Timeout(Wait::CardReady),
+            128,
+        ),
+    ] {
+        let mut io = Host::firmware();
+        let mut card = Card::initialize(&mut io, INPUT_HZ).unwrap();
+        io.fault = fault;
+        let data = sector(12);
+        let before = io.delay;
+        assert_eq!(
+            card.write_sector(&mut io, 5, &data),
+            Err(WriteError::Io(expected))
+        );
+        assert_eq!(io.words_written, words);
+        assert!(io.delay - before <= u64::from(DATA_TIMEOUT_US));
+        assert_eq!(io.events.last(), Some(&Event::Failure(expected)));
+
+        let before = io.mmio_writes;
+        io.fault = Fault::None;
+        assert_eq!(
+            card.write_sector(&mut io, 6, &data),
+            Err(WriteError::Unavailable)
+        );
+        assert_eq!(card.flush(&mut io), Err(WriteError::Unavailable));
+        assert_eq!(io.mmio_writes, before);
+
+        let mut card = Card::initialize(&mut io, INPUT_HZ).unwrap();
+        card.write_sector(&mut io, 6, &data).unwrap();
+    }
+}
+
+#[test]
+fn only_enabled_cache_issues_flush_and_waits_through_extended_busy() {
+    for cache in [0, 1] {
+        let mut io = Host::firmware();
+        io.cache_ctrl = cache;
+        io.cache_kib = 256;
+        io.flush_busy_us = 650_000;
+        let mut card = Card::initialize(&mut io, INPUT_HZ).unwrap();
+        card.write_sector(&mut io, 5, &sector(12)).unwrap();
+
+        io.commands.clear();
+        let before = io.delay;
+        card.flush(&mut io).unwrap();
+        let expected: &[_] = if cache == 0 {
+            &[(13, RCA_ARG)]
+        } else {
+            &[(13, RCA_ARG), (6, 0x0320_0101), (13, RCA_ARG)]
+        };
+        assert_eq!(
+            io.commands
+                .iter()
+                .map(|&(cmd, arg, _)| (cmd, arg))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            io.delay - before,
+            u64::from(io.flush_busy_us) * u64::from(cache)
+        );
+        assert_eq!(io.flushes, usize::from(cache));
+        assert_eq!((io.cache_ctrl, io.partition), (cache, BOOT_CONFIG));
+    }
+}
+
+#[test]
+fn flush_busy_timeout_and_switch_status_fail_closed() {
+    for (fault, busy_us, error) in [
+        (
+            Fault::None,
+            FLUSH_TIMEOUT_US + 10_000,
+            Error::Timeout(Wait::Busy),
+        ),
+        (
+            Fault::FlushStatusError,
+            1000,
+            Error::CardStatus {
+                command: 13,
+                status: R1_TRANSFER | R1_READY | (1 << 7),
+            },
+        ),
+    ] {
+        let mut io = Host::firmware();
+        io.cache_ctrl = 1;
+        io.cache_kib = 256;
+        io.flush_busy_us = busy_us;
+        let mut card = Card::initialize(&mut io, INPUT_HZ).unwrap();
+        card.write_sector(&mut io, 5, &sector(12)).unwrap();
+        io.fault = fault;
+        let before = io.delay;
+        assert_eq!(card.flush(&mut io), Err(WriteError::Io(error)));
+        assert!(io.delay - before <= u64::from(FLUSH_TIMEOUT_US + STATUS_INTERVAL_US));
+        assert_eq!(io.events.last(), Some(&Event::Failure(error)));
+        let before = io.mmio_writes;
+        assert_eq!(card.flush(&mut io), Err(WriteError::Unavailable));
+        assert_eq!(
+            card.write_sector(&mut io, 6, &sector(12)),
+            Err(WriteError::Unavailable)
+        );
+        assert_eq!(io.mmio_writes, before);
+    }
 }

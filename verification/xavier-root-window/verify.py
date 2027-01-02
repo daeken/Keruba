@@ -48,7 +48,7 @@ def main():
         ], cwd=ROOT, env=env, text=True, timeout=180)
         print(tests, end="")
         count = re.search(r"test result: ok\. (\d+) passed;", tests)
-        if not count or int(count[1]) < 5:
+        if not count or int(count[1]) < 7:
             raise ValueError("missing native Xavier root tests")
 
 

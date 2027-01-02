@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Stage or verify the guarded Xavier root file on Linux nvme0n1p1."""
+"""Stage or verify a guarded Xavier root file on Linux ext4."""
 
 import argparse
 from contextlib import contextmanager, nullcontext
@@ -29,10 +29,26 @@ U64_MAX = (1 << 64) - 1
 
 
 @dataclass(frozen=True)
+class Medium:
+    label: str
+    disk: str
+    magic: bytes
+
+    @property
+    def partition(self):
+        return f"{self.disk}p1"
+
+
+NVME = Medium("NVMe", "nvme0n1", MAGIC)
+EMMC = Medium("eMMC", "mmcblk0", b"KerubaEMMCRoot01")
+
+
+@dataclass(frozen=True)
 class Geometry:
     namespace_sectors: int
     partition_start_lba: int
     partition_sectors: int
+    medium: Medium = NVME
 
 
 @dataclass(frozen=True)
@@ -54,25 +70,29 @@ def decimal_file(path):
     return value
 
 
-def nvme_geometry(device, sysfs=Path("/sys/dev/block")):
+def disk_geometry(device, sysfs=Path("/sys/dev/block"), *, medium=NVME):
     partition = (sysfs / device).resolve(strict=True)
-    namespace = partition.parent
+    disk = partition.parent
     if (
-        (namespace.name, partition.name) != ("nvme0n1", "nvme0n1p1")
+        (disk.name, partition.name) != (medium.disk, medium.partition)
         or (partition / "dev").read_bytes().strip() != device.encode("ascii")
         or decimal_file(partition / "partition") != 1
-        or decimal_file(namespace / "queue/logical_block_size") != SECTOR
+        or decimal_file(disk / "queue/logical_block_size") != SECTOR
     ):
-        raise ValueError("expected 512-byte logical sectors on nvme0n1p1")
-    total = decimal_file(namespace / "size")
+        raise ValueError(f"expected 512-byte logical sectors on {medium.partition}")
+    total = decimal_file(disk / "size")
     start = decimal_file(partition / "start")
     count = decimal_file(partition / "size")
     if start == 0 or count == 0 or start + count > total:
-        raise ValueError("invalid NVMe partition geometry")
-    return Geometry(total, start, count)
+        raise ValueError(f"invalid {medium.label} partition geometry")
+    return Geometry(total, start, count, medium)
 
 
-def require_ext4_mount(fd, device, proc=Path("/proc/self")):
+def nvme_geometry(device, sysfs=Path("/sys/dev/block")):
+    return disk_geometry(device, sysfs)
+
+
+def require_ext4_mount(fd, device, proc=Path("/proc/self"), *, medium=NVME):
     info = (proc / "fdinfo" / str(fd)).read_bytes().splitlines()
     mount_ids = [line.split()[1:] for line in info if line.startswith(b"mnt_id:")]
     if len(mount_ids) == 1 and len(mount_ids[0]) == 1:
@@ -83,14 +103,14 @@ def require_ext4_mount(fd, device, proc=Path("/proc/self")):
                 if fields[2] == device.encode("ascii") and right.split()[:1] == [b"ext4"]:
                     return
                 break
-    raise ValueError("file must reside on a mounted ext4 filesystem on nvme0n1p1")
+    raise ValueError(f"file must reside on a mounted ext4 filesystem on {medium.partition}")
 
 
-def mounted_geometry(fd):
+def mounted_geometry(fd, *, medium=NVME):
     device = os.fstat(fd).st_dev
     device = f"{os.major(device)}:{os.minor(device)}"
-    require_ext4_mount(fd, device)
-    return nvme_geometry(device)
+    require_ext4_mount(fd, device, medium=medium)
+    return disk_geometry(device, medium=medium)
 
 
 def extent_lba(fd, geometry, file_size):
@@ -152,7 +172,7 @@ def filesystem_uuid(fd, offset, size):
 
 def guard_page(geometry, first, blocks, token, uuid, index):
     data = GUARD.pack(
-        MAGIC, token, geometry.namespace_sectors, geometry.partition_start_lba,
+        geometry.medium.magic, token, geometry.namespace_sectors, geometry.partition_start_lba,
         geometry.partition_sectors, first, blocks, index, uuid,
     )
     return data.ljust(PAGE, b"\0")
@@ -198,11 +218,11 @@ def read_regular(path):
 
 
 @contextmanager
-def new_regular(path, *, stage=False):
+def new_regular(path, *, stage=False, medium=NVME):
     path = Path(path)
     directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
-        geometry = mounted_geometry(directory) if stage else None
+        geometry = mounted_geometry(directory, medium=medium) if stage else None
         fd = os.open(
             path.name, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC,
             0o600, dir_fd=directory,
@@ -245,14 +265,14 @@ def verify(fd, geometry, extract=None):
     return Root(first, blocks, token, inner_digest, guard_digest)
 
 
-def create(image, dest):
+def create(image, dest, *, medium=NVME):
     with read_regular(image) as source:
         snapshot = version(source)
         size = snapshot[0]
         uuid = filesystem_uuid(source, 0, size)
         file_size = size + 2 * PAGE
         blocks = size // PAGE
-        with new_regular(dest, stage=True) as (fd, geometry):
+        with new_regular(dest, stage=True, medium=medium) as (fd, geometry):
             # Ask ext4 for the entire run before the first write. FIEMAP is
             # still authoritative after the allocation has been filled.
             if hasattr(os, "posix_fallocate"):
@@ -268,7 +288,7 @@ def create(image, dest):
             for index, offset in enumerate((0, file_size - PAGE)):
                 write_all(fd, guard_page(geometry, first, blocks, token, uuid, index), offset)
             os.fsync(fd)
-            if mounted_geometry(fd) != geometry:
+            if mounted_geometry(fd, medium=medium) != geometry:
                 raise ValueError("partition geometry changed during staging")
             result = verify(fd, geometry)
             if (result.first_lba, result.token, result.inner_digest) != (first, token, inner_digest):
@@ -276,15 +296,17 @@ def create(image, dest):
     return result
 
 
-def check(dest, extract):
+def check(dest, extract, *, medium=NVME):
     with read_regular(dest) as fd:
-        geometry = mounted_geometry(fd)
+        geometry = mounted_geometry(fd, medium=medium)
         os.fsync(fd)
         return verify(fd, geometry, extract)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--emmc", action="store_true",
+                        help="use mmcblk0p1 (default nvme0n1p1)")
     commands = parser.add_subparsers(dest="command", required=True)
     staging = commands.add_parser("create", help="stage an image in a new guarded file")
     staging.add_argument("image", metavar="IMAGE")
@@ -292,17 +314,18 @@ def main():
     checking = commands.add_parser("check", help="verify a staged file and its physical extent")
     checking.add_argument("dest", metavar="DEST")
     checking.add_argument("--extract", metavar="NEW")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    medium = EMMC if args.emmc else NVME
     try:
         if not sys.platform.startswith("linux"):
             raise ValueError("this command requires Linux")
         if args.command == "create":
-            result = create(args.image, args.dest)
+            result = create(args.image, args.dest, medium=medium)
         else:
-            result = check(args.dest, args.extract)
+            result = check(args.dest, args.extract, medium=medium)
     except (OSError, ValueError) as error:
         parser.exit(1, f"root_file: {error}\n")
-    print(f"keruba.nvme={result.first_lba}:{result.blocks}:{result.token.hex()}")
+    print(f"keruba.{medium.label.lower()}={result.first_lba}:{result.blocks}:{result.token.hex()}")
     print(f"inner_sha256={result.inner_digest}")
     print(f"guard_sha256={result.guard_digest}")
 

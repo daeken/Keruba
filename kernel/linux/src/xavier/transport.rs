@@ -3,7 +3,6 @@ use keruba_linux::vfs::Result;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Disk {
-    #[cfg_attr(feature = "xavier-root", allow(dead_code))]
     Mmc,
     Nvme,
 }
