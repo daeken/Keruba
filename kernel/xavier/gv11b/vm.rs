@@ -6,6 +6,10 @@
 // https://github.com/torvalds/linux/blob/4282ca8931bb8199f569bb2bb46752b22b6b31f4/drivers/gpu/drm/nouveau/nvkm/subdev/mmu/vmmgf100.c
 // R32 GV11B coherent PTE aperture and read-only bit:
 // https://github.com/OE4T/linux-nvgpu/blob/cd26a9e24802bf0c6be4c9d7faa112906c1b8977/drivers/gpu/nvgpu/include/nvgpu/hw/gv11b/hw_gmmu_gv11b.h#L279-L294
+// GV11B uses the GP10B GMMU levels. PTE physical bits [35:12] occupy
+// low-word bits [31:8], including physical addresses above 4 GiB.
+// https://github.com/OE4T/linux-nvgpu/blob/cd26a9e24802bf0c6be4c9d7faa112906c1b8977/drivers/gpu/nvgpu/gv11b/hal_gv11b.c#L690
+// https://github.com/OE4T/linux-nvgpu/blob/cd26a9e24802bf0c6be4c9d7faa112906c1b8977/drivers/gpu/nvgpu/gp10b/mm_gp10b.c#L213-L245
 
 use core::ops::Range;
 
@@ -13,10 +17,18 @@ pub const PAGE_SIZE: usize = 4096;
 pub const TABLES_SIZE: usize = 5 * PAGE_SIZE;
 pub const MAX_MAPPINGS: usize = 6;
 pub const SURFACE_TABLES_SIZE: usize = 5 * PAGE_SIZE;
+#[cfg(any(test, feature = "xavier-kms"))]
+pub const SOURCE_TABLES_SIZE: usize = 4 * PAGE_SIZE;
 pub const PUSHBUFFER_VA: u64 = 0x0020_0000;
 pub const FRAMEBUFFER_VA: u64 = 0x0040_0000;
+#[cfg(any(test, feature = "xavier-kms"))]
+pub const SOURCE_VA: u64 = 0x00c0_0000;
 
 const ADDRESS_SPACE_END: u64 = 1 << 32;
+#[cfg(any(test, feature = "xavier-kms"))]
+const DMA_ADDRESS_END: u64 = 1 << 36;
+#[cfg(any(test, feature = "xavier-kms"))]
+const SOURCE_DMA_START: u64 = 0x8000_0000;
 const PAGE_MASK: u64 = PAGE_SIZE as u64 - 1;
 const COHERENT_SYSTEM: u64 = 2;
 const PTE_VALID: u64 = 1;
@@ -107,6 +119,19 @@ impl Tables {
         self.pdb[0] = coherent_address(tables_pa + PAGE_SIZE as u64).to_le();
         true
     }
+
+    fn has_block_zero(&self, tables_pa: u64) -> bool {
+        valid_table_address(tables_pa)
+            && self.pdb[0] == coherent_address(tables_pa + PAGE_SIZE as u64).to_le()
+            && self.pd2[0] == coherent_address(tables_pa + 2 * PAGE_SIZE as u64).to_le()
+            && self.pd1[0] == coherent_address(tables_pa + 3 * PAGE_SIZE as u64).to_le()
+            && self.pd0[0]
+                == [
+                    0,
+                    coherent_address(tables_pa + 4 * PAGE_SIZE as u64).to_le(),
+                ]
+            && self.pt[0] == 0
+    }
 }
 
 /// Contiguous, page-aligned coherent memory owned by the caller.
@@ -159,14 +184,7 @@ impl SurfaceTables {
         let Some(framebuffer_dma) = framebuffer.bounds(MAX_FRAMEBUFFER_PAGES) else {
             return false;
         };
-        if !valid_table_address(root_pa)
-            || !valid_table_address(surface_pa)
-            || root.pdb[0] != coherent_address(root_pa + PAGE_SIZE as u64).to_le()
-            || root.pd2[0] != coherent_address(root_pa + 2 * PAGE_SIZE as u64).to_le()
-            || root.pd1[0] != coherent_address(root_pa + 3 * PAGE_SIZE as u64).to_le()
-            || root.pd0[0] != [0, coherent_address(root_pa + 4 * PAGE_SIZE as u64).to_le()]
-            || root.pt[0] != 0
-        {
+        if !root.has_block_zero(root_pa) || !valid_table_address(surface_pa) {
             return false;
         }
 
@@ -193,7 +211,7 @@ impl SurfaceTables {
         }
         for &entry in &root.pt {
             let entry = u64::from_le(entry);
-            let pa = (entry << 4) & !PAGE_MASK;
+            let pa = entry_address(entry);
             if entry & PTE_VALID != 0 && ranges[1..].iter().any(|range| range.contains(&pa)) {
                 return false;
             }
@@ -216,6 +234,111 @@ impl SurfaceTables {
         }
         true
     }
+}
+
+#[cfg(any(test, feature = "xavier-kms"))]
+/// Additional small-page tables for the scatter source of a display copy.
+#[repr(C, align(4096))]
+pub struct SourceTables {
+    pt: [[u64; TABLE_ENTRIES]; SOURCE_TABLES_SIZE / PAGE_SIZE],
+}
+
+#[cfg(any(test, feature = "xavier-kms"))]
+impl SourceTables {
+    pub const ZERO: Self = Self {
+        pt: [[0; TABLE_ENTRIES]; SOURCE_TABLES_SIZE / PAGE_SIZE],
+    };
+
+    /// Attach read-only DMA pages in slice order starting at SOURCE_VA.
+    ///
+    /// The root must already contain the block-zero and surface mappings.
+    /// The caller owns distinct source pages and keeps them disjoint from
+    /// other mapped buffers and the scanout. Both table objects are inactive
+    /// during programming. On rejection they stay intact. The caller
+    /// publishes the tables and sets the RAMIN limit to cover the source.
+    pub fn program(
+        &mut self,
+        root: &mut Tables,
+        root_pa: u64,
+        source_pt_pa: u64,
+        pages: &[u64],
+    ) -> bool {
+        let first = (SOURCE_VA >> LEAF_BLOCK_SHIFT) as usize;
+        let reserved = &root.pd0[first..first + SOURCE_TABLES_SIZE / PAGE_SIZE];
+        if pages.is_empty()
+            || pages.len() > MAX_FRAMEBUFFER_PAGES
+            || !root.has_block_zero(root_pa)
+            || source_pt_pa == 0
+            || source_pt_pa & PAGE_MASK != 0
+            || source_pt_pa > DMA_ADDRESS_END - SOURCE_TABLES_SIZE as u64
+            || reserved.iter().any(|entry| *entry != [0; 2])
+        {
+            return false;
+        }
+
+        // SurfaceTables links the pushbuffer PT first, then a nonempty
+        // contiguous prefix of framebuffer PTs without holes.
+        let surface_first = (PUSHBUFFER_VA >> LEAF_BLOCK_SHIFT) as usize;
+        let surface = &root.pd0[surface_first..first];
+        let surface_pa = entry_address(u64::from_le(surface[0][1]));
+        let attached = surface.iter().take_while(|entry| **entry != [0; 2]).count();
+        if !valid_table_address(surface_pa)
+            || attached < 2
+            || surface[..attached]
+                .iter()
+                .enumerate()
+                .any(|(index, entry)| {
+                    *entry
+                        != [
+                            0,
+                            coherent_address(surface_pa + index as u64 * PAGE_SIZE as u64).to_le(),
+                        ]
+                })
+            || surface[attached..].iter().any(|entry| *entry != [0; 2])
+        {
+            return false;
+        }
+
+        let new_tables = source_pt_pa..source_pt_pa + SOURCE_TABLES_SIZE as u64;
+        let old_tables = [
+            root_pa..root_pa + TABLES_SIZE as u64,
+            surface_pa..surface_pa + SURFACE_TABLES_SIZE as u64,
+        ];
+        if old_tables
+            .iter()
+            .any(|range| range.start < new_tables.end && new_tables.start < range.end)
+            || root
+                .pt
+                .iter()
+                .copied()
+                .map(u64::from_le)
+                .any(|entry| entry & PTE_VALID != 0 && new_tables.contains(&entry_address(entry)))
+            || pages.iter().any(|&pa| {
+                !(SOURCE_DMA_START..DMA_ADDRESS_END).contains(&pa)
+                    || pa & PAGE_MASK != 0
+                    || new_tables.contains(&pa)
+                    || old_tables.iter().any(|range| range.contains(&pa))
+            })
+        {
+            return false;
+        }
+
+        for (index, chunk) in pages.chunks(TABLE_ENTRIES).enumerate() {
+            let pt = &mut self.pt[index];
+            for (leaf, &pa) in pt.iter_mut().zip(chunk) {
+                *leaf = (coherent_address(pa) | PTE_VALID | PTE_READ_ONLY).to_le();
+            }
+            pt[chunk.len()..].fill(0);
+            root.pd0[first + index][1] =
+                coherent_address(source_pt_pa + index as u64 * PAGE_SIZE as u64).to_le();
+        }
+        true
+    }
+}
+
+#[cfg(any(test, feature = "xavier-kms"))]
+fn entry_address(entry: u64) -> u64 {
+    (entry << 4) & !PAGE_MASK
 }
 
 fn valid_page_address(address: u64) -> bool {
@@ -528,6 +651,142 @@ mod tests {
         assert!(!surface.program(&mut root, ROOT_PA, SURFACE_PA, PUSH, FRAME));
         assert!(root.program(ROOT_PA, &[Mapping { va: 0, ..PRIMARY }]));
         assert!(!surface.program(&mut root, ROOT_PA, SURFACE_PA, PUSH, FRAME));
+    }
+
+    const SOURCE_ROOT_PA: u64 = 0x8200_0000;
+    const SOURCE_SURFACE_PA: u64 = 0x8201_0000;
+    const SOURCE_PT_PA: u64 = 0x0008_1000_0000;
+    const SOURCE_PRIMARY: Mapping = Mapping {
+        va: PRIMARY.va,
+        pa: 0x8400_0000,
+    };
+
+    fn prepare_source_root(root: &mut Tables, surface: &mut SurfaceTables, frame: DmaRange) {
+        assert!(root.program(SOURCE_ROOT_PA, &[SOURCE_PRIMARY]));
+        assert!(surface.program(root, SOURCE_ROOT_PA, SOURCE_SURFACE_PA, PUSH, frame));
+    }
+
+    #[test]
+    fn source_maps_scattered_low_and_high_pages_in_order() {
+        use core::mem::{align_of, size_of};
+
+        let mut root = Tables::ZERO;
+        let mut surface = SurfaceTables::ZERO;
+        let mut source = SourceTables::ZERO;
+        assert_eq!(align_of::<SourceTables>(), PAGE_SIZE);
+        assert_eq!(size_of::<SourceTables>(), 4 * PAGE_SIZE);
+        prepare_source_root(&mut root, &mut surface, FRAME);
+        let surface_slots = core::array::from_fn::<_, 6, _>(|i| root.pd0[i]);
+        assert_eq!(SOURCE_VA, 0x00c0_0000);
+        let mut pages: [u64; MAX_FRAMEBUFFER_PAGES] = core::array::from_fn(|i| {
+            let base = if i % 2 == 0 {
+                0x8000_0000
+            } else {
+                0x0001_2345_4000
+            };
+            base + i as u64 * 8192
+        });
+        pages[MAX_FRAMEBUFFER_PAGES - 1] = 0x000f_ffff_f000;
+        assert!(source.program(&mut root, SOURCE_ROOT_PA, SOURCE_PT_PA, &pages));
+        assert_eq!(root.pd0[..6], surface_slots);
+        assert_eq!(root.pd0[10], [0; 2]);
+        for index in 0..4 {
+            assert_eq!(
+                root.pd0[6 + index].map(u64::from_le),
+                [0, 0x8100_000c + ((index as u64) << 8)]
+            );
+        }
+        assert_eq!(u64::from_le(source.pt[0][0]), 0x0800_004d);
+        assert_eq!(u64::from_le(source.pt[0][1]), 0x1234_564d);
+        assert_eq!(u64::from_le(source.pt[3][488]), 0xffff_ff4d);
+        for (index, &pa) in pages.iter().enumerate() {
+            let leaf = u64::from_le(source.pt[index / 512][index % 512]);
+            assert_eq!(entry_address(leaf), pa);
+            assert_eq!(leaf & 0xff, 0x4d);
+        }
+        assert!(source.pt[3][489..].iter().all(|&pte| pte == 0));
+    }
+
+    #[test]
+    fn source_attaches_only_needed_pages_and_leaves_no_mapped_tail() {
+        let mut root = Tables::ZERO;
+        let mut surface = SurfaceTables::ZERO;
+        let mut source = SourceTables::ZERO;
+        prepare_source_root(&mut root, &mut surface, DmaRange { pages: 1, ..FRAME });
+        source.pt[0][1] = 0xcafe;
+        source.pt[2][7] = 0xfeed;
+        let high_pt = DMA_ADDRESS_END - SOURCE_TABLES_SIZE as u64;
+
+        assert!(source.program(&mut root, SOURCE_ROOT_PA, high_pt, &[SOURCE_DMA_START]));
+        assert_eq!(root.pd0[6].map(u64::from_le), [0, 0xffff_fc0c]);
+        assert_eq!(root.pd0[7..10], [[0; 2]; 3]);
+        assert_eq!(u64::from_le(source.pt[0][0]), 0x0800_004d);
+        assert_eq!(source.pt[0][1], 0);
+        assert_eq!(source.pt[2][7], 0xfeed);
+        assert!(!source.program(&mut root, SOURCE_ROOT_PA, high_pt, &[0x8000_1000]));
+        assert_eq!(u64::from_le(source.pt[0][0]), 0x0800_004d);
+    }
+
+    #[test]
+    fn rejects_bad_source_pages_and_table_aliases_before_writing() {
+        let mut root = Tables::ZERO;
+        let mut surface = SurfaceTables::ZERO;
+        let mut source = SourceTables::ZERO;
+        // Check the entire SurfaceTables allocation, including the unused PTs.
+        prepare_source_root(&mut root, &mut surface, DmaRange { pages: 1, ..FRAME });
+        source.pt[3][511] = 0xfeed;
+        for pa in [
+            0,
+            SOURCE_DMA_START - PAGE_SIZE as u64,
+            SOURCE_DMA_START + 1,
+            DMA_ADDRESS_END,
+            u64::MAX,
+            SOURCE_ROOT_PA,
+            SOURCE_ROOT_PA + 0x4000,
+            SOURCE_SURFACE_PA,
+            SOURCE_SURFACE_PA + 0x4000,
+            SOURCE_PT_PA,
+            SOURCE_PT_PA + 0x3000,
+        ] {
+            let pages = [SOURCE_DMA_START, pa];
+            assert!(!source.program(&mut root, SOURCE_ROOT_PA, SOURCE_PT_PA, &pages));
+        }
+        for bad_pt in [
+            0,
+            SOURCE_PT_PA + 1,
+            DMA_ADDRESS_END - 0x3000,
+            SOURCE_ROOT_PA - 0x1000,
+            SOURCE_SURFACE_PA + 0x4000,
+            SOURCE_PRIMARY.pa,
+        ] {
+            assert!(!source.program(&mut root, SOURCE_ROOT_PA, bad_pt, &[SOURCE_DMA_START]));
+        }
+        assert!(!source.program(&mut root, SOURCE_ROOT_PA, SOURCE_PT_PA, &[]));
+        let too_many = [SOURCE_DMA_START; MAX_FRAMEBUFFER_PAGES + 1];
+        assert!(!source.program(&mut root, SOURCE_ROOT_PA, SOURCE_PT_PA, &too_many));
+        assert_eq!(root.pd0[6..10], [[0; 2]; 4]);
+        assert_eq!(source.pt[3][511], 0xfeed);
+    }
+
+    #[test]
+    fn rejects_missing_surface_links_and_preexisting_source_slots() {
+        let mut root = Tables::ZERO;
+        let mut surface = SurfaceTables::ZERO;
+        let mut source = SourceTables::ZERO;
+        let pages = [SOURCE_DMA_START];
+        assert!(root.program(SOURCE_ROOT_PA, &[SOURCE_PRIMARY]));
+        assert!(!source.program(&mut root, SOURCE_ROOT_PA, SOURCE_PT_PA, &pages));
+
+        prepare_source_root(&mut root, &mut surface, FRAME);
+        root.pd0[3] = [0; 2];
+        assert!(!source.program(&mut root, SOURCE_ROOT_PA, SOURCE_PT_PA, &pages));
+
+        prepare_source_root(&mut root, &mut surface, FRAME);
+        root.pd0[9] = [1, 0];
+        assert!(!source.program(&mut root, SOURCE_ROOT_PA, SOURCE_PT_PA, &pages));
+        assert_eq!(root.pd0[6..9], [[0; 2]; 3]);
+        assert_eq!(root.pd0[9], [1, 0]);
+        assert_eq!(source.pt[0][0], 0);
     }
 
     #[test]

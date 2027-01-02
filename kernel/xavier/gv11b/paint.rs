@@ -97,6 +97,45 @@ impl<'a> Batch<'a> {
         Some(())
     }
 
+    /// Pitch-to-pitch, non-pipelined transfer followed by the batch fence.
+    /// With remapping off, line length is a byte count.
+    #[cfg(any(test, feature = "xavier-kms"))]
+    pub fn blit(&mut self, source: u32) -> Option<()> {
+        let Surface {
+            start,
+            width,
+            height,
+            stride,
+        } = self.target;
+        let bytes = width * 4;
+        if source == 0 || source & 3 != 0 {
+            return None;
+        }
+        let last = (height - 1) * stride + bytes - 1;
+        let end = source.checked_add(last)?;
+        if source <= start + last && start <= end {
+            return None;
+        }
+        let words = [
+            copy::increment(0x400, 8),
+            0,
+            source,
+            0,
+            start,
+            stride,
+            stride,
+            bytes,
+            height,
+            copy::increment(LAUNCH, 1),
+            0x386,
+        ];
+        self.buffer
+            .get_mut(self.used..self.used + words.len())?
+            .copy_from_slice(&words.map(u32::to_le));
+        self.used += words.len();
+        Some(())
+    }
+
     pub fn finish(self, tail: [u32; copy::COPY_WORD_COUNT]) -> Option<usize> {
         let end = self.used + tail.len() - 2;
         self.buffer

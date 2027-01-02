@@ -85,6 +85,8 @@ pub struct Arena {
     surface_tables: vm::SurfaceTables,
     stream: [u32; STREAM_PAGES * PAGE_WORDS],
     swatch: Page,
+    #[cfg(any(test, feature = "xavier-kms"))]
+    source_tables: vm::SourceTables,
 }
 
 impl Arena {
@@ -107,6 +109,8 @@ impl Arena {
         surface_tables: vm::SurfaceTables::ZERO,
         stream: [0; STREAM_PAGES * PAGE_WORDS],
         swatch: [0; PAGE_WORDS],
+        #[cfg(any(test, feature = "xavier-kms"))]
+        source_tables: vm::SourceTables::ZERO,
     };
 
     /// Build the fixed channel and stage its first GPFIFO entry in place.
@@ -285,7 +289,7 @@ impl Arena {
 
     /// The caller supplies the exact page-aligned boot framebuffer
     /// previously validated against the physical display handoff.
-    #[cfg(feature = "xavier-hdmi-test")]
+    #[cfg(any(test, feature = "xavier-hdmi-test", feature = "xavier-kms"))]
     pub fn display(
         &mut self,
         dma: Addresses,
@@ -299,6 +303,35 @@ impl Arena {
             return None;
         }
         self.paint(dma, dst, 1920, 1080, draw)
+    }
+
+    /// The upload pages are allocated once by the driver. They remain
+    /// pinned and read-only to the device for the duration of the job.
+    #[cfg(any(test, feature = "xavier-kms"))]
+    pub fn blit(&mut self, dma: Addresses, dst: u32, pages: &[u64]) -> Option<usize> {
+        const BYTES: u64 = 1920 * 1080 * 4;
+        let start = u64::from(dma.flush);
+        let arena = start..start + size_of::<Self>() as u64;
+        let surface = u64::from(dst)..u64::from(dst) + BYTES;
+        if pages.len() != BYTES as usize / PAGE_SIZE
+            || pages
+                .iter()
+                .any(|pa| arena.contains(pa) || surface.contains(pa))
+        {
+            return None;
+        }
+        let count = self.display(dma, dst, |batch| batch.blit(vm::SOURCE_VA as u32))?;
+        let root = u64::from(dma.channel_root);
+        if !self.source_tables.program(
+            &mut self.channel_tables,
+            root,
+            start + offset_of!(Self, source_tables) as u64,
+            pages,
+        ) || !vm::program_ramin(&mut self.channel_ramin, root, vm::SOURCE_VA + BYTES - 1)
+        {
+            return None;
+        }
+        Some(count)
     }
 
     /// Two overlapping clears. Widths deliberately differ from the pitch.
@@ -370,9 +403,34 @@ mod tests {
     const TOKEN: u32 = 0x1bca_0567;
 
     #[test]
+    fn blit_uses_byte_pitch_read_only_scatter_and_one_guarded_fence() {
+        let mut arena = Arena::ZERO;
+        let dst = 0xa06a_a000;
+        let mut pages: Vec<_> = (0..2025).map(|i| 0x8_0000_0000 + i * 8192u64).collect();
+        let dma = arena.prepare(BASE, TOKEN).unwrap();
+        assert_eq!(arena.blit(dma, dst, &pages), Some(28));
+        assert_eq!(
+            &arena.stream[..13],
+            &[
+                0x20018000, 0xc3b5, 0x20088100, 0, 0xc00000, 0, 0x400000, 7680, 7680, 7680, 1080,
+                0x200180c0, 0x386,
+            ]
+        );
+        assert_eq!(&arena.stream[13..28], &arena.push[2..copy::COPY_WORD_COUNT]);
+        assert!(arena.channel_ramin.contains(&0x013e_8fff));
+        let dma = arena.prepare(BASE, TOKEN).unwrap();
+        assert_eq!(arena.blit(dma, dst, &pages[..2024]), None);
+        for bad in [u64::from(dst), BASE.into(), 1, 1u64 << 36] {
+            pages[2024] = bad;
+            let dma = arena.prepare(BASE, TOKEN).unwrap();
+            assert_eq!(arena.blit(dma, dst, &pages), None);
+        }
+    }
+
+    #[test]
     fn stages_contiguous_aligned_memory_and_one_unpublished_command() {
         assert_eq!(core::mem::align_of::<Arena>(), 4096);
-        assert_eq!(size_of::<Arena>(), 0x40000);
+        assert_eq!(size_of::<Arena>(), 0x40000 + vm::SOURCE_TABLES_SIZE);
         let mut arena = Arena::ZERO;
         let addresses = arena.prepare(BASE, TOKEN).unwrap();
         assert_eq!(
@@ -441,8 +499,8 @@ mod tests {
         assert!(arena.prepare(BASE, 0).is_none());
         assert!(arena.prepare(last_base + 4096, TOKEN).is_none());
         let dma = arena.prepare(last_base, TOKEN).unwrap();
-        assert_eq!(dma.fence, 0xfffd_9080);
-        assert_eq!(last_base + offset_of!(Arena, swatch) as u32, 0xffff_f000);
+        assert_eq!(dma.fence, 0xfffd_5080);
+        assert_eq!(last_base + offset_of!(Arena, swatch) as u32, 0xffff_b000);
         assert_eq!(arena.swatches(dma), Some(41));
     }
 
