@@ -755,6 +755,41 @@ impl Renderer {
         .map_err(Error::Execute)
     }
 
+    /// # Safety
+    /// Same pins, exclusive device lease and trusted-client contract as
+    /// execute(). The session also owns the serial console-blit queue.
+    pub unsafe fn execute_copy(
+        &mut self,
+        hw: &mut impl Io,
+        session: &mut super::Session,
+        slot: usize,
+        idx: usize,
+        entries: &[[u32; 2]],
+        watchdog: Watchdog,
+        report: &mut impl FnMut(Event),
+    ) -> Result<u32, Error> {
+        if idx >= 2 || self.clients.get(slot).is_none_or(Option::is_none) {
+            return Err(Error::Owned);
+        }
+        self.pause(hw, report)?;
+        let pair = self.clients[slot].as_mut().ok_or(Error::Owned)?;
+        hw.barrier();
+        hub::graphics_root(hw, pair.roots[idx]).map_err(Error::Coherence)?;
+        // SAFETY: the two render runlists are quiescent. The CE2 lender
+        // keeps both owners' coherent allocations pinned through close.
+        unsafe {
+            pair.streams[idx].issue_copy(
+                hw,
+                session,
+                storage(slot, idx),
+                entries,
+                watchdog,
+                |k, v| report(Event::Graphics(k, v)),
+            )
+        }
+        .map_err(Error::Execute)
+    }
+
     pub fn close(mut self, hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error> {
         let stopped = self.pause(hw, report);
         self.reset.restore(hw, report)?;

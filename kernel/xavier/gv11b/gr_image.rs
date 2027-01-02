@@ -143,6 +143,36 @@ impl Storage {
         })
     }
 
+    /// Select CHID/TSG 0 on the CE2 runlist for a pristine render lane.
+    /// Both engines use the same 128-slot RAMFC, 40-bit PDB, USERD and
+    /// hidden method-page layout. CE2 has no FECS save target. Preserve the
+    /// high eight GPFIFO address bits (the console arena uses a 32-bit VA).
+    /// The caller holds the inactive lane until the CE2 queue is withdrawn.
+    pub(super) fn select_copy(&mut self, dma: u64) -> Result<super::fifo::Queue> {
+        if dma < 0x8000_0000 || dma & 4095 != 0 || dma > (1u64 << 32) - size_of::<Self>() as u64 {
+            return Err(Error::Dma);
+        }
+        let ramin = (dma + offset_of!(Self, ramin) as u64) as u32;
+        let runlist = (dma + offset_of!(Self, runlist) as u64) as u32;
+        if self.runlist[6] != (ramin | u32::from(CHANNEL)).to_le()
+            || self.runlist[2] != u32::from(CHANNEL).to_le()
+            || self.ramin[0xe8 / 4] != u32::from(CHANNEL).to_le()
+            || self.userd.iter().any(|&x| x != 0)
+        {
+            return Err(Error::Dma);
+        }
+        self.ramin[0xac / 4] = super::channel::CE_CTX_VALID.to_le();
+        self.ramin[0xe8 / 4] = 0;
+        self.ramin[0x210 / 4..=0x218 / 4].fill(0);
+        self.runlist[2] = 0;
+        self.runlist[6] = ramin.to_le();
+        Ok(super::fifo::Queue {
+            pbdma: 2,
+            ramin,
+            runlist,
+        })
+    }
+
     pub fn seed(&mut self, p: &Prepared) -> Result<()> {
         p.channel
             .seed_golden(&self.memory.main, &mut self.memory.golden)
@@ -262,6 +292,36 @@ mod tests {
         assert_eq!(storage.memory.main[0x200], 0xab);
         assert_eq!(storage.memory.fence[0], 17);
         assert!(storage.memory.surface_guards_intact());
+    }
+
+    #[test]
+    fn copy_selection_keeps_40_bit_vm_and_hidden_method_page_and_removes_gr() {
+        const DMA: u64 = 0x9000_0000;
+        let top = gr_topology::Topology::from_registers(0x40004, [5, 10], 2).unwrap();
+        let mut s = storage();
+        let mut pages: Vec<_> = (0..8).map(|_| render_vm::TablePage::ZERO).collect();
+        let dma: [u64; 8] = core::array::from_fn(|i| 0x24_abc0_0000 + 0x1000 * i as u64);
+        let mut slots = [render_vm::Slot::EMPTY; 8];
+        let mut vm = render_vm::RenderVm::new(&mut pages, &dma, &mut slots).unwrap();
+        let p = s.prepare_render(DMA, 0x37d00, &top, 1, 4, &mut vm).unwrap();
+        let before = s.ramin;
+        assert_eq!(s.select_copy(DMA + 4096), Err(Error::Dma));
+        s.userd[super::super::channel::USERD_GP_GET] = 1;
+        assert_eq!(s.select_copy(DMA), Err(Error::Dma));
+        assert_eq!(s.ramin, before);
+        s.userd.fill(0);
+        let ce = s.select_copy(DMA).unwrap();
+        assert_eq!((ce.pbdma, ce.ramin, ce.runlist), (2, p.ramin, p.runlist));
+        assert_eq!((s.runlist[2], s.runlist[6]), (0, p.ramin.to_le()));
+        assert_eq!(s.ramin[0xac / 4], (1_u32 << 17).to_le());
+        assert_eq!(s.ramin[0xe8 / 4], 0);
+        assert_eq!(&s.ramin[0x210 / 4..=0x218 / 4], &[0; 3]);
+        for (idx, old) in before.into_iter().enumerate() {
+            if !matches!(4 * idx, 0xac | 0xe8 | 0x210..=0x218) {
+                assert_eq!(s.ramin[idx], old);
+            }
+        }
+        assert_eq!(s.select_copy(DMA), Err(Error::Dma));
     }
 
     #[test]

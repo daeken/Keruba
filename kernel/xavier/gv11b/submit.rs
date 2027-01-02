@@ -91,6 +91,39 @@ impl Stream {
         })
     }
 
+    /// Exchange the sole active CE2 runlist, preserving the console's
+    /// cursor and keeping BAR2, the timer and the power votes pinned.
+    /// Record the new owner before its first register write. A failed
+    /// handoff poisons normal uploads and close only stops the owner
+    /// whose backing may still be live.
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub(super) fn exchange(
+        &mut self,
+        hw: &mut impl Io,
+        next: fifo::Queue,
+    ) -> core::result::Result<fifo::Queue, super::gr_exec::Error> {
+        use super::gr_exec::Error as Exec;
+        let prev = self.queue;
+        if self.failed
+            || prev.pbdma != 2
+            || next.pbdma != 2
+            || [prev.ramin, prev.runlist]
+                .iter()
+                .any(|a| [next.ramin, next.runlist].contains(a))
+        {
+            return Err(Exec::State);
+        }
+        self.failed = true;
+        prev.check_copy(hw).map_err(Exec::Queue)?;
+        prev.stop(hw).map_err(Exec::Queue)?;
+        hub::synchronize_graphics(hw).map_err(Exec::Sync)?;
+        self.queue = next;
+        next.bind(hw).map_err(Exec::Queue)?;
+        next.check_copy(hw).map_err(Exec::Queue)?;
+        self.failed = false;
+        Ok(prev)
+    }
+
     pub(super) fn issue(
         &mut self,
         hw: &mut impl Io,

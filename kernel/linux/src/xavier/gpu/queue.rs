@@ -155,6 +155,13 @@ impl Blitter {
         Self::read_gpc(&mut fw, &mut hw)
     }
 
+    /// The renderer holds the unique device dispatcher borrow for the
+    /// entire queue exchange. No display upload can overlap the call.
+    #[cfg(keruba_gv11b_gr)]
+    pub(super) fn copy_session(&mut self) -> &mut gv11b::Session {
+        &mut self.session
+    }
+
     /// Submit the next prebuilt packet. A failure requires immediate stop.
     #[cfg(feature = "xavier-kms")]
     pub(crate) fn blit(&mut self) -> bool {

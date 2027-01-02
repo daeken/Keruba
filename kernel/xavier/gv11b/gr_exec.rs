@@ -1,4 +1,4 @@
-//! Serialized trusted submissions on CHID 1, GR runlist 0 and VEID 0.
+//! Serialized trusted submissions on GR (CHID 1) or CE2 (CHID 0), VEID 0.
 //! Each batch occupies 1..127 descriptors out of the 128-slot ring. Its
 //! last descriptor points to a private HOST WFI release (see `gr_push`).
 //! Only one batch may be outstanding, so the kernel can reuse one command
@@ -63,6 +63,7 @@ enum State {
 #[must_use = "retire the queue and synchronize before releasing its backing"]
 pub struct Stream {
     queue: fifo::gr::Queue,
+    copy: Option<fifo::Queue>,
     state: State,
     index: usize,
     serial: u32,
@@ -79,6 +80,7 @@ impl Stream {
         Ok(Self {
             queue: fifo::gr::Queue::new(p.ramin, p.runlist).map_err(Error::Queue)?,
             state: State::Ready,
+            copy: None,
             index: 0,
             serial: 0,
             // Odd multiplication permutes 32-bit integers and preserves zero.
@@ -101,7 +103,7 @@ impl Stream {
         hw: &mut impl Io,
         mut log: impl FnMut(&'static str, [u32; 4]),
     ) -> Result<()> {
-        if self.state != State::Ready {
+        if self.state != State::Ready || self.copy.is_some() {
             return Err(Error::State);
         }
         self.state = State::NeedsStop;
@@ -115,6 +117,51 @@ impl Stream {
         self.check_faults(hw, &mut log)?;
         self.state = State::Active;
         Ok(())
+    }
+
+    /// Lend CHID 0 to a single synchronous client batch. The saved RAMFC,
+    /// method page, tail and GET/PUT progress are private to this lane.
+    /// A failed batch leaves the current CE2 queue with the power owner
+    /// for terminal stop. The inactive GR queue must never retire CHID 0.
+    ///
+    /// # Safety
+    /// The caller paused GR and pins this low DMA lane, its VM and all
+    /// allocations through success or power-off. No console issue may
+    /// overlap this call. The requirements of issue() also apply here.
+    pub(super) unsafe fn issue_copy(
+        &mut self,
+        hw: &mut impl Io,
+        session: &mut super::Session,
+        storage: *mut gr_image::Storage,
+        entries: &[[u32; 2]],
+        watchdog: Watchdog,
+        log: impl FnMut(&'static str, [u32; 4]),
+    ) -> Result<u32> {
+        if self.state != State::Ready {
+            return Err(Error::State);
+        }
+        let copy = match self.copy {
+            Some(queue) => queue,
+            None if self.serial == 0 => {
+                // SAFETY: no outstanding DMA on this fresh lane.
+                let queue = unsafe { (*storage).select_copy(storage.addr() as u64) }
+                    .map_err(|_| Error::State)?;
+                self.copy = Some(queue);
+                queue
+            }
+            None => return Err(Error::State),
+        };
+        self.state = State::Retired;
+        let ce = &mut session.active.stream;
+        let console = ce.exchange(hw, copy)?;
+        self.state = State::Active;
+        // SAFETY: the CE2 binding just installed names this exact lane.
+        let issued = unsafe { self.issue(hw, storage, entries, watchdog, log) };
+        self.state = State::Retired;
+        let token = issued?;
+        ce.exchange(hw, console)?;
+        self.state = State::Ready;
+        Ok(token)
     }
 
     /// # Safety
@@ -193,7 +240,12 @@ impl Stream {
             put.write_volatile((next as u32).to_le());
         }
         hw.barrier();
-        self.queue.ring(hw).map_err(Error::Queue)?;
+        if let Some(copy) = self.copy {
+            copy.check_copy(hw).map_err(Error::Queue)?;
+            copy.ring(hw);
+        } else {
+            self.queue.ring(hw).map_err(Error::Queue)?;
+        }
         hw.barrier();
         let mut last = before;
         let mut progress = 0;
@@ -269,6 +321,28 @@ impl Stream {
     }
 
     fn check_faults(&self, hw: &mut impl Io, log: &mut Log<'_>) -> Result<()> {
+        if let Some(copy) = self.copy {
+            let s = copy.snapshot(hw);
+            if s.fifo_intr != 0
+                || s.ce_intr != 0
+                || s.channel & (3 << 22) != 0
+                || s.engine_status & (1 << 30) != 0
+                || s.mmu_fault & 0xc000_0000 != 0
+                || s.pbdma.is_none_or(|p| p.intr != [0, 0])
+            {
+                log(
+                    "CE2 EXEC FIFO/CE/channel/engine fault",
+                    [s.fifo_intr, s.ce_intr, s.channel, s.engine_status],
+                );
+                let intr = s.pbdma.map_or([0; 2], |p| p.intr);
+                log(
+                    "CE2 PBDMA2/MMU/instance",
+                    [intr[0], intr[1], s.mmu_fault, s.instance],
+                );
+                return Err(Error::Fault);
+            }
+            return hub::clean(hw).map_err(Error::Sync);
+        }
         let s = self.queue.snapshot(hw);
         if s.fifo_intr != 0
             || s.gr_intr != 0

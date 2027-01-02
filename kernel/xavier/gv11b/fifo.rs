@@ -145,6 +145,22 @@ impl Queue {
         hw.write(BASE + DOORBELL, 0);
     }
 
+    /// CHID 0 is lent to individual render lanes. Check both address
+    /// identities before a client doorbell, including after a rebind.
+    #[cfg(any(test, keruba_gv11b_gr))]
+    pub(super) fn check_copy(&self, hw: &mut impl Io) -> Result<(), Error> {
+        if self.pbdma != 2
+            || hw.read(BASE + CCSR_INSTANCE) & INSTANCE_FIELDS != self.instance()
+            || hw.read(BASE + CCSR_CHANNEL) & (CHANNEL_ENABLE | CHANNEL_FAULTS) != CHANNEL_ENABLE
+            || hw.read(BASE + CE2_RUNLIST_BASE) & 0x0fff_ffff != self.runlist >> 12
+            || hw.read(BASE + CE2_RUNLIST_STATUS) & (PENDING | RUNLIST_LENGTH) != 2
+            || hw.read(BASE + SCHED_DISABLE) & CE2_RUNLIST_BIT != 0
+        {
+            return Err(Error::NotOwned);
+        }
+        Ok(())
+    }
+
     /// Disable the owned channel, preempt its TSG, and remove its runlist.
     ///
     /// The caller stops ringing before entry. Successful return permits
@@ -444,6 +460,28 @@ mod tests {
             .pbdma
             .is_none()
         );
+    }
+
+    #[test]
+    fn only_the_published_ce2_queue_may_submit() {
+        let mut hw = Mock::default();
+        QUEUE.bind(&mut hw).unwrap();
+        hw.registers
+            .insert(CE2_RUNLIST_BASE, COHERENT | (QUEUE.runlist >> 12));
+        assert_eq!(QUEUE.check_copy(&mut hw), Ok(()));
+        for (offset, value) in [
+            (CE2_RUNLIST_BASE, 0),
+            (CCSR_INSTANCE, 0),
+            (CCSR_CHANNEL, CHANNEL_ENABLE | CHANNEL_FAULTS),
+            (CE2_RUNLIST_STATUS, PENDING | 2),
+            (SCHED_DISABLE, CE2_RUNLIST_BIT),
+        ] {
+            let old = hw.registers.insert(offset, value).unwrap_or(0);
+            hw.actions.clear();
+            assert_eq!(QUEUE.check_copy(&mut hw), Err(Error::NotOwned));
+            assert!(hw.actions.is_empty());
+            hw.registers.insert(offset, old);
+        }
     }
 
     #[test]

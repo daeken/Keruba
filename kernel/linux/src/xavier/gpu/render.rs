@@ -108,7 +108,7 @@ use gv11b::{
     graphics::{PAIRS, Renderer, Watchdog},
 };
 use keruba_linux::nouveau::{PUSHES, submit::Push};
-use keruba_linux::nvgpu::queues::{LANES, OWNERS, lane_slot};
+use keruba_linux::nvgpu::queues::{LANES, OWNERS, Runlist, lane_slot};
 const _: () = assert!(PAIRS * 2 == OWNERS * LANES as usize);
 
 // Keep both original renderer slots available to independent processes.
@@ -479,6 +479,7 @@ impl Engines {
         channel: u32,
         ranges: &Ranges,
         pushes: &[Push],
+        runlist: Runlist,
         watchdog: Watchdog,
     ) -> Result<()> {
         if pushes.is_empty() {
@@ -501,7 +502,7 @@ impl Engines {
         if sample {
             let first = pushes[0];
             driver_log(format_args!(
-                "Keruba render EXEC channel={channel} pushes={} first={:#x}/{} slot={slot} ofd={ofd}\n",
+                "Keruba render EXEC channel={channel} pushes={} first={:#x}/{} slot={slot} ofd={ofd} runlist={runlist:?}\n",
                 pushes.len(),
                 first.va,
                 first.bytes
@@ -511,14 +512,22 @@ impl Engines {
         // bindings, one synchronous job at a time. The 0600 render node is
         // for trusted clients on this experimental board image.
         match unsafe {
-            running.graphics.as_mut().ok_or(5)?.execute(
-                &mut hw,
-                slot,
-                idx,
-                &entries[..pushes.len()],
-                watchdog,
-                &mut trace,
-            )
+            let graphics = running.graphics.as_mut().ok_or(5)?;
+            let entries = &entries[..pushes.len()];
+            match runlist {
+                Runlist::Graphics => {
+                    graphics.execute(&mut hw, slot, idx, entries, watchdog, &mut trace)
+                }
+                Runlist::Copy => graphics.execute_copy(
+                    &mut hw,
+                    running.power.copy_session(),
+                    slot,
+                    idx,
+                    entries,
+                    watchdog,
+                    &mut trace,
+                ),
+            }
         } {
             Ok(token) => {
                 active.completions += 1;
@@ -671,9 +680,15 @@ impl Hardware {
         ranges: &Ranges,
         pushes: &[Push],
     ) -> Result<()> {
-        self.0
-            .borrow_mut()
-            .execute(mem, ofd, channel, ranges, pushes, Watchdog::default())
+        self.0.borrow_mut().execute(
+            mem,
+            ofd,
+            channel,
+            ranges,
+            pushes,
+            Runlist::Graphics,
+            Watchdog::default(),
+        )
     }
 
     pub(crate) fn execute_tegra(
@@ -686,9 +701,15 @@ impl Hardware {
             stalled_ms: wd.enabled.then_some(wd.limit_ms),
             disable_dump: wd.disable_dump,
         };
-        self.0
-            .borrow_mut()
-            .execute(mem, job.owner, job.lane, job.ranges, job.pushes, watch)
+        self.0.borrow_mut().execute(
+            mem,
+            job.owner,
+            job.lane,
+            job.ranges,
+            job.pushes,
+            job.runlist,
+            watch,
+        )
     }
 }
 

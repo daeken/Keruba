@@ -17,7 +17,7 @@ use crate::{
 pub use user::{NOTIFY, UserIo};
 
 /// Six logical queues share one address space. Two owners can coexist,
-/// with one physical GR runlist dispatching completed batches in turn.
+/// with bounded, serialized batches on GR or the dedicated CE2 runlist.
 pub const LANES: u32 = 6;
 pub const OWNERS: usize = 2;
 const _: () = assert!(LANES <= u8::BITS && LANES.is_multiple_of(2));
@@ -32,7 +32,14 @@ pub fn lane_slot(owner: usize, lane: u32) -> Result<(usize, usize)> {
     Ok((owner + index / 2 * OWNERS, index % 2))
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Runlist {
+    Graphics,
+    Copy,
+}
+
 pub(super) struct Channel {
+    runlist: Runlist,
     pub(super) ofd: usize,
     pub(super) space: Option<usize>,
     pub(super) group: Option<usize>,
@@ -71,6 +78,7 @@ struct Ring {
 pub struct Job<'a> {
     pub owner: usize,
     pub lane: u32,
+    pub runlist: Runlist,
     pub watchdog: Watchdog,
     pub ranges: &'a Ranges,
     pub pushes: &'a [Push],
@@ -82,14 +90,17 @@ impl Driver {
     }
 
     pub fn open_channel(&mut self, ofd: usize, runlist: Option<u32>) -> Result<()> {
-        if !matches!(runlist, None | Some(0)) {
-            return Err(95);
-        }
+        let runlist = match runlist {
+            None | Some(0) => Runlist::Graphics,
+            Some(1) => Runlist::Copy,
+            _ => return Err(95),
+        };
         if ofd >= super::MAX_OFD || self.channels.iter().any(|c| c.ofd == ofd) {
             return Err(22);
         }
         self.channels.try_reserve(1).map_err(|_| 12)?;
         self.channels.push(Channel {
+            runlist,
             ofd,
             space: None,
             group: None,
@@ -153,6 +164,15 @@ impl Driver {
             return Err(22);
         }
         let space = c.space;
+        let runlist = c.runlist;
+        // R32 common/fifo/tsg.c requires one runlist for a TSG.
+        if self
+            .channels
+            .iter()
+            .any(|c| c.group == Some(group) && c.runlist != runlist)
+        {
+            return Err(22);
+        }
         self.compatible(space, Some(group))?;
         files.pin_gpu_parent(group, Anonymous::Tsg)?;
         self.channel(ch)?.group = Some(group);
@@ -238,8 +258,8 @@ impl Driver {
         Ok(())
     }
 
-    /// All supported Volta graphics classes share one context per
-    /// address space. The physical channel is selected at submission.
+    /// Runlist 0 includes GR and two logical copy engines. The dedicated
+    /// copy runlist 1 has no GR context and accepts only the copy class.
     pub fn allocate_context(
         &mut self,
         ch: usize,
@@ -250,6 +270,9 @@ impl Driver {
             return Err(22);
         }
         let c = self.channel(ch)?;
+        if c.runlist == Runlist::Copy && class != 0xc3b5 {
+            return Err(22);
+        }
         let lane = c.queue.as_ref().ok_or(22)?.lane;
         let space = c.space.ok_or(22)?;
         activate(hardware_owner(space), lane, self.space(space)?.ranges())
@@ -325,6 +348,7 @@ impl Driver {
         Ok(Job {
             owner: hardware_owner(space),
             lane: queue.lane,
+            runlist: c.runlist,
             watchdog: c.watchdog,
             ranges,
             pushes: &queue.pushes,
@@ -499,6 +523,44 @@ mod tests {
             .unwrap();
         f.assert_drained();
         fs.assert_drained();
+    }
+
+    #[test]
+    fn copy_runlist_requires_separate_group_and_uses_only_the_copy_class() {
+        let mut f = Files::new();
+        let mut t = Fds::new();
+        let mut d = driver();
+        let mut open = |kind| {
+            f.nvgpu_anonymous(&mut t, FileLimit::INITIAL, kind)
+                .unwrap()
+                .1
+        };
+        let a = open(Anonymous::AddressSpace);
+        let g = open(Anonymous::Tsg);
+        let ce = open(Anonymous::Tsg);
+        let ch = open(Anonymous::Channel);
+        let copy = open(Anonymous::Channel);
+        d.add_space(a, space()).unwrap();
+        d.open_channel(ch, None).unwrap();
+        assert_eq!(d.open_channel(copy, Some(2)), Err(95));
+        d.open_channel(copy, Some(1)).unwrap();
+        d.bind_group(&mut f, ch, g).unwrap();
+        d.bind_space(&mut f, ch, a).unwrap();
+        d.bind_space(&mut f, copy, a).unwrap();
+        assert_eq!(d.bind_group(&mut f, copy, g), Err(22));
+        d.bind_group(&mut f, copy, ce).unwrap();
+        d.setup(ch, request()).unwrap();
+        d.setup(copy, request()).unwrap();
+        assert_eq!(
+            d.allocate_context(copy, 0xc3c0, |_, _, _| unreachable!()),
+            Err(22)
+        );
+        d.allocate_context(copy, 0xc3b5, |owner, lane, _| {
+            assert_eq!((owner, lane), (hardware_owner(a), 2));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(d.channel(copy).unwrap().runlist, Runlist::Copy);
     }
 
     #[test]
