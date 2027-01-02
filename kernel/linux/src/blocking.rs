@@ -94,6 +94,7 @@ pub(crate) struct Pending {
     pub vblank: Option<keruba_linux::drm::vblank::Wait>,
     pub saved_mask: Option<u64>,
     pub futex: Option<futex::Wait>,
+    pub pi: Option<futex::pi::Wait>,
     #[cfg(keruba_net_client)]
     pub connect: Option<crate::net::ConnectWait>,
 }
@@ -106,6 +107,7 @@ impl Pending {
         vblank: None,
         saved_mask: None,
         futex: None,
+        pi: None,
         #[cfg(keruba_net_client)]
         connect: None,
     };
@@ -166,11 +168,14 @@ impl Kernel<'_> {
         let Some(Blocked { native, operation }) = self.task_mut().pending.blocked.take() else {
             return Ok(());
         };
+        // LOCK_PI and LOCK_PI2 carry absolute deadlines, so retrying
+        // the original operation never extends the timeout.
+        let pi = self.task_mut().pending.pi.take().is_some();
         let restart = restart::interrupt(
             &mut self.task_mut().pending.futex,
             operation.linux_number(),
             action.flags,
-        );
+        ) || (pi && action.flags & SA_RESTART != 0);
         let errno = if restart {
             None
         } else {

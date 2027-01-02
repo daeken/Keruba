@@ -490,6 +490,7 @@ impl Kernel<'_> {
                     && wait.deadline.is_none()
                     && wait.saved_mask.is_none()
                     && wait.futex.is_none()
+                    && wait.pi.is_none()
             );
         }
         self.spaces.assert_drained();

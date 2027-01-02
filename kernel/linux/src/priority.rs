@@ -193,7 +193,28 @@ pub(crate) fn candidates(
     {
         return (*blocked, 0);
     }
-    weighted_turn(tasks, blocked, free).commit(tasks)
+    propose(tasks, blocked, free).commit(tasks)
+}
+
+/// Evaluate the same weighted turn for both selections. Temporarily
+/// lending CPU weight never affects getpriority, fork or earned credits.
+pub(crate) fn propose(
+    tasks: &mut [Task; TASKS],
+    blocked: &[bool; TASKS],
+    free: usize,
+) -> WeightedTurn {
+    if tasks.iter().all(|t| t.pending.pi.is_none()) {
+        return weighted_turn(tasks, blocked, free);
+    }
+    let mut effective = crate::futex::pi::inherited(tasks);
+    for (task, nice) in tasks.iter_mut().zip(&mut effective) {
+        core::mem::swap(&mut task.priority.nice, nice);
+    }
+    let turn = weighted_turn(tasks, blocked, free);
+    for (task, base) in tasks.iter_mut().zip(effective) {
+        task.priority.nice = base;
+    }
+    turn
 }
 
 impl WeightedTurn {

@@ -40,7 +40,9 @@ impl Kernel<'_> {
         let head = core::mem::take(&mut self.tasks[i].robust_head);
         let tid = self.tasks[i].tid as u32;
         // An unreadable or incomplete user list cannot prevent exit.
+        self.tasks[i].pending.pi = None;
         let _ = retire_list(self, i, tid, head);
+        super::pi::retired(self, tid as i32);
     }
 
     fn robust_bytes<const N: usize>(&self, i: usize, address: usize) -> Result<[u8; N]> {
@@ -63,7 +65,8 @@ impl LockOps for Kernel<'_> {
     fn write_lock(&mut self, slot: usize, address: usize, value: u32) -> Result<()> {
         let mm = self.tasks[slot].mm;
         self.memory
-            .write(self.spaces[mm].space(), address, &value.to_le_bytes())
+            .write(self.spaces[mm].space(), address, &value.to_le_bytes())?;
+        super::pi::abandoned(self, slot, address, value)
     }
 
     fn wake_lock(&mut self, slot: usize, address: usize, private: bool, bits: u32, count: usize) {

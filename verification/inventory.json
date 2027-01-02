@@ -872,15 +872,15 @@
       "id": "M4-SCHEDULER-PRIORITY",
       "profiles": ["linux"],
       "call_sites": [
-        {"path": "kernel/linux/src/priority.rs", "anchor": "weighted_turn(tasks, blocked, free).commit(tasks)"},
+        {"path": "kernel/linux/src/priority.rs", "anchor": "propose(tasks, blocked, free).commit(tasks)"},
         {"path": "kernel/linux/src/scheduler.rs", "anchor": "crate::priority::charge("},
-        {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "priority::weighted_turn("},
+        {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "priority::propose("},
         {"path": "kernel/linux/src/scheduler/paired.rs", "anchor": "priority::commit_winner("}
       ],
-      "use": "A live niced task enables weighted selection. A second turn reuses the first turn's updated balances and commits only on admission. Server and optional paired images can use the second turn.",
+      "use": "A live niced task enables weighted selection. Each proposal uses the effective nice values after lending scheduling weight along active PI mutex dependencies. A second turn reuses the first turn's updated balances and commits only on admission. Server and optional paired images can use the second turn.",
       "scope": "kernel/linux/src/priority/weights.rs, eligibility, credit updates and one winner debit on the 16- and 32-slot task tables",
       "status": "verified",
-      "claim": "Only eligible slots earn 20 minus nice. All and only slots with the highest resulting eligible balance remain eligible. An accepted slot pays the sum of eligible weights once, with separate saturation on earning and charging. A masked or out-of-range slot cannot commit any balances. The transition preserves every other projected task field and conserves the sum of balances when no clipping is necessary. The proof starts from current task observations and a proposed slot. It excludes the syscall that sets nice, dispatcher ordering and long-run CPU-time fairness.",
+      "claim": "Only eligible slots earn 20 minus nice. All and only slots with the highest resulting eligible balance remain eligible. An accepted slot pays the sum of eligible weights once, with separate saturation on earning and charging. A masked or out-of-range slot cannot commit any balances. The transition preserves every other projected task field and conserves the sum of balances when no clipping is necessary. The proof starts from current task observations and a proposed slot. It excludes the syscall that sets nice, the calculation and restoration of PI donations, dispatcher ordering and long-run CPU-time fairness.",
       "check": "python3 -B verification/priority/verify.py",
       "depends_on": ["TOOL-VERUS"]
     },
@@ -1102,7 +1102,7 @@
         {"path": "kernel/linux/src/futex/arguments.rs", "anchor": "wake_op_queues(tasks, one, two"},
         {"path": "kernel/linux/src/futex/wake_op.rs", "anchor": "ops.store(second, next)?"}
       ],
-      "use": "CPU 0 resumes a saved wait before inspecting a fresh request. The observed slot and counter belong to the same turn as the preparation and update.",
+      "use": "This entry covers ordinary futex waits, wakes and requeues. PI lock operations go through a separate path. CPU 0 resumes a saved ordinary wait before inspecting a fresh request. The observed slot and counter belong to the same turn as the preparation and update.",
       "scope": "kernel/linux/src/futex/{entry,arguments,typed_map,wake_op}.rs for both task limits with an exclusive turn, input snapshot, store adapter and supplied clock",
       "status": "verified",
       "claim": "For all six registers and any in-bounds current slot, a saved wait samples the clock once and resumes without fetching user data, changing other slots or advancing the sequence. Fresh calls 454 through 456 check 32-bit word widths, clock selection, scope and requeue descriptors in order. Translation failures and zero-count wakes preserve the table, sequence and sample log. Zero-count wakes still validate the request. Each fresh request forwarded to enter performs the prescribed reads and store requests in order, then samples once even when preparation failed. A wake-op requests the exact update before comparing the old signed word and completing disjoint ordered batches even on the same queue. Their count equals the number of newly completed slots. The result, table and counter obey the retry rule or the application of that exact preparation, including masks, signed counts, queue identities, comparisons and error precedence. The descriptor, word, store, key and clock adapters must implement the modeled observations and preserve the rest of the kernel.",
@@ -1737,7 +1737,7 @@
       "id": "PO-M4-FUTEX",
       "state": "open",
       "scope": "kernel/linux/src/{futex,blocking,process/threads}.rs and compat/threads",
-      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Connect the wake-op store to the actual user word and prove exclusive access across every alias through both wake batches. Show the global sequence and live table agree. Prove that the VM adapter supplies accurate timespec and word results, that raw registers and the correct user limit reach entry unchanged, and that the clock adapter records an accurate sample without side effects on the table or reader. Connect successive checked turns to blocking, retry, signal delivery, timeout sampling, exit, clear_child_tid and slot reuse. Relate the checked robust list operations to the registration, retiring TID and old address space across exit and exec. Show successful cursor publication, word stability, shared key selection and agreement of actual access and wake effects with the checked ordering."
+      "detail": "Establish private and shared key identity and the stability of the copied word, clock and task slot from comparison through enrollment. Connect the wake-op store to the actual user word and prove exclusive access across every alias through both wake batches. Show the global sequence and live table agree. Prove that the VM adapter supplies accurate timespec and word results, that raw registers and the correct user limit reach entry unchanged, and that the clock adapter records an accurate sample without side effects on the table or reader. Connect successive checked turns to blocking, retry, signal delivery, timeout sampling, exit, clear_child_tid and slot reuse. Prove the separate PI lock path in futex/pi.rs, including owner transfer, transitive priority donation and removal, queue order, timeout and the robust owner-death handoff. Relate the checked robust list operations to the registration, retiring TID and old address space across exit and exec. Show successful cursor publication, word stability, shared key selection and agreement of actual access and wake effects with the checked ordering."
     },
     {
       "id": "PO-M4-SPARSE",

@@ -49,7 +49,7 @@ impl Kernel<'_> {
     // checked the process alarm for this tick, including a group signal
     // that might have been directed to the other thread.
     fn partner(
-        &self,
+        &mut self,
         first: Choice,
         cursor: usize,
         blocked: &[bool; TASKS],
@@ -66,7 +66,7 @@ impl Kernel<'_> {
         // turn using that balance, before either thread can run again.
         // A repeat winner, a service turn or an unrelated task can never
         // be skipped in order to find a sibling.
-        let turn = (cost != 0).then(|| priority::weighted_turn(&self.tasks, blocked, free));
+        let turn = (cost != 0).then(|| priority::propose(&mut self.tasks, blocked, free));
         let next_blocked = turn.as_ref().map_or(blocked, |t| &t.blocked);
         let (next, peer) = selection::pick_peer(
             &self.tasks,

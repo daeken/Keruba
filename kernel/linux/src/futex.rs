@@ -15,6 +15,7 @@ mod enrollment;
 #[macro_use]
 mod entry;
 mod owner;
+pub(crate) mod pi;
 #[cfg(test)]
 mod requeue;
 mod robust;
@@ -127,6 +128,9 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn futex_completed(&mut self) -> bool {
+        if pi::completed(self) {
+            return true;
+        }
         let Some(wait) = &mut self.tasks[self.current].pending.futex else {
             return false;
         };
@@ -148,6 +152,11 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn futex(&mut self, a: [usize; 6]) -> Result<usize> {
+        if self.task().pending.futex.is_none()
+            && (self.task().pending.pi.is_some() || pi::handles(a[1] as u32))
+        {
+            return pi::enter(self, a);
+        }
         enter(self, a, memory::USER_LIMIT)
     }
 }
