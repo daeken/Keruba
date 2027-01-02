@@ -151,9 +151,6 @@ impl Driver {
             }
         }
         for index in 0..self.channels.len() {
-            let schedule = self.channels[index]
-                .group
-                .map_or(super::Schedule::INITIAL, |g| self.schedule(g));
             let c = &mut self.channels[index];
             let (Some(ring), Some(space)) = (c.queue.as_mut(), c.space) else {
                 continue;
@@ -174,8 +171,10 @@ impl Driver {
                         hardware_owner(space),
                         vm.ranges(),
                         c.watchdog,
-                        c.runlist,
-                        schedule,
+                        self.groups
+                            .iter()
+                            .find(|g| Some(g.ofd) == c.group)
+                            .ok_or(22)?,
                     )
                 });
             let ch = c.ofd;
@@ -199,8 +198,7 @@ impl Ring {
         owner: usize,
         ranges: &Ranges,
         watchdog: super::Watchdog,
-        runlist: super::Runlist,
-        schedule: super::Schedule,
+        group: &super::Group,
     ) -> Result<Observed> {
         let user = self.user.as_mut().ok_or(22)?;
         let userd = *user.userd.pages;
@@ -238,8 +236,9 @@ impl Ring {
         let events = io.execute(Job {
             owner,
             lane: self.lane,
-            runlist,
-            schedule,
+            runlist: group.runlist,
+            schedule: group.schedule,
+            graphics_group: group.graphics_group(),
             watchdog,
             ranges,
             pushes: &self.pushes,

@@ -219,7 +219,7 @@ cut each Wayland buffer from 8.29 MB to 2.07 MB. That run averaged
 9.7 frames per second. These two programs use NVIDIA’s Driver API.
 
 **CUDA C++ programs can run on the default stream.** On the same board,
-a CUDA Runtime test built with \`nvcc\` multiplied two integer matrices
+a CUDA Runtime test built with `nvcc` multiplied two integer matrices
 and added a column bias. All 1,591 products and 1,591 final results
 matched the CPU reference. The [Vulkan version](compat/results/xavier-20270101/gpu/cuda-runtime/vulkan-140.txt)
 also passed. The [two-stream CUDA test](compat/results/xavier-20270101/gpu/cuda-runtime/README.md)

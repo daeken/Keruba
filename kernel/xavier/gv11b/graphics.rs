@@ -644,6 +644,50 @@ impl Renderer {
         Ok(())
     }
 
+    pub fn main_bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Access the saved FECS image only while both runlists are withdrawn.
+    /// A sibling has identical context VAs. Its own RAMIN, VEID header,
+    /// queue, report and BAR2 method page must remain lane-local.
+    ///
+    /// # Safety
+    /// The caller retains the device lease, has completed a successful
+    /// pause, and serializes all DMA and all CPU access to this pair.
+    pub unsafe fn saved_main(&mut self, slot: usize, idx: usize) -> Result<&mut [u8], Error> {
+        if self.current.is_some() || idx >= 2 || self.clients.get(slot).is_none_or(Option::is_none)
+        {
+            return Err(Error::Owned);
+        }
+        let image = unsafe { &mut *storage(slot, idx) };
+        image.memory.main.get_mut(..self.bytes).ok_or(Error::Owned)
+    }
+
+    /// # Safety
+    /// As for saved_main. The source must be the image saved from the
+    /// same live hardware address space and scheduling group.
+    pub unsafe fn restore_main(
+        &mut self,
+        hw: &mut impl Io,
+        slot: usize,
+        idx: usize,
+        source: &[u8],
+    ) -> Result<(), Error> {
+        if source.len() != self.bytes {
+            return Err(Error::Owned);
+        }
+        unsafe { self.saved_main(slot, idx)? }.copy_from_slice(source);
+        // schedule() may skip a redundant compute-mode write. Keep its
+        // per-lane cache in sync before applying the group's latest mode.
+        let compute = self.clients[slot].as_ref().ok_or(Error::Owned)?.schedules[idx].1;
+        unsafe { &mut *storage(slot, idx) }
+            .set_compute(compute)
+            .map_err(Error::Image)?;
+        hw.barrier();
+        Ok(())
+    }
+
     pub fn remap(
         &self,
         hw: &mut impl Io,

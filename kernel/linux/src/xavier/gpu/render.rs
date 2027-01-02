@@ -114,7 +114,9 @@ use gv11b::{
 };
 use keruba_linux::nouveau::{PUSHES, submit::Push};
 use keruba_linux::nvgpu::events::Observed;
-use keruba_linux::nvgpu::queues::{LANES, OWNERS, Runlist, Schedule, lane_slot};
+use keruba_linux::nvgpu::queues::{
+    ContextBank, GraphicsGroup, LANES, OWNERS, Runlist, Schedule, Transfer, lane_slot,
+};
 const _: () = assert!(PAIRS * 2 == OWNERS * LANES as usize);
 
 // Keep both original renderer slots available to independent processes.
@@ -228,6 +230,7 @@ struct Running {
     power: Blitter,
     graphics: Option<Renderer>,
     clients: [Option<Active>; PAIRS],
+    groups: [ContextBank; OWNERS],
 }
 
 impl Running {
@@ -276,6 +279,45 @@ impl Running {
             .ok_or(5)?
             .remap(&mut hw, slot, &mut vms)
             .map_err(gr_error)
+    }
+
+    // This bank is scoped to one live VM, including its extension pairs.
+    // Switch images only after a successful FECS save and cache sync. Each
+    // lane keeps its own GPFIFO and reports. A normal repeat submission
+    // never pauses the renderer or touches the image.
+    fn group_context(
+        &mut self,
+        owner: usize,
+        lane: u32,
+        group: Option<&GraphicsGroup>,
+    ) -> Result<()> {
+        let bank = self.groups.get_mut(owner).ok_or(5)?;
+        let gr = self.graphics.as_mut().ok_or(5)?;
+        let bytes = gr.main_bytes();
+        let transfer = |operation: Transfer<'_>| {
+            let mut hw = bus();
+            gr.pause(&mut hw, &mut trace).map_err(gr_error)?;
+            // SAFETY: the renderer is quiescent, this VM owns both lanes,
+            // and only this TSG within the VM has access to the saved bytes.
+            unsafe {
+                match operation {
+                    Transfer::Save(from, out) => {
+                        let (slot, idx) = lane_slot(owner, from)?;
+                        out.copy_from_slice(gr.saved_main(slot, idx).map_err(gr_error)?);
+                    }
+                    Transfer::Restore(to, image) => {
+                        let (slot, idx) = lane_slot(owner, to)?;
+                        gr.restore_main(&mut hw, slot, idx, image)
+                            .map_err(gr_error)?;
+                    }
+                }
+            }
+            Ok(())
+        };
+        match group {
+            Some(tag) => bank.select(tag, lane, bytes, transfer),
+            None => bank.retire(lane, bytes, transfer),
+        }
     }
 
     fn reset_lane(&mut self, slot: usize, idx: usize, mem: &Memory, ranges: &Ranges) -> Result<()> {
@@ -360,6 +402,7 @@ impl Engines {
                 power,
                 graphics: None,
                 clients: [const { None }; PAIRS],
+                groups: core::array::from_fn(|_| ContextBank::default()),
             });
         }
         self.running.as_mut().ok_or(5)
@@ -384,6 +427,7 @@ impl Engines {
         if let Some(running) = &mut self.running
             && running.clients[slot].is_some()
         {
+            running.groups[slot] = ContextBank::default();
             if pairs(slot).any(|i| running.clients[i].is_some() && running.detach(i).is_err())
                 || running.clients.iter().all(Option::is_none)
             {
@@ -487,6 +531,7 @@ impl Engines {
         pushes: &[Push],
         runlist: Runlist,
         schedule: Schedule,
+        group: Option<&GraphicsGroup>,
         options: SubmitOptions,
     ) -> Result<Observed> {
         if pushes.is_empty() && options.signal.is_none() {
@@ -502,6 +547,13 @@ impl Engines {
         }
         let (slot, idx) = self.activate_lane(mem, ofd, channel, ranges)?;
         let running = self.running.as_mut().ok_or(5)?;
+        if let Some(group) = group
+            && running
+                .group_context(slot % OWNERS, channel, Some(group))
+                .is_err()
+        {
+            return self.fail();
+        }
         let active = running.clients[slot].as_mut().ok_or(5)?;
         let mut hw = bus();
         let sample =
@@ -686,7 +738,10 @@ impl Hardware {
             return;
         };
         if lane_slot(owner, lane)
-            .and_then(|(slot, idx)| running.reset_lane(slot, idx, mem, ranges))
+            .and_then(|(slot, idx)| {
+                running.group_context(owner, lane, None)?;
+                running.reset_lane(slot, idx, mem, ranges)
+            })
             .is_err()
         {
             // Enter sticky device loss, including if another render client
@@ -713,6 +768,7 @@ impl Hardware {
                 pushes,
                 Runlist::Graphics,
                 Schedule::INITIAL,
+                None,
                 SubmitOptions::default(),
             )
             .map(|_| ())
@@ -750,6 +806,7 @@ impl Hardware {
             job.pushes,
             job.runlist,
             job.schedule,
+            job.graphics_group.as_ref(),
             options,
         )
     }

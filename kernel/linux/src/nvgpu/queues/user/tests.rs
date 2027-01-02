@@ -29,6 +29,7 @@ impl UserIo for Board {
     }
     fn execute(&mut self, job: Job<'_>) -> Result<Observed> {
         assert_eq!(job.owner, hardware_owner(3));
+        assert!(job.graphics_group.is_some());
         assert!((1..=2).contains(&job.lane));
         assert!(!job.pushes.is_empty());
         assert!(job.pushes.iter().all(|p| p.no_prefetch && p.bytes == 24));
@@ -58,6 +59,14 @@ fn rig(entries: u32) -> (Driver, Board, u32) {
         host: ROOT,
         cache: ROOT,
     });
+    for ofd in [4, 5] {
+        d.groups.push(super::super::Group {
+            identity: Rc::new(()),
+            ofd,
+            runlist: super::super::Runlist::Graphics,
+            schedule: super::super::Schedule::INITIAL,
+        });
+    }
     let mut io = Board {
         pages: [[0; 4096]; 7],
         batches: 0,

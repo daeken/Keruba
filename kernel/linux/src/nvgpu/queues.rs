@@ -3,6 +3,8 @@
 //! descriptor numbers or tables. The GPU sees only checked kernel entries.
 
 use super::alloc::{rc::Rc, vec::Vec};
+mod context;
+pub use context::{ContextBank, GraphicsGroup, Transfer};
 mod points;
 mod power;
 pub(super) use points::Counter;
@@ -73,6 +75,7 @@ impl Schedule {
 }
 
 pub(super) struct Group {
+    identity: Rc<()>,
     pub(super) ofd: usize,
     runlist: Runlist,
     schedule: Schedule,
@@ -117,6 +120,7 @@ struct Ring {
 }
 
 pub struct Job<'a> {
+    pub graphics_group: Option<GraphicsGroup>,
     pub owner: usize,
     pub lane: u32,
     pub runlist: Runlist,
@@ -124,6 +128,12 @@ pub struct Job<'a> {
     pub watchdog: Watchdog,
     pub ranges: &'a Ranges,
     pub pushes: &'a [Push],
+}
+
+impl Group {
+    fn graphics_group(&self) -> Option<GraphicsGroup> {
+        (self.runlist == Runlist::Graphics).then(|| GraphicsGroup::from_group(&self.identity))
+    }
 }
 
 impl Driver {
@@ -221,6 +231,7 @@ impl Driver {
         files.pin_gpu_parent(group, Anonymous::Tsg)?;
         if new {
             self.groups.push(Group {
+                identity: Rc::new(()),
                 ofd: group,
                 runlist,
                 schedule: Schedule::INITIAL,
@@ -474,15 +485,17 @@ impl Driver {
                 no_prefetch: p.wait,
             });
         }
+        let group = self
+            .groups
+            .iter()
+            .find(|g| Some(g.ofd) == c.group)
+            .ok_or(22)?;
         Ok(Job {
+            graphics_group: group.graphics_group(),
             owner: hardware_owner(space),
             lane: queue.lane,
             runlist: c.runlist,
-            schedule: self
-                .groups
-                .iter()
-                .find(|g| Some(g.ofd) == c.group)
-                .map_or(Schedule::INITIAL, |g| g.schedule),
+            schedule: group.schedule,
             watchdog: c.watchdog,
             ranges,
             pushes: &queue.pushes,
