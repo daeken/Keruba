@@ -1,0 +1,38 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "tiled-layout.h"
+
+layout(local_size_x = TILE, local_size_y = TILE) in;
+layout(std430, set = 0, binding = 0) buffer Arena { int words[]; };
+
+#ifdef MULTIPLY
+shared int left[TILE][TILE];
+shared int right[TILE][TILE];
+#endif
+
+void main()
+{
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+#ifdef MULTIPLY
+    ivec2 local = ivec2(gl_LocalInvocationID.xy);
+    int sum = 0;
+    for (int base = 0; base < INNER; base += TILE) {
+        int kx = base + local.x, ky = base + local.y;
+        left[local.y][local.x] = pos.y < ROWS && kx < INNER
+            ? words[A_OFFSET + pos.y * LDA + kx] : 0;
+        right[local.y][local.x] = ky < INNER && pos.x < COLS
+            ? words[B_OFFSET + ky * LDB + pos.x] : 0;
+        barrier();
+        for (int k = 0; k < TILE; ++k)
+            sum += left[local.y][k] * right[k][local.x];
+        barrier();
+    }
+    if (pos.y < ROWS && pos.x < COLS)
+        words[PRODUCT_OFFSET + pos.y * LDC + pos.x] = sum;
+#else
+    if (pos.y < ROWS && pos.x < COLS) {
+        int idx = pos.y * LDC + pos.x;
+        words[RESULT_OFFSET + idx] = words[PRODUCT_OFFSET + idx] + words[BIAS_OFFSET + pos.x];
+    }
+#endif
+}

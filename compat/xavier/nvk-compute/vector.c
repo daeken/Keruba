@@ -7,8 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
+#include "tiled-layout.h"
 
 enum { COUNT = 257, BLOCK = 128, GROUPS = (COUNT + BLOCK - 1) / BLOCK };
+enum { TILED_X = (COLS + TILE - 1) / TILE, TILED_Y = (ROWS + TILE - 1) / TILE };
 static const uint32_t guard = UINT32_C(0xa6f402d1);
 
 struct vectors {
@@ -20,6 +22,13 @@ _Static_assert(sizeof(struct vectors) == 4 * (3 * COUNT + 2), "std430 buffer siz
 
 static const uint32_t code[] =
 #include "vector.h"
+;
+
+static const uint32_t multiply_code[] =
+#include "multiply.h"
+;
+static const uint32_t bias_code[] =
+#include "bias.h"
 ;
 
 #define VK(call) do { \
@@ -61,7 +70,7 @@ static uint32_t compute_queue(VkPhysicalDevice physical)
     return index;
 }
 
-static VkPhysicalDevice select_gpu(VkInstance instance, uint32_t *family)
+static VkPhysicalDevice select_gpu(VkInstance instance, uint32_t *family, bool tiled)
 {
     uint32_t count = 0;
     VK(vkEnumeratePhysicalDevices(instance, &count, NULL));
@@ -87,10 +96,13 @@ static VkPhysicalDevice select_gpu(VkInstance instance, uint32_t *family)
         if (driver.driverID != VK_DRIVER_ID_MESA_NVK)
             continue;
         const VkPhysicalDeviceLimits *limits = &p.limits;
-        if (limits->maxComputeWorkGroupInvocations < BLOCK ||
-            limits->maxComputeWorkGroupSize[0] < BLOCK ||
-            limits->maxComputeWorkGroupCount[0] < GROUPS ||
-            limits->maxStorageBufferRange < sizeof(struct vectors))
+        if (limits->maxComputeWorkGroupInvocations < (tiled ? TILE * TILE : BLOCK) ||
+            limits->maxComputeWorkGroupSize[0] < (tiled ? TILE : BLOCK) ||
+            limits->maxComputeWorkGroupCount[0] < (tiled ? TILED_X : GROUPS) ||
+            (tiled && (limits->maxComputeWorkGroupSize[1] < TILE ||
+                       limits->maxComputeWorkGroupCount[1] < TILED_Y ||
+                       limits->maxComputeSharedMemorySize < 2 * TILE * TILE * sizeof(int32_t))) ||
+            limits->maxStorageBufferRange < (tiled ? TILED_WORDS * sizeof(int32_t) : sizeof(struct vectors)))
             continue;
         *family = compute_queue(devices[i]);
         if (*family == UINT32_MAX)
@@ -161,11 +173,84 @@ static bool verify(const struct vectors *data)
     return true;
 }
 
-static bool run_compute(VkPhysicalDevice physical, VkDevice device, uint32_t family)
+static void init_vectors(struct vectors *data)
 {
+    for (uint32_t i = 0; i < COUNT; ++i) {
+        data->left[i] = left_value(i);
+        data->right[i] = right_value(i);
+    }
+    for (size_t i = 0; i < COUNT + 2; ++i)
+        data->result[i] = guard;
+}
+
+static void init_matrix(int32_t *data)
+{
+    for (int i = 0; i < TILED_WORDS; ++i)
+        data[i] = 0x4a800000 + i;
+    for (int r = 0; r < ROWS; ++r)
+        for (int k = 0; k < INNER; ++k)
+            data[A_OFFSET + r * LDA + k] = (r * 7 + k * 3 + 2) % 13 - 6;
+    for (int k = 0; k < INNER; ++k)
+        for (int c = 0; c < COLS; ++c)
+            data[B_OFFSET + k * LDB + c] = (k * 5 + c * 11 + 1) % 17 - 8;
+    for (int c = 0; c < COLS; ++c)
+        data[BIAS_OFFSET + c] = (c * 3 + 4) % 19 - 9;
+}
+
+static bool verify_matrix(const int32_t *got)
+{
+    int32_t expected[TILED_WORDS];
+    init_matrix(expected);
+    int64_t weighted = 0;
+    for (int r = 0; r < ROWS; ++r) {
+        for (int c = 0; c < COLS; ++c) {
+            int32_t sum = 0;
+            for (int k = 0; k < INNER; ++k)
+                sum += expected[A_OFFSET + r * LDA + k] * expected[B_OFFSET + k * LDB + c];
+            int i = r * LDC + c;
+            expected[PRODUCT_OFFSET + i] = sum;
+            expected[RESULT_OFFSET + i] = sum + expected[BIAS_OFFSET + c];
+            weighted += (int64_t)(r * COLS + c + 1) * got[RESULT_OFFSET + i];
+        }
+    }
+    for (int i = 0; i < TILED_WORDS; ++i) {
+        if (got[i] != expected[i]) {
+            fprintf(stderr, "FAIL word=%d got=%" PRId32 " expected=%" PRId32 "\n", i, got[i], expected[i]);
+            return false;
+        }
+    }
+    printf("outputs=%d weighted_sum=%" PRId64 " first=%" PRId32 " last=%" PRId32
+           " inputs_padding_guards=pass\n", ROWS * COLS, weighted, got[RESULT_OFFSET],
+           got[RESULT_OFFSET + (ROWS - 1) * LDC + COLS - 1]);
+    return true;
+}
+
+static VkPipeline create_pipeline(VkDevice device, VkPipelineLayout pipeline_layout,
+                                  const uint32_t *spirv, size_t bytes)
+{
+    VkShaderModule shader;
+    VkShaderModuleCreateInfo shader_info = {
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = bytes, .pCode = spirv,
+    };
+    VK(vkCreateShaderModule(device, &shader_info, NULL, &shader));
+    VkPipeline pipeline;
+    VkComputePipelineCreateInfo pipeline_info = {
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = shader, .pName = "main"},
+        .layout = pipeline_layout,
+    };
+    VK(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, NULL, &pipeline));
+    vkDestroyShaderModule(device, shader, NULL);
+    return pipeline;
+}
+
+static bool run_compute(VkPhysicalDevice physical, VkDevice device, uint32_t family, bool tiled)
+{
+    VkDeviceSize bytes = tiled ? TILED_WORDS * sizeof(int32_t) : sizeof(struct vectors);
     VkBuffer buffer;
     VkBufferCreateInfo buffer_info = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(struct vectors),
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = bytes,
         .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
     VK(vkCreateBuffer(device, &buffer_info, NULL, &buffer));
@@ -181,13 +266,10 @@ static bool run_compute(VkPhysicalDevice physical, VkDevice device, uint32_t fam
 
     void *mapped;
     VK(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &mapped));
-    struct vectors *data = mapped;
-    for (uint32_t i = 0; i < COUNT; ++i) {
-        data->left[i] = left_value(i);
-        data->right[i] = right_value(i);
-    }
-    for (size_t i = 0; i < COUNT + 2; ++i)
-        data->result[i] = guard;
+    if (tiled)
+        init_matrix(mapped);
+    else
+        init_vectors(mapped);
     VkMappedMemoryRange range = {
         .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = memory, .size = VK_WHOLE_SIZE,
     };
@@ -216,7 +298,7 @@ static bool run_compute(VkPhysicalDevice physical, VkDevice device, uint32_t fam
         .descriptorPool = pool, .descriptorSetCount = 1, .pSetLayouts = &layout,
     };
     VK(vkAllocateDescriptorSets(device, &set_info, &set));
-    VkDescriptorBufferInfo descriptor = {.buffer = buffer, .range = sizeof(struct vectors)};
+    VkDescriptorBufferInfo descriptor = {.buffer = buffer, .range = bytes};
     VkWriteDescriptorSet update = {
         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set,
         .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -230,20 +312,10 @@ static bool run_compute(VkPhysicalDevice physical, VkDevice device, uint32_t fam
         .setLayoutCount = 1, .pSetLayouts = &layout,
     };
     VK(vkCreatePipelineLayout(device, &pipeline_layout_info, NULL, &pipeline_layout));
-    VkShaderModule shader;
-    VkShaderModuleCreateInfo shader_info = {
-        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(code), .pCode = code,
-    };
-    VK(vkCreateShaderModule(device, &shader_info, NULL, &shader));
-    VkPipeline pipeline;
-    VkComputePipelineCreateInfo pipeline_info = {
-        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-        .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                  .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = shader, .pName = "main"},
-        .layout = pipeline_layout,
-    };
-    VK(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, NULL, &pipeline));
-    vkDestroyShaderModule(device, shader, NULL);
+    VkPipeline pipeline = tiled ? create_pipeline(device, pipeline_layout, multiply_code, sizeof(multiply_code))
+                                : create_pipeline(device, pipeline_layout, code, sizeof(code));
+    VkPipeline bias = tiled ? create_pipeline(device, pipeline_layout, bias_code, sizeof(bias_code))
+                            : VK_NULL_HANDLE;
 
     VkCommandPool commands;
     VkCommandPoolCreateInfo commands_info = {
@@ -265,7 +337,19 @@ static bool run_compute(VkPhysicalDevice physical, VkDevice device, uint32_t fam
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout,
                            0, 1, &set, 0, NULL);
-    vkCmdDispatch(cmd, GROUPS, 1, 1);
+    if (tiled) {
+        vkCmdDispatch(cmd, TILED_X, TILED_Y, 1);
+        VkMemoryBarrier to_bias = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+        };
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             0, 1, &to_bias, 0, NULL, 0, NULL);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bias);
+        vkCmdDispatch(cmd, TILED_X, TILED_Y, 1);
+    } else {
+        vkCmdDispatch(cmd, GROUPS, 1, 1);
+    }
     VkMemoryBarrier to_host = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
@@ -282,14 +366,19 @@ static bool run_compute(VkPhysicalDevice physical, VkDevice device, uint32_t fam
     };
     VkQueue queue;
     vkGetDeviceQueue(device, family, 0, &queue);
-    printf("dispatch groups=%d local_size=%d elements=%d\n", GROUPS, BLOCK, COUNT);
+    if (tiled)
+        printf("dispatches=2 groups=%dx%d local_size=%dx%d product=%dx%d inner=%d\n",
+               TILED_X, TILED_Y, TILE, TILE, ROWS, COLS, INNER);
+    else
+        printf("dispatch groups=%d local_size=%d elements=%d\n", GROUPS, BLOCK, COUNT);
     VK(vkQueueSubmit(queue, 1, &submit, fence));
     VK(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_C(10000000000)));
     VK(vkInvalidateMappedMemoryRanges(device, 1, &range));
-    bool ok = verify(data);
+    bool ok = tiled ? verify_matrix(mapped) : verify(mapped);
 
     vkDestroyFence(device, fence, NULL);
     vkDestroyCommandPool(device, commands, NULL);
+    if (bias) vkDestroyPipeline(device, bias, NULL);
     vkDestroyPipeline(device, pipeline, NULL);
     vkDestroyPipelineLayout(device, pipeline_layout, NULL);
     vkDestroyDescriptorPool(device, pool, NULL);
@@ -302,12 +391,13 @@ static bool run_compute(VkPhysicalDevice physical, VkDevice device, uint32_t fam
 
 int main(int argc, char **argv)
 {
-    if (argc != 1) {
+    bool tiled = argc == 2 && strcmp(argv[1], "--tiled") == 0;
+    if (argc != 1 && !tiled) {
         if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-            puts("usage: nvk-compute");
+            puts("usage: nvk-compute [--tiled]");
             return EXIT_SUCCESS;
         }
-        fputs("usage: nvk-compute\n", stderr);
+        fputs("usage: nvk-compute [--tiled]\n", stderr);
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -321,7 +411,7 @@ int main(int argc, char **argv)
     VkInstance instance;
     VK(vkCreateInstance(&instance_info, NULL, &instance));
     uint32_t family;
-    VkPhysicalDevice physical = select_gpu(instance, &family);
+    VkPhysicalDevice physical = select_gpu(instance, &family, tiled);
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queue_info = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = family,
@@ -333,10 +423,12 @@ int main(int argc, char **argv)
     };
     VkDevice device;
     VK(vkCreateDevice(physical, &device_info, NULL, &device));
-    bool ok = run_compute(physical, device, family);
+    bool ok = run_compute(physical, device, family, tiled);
     vkDestroyDevice(device, NULL);
     vkDestroyInstance(instance, NULL);
-    if (ok)
+    if (ok && tiled)
+        puts("NVK_COMPUTE_HARDWARE PASS tiled product=37x43 inner=29 tile=16x16 dispatches=2");
+    else if (ok)
         printf("NVK_COMPUTE_HARDWARE PASS vector_add=%d block=%d groups=%d guard_words=2\n",
                COUNT, BLOCK, GROUPS);
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;

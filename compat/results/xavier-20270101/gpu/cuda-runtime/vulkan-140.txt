@@ -1,0 +1,6 @@
+WARNING: NVK is not a conformant Vulkan implementation, testing use only.
+device="GV11B Tegra (NVK GV11B)" vendor=0x10de device=000000 driver="NVK" info="Mesa 25.0.7-2+deb13u1" driver_id=24 compute_queue_family=0
+storage_memory_type=0 flags=0xe
+dispatches=2 groups=3x3 local_size=16x16 product=37x43 inner=29
+outputs=1591 weighted_sum=154287 first=127 last=-85 inputs_padding_guards=pass
+NVK_COMPUTE_HARDWARE PASS tiled product=37x43 inner=29 tile=16x16 dispatches=2
