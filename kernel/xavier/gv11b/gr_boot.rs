@@ -62,21 +62,42 @@ fn poll(hw: &mut impl Io, mut remaining: u32, mut ready: impl FnMut(&mut dyn Io)
     }
 }
 
+fn is_idle(io: &mut dyn Io, what: Idle) -> bool {
+    let status = io.read(STATUS);
+    if status == u32::MAX {
+        return false;
+    }
+    if what == Idle::FrontEnd {
+        return status & 4 == 0;
+    }
+    let fifo = io.read(FIFO_GR_STATUS);
+    let engine = io.read(ENGINE);
+    fifo != u32::MAX
+        && engine != u32::MAX
+        && ((fifo >> 13) & 7 == 0 || (fifo & 0x8000 == 0 && engine & 1 == 0))
+}
+
 pub fn idle(hw: &mut impl Io, what: Idle, budget: u32) -> bool {
-    poll(hw, budget, |io| {
-        let status = io.read(STATUS);
-        if status == u32::MAX {
+    poll(hw, budget, |io| is_idle(io, what))
+}
+
+pub fn wait(hw: &mut impl Io, what: Idle, maximum: u32, budget: &mut u32) -> bool {
+    let mut allowance = maximum.min(*budget);
+    let mut delay = 10;
+    loop {
+        if is_idle(hw, what) {
+            hw.barrier();
+            return true;
+        }
+        if allowance == 0 {
             return false;
         }
-        if what == Idle::FrontEnd {
-            return status & 4 == 0;
-        }
-        let fifo = io.read(FIFO_GR_STATUS);
-        let engine = io.read(ENGINE);
-        fifo != u32::MAX
-            && engine != u32::MAX
-            && ((fifo >> 13) & 7 == 0 || (fifo & 0x8000 == 0 && engine & 1 == 0))
-    })
+        let step = allowance.min(delay);
+        hw.delay_us(step);
+        *budget -= step;
+        allowance -= step;
+        delay = (delay * 2).min(200);
+    }
 }
 
 fn prepare(hw: &mut impl Io, net: &netlist::Netlist<'_>) -> Result<u32> {
@@ -312,6 +333,11 @@ mod tests {
             .extend([(STATUS, 4), (ENGINE, 1), (FIFO_GR_STATUS, 1 << 13)]);
         assert!(!idle(&mut hw, Idle::FrontEnd, 12));
         assert_eq!(hw.elapsed, 12);
+        let mut budget = 27;
+        assert!(!wait(&mut hw, Idle::FrontEnd, 25, &mut budget));
+        assert_eq!(budget, 2);
+        assert!(!wait(&mut hw, Idle::FrontEnd, 25, &mut budget));
+        assert_eq!((budget, hw.elapsed), (0, 39));
         assert!(!idle(&mut hw, Idle::Graphics, 0));
         hw.registers.insert(ENGINE, 0);
         assert!(idle(&mut hw, Idle::Graphics, 0));

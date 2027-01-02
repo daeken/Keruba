@@ -27,24 +27,30 @@ mod firmware;
 #[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_boot.rs"]
 mod gr_boot;
-#[cfg(test)]
+#[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_buffers.rs"]
 mod gr_buffers;
 #[cfg(test)]
 #[path = "gv11b/gr_channel.rs"]
 mod gr_channel;
-#[cfg(test)]
+#[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_device.rs"]
 mod gr_device;
 #[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_methods.rs"]
 mod gr_methods;
+#[cfg(any(test, keruba_gv11b_gr))]
+#[path = "gv11b/gr_platform.rs"]
+mod gr_platform;
 #[cfg(any(test, keruba_gv11b_firmware))]
 #[path = "gv11b/gr_tables.rs"]
 pub mod gr_tables;
 #[cfg(any(test, keruba_gv11b_gr))]
 #[path = "gv11b/gr_topology.rs"]
 mod gr_topology;
+#[cfg(test)]
+#[path = "gv11b/gr_vm.rs"]
+mod gr_vm;
 #[cfg(keruba_gv11b_gr)]
 #[path = "gv11b/graphics.rs"]
 mod graphics;

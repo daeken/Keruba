@@ -2,7 +2,9 @@
 //! hardware inventory on CPU 0, with CE2 idle and the domain still powered.
 //! Related R32.6.1 nvgpu paths: gk20a/gr_gk20a.c:gk20a_init_gr_prepare,
 //! common/mc/mc_gm20b.c:gm20b_mc_reset, gp106/pmu_gp106.c:gp106_pmu_engine_reset.
+use super::super::storage_map::gpu;
 use super::{BASE, Event, Io, acr, firmware, gr_topology, netlist, reservation, top};
+use super::{gr_boot, gr_device, gr_platform, gr_tables};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 const GR: u32 = 1 << 12;
@@ -27,7 +29,10 @@ pub enum Error {
     Reservation,
     Stage(acr::Error),
     Management(super::pmu::Error),
-    Controllers(super::gr_boot::Error),
+    Controllers(gr_boot::Error),
+    Device(gr_device::Error),
+    Platform(gr_platform::Error),
+    Interrupt(u32),
     Restore,
 }
 
@@ -58,6 +63,97 @@ fn capacity(hw: &mut impl Io, base: usize) -> Result<u32, Error> {
         hw.delay_us(5)
     }
     Err(Error::Scrub(base - BASE, hw.read(base + 0x10c)))
+}
+
+// CBoot identifies this production T194 developer kit as A02P. The
+// GPU revision byte (0xa1 on this kit) is not the Tegra chip revision.
+const STEPPING: gr_device::Stepping = gr_device::Stepping::Later;
+
+struct Programmer<'a, I> {
+    hw: &'a mut I,
+    budget: u32,
+}
+
+impl<I: Io> gr_device::RegisterIo for Programmer<'_, I> {
+    fn read(&mut self, offset: u32) -> Option<u32> {
+        let pa = BASE + offset as usize;
+        if offset & 3 != 0 || !gpu::PAGES.contains(&(pa & !4095)) {
+            return None;
+        }
+        Some(self.hw.read(pa))
+    }
+    fn write(&mut self, offset: u32, value: u32) -> bool {
+        let pa = BASE + offset as usize;
+        if offset & 3 != 0 || !gpu::PAGES.contains(&(pa & !4095)) || gpu::read_only(pa & !4095) {
+            return false;
+        }
+        self.hw.write(pa, value);
+        self.hw.barrier();
+        true
+    }
+    fn wait_idle(&mut self, condition: gr_tables::Idle, max_us: u32) -> bool {
+        gr_boot::wait(self.hw, condition, max_us, &mut self.budget)
+    }
+}
+
+fn state(hw: &mut impl Io) -> [u32; 4] {
+    [0x400100, 0x400108, 0x400700, 0x40060c].map(|offset| hw.read(BASE + offset))
+}
+
+fn configure(
+    hw: &mut impl Io,
+    net: &netlist::Netlist<'_>,
+    topology: &gr_topology::Topology,
+    report: &mut impl FnMut(Event),
+) -> Result<(), Error> {
+    let mut io = Programmer {
+        hw,
+        budget: 1_000_000,
+    };
+    let ecc = gr_platform::preflight_ecc(&mut io).map_err(Error::Platform)?;
+    let mask = [
+        ecc.lrf,
+        ecc.l1_data,
+        ecc.l1_tag,
+        ecc.cbu,
+        ecc.icache,
+        ecc.ltc,
+    ]
+    .into_iter()
+    .enumerate()
+    .fold(0u32, |v, (i, bit)| v | ((bit as u32) << i));
+    report(Event::Graphics(
+        "ECC units/PCE mask/FB MMU/GR intr",
+        [
+            mask,
+            io.hw.read(BASE + 0x104028),
+            io.hw.read(BASE + 0x100c80),
+            io.hw.read(BASE + 0x400100),
+        ],
+    ));
+    gr_device::prepare(&mut io, topology).map_err(Error::Device)?;
+    gr_platform::priv_timeout(&mut io).map_err(Error::Platform)?;
+    gr_platform::polled_reporting(&mut io).map_err(Error::Platform)?;
+    gr_platform::scrub_ecc(&mut io, topology, ecc, |io, us| {
+        if us > io.budget {
+            return false;
+        }
+        io.budget -= us;
+        io.hw.delay_us(us);
+        true
+    })
+    .map_err(Error::Platform)?;
+    gr_device::enable_exceptions(&mut io).map_err(Error::Device)?;
+    report(Event::Graphics(
+        "device prepared intr/exception/status/engine",
+        state(io.hw),
+    ));
+    gr_device::load_device(&mut io, topology, STEPPING, net).map_err(Error::Device)?;
+    let intr = io.hw.read(BASE + 0x400100);
+    if intr != 0 {
+        return Err(Error::Interrupt(intr));
+    }
+    Ok(())
 }
 
 fn inspect(hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error> {
@@ -143,6 +239,12 @@ fn inspect(hw: &mut impl Io, report: &mut impl FnMut(Event)) -> Result<(), Error
         report(Event::Graphics(name, values))
     })
     .map_err(Error::Controllers)?;
+    let ready = configure(hw, &net, &topology, report);
+    report(Event::Graphics(
+        "device tables intr/exception/status/engine",
+        state(hw),
+    ));
+    ready?;
     Ok(())
 }
 
