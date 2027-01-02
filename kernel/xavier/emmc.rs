@@ -70,6 +70,10 @@ const TRANSFER_READ: u32 = 1 << 4;
 const POLL_US: u32 = 20;
 const HOST_TIMEOUT_US: u32 = 100_000;
 const DATA_TIMEOUT_US: u32 = 500_000;
+// The controller may defer CMD24 Transfer Complete while the card holds
+// DAT0 low to program. Extend only that observed busy interval.
+#[cfg(any(test, feature = "xavier-storage-write"))]
+const WRITE_TRANSFER_MAX_US: u32 = 2_000_000;
 #[cfg(any(test, feature = "xavier-storage-write"))]
 const FLUSH_TIMEOUT_US: u32 = 30_000_000;
 const OP_COND_ATTEMPTS: u32 = 1000;
@@ -144,14 +148,36 @@ pub enum Error {
     HostQueueActive,
     ClockRate,
     Timeout(Wait),
+    #[cfg(any(test, feature = "xavier-storage-write"))]
+    WriteTransferTimeout(WriteTimeout),
     Interrupt(u32),
-    CardStatus { command: u8, status: u32 },
+    CardStatus {
+        command: u8,
+        status: u32,
+    },
     UnsupportedOcr(u32),
     NonUserPartition(u8),
     UnsupportedSectorSize(u8),
-    UnexpectedTiming { bus_width: u8, hs_timing: u8 },
+    UnexpectedTiming {
+        bus_width: u8,
+        hs_timing: u8,
+    },
     InvalidCapacity,
     OutOfRange,
+}
+
+/// Sampled before the command/data reset clears the original evidence.
+#[cfg(any(test, feature = "xavier-storage-write"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WriteTimeout {
+    /// Cumulative requested poll delay. The caller logs wall-clock elapsed time.
+    pub waited_us: u32,
+    pub present: u32,
+    pub interrupt_status: u32,
+    pub interrupt_enable: u32,
+    pub response: u32,
+    pub clock: u16,
+    pub timeout_control: u8,
 }
 
 #[cfg(any(test, feature = "xavier-storage-write"))]
@@ -392,7 +418,7 @@ impl Card {
             for word in src.as_chunks::<4>().0 {
                 io.write32(DATA_PORT, u32::from_le_bytes(*word));
             }
-            wait_interrupt(io, TRANSFER_DONE, Wait::Transfer, DATA_TIMEOUT_US)?;
+            wait_write_transfer(io)?;
             wait_data_idle(io, DATA_TIMEOUT_US)?;
             wait_card_ready(io, card.rca)
         })
@@ -754,15 +780,66 @@ fn wait_lines(io: &mut impl Io, mask: u32) -> Result<(), Error> {
     Err(Error::Timeout(Wait::Inhibit))
 }
 
+fn checked_interrupt_status(io: &mut impl Io) -> Result<u32, Error> {
+    let status = io.read32(INT_STATUS);
+    if status == u32::MAX {
+        return Err(Error::HostUnavailable);
+    }
+    if status & INT_ERRORS != 0 {
+        return Err(Error::Interrupt(status));
+    }
+    Ok(status)
+}
+
+#[cfg(any(test, feature = "xavier-storage-write"))]
+fn wait_write_transfer(io: &mut impl Io) -> Result<(), Error> {
+    const _: () = assert!(
+        DATA_TIMEOUT_US.is_multiple_of(POLL_US)
+            && (WRITE_TRANSFER_MAX_US - DATA_TIMEOUT_US).is_multiple_of(STATUS_INTERVAL_US)
+    );
+    let mut waited_us = 0;
+    loop {
+        let mut terminal = None;
+        let delay = if waited_us < DATA_TIMEOUT_US {
+            POLL_US
+        } else {
+            let present = io.read32(PRESENT);
+            if present == u32::MAX {
+                return Err(Error::HostUnavailable);
+            }
+            if waited_us >= WRITE_TRANSFER_MAX_US
+                || present & (DAT0_HIGH | INHIBIT_DAT) != INHIBIT_DAT
+            {
+                terminal = Some(present);
+            }
+            STATUS_INTERVAL_US
+        };
+        // Read INT_STATUS after PRESENT so a completion that arrived
+        // as DAT0 rose can still win. An interrupt error takes precedence.
+        let status = checked_interrupt_status(io)?;
+        if status & TRANSFER_DONE != 0 {
+            io.write32(INT_STATUS, TRANSFER_DONE);
+            return Ok(());
+        }
+        if let Some(present) = terminal {
+            return Err(Error::WriteTransferTimeout(WriteTimeout {
+                waited_us,
+                present,
+                interrupt_status: status,
+                interrupt_enable: io.read32(INT_ENABLE),
+                response: io.read32(RESPONSE),
+                clock: io.read16(CLOCK),
+                timeout_control: io.read8(TIMEOUT),
+            }));
+        }
+        io.delay_us(delay);
+        waited_us += delay;
+    }
+}
+
 fn wait_interrupt(io: &mut impl Io, wanted: u32, phase: Wait, limit_us: u32) -> Result<(), Error> {
     for _ in 0..limit_us / POLL_US {
-        let status = io.read32(INT_STATUS);
-        if status == u32::MAX {
-            return Err(Error::HostUnavailable);
-        }
-        if status & INT_ERRORS != 0 {
-            return Err(Error::Interrupt(status));
-        }
+        let status = checked_interrupt_status(io)?;
         let ready = status & wanted != 0;
         let buffer = match phase {
             Wait::ReadBuffer => BUFFER_READ,

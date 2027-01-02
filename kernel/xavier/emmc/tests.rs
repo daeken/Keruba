@@ -27,6 +27,7 @@ enum Fault {
     CrcAfterData,
     CardStatus,
     WriteNotReady,
+    WriteDataTimeout,
     WriteProtected,
     WriteStatusProtected,
     WriteStaysProgramming,
@@ -41,6 +42,7 @@ struct Host {
     clock: u16,
     control: u8,
     control2: u16,
+    timeout: u8,
     cqe: u32,
     reset: u8,
     reset_stuck: bool,
@@ -77,6 +79,8 @@ struct Host {
     written: Vec<(u32, [u8; SECTOR_BYTES])>,
     words_written: usize,
     write_busy_us: u32,
+    write_irq_delay_us: u32,
+    write_irq: Option<(u64, u32)>,
     flush_busy_us: u32,
     busy_until: Option<u64>,
     write_statuses: Vec<u32>,
@@ -93,6 +97,7 @@ impl Host {
             clock: 7,
             control: 0xfe,
             control2: 0xb0cf,
+            timeout: 0,
             cqe: 0,
             reset: 0,
             reset_stuck: false,
@@ -129,6 +134,8 @@ impl Host {
             written: Vec::new(),
             words_written: 0,
             write_busy_us: 0,
+            write_irq_delay_us: 0,
+            write_irq: None,
             flush_busy_us: 0,
             busy_until: None,
             write_statuses: Vec::new(),
@@ -316,6 +323,7 @@ impl Io for Host {
             HOST_CONTROL => self.control,
             POWER => self.power,
             RESET => self.reset,
+            TIMEOUT => self.timeout,
             _ => panic!("unexpected byte read at {offset:#x}"),
         }
     }
@@ -335,6 +343,7 @@ impl Io for Host {
             CAPABILITIES => self.caps,
             CQE_CONFIG => self.cqe,
             INT_STATUS => self.intr & self.enabled,
+            INT_ENABLE => self.enabled,
             RESPONSE => {
                 assert!(matches!(
                     self.commands.last(),
@@ -371,7 +380,10 @@ impl Io for Host {
         self.mmio_writes += 1;
         match offset {
             HOST_CONTROL => self.control = value,
-            TIMEOUT => assert_eq!(value, 0x0e),
+            TIMEOUT => {
+                assert_eq!(value, 0x0e);
+                self.timeout = value;
+            }
             RESET => {
                 assert_eq!(value, 6);
                 if self.reset_stuck {
@@ -380,6 +392,7 @@ impl Io for Host {
                     self.reset = 0;
                     self.present &= !(INHIBIT_CMD | INHIBIT_DAT | BUFFER_READ | BUFFER_WRITE);
                     self.write_target = None;
+                    self.write_irq = None;
                 }
             }
             _ => panic!("unexpected byte write at {offset:#x}"),
@@ -430,11 +443,17 @@ impl Io for Host {
                         .push((self.write_target.take().unwrap(), self.pending));
                     self.present &= !BUFFER_WRITE;
                     self.program(self.write_busy_us);
-                    if !matches!(self.fault, Fault::NoTransferDone) {
-                        self.intr |= TRANSFER_DONE;
-                    }
-                    if matches!(self.fault, Fault::CrcAfterData) {
-                        self.intr |= (1 << 21) | (1 << 15);
+                    let interrupt = match self.fault {
+                        Fault::NoTransferDone => 0,
+                        Fault::CrcAfterData => TRANSFER_DONE | (1 << 21) | (1 << 15),
+                        Fault::WriteDataTimeout => (1 << 20) | (1 << 15),
+                        _ => TRANSFER_DONE,
+                    };
+                    if self.write_irq_delay_us == 0 {
+                        self.intr |= interrupt;
+                    } else {
+                        self.write_irq =
+                            Some((self.delay + u64::from(self.write_irq_delay_us), interrupt));
                     }
                 }
             }
@@ -447,6 +466,12 @@ impl Io for Host {
         if self.busy_until.is_some_and(|until| self.delay >= until) {
             self.busy_until = None;
             self.present = (self.present | DAT0_HIGH) & !INHIBIT_DAT;
+        }
+        if let Some((at, irq)) = self.write_irq
+            && self.delay >= at
+        {
+            self.intr |= irq;
+            self.write_irq = None;
         }
     }
 
@@ -889,7 +914,6 @@ fn failed_write_reports_phase_and_requires_reinitialization() {
         ),
         (Fault::NoInterrupt(24), Error::Timeout(Wait::Command), 0),
         (Fault::WriteNotReady, Error::Timeout(Wait::WriteBuffer), 0),
-        (Fault::NoTransferDone, Error::Timeout(Wait::Transfer), 128),
         (
             Fault::CrcAfterData,
             Error::Interrupt(TRANSFER_DONE | (1 << 21) | (1 << 15)),
@@ -934,6 +958,104 @@ fn failed_write_reports_phase_and_requires_reinitialization() {
         let mut card = Card::initialize(&mut io, INPUT_HZ).unwrap();
         card.write_sector(&mut io, 6, &data).unwrap();
     }
+}
+
+#[test]
+fn write_wait_extends_only_observed_busy_and_requires_transfer_complete() {
+    let mut io = Host::firmware();
+    let mut card = Card::initialize(&mut io, INPUT_HZ).unwrap();
+    let data = sector(23);
+    io.write_busy_us = DATA_TIMEOUT_US + 150_000;
+    io.write_irq_delay_us = io.write_busy_us;
+    let before = io.delay;
+    io.commands.clear();
+    card.write_sector(&mut io, 17, &data).unwrap();
+    assert_eq!(io.delay - before, u64::from(io.write_busy_us));
+    assert_eq!(io.written, [(17, data)]);
+    assert_eq!(io.words_written, 128);
+    assert_eq!(
+        io.commands
+            .iter()
+            .map(|&(cmd, arg, _)| (cmd, arg))
+            .collect::<Vec<_>>(),
+        [(13, RCA_ARG), (24, 17), (13, RCA_ARG)]
+    );
+}
+
+#[test]
+fn unobserved_write_completion_fails_with_its_pre_reset_snapshot() {
+    for (busy_us, waited_us) in [
+        (0, DATA_TIMEOUT_US),
+        (DATA_TIMEOUT_US + 100_000, DATA_TIMEOUT_US + 100_000),
+        (WRITE_TRANSFER_MAX_US + 10_000, WRITE_TRANSFER_MAX_US),
+    ] {
+        let mut io = Host::firmware();
+        let mut card = Card::initialize(&mut io, INPUT_HZ).unwrap();
+        io.fault = Fault::NoTransferDone;
+        io.write_busy_us = busy_us;
+        let data = sector(12);
+        let before = io.delay;
+        io.commands.clear();
+        let Err(WriteError::Io(Error::WriteTransferTimeout(snapshot))) =
+            card.write_sector(&mut io, 5, &data)
+        else {
+            panic!("missing write timeout");
+        };
+        assert_eq!(io.delay - before, u64::from(waited_us));
+        assert_eq!(snapshot.waited_us, waited_us);
+        assert_eq!(snapshot.interrupt_status, 0);
+        assert_eq!(snapshot.interrupt_enable, io.enabled);
+        assert_eq!(snapshot.response, io.reply);
+        assert_eq!(snapshot.clock, io.clock);
+        assert_eq!(snapshot.timeout_control, 0x0e);
+        let present = if busy_us > waited_us {
+            INHIBIT_DAT
+        } else {
+            DAT0_HIGH
+        };
+        assert_eq!(
+            snapshot.present & (DAT0_HIGH | INHIBIT_DAT | BUFFER_WRITE),
+            present
+        );
+        assert_eq!(
+            io.present & INHIBIT_DAT,
+            0,
+            "reset must follow the snapshot"
+        );
+        assert_eq!(io.written, [(5, data)]);
+        assert_eq!(io.words_written, 128);
+        assert_eq!(
+            io.commands
+                .iter()
+                .map(|&(cmd, arg, _)| (cmd, arg))
+                .collect::<Vec<_>>(),
+            [(13, RCA_ARG), (24, 5)]
+        );
+        let before = io.mmio_writes;
+        assert_eq!(
+            card.write_sector(&mut io, 6, &data),
+            Err(WriteError::Unavailable)
+        );
+        assert_eq!(card.flush(&mut io), Err(WriteError::Unavailable));
+        assert_eq!(io.mmio_writes, before);
+    }
+}
+
+#[test]
+fn late_hardware_data_timeout_is_not_ignored_during_extended_busy() {
+    let mut io = Host::firmware();
+    let mut card = Card::initialize(&mut io, INPUT_HZ).unwrap();
+    io.fault = Fault::WriteDataTimeout;
+    io.write_busy_us = WRITE_TRANSFER_MAX_US + 10_000;
+    io.write_irq_delay_us = DATA_TIMEOUT_US + 100_000;
+    let before = io.delay;
+    assert_eq!(
+        card.write_sector(&mut io, 5, &sector(12)),
+        Err(WriteError::Io(Error::Interrupt((1 << 20) | (1 << 15))))
+    );
+    assert_eq!(io.delay - before, u64::from(io.write_irq_delay_us));
+    assert_eq!(io.words_written, 128);
+    assert!(!card.writable());
 }
 
 #[test]

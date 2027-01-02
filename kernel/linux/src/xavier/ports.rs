@@ -257,11 +257,13 @@ impl crate::xavier_root::Controller for Ports {
                 let (sectors, _) = page.as_chunks::<{ emmc::SECTOR_BYTES }>();
                 for (i, sector) in sectors.iter().enumerate() {
                     let sector_lba = lba + i as u64;
+                    let started = super::nanos();
                     card.write_sector(&mut host, sector_lba, sector)
                         .map_err(|error| {
                             super::runtime::driver_log(format_args!(
-                                "Keruba SDMMC4 write lba={sector_lba} cmd={:?} error={error:?}\n",
-                                host.last_command
+                                "Keruba SDMMC4 write lba={sector_lba} cmd={:?} elapsed_us={} error={error:?}\n",
+                                host.last_command,
+                                super::nanos().saturating_sub(started) / 1000
                             ));
                             EIO
                         })?;
