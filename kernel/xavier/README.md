@@ -105,6 +105,23 @@ from 12,755,056 bytes to 1,753,088 bytes despite the added firmware.
 The on-board workload still discovered 34,099,691,520 bytes of RAM
 and managed 32,480,808,960 after reservations.
 
+## Linux render interface
+
+The private `--gpu-gr` build now registers a root-only Nouveau render node
+after the C397 self-test, memory checks and power release succeed. The
+[initial DRM discovery runs](../../compat/results/xavier-20270101/gpu/render-node/README.md)
+reached Mesa's NVK driver and passed separate [channel, shared buffer
+and binding checks](../../compat/xavier/render/README.md). The display
+card retains its own driver identity.
+
+Each open description owns GPU objects, a 40-bit virtual address space,
+buffer handles and synchronization objects. The GPU maps pinned 4 KiB
+pages from system RAM. CPU mappings share the same pages and keep them
+alive after the handle closes. GPU addresses in the upper half belong
+to the kernel's graphics context and queue. Use this development image
+only with trusted local graphics clients. It accepts raw GPU command
+streams and provides no isolation guarantee for untrusted workloads.
+
 ## Linux display interface
 
 Build with `scripts/xavier_root.py --gpu --kms --cpus 8`. Include

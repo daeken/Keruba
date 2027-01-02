@@ -119,8 +119,14 @@ Copies can still tear.
 saved a 228,608-byte graphics context and [cleared a rectangle in
 hardware](compat/results/xavier-20270101/gpu/clear/README.md). Exactly
 1,702 pixels changed and all 4,096 passed the check. That operation
-uses fixed-function hardware. The next test is getting Mesa's Vulkan
-driver to run vertex and fragment shaders on the GPU.
+uses fixed-function hardware.
+
+**Mesa now recognizes the Xavier GPU.** On the real board, Debian's
+Vulkan driver [found GV11B, picked a graphics queue and allocated its
+first buffers](compat/results/xavier-20270101/gpu/render-node/README.md)
+through Keruba's new `/dev/dri/renderD128`. The first run stopped when
+Mesa requested a second channel. The next test is a [small checkerboard
+triangle](compat/xavier/nvk/README.md) with both shaders running on Volta.
 
 **The Xavier also has wired networking.** Keruba negotiated a
 gigabit link, acquired a DHCP lease and [downloaded its first HTTP

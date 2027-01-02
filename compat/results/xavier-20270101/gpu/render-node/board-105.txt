@@ -1,0 +1,18 @@
+tree 390a44ae96c9aebe13c6c7da9c979fd4788b2fd1
+first-serial.bin sha256 12297ef59e5817c9f0e5a9a2becdc13575804f5af1a66542b130118b4f488f71
+Keruba DRM /dev/dri/renderD128 nouveau GV11B
+4305f185b8fa21e11ee50380b2fe5c7e34ec59b57a100a92dafc92f9117ecd86  nvk-runtime.tgz
+6b55c699dd4d1f129564a0cd348783124616526c2a0373646157091a3f66bd71  nvk/bin/nvk-triangle
+nvk-status=2
+mode=NVIDIA_NVK_HARDWARE
+[Vulkan Loader] DRIVER:         Found ICD manifest file /opt/nvk/nouveau_icd.json, version 1.0.0
+[Vulkan Loader] DEBUG | DRIVER: Searching for ICD drivers named /opt/nvk/lib/libvulkan_nouveau.so
+[Vulkan Loader] ERROR:          setup_loader_term_phys_devs:  Failed to detect any valid GPUs in the current config
+vkEnumeratePhysicalDevices(instance, &count, NULL) failed (VkResult -3)
+stat /dev/dri/renderD128 ret=0 err=0 mode=20600 dev=226:128
+open: No such device or address
+drmGetDevices2=1
+bus=2 avail=4 node=/dev/dri/renderD128
+compatible 'nvidia,gv11b'
+drmGetDeviceFromDevId=0
+status=0
