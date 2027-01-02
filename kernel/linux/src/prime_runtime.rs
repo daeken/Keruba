@@ -22,6 +22,7 @@ impl Kernel<'_> {
 
     pub(crate) fn prime_ioctl(
         &mut self,
+        _file: i32,
         render: Option<usize>,
         request: u32,
         arg: usize,
@@ -37,7 +38,13 @@ impl Kernel<'_> {
                 Some(ofd) => self.files.render.as_ref().ok_or(19)?.export(ofd, handle)?,
                 #[cfg(feature = "xavier-kms")]
                 None => {
-                    let node = self.files.drm.as_ref().ok_or(19)?.handle_node(handle)?;
+                    let ofd = self.files.drm_ofd(self.fds(), _file)?;
+                    let node = self
+                        .files
+                        .drm
+                        .as_ref()
+                        .ok_or(19)?
+                        .handle_node_for(ofd, handle)?;
                     self.files.prime.get(node).ok_or(2)?.clone()
                 }
                 #[cfg(not(feature = "xavier-kms"))]
@@ -60,10 +67,11 @@ impl Kernel<'_> {
             Some(ofd) => self.files.render.as_mut().ok_or(19)?.import(ofd, buffer)?,
             #[cfg(feature = "xavier-kms")]
             None => {
+                let ofd = self.files.drm_ofd(self.fds(), _file)?;
                 self.files.prime.reserve()?;
                 let card = self.files.drm.as_mut().ok_or(19)?;
                 let handle =
-                    card.import_buffer(&mut self.fs, node, buffer.layout.size, buffer.linear())?;
+                    card.import_for(ofd, &mut self.fs, node, buffer.layout.size, buffer.linear())?;
                 self.files.prime.pin_card(node, buffer);
                 handle
             }

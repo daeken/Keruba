@@ -38,6 +38,8 @@ pub const MAX: usize = CRTC_SIZE;
 pub const VERSION: u32 = iowr(0x00, 64);
 pub const GET_UNIQUE: u32 = iowr(0x01, 16);
 pub const SET_CLIENT_CAP: u32 = ioctl_code(1, 0x0d, 16);
+pub const SET_CONNECTOR_PROPERTY: u32 = iowr(0xab, 16);
+pub const CURSOR: u32 = iowr(0xa3, 28);
 pub const GET_PROPERTY: u32 = iowr(0xaa, 64);
 pub const DIRTY_FB: u32 = iowr(0xb1, 24);
 pub const GET_PLANE_RESOURCES: u32 = iowr(0xb5, 16);
@@ -77,6 +79,8 @@ pub fn sizes(request: u32) -> Result<(usize, usize), i32> {
     match request {
         GET_UNIQUE
         | GET_PROPERTY
+        | SET_CONNECTOR_PROPERTY
+        | CURSOR
         | DIRTY_FB
         | GET_PLANE_RESOURCES
         | GET_PLANE
@@ -109,12 +113,23 @@ pub trait UserMemory {
     fn write(&mut self, addr: u64, bytes: &[u8]) -> Result<(), i32>;
 }
 
+/// Legacy connector request. The three low-power modes blank this fixed head.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Dpms {
+    On = 0,
+    Standby = 1,
+    Suspend = 2,
+    Off = 3,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct State<'a> {
     pub clock_khz: u32,
     pub active_fb: u32,
     pub enabled: bool,
     pub universal: bool,
+    pub dpms: Dpms,
     /// Framebuffer IDs visible in the current file's resource list.
     pub framebuffers: &'a [u32],
 }
@@ -125,6 +140,7 @@ impl State<'_> {
         active_fb: BOOT_FB_ID,
         enabled: true,
         universal: false,
+        dpms: Dpms::On,
         framebuffers: &[],
     };
 }
@@ -134,6 +150,8 @@ pub enum Action {
     Complete,
     Universal(bool),
     DisablePlane,
+    DisableCursor,
+    SetDpms(Dpms),
     Dirty {
         fb: u32,
     },
@@ -200,7 +218,21 @@ pub fn ioctl(
         GET_PLANE => planes::get(data, user, state)?,
         SET_PLANE => return planes::set(data, state),
         GET_PROPERTY => planes::property(data, user)?,
-        OBJECT_GET_PROPERTIES => planes::properties(data, user)?,
+        OBJECT_GET_PROPERTIES => planes::properties(data, user, state.dpms)?,
+        SET_CONNECTOR_PROPERTY => return planes::set_connector_property(data),
+        CURSOR => {
+            object(word(data, 4), CRTC_ID)?;
+            let flags = word(data, 0);
+            if flags == 0 || flags & !3 != 0 {
+                return Err(EINVAL);
+            }
+            // A BO request with handle zero withdraws the cursor. Position
+            // belongs to MOVE, and dimensions describe a supplied BO.
+            if flags != 1 || word(data, 24) != 0 {
+                return Err(95); // EOPNOTSUPP: this head has no cursor plane.
+            }
+            return Ok(Action::DisableCursor);
+        }
         DIRTY_FB => return planes::dirty(data, user),
         GET_GAMMA | SET_GAMMA => {
             object(word(data, 0), CRTC_ID)?;
@@ -223,7 +255,7 @@ pub fn ioctl(
             object(word(data, 0), ENCODER_ID)?;
             put_words(data, 4, &[2, if state.enabled { CRTC_ID } else { 0 }, 1, 0]);
         }
-        GET_CONNECTOR => connector(data, user, state.enabled, state.clock_khz)?,
+        GET_CONNECTOR => connector(data, user, state)?,
         SET_MASTER => return Ok(Action::SetMaster),
         DROP_MASTER => return Ok(Action::DropMaster),
         SET_CRTC => return set_crtc(data, user, state),
@@ -401,27 +433,26 @@ fn get_crtc(data: &mut [u8], state: State<'_>) -> Result<(), i32> {
     Ok(())
 }
 
-fn connector(
-    data: &mut [u8],
-    user: &mut impl UserMemory,
-    enabled: bool,
-    clock_khz: u32,
-) -> Result<(), i32> {
+fn connector(data: &mut [u8], user: &mut impl UserMemory, state: State<'_>) -> Result<(), i32> {
     object(word(data, 48), CONNECTOR_ID)?;
     if word(data, 40) != 0 {
         write_user(user, wide(data, 0), &ENCODER_ID.to_le_bytes())?;
     }
     if word(data, 32) != 0 {
-        write_user(user, wide(data, 8), &mode(clock_khz))?;
+        write_user(user, wide(data, 8), &mode(state.clock_khz))?;
+    }
+    if word(data, 36) >= 1 {
+        write_user(user, wide(data, 16), &planes::DPMS.to_le_bytes())?;
+        write_user(user, wide(data, 24), &(state.dpms as u64).to_le_bytes())?;
     }
     put_words(
         data,
         32,
         &[
             1,
-            0,
             1,
-            if enabled { ENCODER_ID } else { 0 },
+            1,
+            if state.enabled { ENCODER_ID } else { 0 },
             CONNECTOR_ID,
             11, // HDMI-A
             1,  // connector type index
@@ -579,6 +610,8 @@ mod tests {
             (GET_UNIQUE, 0xc010_6401, (16, 16)),
             (SET_CLIENT_CAP, 0x4010_640d, (16, 0)),
             (GET_PROPERTY, 0xc040_64aa, (64, 64)),
+            (SET_CONNECTOR_PROPERTY, 0xc010_64ab, (16, 16)),
+            (CURSOR, 0xc01c_64a3, (28, 28)),
             (DIRTY_FB, 0xc018_64b1, (24, 24)),
             (GET_PLANE_RESOURCES, 0xc010_64b5, (16, 16)),
             (GET_PLANE, 0xc020_64b6, (32, 32)),
@@ -716,6 +749,84 @@ mod tests {
     }
 
     #[test]
+    fn dpms_is_a_mutable_connector_enum_with_full_width_values() {
+        let mut user = User([0xaa; 192]);
+        let mut req = [0; MAX];
+        let state = State {
+            dpms: Dpms::Suspend,
+            ..State::BOOT
+        };
+        put_words(&mut req, 20, &[CONNECTOR_ID, 0]); // OBJECT_ANY is valid.
+        ioctl(OBJECT_GET_PROPERTIES, &mut req, &mut user, state).unwrap();
+        assert_eq!(word(&req, 16), 1);
+        put_wide(&mut req, 0, BASE);
+        put_wide(&mut req, 8, BASE + 8);
+        ioctl(OBJECT_GET_PROPERTIES, &mut req, &mut user, state).unwrap();
+        assert_eq!((word(&user.0, 0), wide(&user.0, 8)), (planes::DPMS, 2));
+
+        req.fill(0);
+        put_words(&mut req, 16, &[planes::DPMS]);
+        ioctl(GET_PROPERTY, &mut req, &mut user, state).unwrap();
+        assert_eq!(&req[24..29], b"DPMS\0");
+        assert_eq!([20, 56, 60].map(|at| word(&req, at)), [8, 4, 4]);
+        put_wide(&mut req, 0, BASE);
+        put_wide(&mut req, 8, BASE + 32);
+        ioctl(GET_PROPERTY, &mut req, &mut user, state).unwrap();
+        for (i, name) in [b"On\0".as_slice(), b"Standby\0", b"Suspend\0", b"Off\0"]
+            .iter()
+            .enumerate()
+        {
+            let at = 32 + i * 40;
+            assert_eq!(wide(&user.0, at), i as u64);
+            assert_eq!(wide(&user.0, 8 * i), i as u64);
+            assert_eq!(&user.0[at + 8..at + 8 + name.len()], *name);
+        }
+        for mode in [Dpms::On, Dpms::Standby, Dpms::Suspend, Dpms::Off] {
+            put_wide(&mut req, 0, mode as u64);
+            put_words(&mut req, 8, &[planes::DPMS, CONNECTOR_ID]);
+            assert_eq!(
+                ioctl(SET_CONNECTOR_PROPERTY, &mut req, &mut user, state),
+                Ok(Action::SetDpms(mode))
+            );
+        }
+        put_wide(&mut req, 0, 1 << 32);
+        assert_eq!(
+            ioctl(SET_CONNECTOR_PROPERTY, &mut req, &mut user, state),
+            Err(EINVAL)
+        );
+        put_wide(&mut req, 0, 0);
+        put_words(&mut req, 8, &[planes::DPMS, CRTC_ID]);
+        assert_eq!(
+            ioctl(SET_CONNECTOR_PROPERTY, &mut req, &mut user, state),
+            Err(ENOENT)
+        );
+        put_words(&mut req, 8, &[6, CONNECTOR_ID]); // A plane property.
+        assert_eq!(
+            ioctl(SET_CONNECTOR_PROPERTY, &mut req, &mut user, state),
+            Err(EINVAL)
+        );
+    }
+
+    #[test]
+    fn legacy_cursor_only_accepts_withdrawing_a_bo_from_the_fixed_crtc() {
+        let mut user = User([0; 192]);
+        let mut req = [0; 28];
+        put_words(&mut req, 0, &[1, CRTC_ID]);
+        assert_eq!(
+            ioctl(CURSOR, &mut req, &mut user, State::BOOT),
+            Ok(Action::DisableCursor)
+        );
+        put_words(&mut req, 24, &[23]);
+        assert_eq!(ioctl(CURSOR, &mut req, &mut user, State::BOOT), Err(95));
+        for (flags, err) in [(0, EINVAL), (4, EINVAL), (2, 95), (3, 95)] {
+            put_words(&mut req, 0, &[flags]);
+            assert_eq!(ioctl(CURSOR, &mut req, &mut user, State::BOOT), Err(err));
+        }
+        put_words(&mut req, 0, &[1, CONNECTOR_ID]);
+        assert_eq!(ioctl(CURSOR, &mut req, &mut user, State::BOOT), Err(ENOENT));
+    }
+
+    #[test]
     fn primary_plane_source_layout_damage_and_gamma_pointers() {
         let mut user = User([0; 192]);
         let mut data = [0; MAX];
@@ -822,7 +933,7 @@ mod tests {
             Ok(Action::Complete)
         );
         assert_eq!(word(&request, 32), 1);
-        assert_eq!(word(&request, 36), 0);
+        assert_eq!(word(&request, 36), 1);
         assert_eq!(word(&request, 40), 1);
         assert_eq!(
             (word(&request, 52), word(&request, 56), word(&request, 60)),
@@ -830,10 +941,14 @@ mod tests {
         );
         put_wide(&mut request, 0, BASE + 20);
         put_wide(&mut request, 8, BASE + 32);
+        put_wide(&mut request, 16, BASE + 104);
+        put_wide(&mut request, 24, BASE + 112);
         assert_eq!(
             ioctl(GET_CONNECTOR, &mut request, &mut user, state),
             Ok(Action::Complete)
         );
+        assert_eq!(word(&user.0, 104), planes::DPMS);
+        assert_eq!(wide(&user.0, 112), state.dpms as u64);
         assert_eq!(word(&user.0, 20), 2);
         assert_eq!(word(&user.0, 32), 148_500);
         assert_eq!(&user.0[36..40], &[0x80, 0x07, 0xd8, 0x07]);

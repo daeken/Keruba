@@ -4,6 +4,7 @@ use super::*;
 
 const PRIMARY: u32 = 5;
 const TYPE: u32 = 6;
+pub(super) const DPMS: u32 = 7;
 const OBJECT_CRTC: u32 = 0xcccc_cccc;
 const OBJECT_PLANE: u32 = 0xeeee_eeee;
 const OBJECT_CONNECTOR: u32 = 0xc0c0_c0c0;
@@ -58,7 +59,11 @@ pub(super) fn set(data: &[u8], state: State<'_>) -> Result<Action, i32> {
     Ok(Action::SetCrtc { fb: Some(fb) })
 }
 
-pub(super) fn properties(data: &mut [u8], user: &mut impl UserMemory) -> Result<(), i32> {
+pub(super) fn properties(
+    data: &mut [u8],
+    user: &mut impl UserMemory,
+    dpms: Dpms,
+) -> Result<(), i32> {
     let expected = match word(data, 20) {
         PRIMARY => OBJECT_PLANE,
         CONNECTOR_ID => OBJECT_CONNECTOR,
@@ -69,39 +74,66 @@ pub(super) fn properties(data: &mut [u8], user: &mut impl UserMemory) -> Result<
     if kind != 0 && kind != expected {
         return Err(ENOENT);
     }
-    let primary = expected == OBJECT_PLANE;
-    if primary && word(data, 16) >= 1 {
-        write_user(user, wide(data, 0), &TYPE.to_le_bytes())?;
-        write_user(user, wide(data, 8), &1u64.to_le_bytes())?;
+    let entry = match expected {
+        OBJECT_PLANE => Some((TYPE, 1)),
+        OBJECT_CONNECTOR => Some((DPMS, dpms as u64)),
+        _ => None,
+    };
+    if let Some((id, value)) = entry
+        && word(data, 16) != 0
+    {
+        write_user(user, wide(data, 0), &id.to_le_bytes())?;
+        write_user(user, wide(data, 8), &value.to_le_bytes())?;
     }
-    put_words(data, 16, &[u32::from(primary)]);
+    put_words(data, 16, &[u32::from(entry.is_some())]);
     Ok(())
 }
 
 pub(super) fn property(data: &mut [u8], user: &mut impl UserMemory) -> Result<(), i32> {
-    object(word(data, 16), TYPE)?;
-    let mut values = [0; 24];
-    let mut enums = [0; 120];
-    for (i, name) in [b"Overlay".as_slice(), b"Primary", b"Cursor"]
-        .into_iter()
-        .enumerate()
-    {
+    let (name, flags, members): (&[u8], u32, &[&[u8]]) = match word(data, 16) {
+        TYPE => (
+            b"type",
+            ENUM_IMMUTABLE,
+            &[b"Overlay", b"Primary", b"Cursor"],
+        ),
+        DPMS => (b"DPMS", 1 << 3, &[b"On", b"Standby", b"Suspend", b"Off"]),
+        _ => return Err(ENOENT),
+    };
+    let count = members.len();
+    let mut values = [0; 4 * 8];
+    let mut enums = [0; 4 * 40];
+    for (i, label) in members.iter().enumerate() {
         put_wide(&mut values, i * 8, i as u64);
         put_wide(&mut enums, i * 40, i as u64);
         let at = i * 40 + 8;
-        enums[at..at + name.len()].copy_from_slice(name);
+        enums[at..at + label.len()].copy_from_slice(label);
     }
-    if word(data, 56) >= 3 {
-        write_user(user, wide(data, 0), &values)?;
+    if word(data, 56) as usize >= count {
+        write_user(user, wide(data, 0), &values[..count * 8])?;
     }
-    if word(data, 60) >= 3 {
-        write_user(user, wide(data, 8), &enums)?;
+    if word(data, 60) as usize >= count {
+        write_user(user, wide(data, 8), &enums[..count * 40])?;
     }
-    put_words(data, 20, &[ENUM_IMMUTABLE]);
+    put_words(data, 20, &[flags]);
     data[24..56].fill(0);
-    data[24..28].copy_from_slice(b"type");
-    put_words(data, 56, &[3, 3]);
+    data[24..24 + name.len()].copy_from_slice(name);
+    put_words(data, 56, &[count as u32, count as u32]);
     Ok(())
+}
+
+pub(super) fn set_connector_property(data: &[u8]) -> Result<Action, i32> {
+    object(word(data, 12), CONNECTOR_ID)?;
+    if word(data, 8) != DPMS {
+        return Err(EINVAL);
+    }
+    let mode = match wide(data, 0) {
+        0 => Dpms::On,
+        1 => Dpms::Standby,
+        2 => Dpms::Suspend,
+        3 => Dpms::Off,
+        _ => return Err(EINVAL),
+    };
+    Ok(Action::SetDpms(mode))
 }
 
 /// Damage is a hint. Validate any rectangles, then refresh the entire

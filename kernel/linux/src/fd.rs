@@ -550,6 +550,39 @@ impl Files {
         fds.entries[fd] = Some(Descriptor { ofd, cloexec });
         Ok(fd as i32)
     }
+    #[cfg(feature = "xavier-kms")]
+    pub fn drm_ofd(&self, fds: &Fds, fd: i32) -> Result<usize> {
+        let ofd = Self::index(fds, fd)?;
+        self.drm
+            .as_ref()
+            .filter(|card| card.contains(ofd))
+            .map(|_| ofd)
+            .ok_or(EBADF)
+    }
+
+    #[cfg(feature = "xavier-kms")]
+    fn drm_poll(&self, ofd: usize) -> Option<u16> {
+        let card = self.drm.as_ref().filter(|card| card.contains(ofd))?;
+        if !card.display_file(ofd) {
+            return Some(0);
+        }
+        Some(match card.poll_event() {
+            Ok(Some(_)) => POLLIN,
+            Ok(None) => 0,
+            Err(_) => POLLERR,
+        })
+    }
+
+    #[cfg(feature = "xavier-kms")]
+    pub fn drm_poll_fd(&self, fds: &Fds, fd: i32) -> Result<Option<u16>> {
+        Ok(self.drm_poll(Self::index(fds, fd)?))
+    }
+
+    #[cfg(feature = "xavier-kms")]
+    pub fn drm_poll_watch(&self, slot: usize) -> Option<u16> {
+        self.drm_poll(self.events.watch_ofd(slot))
+    }
+
     #[cfg(keruba_gv11b_gr)]
     pub fn render_client(&self, fds: &Fds, fd: i32) -> Result<Option<usize>> {
         let desc = self.entry(fds, fd)?;
@@ -794,7 +827,7 @@ impl Files {
             render.release(index);
         }
         #[cfg(feature = "xavier-kms")]
-        if let Some(card) = &mut self.drm {
+        if let Some(card) = self.drm.as_mut().filter(|card| card.matches(target)) {
             card.release(index, fs)?;
             #[cfg(any(test, keruba_gv11b_gr))]
             self.prime.collect_card(card);

@@ -534,7 +534,8 @@ impl Kernel<'_> {
             if writing {
                 return Err(EINVAL);
             }
-            let result = self.drm_read(&iov[..count]);
+            let ofd = self.files.drm_ofd(self.fds(), fd)?;
+            let result = self.drm_read(ofd, &iov[..count]);
             return self.transfer_result(result, flags);
         }
         #[cfg(feature = "xavier-capture")]
@@ -611,7 +612,11 @@ impl Kernel<'_> {
     }
     fn ready(&mut self, fd: i32) -> Result<u16> {
         #[cfg(feature = "xavier-kms")]
-        if let Some(ready) = self.files.input_poll_fd(self.fds(), fd)? {
+        if let Some(ready) = self
+            .files
+            .input_poll_fd(self.fds(), fd)?
+            .or(self.files.drm_poll_fd(self.fds(), fd)?)
+        {
             return Ok(ready);
         }
         #[cfg(feature = "disk")]
@@ -658,14 +663,6 @@ impl Kernel<'_> {
         Ok(ready)
     }
     fn ready_target(&self, target: Target) -> Result<u16> {
-        #[cfg(feature = "xavier-kms")]
-        if let Some(card) = self.drm_for(target) {
-            return Ok(match card.poll_event() {
-                Ok(Some(_)) => POLLIN,
-                Ok(None) => 0,
-                Err(_) => POLLERR,
-            });
-        }
         #[cfg(feature = "xavier-capture")]
         if let Some(ready) = self.video_ready(target) {
             return Ok(ready);
@@ -891,7 +888,7 @@ impl Kernel<'_> {
             #[cfg(not(feature = "xavier-kms"))]
             let card = false;
             if render.is_some() || card {
-                let result = self.prime_ioctl(render, request, arg);
+                let result = self.prime_ioctl(fd, render, request, arg);
                 // Imports document transfer between drivers. Exporting the
                 // same buffer for a completed fence can happen several
                 // times per frame, so sample successful render exports.
@@ -917,7 +914,8 @@ impl Kernel<'_> {
         }
         #[cfg(feature = "xavier-kms")]
         if self.drm_for(target).is_some() {
-            return self.drm_ioctl(request, arg);
+            let ofd = self.files.drm_ofd(self.fds(), fd)?;
+            return self.drm_ioctl(ofd, request, arg);
         }
         #[cfg(feature = "xavier-capture")]
         if self.video_for(target).is_some() {

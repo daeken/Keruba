@@ -22,8 +22,41 @@ impl Kernel<'_> {
         self.files.drm.as_ref().filter(|d| d.matches(target))
     }
 
-    pub(crate) fn drm_ioctl(&mut self, request: u32, arg: usize) -> Result<usize> {
+    pub(crate) fn drm_ioctl(&mut self, ofd: usize, request: u32, arg: usize) -> Result<usize> {
+        use keruba_linux::drm::clients;
+        let owner = self.files.drm.as_ref().ok_or(5)?.display_file(ofd);
+        match request {
+            clients::GET_MAGIC => {
+                self.check_write(arg, 4)?;
+                let magic = self.files.drm.as_mut().ok_or(5)?.get_magic(ofd)?;
+                self.copyout(arg, &magic.to_le_bytes())?;
+                return Ok(0);
+            }
+            clients::AUTH_MAGIC => {
+                let mut buf = [0; 4];
+                self.copyin(arg, &mut buf)?;
+                self.files
+                    .drm
+                    .as_mut()
+                    .ok_or(5)?
+                    .auth_magic(ofd, u32::from_le_bytes(buf))?;
+                return Ok(0);
+            }
+            clients::CREATE_LEASE => {
+                return self
+                    .files
+                    .drm
+                    .as_ref()
+                    .ok_or(5)?
+                    .create_lease(ofd)
+                    .map(|_| 0);
+            }
+            _ => {}
+        }
         if request == keruba_linux::drm::vblank::WAIT_VBLANK {
+            if !owner {
+                return Err(95);
+            }
             let mut data = [0; 24];
             let resume = self.task().pending.vblank;
             if resume.is_none() {
@@ -58,11 +91,14 @@ impl Kernel<'_> {
             ));
         }
         let mut ids = [0; 8];
-        let state = self.files.drm.as_ref().ok_or(5)?.state(&mut ids);
+        let state = self.files.drm.as_ref().ok_or(5)?.state_for(ofd, &mut ids)?;
         let action = abi::ioctl(request, &mut bytes, self, state)?;
         // Stage all three arrays before changing any live color state.
         let mut gamma = None;
         if let abi::Action::Gamma { set, pointers } = action {
+            if set && !owner {
+                return Err(13);
+            }
             let mut ramps = if set {
                 [[0u16; ENTRIES]; 3]
             } else {
@@ -136,7 +172,11 @@ impl Kernel<'_> {
         if let Some(new) = gamma {
             card.set_gamma(&self.fs, new, read)?;
         } else if !matches!(action, abi::Action::Gamma { .. }) {
-            let applied = card.apply(&mut self.fs, action, &mut bytes, read, memory::nanos);
+            let applied = if owner {
+                card.apply(&mut self.fs, action, &mut bytes, read, memory::nanos)
+            } else {
+                card.apply_client(ofd, &mut self.fs, action, &mut bytes)
+            };
             #[cfg(keruba_gv11b_gr)]
             if let Some(buffer) = allocation {
                 if let Err(error) = applied {
@@ -145,7 +185,9 @@ impl Kernel<'_> {
                     return Err(error);
                 }
                 let handle = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
-                self.files.prime.pin_card(card.handle_node(handle)?, buffer);
+                self.files
+                    .prime
+                    .pin_card(card.handle_node_for(ofd, handle)?, buffer);
             }
             applied?;
             #[cfg(keruba_gv11b_gr)]
@@ -169,7 +211,7 @@ impl Kernel<'_> {
 
     /// DRM reads deliver only complete events. A short read or failed
     /// copy must leave the event visible to poll and to the next reader.
-    pub(crate) fn drm_read(&mut self, iov: &[(usize, usize)]) -> Result<usize> {
+    pub(crate) fn drm_read(&mut self, ofd: usize, iov: &[(usize, usize)]) -> Result<usize> {
         let mut n = 0;
         for &(addr, len) in iov {
             if len > isize::MAX as usize {
@@ -187,7 +229,11 @@ impl Kernel<'_> {
         if n != 32 {
             return Err(22);
         }
-        let event = self.files.drm.as_ref().ok_or(5)?.poll_event()?.ok_or(11)?;
+        let card = self.files.drm.as_ref().ok_or(5)?;
+        if !card.display_file(ofd) {
+            return Err(11);
+        }
+        let event = card.poll_event()?.ok_or(11)?;
         let mut done = 0;
         for &(addr, len) in iov {
             let take = len.min(n - done);

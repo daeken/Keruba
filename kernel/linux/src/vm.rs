@@ -230,7 +230,8 @@ impl Kernel<'_> {
             if !shared || perm == Perm::Execute {
                 return Err(22);
             }
-            let (backing, base) = card.mapping(offset as u64, bytes)?;
+            let ofd = self.files.drm_ofd(self.fds(), fd as i32)?;
+            let (backing, base) = card.mapping_for(ofd, offset as u64, bytes)?;
             (Some(backing), base)
         } else {
             (file, offset)

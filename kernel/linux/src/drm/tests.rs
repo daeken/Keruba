@@ -346,7 +346,7 @@ fn master_controls_blank_and_restore_and_removed_ids_stay_stale() {
     );
     assert_eq!(card.open(2, 0), Err(EACCES));
     card.open(2, 2).unwrap();
-    assert_eq!(card.open(3, 2), Err(EBUSY));
+    assert_eq!(card.open(2, 2), Err(EBUSY));
 
     let mut ids = [0; FB_SLOTS];
     assert_eq!(card.state(&mut ids), abi::State::BOOT);
@@ -444,6 +444,14 @@ fn only_the_final_shared_file_description_releases_the_drm_session() {
     .unwrap();
     let duplicate = files.dup(&mut fds, FileLimit::INITIAL, fd).unwrap();
     let mut child = files.fork(&fds).unwrap();
+    // Independent open after fork, distinct from every copy of the owner.
+    let (second, name) = fs.open_named(ROOT, b"/dev/dri/card0", options).unwrap();
+    let extra = match name {
+        Some(link) => files.install_file(&mut fds, FileLimit::INITIAL, &mut fs, link, 2, false),
+        None => files.install(&mut fds, FileLimit::INITIAL, Target::File(second), 2, false),
+    }
+    .unwrap();
+    assert_ne!(files.drm_ofd(&fds, extra), files.drm_ofd(&child, duplicate));
     let (queued, target) = files.hold_passed(&fds, fd).unwrap();
     assert_eq!(target, Target::File(node));
 
@@ -463,8 +471,14 @@ fn only_the_final_shared_file_description_releases_the_drm_session() {
     let event = card.event();
     assert!(event.is_some());
     fs.retain(frame.node).unwrap();
+    assert_eq!(files.drm_poll_fd(&fds, fd), Ok(Some(crate::fd::POLLIN)));
+    assert_eq!(
+        files.drm_poll_fd(&child, duplicate),
+        Ok(Some(crate::fd::POLLIN))
+    );
+    assert_eq!(files.drm_poll_fd(&fds, extra), Ok(Some(0)));
 
-    for fd in [fd, duplicate] {
+    for fd in [extra, fd, duplicate] {
         files
             .close(&mut fds, fd, &mut fs, |_| panic!("unexpected socket close"))
             .unwrap();
@@ -528,6 +542,113 @@ fn new_color_ramps_and_plane_capability_last_only_for_the_open_card() {
     assert_eq!(card.gamma(), &Gamma::IDENTITY);
     assert!(!card.state(&mut [0; 8]).universal);
     card.release(8, &mut fs).unwrap();
+}
+
+#[test]
+fn waking_the_boot_fb_restores_it_and_a_disabled_crtc_stays_blank() {
+    let mut ram = vec![0; FRAME_BYTES + PAGE];
+    let (mut fs, _, mut card, log) = fixture(&mut ram);
+    card.open(7, 2).unwrap();
+    for request in [
+        Action::SetDpms(Dpms::Off),
+        Action::SetDpms(Dpms::On),
+        Action::SetDpms(Dpms::Off),
+        Action::SetCrtc { fb: None },
+        Action::SetDpms(Dpms::On),
+    ] {
+        action(&mut card, &mut fs, request, &mut []).unwrap();
+    }
+    assert_eq!(
+        log.borrow().steps,
+        [Step::Blank, Step::Restore, Step::Blank]
+    );
+    let mut ids = [0; 8];
+    let state = card.state(&mut ids);
+    assert_eq!((state.dpms, state.enabled), (Dpms::On, false));
+    card.release(7, &mut fs).unwrap();
+}
+
+#[test]
+fn dpms_blanks_once_preserves_the_selected_fb_and_retries_failed_wake() {
+    let mut ram = vec![0; FRAME_BYTES + PAGE];
+    let (mut fs, _, mut card, log) = fixture(&mut ram);
+    card.open(7, 2).unwrap();
+    let frame = framebuffer(&mut card, &mut fs);
+    action(&mut card, &mut fs, Action::DropMaster, &mut []).unwrap();
+    for request in [Action::SetDpms(Dpms::Off), Action::DisableCursor] {
+        assert_eq!(action(&mut card, &mut fs, request, &mut []), Err(EACCES));
+    }
+    action(&mut card, &mut fs, Action::SetMaster, &mut []).unwrap();
+    action(&mut card, &mut fs, Action::DisableCursor, &mut []).unwrap();
+    for mode in [Dpms::Standby, Dpms::Suspend, Dpms::Off] {
+        action(&mut card, &mut fs, Action::SetDpms(mode), &mut []).unwrap();
+        assert_eq!(card.state(&mut [0; 8]).dpms, mode);
+    }
+    action(
+        &mut card,
+        &mut fs,
+        Action::SetCrtc { fb: Some(frame.id) },
+        &mut [],
+    )
+    .unwrap();
+    action(&mut card, &mut fs, Action::Dirty { fb: frame.id }, &mut []).unwrap();
+    card.set_gamma(&fs, Gamma::IDENTITY, |_, _, _| panic!("blank head"))
+        .unwrap();
+    assert_eq!(
+        action(
+            &mut card,
+            &mut fs,
+            Action::PageFlip {
+                fb: frame.id,
+                event: Some(9)
+            },
+            &mut []
+        ),
+        Err(22)
+    );
+    assert_eq!(card.event(), None);
+    assert_eq!(log.borrow().steps, [Step::Blank]);
+
+    log.borrow_mut().fail_next = true;
+    let wake = |c: &mut Device, f: &mut Vfs<'_>| {
+        c.apply(
+            f,
+            Action::SetDpms(Dpms::On),
+            &mut [],
+            read_backing,
+            || unreachable!(),
+        )
+    };
+    assert_eq!(wake(&mut card, &mut fs), Err(EIO));
+    let mut ids = [0; 8];
+    let state = card.state(&mut ids);
+    assert_eq!(
+        (state.dpms, state.active_fb, state.enabled),
+        (Dpms::Off, frame.id, true)
+    );
+    assert_eq!(
+        log.borrow().steps,
+        [Step::Blank, Step::Present([0; 4]), Step::Blank]
+    );
+    wake(&mut card, &mut fs).unwrap();
+    action(&mut card, &mut fs, Action::SetDpms(Dpms::On), &mut []).unwrap();
+    assert_eq!(card.state(&mut [0; 8]).dpms, Dpms::On);
+    assert_eq!(log.borrow().steps.len(), 4);
+    assert_eq!(log.borrow().steps.last(), Some(&Step::Present([0; 4])));
+
+    action(&mut card, &mut fs, Action::SetDpms(Dpms::Off), &mut []).unwrap();
+    action(
+        &mut card,
+        &mut fs,
+        Action::RemoveFb { fb: frame.id },
+        &mut [],
+    )
+    .unwrap();
+    assert_eq!(card.state(&mut [0; 8]).active_fb, BOOT_FB_ID);
+    assert_eq!(log.borrow().steps.last(), Some(&Step::Blank));
+    card.release(7, &mut fs).unwrap();
+    assert_eq!(log.borrow().steps.last(), Some(&Step::Restore));
+    assert_eq!(card.state(&mut [0; 8]), abi::State::BOOT);
 }
 
 #[test]
@@ -650,4 +771,145 @@ fn wait_targets_survive_retry_wrap_and_events_freeze_until_read() {
     sample(45, 2_123_000_000);
     assert_eq!(card.poll_event(), Ok(None));
     assert_eq!(card.wait_vblank(&mut reply, Some(pending), 200), Err(9));
+}
+
+#[test]
+fn separate_card_opens_have_distinct_buffers_and_one_display_owner() {
+    let mut ram = vec![0; FRAME_BYTES + 8 * PAGE];
+    let (mut fs, _, mut card, log) = fixture(&mut ram);
+    card.open(3, 2).unwrap();
+    card.open(4, 2).unwrap();
+    let frame = framebuffer(&mut card, &mut fs);
+    card.apply(
+        &mut fs,
+        Action::PageFlip {
+            fb: frame.id,
+            event: Some(79),
+        },
+        &mut [],
+        read_backing,
+        || 1,
+    )
+    .unwrap();
+    let event = card.event();
+    let mut data = [0; abi::MAX];
+    assert_eq!(card.mapping_for(4, frame.cookie, 1), Err(22));
+    assert_eq!(card.handle_node_for(4, 1), Err(2));
+    for op in [
+        Action::DisablePlane,
+        Action::DisableCursor,
+        Action::SetDpms(Dpms::Off),
+        Action::SetCrtc { fb: None },
+        Action::PageFlip {
+            fb: frame.id,
+            event: None,
+        },
+        Action::RemoveFb { fb: frame.id },
+        Action::DropMaster,
+    ] {
+        assert_eq!(card.apply_client(4, &mut fs, op, &mut data), Err(EACCES));
+    }
+    assert_eq!(
+        card.apply_client(4, &mut fs, Action::SetMaster, &mut data),
+        Err(EBUSY)
+    );
+    card.apply_client(4, &mut fs, Action::Universal(true), &mut data)
+        .unwrap();
+    let mut ids = [0; FB_SLOTS];
+    let c = card.state_for(4, &mut ids).unwrap();
+    assert!(c.universal && c.framebuffers.is_empty());
+    assert!(!card.state_for(3, &mut ids).unwrap().universal);
+    card.apply_client(
+        4,
+        &mut fs,
+        Action::CreateDumb {
+            width: 16,
+            height: 16,
+            bpp: 32,
+        },
+        &mut data,
+    )
+    .unwrap();
+    let h = word(&data, 16);
+    assert_eq!(h, 1);
+    let own = card.handle_node_for(4, h).unwrap();
+    assert_ne!(own, frame.node);
+    assert_eq!(card.handle_node_for(3, h), Ok(frame.node));
+    card.apply_client(4, &mut fs, Action::MapDumb { handle: h }, &mut data)
+        .unwrap();
+    let cookie = wide(&data, 8);
+    assert_eq!(card.mapping_for(4, cookie, PAGE), Ok((own, 0)));
+    assert_eq!(card.mapping_for(3, cookie, PAGE), Ok((frame.node, 0)));
+    assert!(card.owns_node(own));
+    let shared = card
+        .import_for(4, &mut fs, frame.node, FRAME_BYTES as u64, true)
+        .unwrap();
+    assert_ne!(h, shared);
+    assert_eq!(card.handle_node_for(4, shared), Ok(frame.node));
+    card.release(4, &mut fs).unwrap();
+    assert!(!card.owns_node(own));
+    assert_eq!(fs.stat(own), Err(2));
+    assert_eq!(card.event(), event);
+    assert!(card.owns_node(frame.node));
+    assert_eq!(card.state(&mut ids).active_fb, frame.id);
+    assert_eq!(log.borrow().steps, [Step::Present([0; 4])]);
+    card.release(3, &mut fs).unwrap();
+    assert_eq!(log.borrow().steps, [Step::Present([0; 4]), Step::Restore]);
+    assert!(card.idle());
+    fs.assert_drained();
+}
+
+#[test]
+fn drm_magic_is_one_shot_and_scoped_to_the_display_generation() {
+    let mut ram = vec![0; 256 * 1024];
+    let (mut fs, _, mut card, _) = fixture(&mut ram);
+    for ofd in 1..=8 {
+        card.open(ofd, 2).unwrap();
+    }
+    assert_eq!(card.open(9, 2), Err(EBUSY));
+    assert_eq!(card.auth_magic(1, 0), Err(22));
+    assert_eq!(card.auth_magic(2, 0), Err(EACCES));
+    assert_eq!(card.create_lease(1), Err(95));
+    assert_eq!(card.create_lease(2), Err(EACCES));
+    let id = card.get_magic(2).unwrap();
+    assert_ne!(id, 0);
+    assert_eq!(card.get_magic(2), Ok(id));
+    assert_eq!(card.auth_magic(3, id), Err(EACCES));
+    action(&mut card, &mut fs, Action::DropMaster, &mut []).unwrap();
+    assert_eq!(card.auth_magic(1, id), Err(EACCES));
+    action(&mut card, &mut fs, Action::SetMaster, &mut []).unwrap();
+    card.auth_magic(1, id).unwrap();
+    assert_eq!(card.auth_magic(1, id), Err(22));
+    let pending = card.get_magic(3).unwrap();
+    card.release(3, &mut fs).unwrap();
+    card.open(3, 2).unwrap();
+    assert_eq!(card.auth_magic(1, pending), Err(22));
+    let new_id = card.get_magic(3).unwrap();
+    assert_ne!(pending, new_id);
+    let mut data = [0; abi::MAX];
+    card.apply_client(
+        3,
+        &mut fs,
+        Action::CreateDumb {
+            width: 16,
+            height: 16,
+            bpp: 32,
+        },
+        &mut data,
+    )
+    .unwrap();
+    let node = card.handle_node_for(3, word(&data, 16)).unwrap();
+    card.release(1, &mut fs).unwrap();
+    assert!(!card.idle());
+    assert!(card.owns_node(node));
+    card.open(1, 2).unwrap();
+    assert_eq!(card.auth_magic(1, new_id), Err(22));
+    assert_eq!(card.get_magic(3), Err(EACCES));
+    assert!(card.owns_node(node));
+    for ofd in 1..=8 {
+        card.release(ofd, &mut fs).unwrap();
+    }
+    assert!(card.idle());
+    assert_eq!(fs.stat(node), Err(2));
+    fs.assert_drained();
 }

@@ -1,6 +1,6 @@
-//! Single-output legacy KMS. The primary node owns one open file
-//! description at a time. Dup, fork and queued descriptor transfers
-//! share the same master, handle table and completion queue.
+//! Single-output legacy KMS. The first open owns the display. Additional
+//! opens have independent buffer namespaces. Duplicates, fork and queued
+//! descriptor transfers share the originating open file description.
 extern crate alloc;
 
 use crate::{
@@ -11,13 +11,14 @@ use crate::{
 use alloc::boxed::Box;
 pub mod abi;
 mod buffers;
+pub mod clients;
 pub mod gamma;
 pub mod rgb;
 pub mod vblank;
 use gamma::Gamma;
 #[cfg(test)]
 mod tests;
-use abi::{Action, BOOT_FB_ID};
+use abi::{Action, BOOT_FB_ID, Dpms};
 use buffers::Buffers;
 
 pub const FRAME_BYTES: usize = buffers::FRAME_BYTES;
@@ -82,10 +83,12 @@ pub struct Device {
     node: Node,
     display: Box<dyn Scanout>,
     buffers: Buffers,
+    clients: clients::Clients,
     owner: Option<usize>,
     master: bool,
     universal: bool,
     gamma: Gamma,
+    dpms: Dpms,
     active: Option<u32>,
     sequence: u32,
     generation: u64,
@@ -99,10 +102,12 @@ impl Device {
             node,
             display,
             buffers: Buffers::new(),
+            clients: clients::Clients::default(),
             owner: None,
             master: false,
             universal: false,
             gamma: Gamma::IDENTITY,
+            dpms: Dpms::On,
             active: Some(BOOT_FB_ID),
             sequence: 0,
             generation: 0,
@@ -125,44 +130,27 @@ impl Device {
         buffers::layout(width, height, bpp).map(|(_, size)| size)
     }
 
-    /// Borrow the backing identity while the open card owns the handle.
-    #[cfg(any(test, keruba_gv11b_gr))]
-    pub fn handle_node(&self, handle: u32) -> Result<Node> {
-        self.owner.ok_or(EACCES)?;
-        self.buffers.handle_node(handle)
-    }
-
     /// A live handle or framebuffer on the open card owns a reference.
     #[cfg(any(test, keruba_gv11b_gr))]
     pub fn owns_node(&self, node: Node) -> bool {
-        self.owner.is_some() && self.buffers.owns_node(node)
-    }
-
-    /// Retain a sized PRIME memfd with its original layout for a KMS handle. The caller
-    /// keeps its own reference, and reimporting a live handle does not pin twice.
-    #[cfg(any(test, keruba_gv11b_gr))]
-    pub fn import_buffer(
-        &mut self,
-        fs: &mut Vfs<'_>,
-        node: Node,
-        size: u64,
-        linear: bool,
-    ) -> Result<u32> {
-        self.owner.ok_or(EACCES)?;
-        self.buffers.import_buffer(fs, node, size, linear)
+        (self.owner.is_some() && self.buffers.owns_node(node)) || self.clients.owns_node(node)
     }
 
     pub(crate) fn idle(&self) -> bool {
-        self.owner.is_none()
+        self.owner.is_none() && self.clients.idle()
     }
 
     pub(crate) fn open(&mut self, ofd: usize, access: u32) -> Result<()> {
         if access != 2 {
             return Err(EACCES);
         }
-        if self.owner.is_some() {
+        if self.contains(ofd) {
             return Err(EBUSY);
         }
+        if self.owner.is_some() {
+            return self.clients.open(ofd, self.generation);
+        }
+        self.clients.open_owner();
         self.generation = self.generation.wrapping_add(1);
         self.owner = Some(ofd);
         self.master = true;
@@ -170,9 +158,10 @@ impl Device {
     }
 
     fn restore(&mut self) {
-        if self.active != Some(BOOT_FB_ID) {
+        if self.active != Some(BOOT_FB_ID) || self.dpms != Dpms::On {
             self.display.restore();
             self.active = Some(BOOT_FB_ID);
+            self.dpms = Dpms::On;
         }
     }
 
@@ -185,11 +174,14 @@ impl Device {
             self.universal = false;
             self.gamma = Gamma::IDENTITY;
             self.buffers.clear(fs)?;
+        } else {
+            self.clients.release(ofd, fs)?;
         }
         Ok(())
     }
 
-    pub fn mapping(&self, cookie: u64, len: usize) -> Result<(Node, usize)> {
+    #[cfg(test)]
+    fn mapping(&self, cookie: u64, len: usize) -> Result<(Node, usize)> {
         self.buffers.mapping(cookie, len)
     }
 
@@ -227,6 +219,7 @@ impl Device {
         abi::State {
             clock_khz: self.display.clock_khz(),
             active_fb: self.active.unwrap_or(0),
+            dpms: self.dpms,
             universal: self.universal,
             enabled: self.active.is_some(),
             framebuffers: &ids[..count],
@@ -240,13 +233,51 @@ impl Device {
         mut read: impl FnMut(&Vfs<'_>, Node, &mut [FramePage]) -> Result<()>,
     ) -> Result<()> {
         if fb == BOOT_FB_ID {
-            self.restore();
+            if self.dpms == Dpms::On && self.active != Some(fb) {
+                self.display.restore();
+            }
         } else {
-            let framebuffer = self.buffers.framebuffer(fb)?;
-            self.display
-                .present(&mut |out| read(fs, framebuffer.node, out), &self.gamma)?;
-            self.active = Some(fb);
+            let node = self.buffers.framebuffer(fb)?.node;
+            if self.dpms == Dpms::On {
+                self.display
+                    .present(&mut |out| read(fs, node, out), &self.gamma)?;
+            }
         }
+        self.active = Some(fb);
+        Ok(())
+    }
+
+    fn set_dpms(
+        &mut self,
+        fs: &Vfs<'_>,
+        mode: Dpms,
+        mut read: impl FnMut(&Vfs<'_>, Node, &mut [FramePage]) -> Result<()>,
+    ) -> Result<()> {
+        if mode == self.dpms {
+            return Ok(());
+        }
+        // The connector can be blank while its CRTC retains a selected FB.
+        // A disabled CRTC or detached primary plane already displays black.
+        if let Some(fb) = self.active.filter(|fb| *fb != 0) {
+            if mode == Dpms::On {
+                if fb == BOOT_FB_ID {
+                    self.display.restore();
+                } else {
+                    let node = self.buffers.framebuffer(fb)?.node;
+                    if let Err(err) = self
+                        .display
+                        .present(&mut |out| read(fs, node, out), &self.gamma)
+                    {
+                        // A failed transfer may have restored the firmware image.
+                        self.display.blank();
+                        return Err(err);
+                    }
+                }
+            } else if self.dpms == Dpms::On {
+                self.display.blank();
+            }
+        }
+        self.dpms = mode;
         Ok(())
     }
 
@@ -265,7 +296,8 @@ impl Device {
         if !self.master {
             return Err(EACCES);
         }
-        if let Some(fb) = self.active
+        if self.dpms == Dpms::On
+            && let Some(fb) = self.active
             && fb != BOOT_FB_ID
             && fb != 0
         {
@@ -298,10 +330,16 @@ impl Device {
                     self.present(fs, fb, read)?;
                 }
             }
-            Action::DisablePlane if !self.master => return Err(EACCES),
+            Action::DisablePlane | Action::SetDpms(_) | Action::DisableCursor if !self.master => {
+                return Err(EACCES);
+            }
+            Action::DisableCursor => {} // No hardware cursor is active.
+            Action::SetDpms(mode) => self.set_dpms(fs, mode, read)?,
             Action::DisablePlane => {
                 if self.active.is_some() {
-                    self.display.blank();
+                    if self.dpms == Dpms::On && self.active != Some(0) {
+                        self.display.blank();
+                    }
                     self.active = Some(0);
                 }
             }
@@ -310,11 +348,16 @@ impl Device {
             Action::DropMaster => self.master = false,
             Action::SetCrtc { .. } | Action::PageFlip { .. } if !self.master => return Err(EACCES),
             Action::SetCrtc { fb: None } => {
-                self.display.blank();
+                if self.dpms == Dpms::On && self.active.is_some_and(|fb| fb != 0) {
+                    self.display.blank();
+                }
                 self.active = None;
             }
             Action::SetCrtc { fb: Some(id) } => self.present(fs, id, read)?,
             Action::PageFlip { fb, event } => {
+                if self.dpms != Dpms::On {
+                    return Err(22);
+                }
                 if event.is_some() && self.event.get().is_some() {
                     return Err(EBUSY);
                 }
@@ -328,14 +371,10 @@ impl Device {
                     }));
                 }
             }
-            Action::CreateDumb { width, height, bpp } => {
-                let obj = self.buffers.create(fs, width, height, bpp)?;
-                abi::dumb_created(data, obj.handle, obj.pitch, obj.size)?;
-            }
-            Action::MapDumb { handle } => abi::dumb_mapped(data, self.buffers.map_offset(handle)?)?,
-            Action::DestroyDumb { handle } | Action::CloseGem { handle } => {
-                self.buffers.destroy(fs, handle)?
-            }
+            Action::CreateDumb { .. }
+            | Action::MapDumb { .. }
+            | Action::DestroyDumb { .. }
+            | Action::CloseGem { .. } => self.buffers.object_action(fs, action, data)?,
             Action::AddFb {
                 width,
                 height,
@@ -351,7 +390,7 @@ impl Device {
             Action::RemoveFb { fb } => {
                 self.buffers.remove_fb(fs, fb)?;
                 if self.active == Some(fb) {
-                    self.restore();
+                    self.present(fs, BOOT_FB_ID, read)?;
                 }
             }
         }
@@ -386,16 +425,16 @@ mod sharing_tests {
         assert_eq!(Device::linear_size(0, 1, 32), Err(22));
         fs.truncate(node, size).unwrap();
 
-        assert_eq!(card.import_buffer(&mut fs, node, size, true), Err(EACCES));
-        assert_eq!(card.handle_node(1), Err(EACCES));
+        assert_eq!(card.import_for(7, &mut fs, node, size, true), Err(EACCES));
+        assert_eq!(card.handle_node_for(7, 1), Err(EACCES));
         assert!(!card.owns_node(node));
         card.open(7, 2).unwrap();
-        assert_eq!(card.handle_node(1), Err(2));
+        assert_eq!(card.handle_node_for(7, 1), Err(2));
 
-        let first = card.import_buffer(&mut fs, node, size, true).unwrap();
+        let first = card.import_for(7, &mut fs, node, size, true).unwrap();
         let old_cookie = card.buffers.map_offset(first).unwrap();
-        assert_eq!(card.import_buffer(&mut fs, node, size, true), Ok(first));
-        assert_eq!(card.handle_node(first), Ok(node));
+        assert_eq!(card.import_for(7, &mut fs, node, size, true), Ok(first));
+        assert_eq!(card.handle_node_for(7, first), Ok(node));
         assert_eq!(card.mapping(old_cookie, FRAME_BYTES), Ok((node, 0)));
         assert!(card.owns_node(node));
         let fb = card
@@ -411,19 +450,19 @@ mod sharing_tests {
             .unwrap();
         fs.release(node).unwrap(); // The exporting owner gives up its reference.
         card.buffers.destroy(&mut fs, first).unwrap();
-        assert_eq!(card.handle_node(first), Err(2));
+        assert_eq!(card.handle_node_for(7, first), Err(2));
         assert!(card.mapping(old_cookie, 1).is_err());
         assert!(card.owns_node(node)); // The framebuffer alone owns it now.
         assert_eq!(card.buffers.framebuffer(fb).unwrap().node, node);
 
-        let second = card.import_buffer(&mut fs, node, size, true).unwrap();
+        let second = card.import_for(7, &mut fs, node, size, true).unwrap();
         assert_ne!(first, second);
         let new_cookie = card.buffers.map_offset(second).unwrap();
         assert!(new_cookie > old_cookie + size);
         assert_eq!(card.mapping(new_cookie, FRAME_BYTES), Ok((node, 0)));
         card.release(7, &mut fs).unwrap();
         assert!(!card.owns_node(node));
-        assert_eq!(card.handle_node(second), Err(EACCES));
+        assert_eq!(card.handle_node_for(7, second), Err(EACCES));
         assert_eq!(fs.stat(node), Err(2));
         fs.assert_drained();
     }
