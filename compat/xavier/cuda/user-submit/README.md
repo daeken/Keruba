@@ -15,6 +15,7 @@ Build from the checkout root with the published Jetson Linux headers. Use gcc on
     ./user-submit --power-cycle
     ./user-submit --platform-atomic
     ./user-submit --cached
+    ./user-submit --watchdog
 
 With `--power-cycle`, the driver must also advertise deterministic options and deterministic fast submission. After setting up its own channel, the probe allows and then disallows railgating with one channel descriptor per SET_DETERMINISTIC_OPTS request. Both requests must report one processed channel before the probe submits its single HOST release. This checks the channel's power policy permissions. Physical power state is outside the measurement. [R32 option flags and argument layout](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L834-L866) · [R32 policy implementation](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_ctrl.c#L1555-L1661)
 
@@ -46,3 +47,12 @@ Expected output includes the following lines.
     release=0x93d4087b gp_get=1 guards=unchanged
     release=0x64b19ea3 gp_get=2 guards=unchanged
     PASS channel setup=usermode submit=cached-host-release entries=2
+
+## Channel watchdog configuration
+
+`--watchdog` configures its own channel before `SETUP_BIND`. It disables the watchdog, then requests an enabled watchdog with a 500 ms timeout and debug dumps disabled. It submits two invalid status combinations, neither status bit and both bits, and requires `-1` with `errno == EINVAL` for each. It then sets up the queue and submits the regular HOST release immediately. A pass covers the ioctl results and normal job completion. Watchdog expiry and recovery are outside the measurement. [R32 watchdog flags](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/include/uapi/linux/nvgpu.h#L1675-L1683) · [Driver status handling](https://github.com/OE4T/linux-nvgpu/blob/2c441a83d44857b71a599acfe76395942ea936bf/drivers/gpu/nvgpu/os/linux/ioctl_channel.c#L322-L342)
+
+Expected output includes the following lines.
+
+    watchdog=pass disable=accepted enable_ms=500 dump=disabled invalid_status=EINVAL
+    PASS channel setup=usermode submit=host-release entries=1

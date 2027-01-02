@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #define _POSIX_C_SOURCE 200809L
 
+#include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -22,6 +23,9 @@
 
 _Static_assert(sizeof(void *) == 8 && sizeof(long) == 8, "Linux LP64");
 _Static_assert(sizeof(struct nvgpu_channel_setup_bind_args) == 80, "R32 SETUP_BIND");
+_Static_assert(sizeof(struct nvgpu_gpu_l2_fb_args) == 5 && NVGPU_GPU_IOCTL_FLUSH_L2 == 0xc005470cUL,
+               "R32 packed L2 control ioctl");
+_Static_assert(sizeof(struct nvgpu_channel_wdt_args) == 8, "R32 CHANNEL_WDT");
 _Static_assert(sizeof(struct nvgpu_gpfifo) == 8, "Volta GPFIFO");
 _Static_assert(sizeof(int) == 4 && sizeof(struct nvgpu_gpu_set_deterministic_opts_args) == 16,
                "R32 deterministic policy ioctl");
@@ -276,6 +280,33 @@ static bool activate_queue(struct probe *p, uint64_t flags, uint32_t *token)
     return true;
 }
 
+static bool exercise_watchdog(const struct probe *p)
+{
+    struct nvgpu_channel_wdt_args args = {.wdt_status = NVGPU_IOCTL_CHANNEL_DISABLE_WDT};
+    if (!CALL(p->channel, NVGPU_IOCTL_CHANNEL_WDT, &args))
+        return false;
+    args.wdt_status = NVGPU_IOCTL_CHANNEL_ENABLE_WDT | NVGPU_IOCTL_CHANNEL_WDT_FLAG_SET_TIMEOUT |
+                      NVGPU_IOCTL_CHANNEL_WDT_FLAG_DISABLE_DUMP;
+    args.timeout_ms = 500;
+    if (!CALL(p->channel, NVGPU_IOCTL_CHANNEL_WDT, &args))
+        return false;
+
+    // R32 masks the two status bits and requires exactly one of them.
+    const uint32_t invalid[] = {0, NVGPU_IOCTL_CHANNEL_ENABLE_WDT | NVGPU_IOCTL_CHANNEL_DISABLE_WDT};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        args = (struct nvgpu_channel_wdt_args){.wdt_status = invalid[i]};
+        errno = 0;
+        int rc = ioctl(p->channel, NVGPU_IOCTL_CHANNEL_WDT, &args);
+        if (rc != -1 || errno != EINVAL) {
+            fprintf(stderr, "FAIL CHANNEL_WDT status=%#" PRIx32 " returned %d errno=%d expected EINVAL\n",
+                    invalid[i], rc, errno);
+            return false;
+        }
+    }
+    puts("watchdog=pass disable=accepted enable_ms=500 dump=disabled invalid_status=EINVAL");
+    return true;
+}
+
 static bool set_railgating(const struct probe *p, uint32_t flags, const char *step)
 {
     const int channel = p->channel;
@@ -488,12 +519,13 @@ int main(int argc, char **argv)
     bool power_cycle = argc == 2 && strcmp(argv[1], "--power-cycle") == 0;
     bool platform_atomic = argc == 2 && strcmp(argv[1], "--platform-atomic") == 0;
     bool cached = argc == 2 && strcmp(argv[1], "--cached") == 0;
-    if (argc != 1 && !power_cycle && !platform_atomic && !cached) {
+    bool watchdog = argc == 2 && strcmp(argv[1], "--watchdog") == 0;
+    if (argc != 1 && !power_cycle && !platform_atomic && !cached && !watchdog) {
         if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-            puts("usage: user-submit [--power-cycle | --platform-atomic | --cached]");
+            puts("usage: user-submit [--power-cycle | --platform-atomic | --cached | --watchdog]");
             return EXIT_SUCCESS;
         }
-        fputs("usage: user-submit [--power-cycle | --platform-atomic | --cached]\n", stderr);
+        fputs("usage: user-submit [--power-cycle | --platform-atomic | --cached | --watchdog]\n", stderr);
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -505,7 +537,8 @@ int main(int argc, char **argv)
     };
     uint64_t flags;
     uint32_t token;
-    bool ok = open_channel(&p, power_cycle, &flags) && activate_queue(&p, flags, &token) &&
+    bool ok = open_channel(&p, power_cycle, &flags) && (!watchdog || exercise_watchdog(&p)) &&
+              activate_queue(&p, flags, &token) &&
               (!power_cycle || exercise_power_policy(&p)) && submit_one(&p, token, 0, release_value) &&
               (!cached || submit_one(&p, token, 1, second_release));
     ok = cleanup(&p, ok);
