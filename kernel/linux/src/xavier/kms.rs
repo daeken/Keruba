@@ -15,6 +15,62 @@ use keruba_linux::{
 const _: () = assert!(BYTES == drm::FRAME_BYTES && PAGE == size_of::<FramePage>());
 const EIO: i32 = 5;
 
+#[cfg(keruba_gv11b_gr)]
+impl super::Mmu {
+    /// Snapshot linear KMS buffers in the unused tail of CPU 0's private
+    /// scratch table. The display still gets a copy, never a writable alias.
+    pub(in crate::memory) fn snapshot_prime(
+        &mut self,
+        backing: &crate::memory::gpu_pages::GpuPages,
+        output: &mut [FramePage],
+    ) -> Result<()> {
+        use super::{BLOCK, KERNEL, RO, SCRATCH, publish};
+        use keruba_linux::xavier::storage_window::prime::{BATCH, FIRST};
+
+        const BASE: usize = SCRATCH + FIRST * PAGE;
+        const _: () = {
+            assert!(BASE + BATCH * PAGE == SCANOUT && SCANOUT < 1 << 39);
+            assert!(SCRATCH.is_multiple_of(BLOCK));
+        };
+        let source = backing.scanout(output.len())?;
+        let leaf = &mut self.tables.scratch;
+        for index in FIRST..FIRST + BATCH {
+            assert_eq!(leaf.get(index), 0);
+        }
+        for (pages, dst) in source.zip(output.chunks_mut(BATCH)) {
+            for (i, &pa) in pages.iter().enumerate() {
+                leaf.set(FIRST + i, pa | KERNEL | RO | 3);
+            }
+            publish();
+            for (i, page) in dst.iter_mut().enumerate() {
+                // SAFETY: one retained direct-DMA page per read-only Normal
+                // leaf. The dispatcher has stopped shared-root execution and
+                // completed GPU work before the snapshot. Each borrow is
+                // bounded to one physical frame and ends before withdrawal.
+                let va = BASE + i * PAGE;
+                let bytes = unsafe { &*(va as *const [u8; PAGE]) };
+                page.0.copy_from_slice(bytes);
+            }
+            // SAFETY: no other core uses this translation table. Complete
+            // reads before withdrawal, then publish the cleared batch and
+            // invalidate each VA locally across ASIDs. Wait for all of them
+            // before reusing any slot or relinquishing the buffer.
+            unsafe { asm!("dsb ish", options(nostack)) };
+            for i in 0..pages.len() {
+                leaf.set(FIRST + i, 0);
+            }
+            unsafe {
+                asm!("dsb ishst", options(nostack));
+                for i in 0..pages.len() {
+                    asm!("tlbi vaae1, {}", in(reg) (BASE / PAGE + i), options(nostack));
+                }
+                asm!("dsb ish", "isb", options(nostack));
+            }
+        }
+        Ok(())
+    }
+}
+
 struct Display {
     original: Vec<u64>,
     upload: Vec<FramePage>,

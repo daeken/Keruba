@@ -7,6 +7,10 @@ use super::{
 };
 use crate::layout::PAGE;
 
+#[cfg(feature = "xavier-gpu")]
+#[path = "storage_window/prime.rs"]
+pub mod prime;
+
 pub const SLOT: usize = 5;
 pub const BAR_BYTES: usize = 4 * PAGE;
 #[cfg(feature = "xavier-ethernet")]

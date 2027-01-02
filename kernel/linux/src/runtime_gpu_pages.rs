@@ -16,13 +16,12 @@ use super::{
     Memory, NO_MEMORY, PAGE, Perm, Result, Space, platform::dynamic, shared::Entry, with_pool,
 };
 use core::ops::Range;
+use keruba_linux::xavier::storage_window::prime::valid_dma;
 
 const EINVAL: i32 = 22;
 const ENOENT: i32 = 2;
 const EEXIST: i32 = 17;
 const EACCES: i32 = 13;
-// The pinned Nouveau GV11B platform sets dma_bits = 38, independently of VA width.
-const DMA_END: u64 = 1 << 38;
 
 pub(crate) struct GpuPages {
     owner: Weak<usize>,
@@ -32,6 +31,13 @@ pub(crate) struct GpuPages {
 }
 
 impl GpuPages {
+    /// The Xavier GPU addresses are physical addresses, without an IOMMU
+    /// translation. Keep the BO borrowed through the last CPU invalidation.
+    #[cfg(feature = "xavier-kms")]
+    pub(super) fn scanout(&self, count: usize) -> Result<core::slice::Chunks<'_, u64>> {
+        keruba_linux::xavier::storage_window::prime::batches(&self.dma, count).ok_or(EINVAL)
+    }
+
     /// DMA addresses in BO page order, including discontiguous backing.
     pub(crate) fn dma_slice(&self, offset: u64, bytes: u64) -> Result<&[u64]> {
         self.dma.get(page_range(offset, bytes)?).ok_or(EINVAL)
@@ -265,17 +271,9 @@ impl Memory {
         output: &mut [keruba_linux::drm::FramePage],
     ) -> Result<()> {
         assert!(!self.runs.must_wait());
-        let frames = self
-            .gpu_store
-            .live(id)?
-            .frames
-            .get(..output.len())
-            .ok_or(EINVAL)?;
+        let backing = self.gpu_store.live(id)?;
         super::render_barrier();
-        for (&frame, page) in frames.iter().zip(output) {
-            self.mmu.load_cache(frame as usize, &mut page.0);
-        }
-        Ok(())
+        self.mmu.snapshot_prime(backing, output)
     }
 
     /// NvMap cache ioctls supply a CPU address, possibly inside a page.
@@ -409,8 +407,4 @@ fn page_range(offset: u64, bytes: u64) -> Result<Range<usize>> {
     let start = usize::try_from(offset / page).map_err(|_| EINVAL)?;
     let end = usize::try_from(end / page).map_err(|_| EINVAL)?;
     Ok(start..end)
-}
-
-fn valid_dma(address: u64) -> bool {
-    address != 0 && address < DMA_END && address.is_multiple_of(PAGE as u64)
 }
